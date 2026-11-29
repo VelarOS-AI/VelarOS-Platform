@@ -56,6 +56,7 @@ const ProviderErrorCodes = new Set([
 const PermanentErrorCodes = new Set([
   'INVALID_API_KEY',
   'AUTHENTICATION_ERROR',
+  'AUTH_UNAVAILABLE',
   'INVALID_REQUEST_ERROR',
   'VALIDATION_FAILED',
   'CONTEXT_LENGTH_EXCEEDED',
@@ -67,6 +68,8 @@ const PermanentErrorCodes = new Set([
 /** 一看就不该重试的失败：鉴权、入参、上下文超长、模型不存在。 */
 const PermanentFailureMarkers = [
   'authentication',
+  'auth_unavailable',
+  'no auth available',
   'context length',
   'context window',
   'invalid api key',

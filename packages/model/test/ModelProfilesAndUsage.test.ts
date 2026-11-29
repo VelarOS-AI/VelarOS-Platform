@@ -141,6 +141,7 @@ test('permanent provider codes take precedence over transient hints and generic 
   for (const code of [
     'invalid_api_key',
     'authentication_error',
+    'auth_unavailable',
     'invalid_request_error',
     'validation_failed',
     'context_length_exceeded',
@@ -174,6 +175,20 @@ test('permanent provider codes take precedence over transient hints and generic 
     modelProviderRetry.plan(
       { status: 403, error: { code: 'stream_read_error' } },
       { retryIndex: 1 }
+    )
+  ).toBeNull()
+})
+
+test('a gateway with no available upstream account does not retry its nested stream error', () => {
+  expect(
+    modelProviderRetry.plan(
+      {
+        status: 503,
+        isRetryable: true,
+        message:
+          'auth_unavailable: no auth available (last upstream error: stream error; PROTOCOL_ERROR)',
+      },
+      { retryIndex: 2 }
     )
   ).toBeNull()
 })
