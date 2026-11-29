@@ -94,6 +94,12 @@ Runtime.close 的等待期限覆盖 openings、会话关闭、模块和存储。
 
 验证：`test/foundation-lifecycle.test.mjs`，包括会话在 Kernel.dispose 前挂起的反例；`test/effect-scheduler.test.mjs` 覆盖排队取消与独立资源；`test/task-lifecycle.test.mjs` 的 host material reads 与 run archive reads 覆盖历史只读入口、关闭准入与存储排空顺序。
 
+## INV-96 上传图片与单次交付独立
+
+整批用户图片在归档完整后发布有序引用；上传原图与首帧预览分别留存。首帧按实际编译窗口缩减图量，接纳后大批预览退回目录。当前任务可按附件 ID 通过 images.view 读取归档原图。
+
+验证见 `test/context-index.test.mjs`。
+
 ## INV-71 当前历史里的跨载体原文覆盖与紧凑召回
 
 只有通过宿主页回执校验的完整原样 MemoryContent 对象可使用元数据行加原 text 的无损展示；裸文本、嵌套页、伪造/跨会话/过期/篡改页不获得编码特权或交付证明。完整页表示仍计全部 UTF-16 字符及包装，预算不足不签全文证明，不扩大默认预算。实际保留历史的同原 ref/key/contentHash/表示/范围全覆盖时，当前无选择视图的原块正文可改为历史引用；其他块、新内容、摘要及选择视图保持，缺页、载体退役或重置不得复用覆盖。旧历史按原字节保留，宿主目录不写入模型帧正文。

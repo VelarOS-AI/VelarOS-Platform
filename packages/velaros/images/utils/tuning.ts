@@ -17,3 +17,12 @@ export const ImageTuning = Object.freeze({
     outputBytes: 8 * 1024 * 1024,
   }),
 })
+/** 模型预览保留清晰度，编码时限制单次函数参数量。 */
+export const ImageUploadTuning = Object.freeze({
+  /** 预览图长边的像素上限。 */
+  edge: 1600,
+  /** WebP 有损编码的质量系数，范围为零到一。 */
+  quality: 0.84,
+  /** Base64 转换时一个字符块最多读取的字节数。 */
+  encodeChunk: 8192,
+})

@@ -47,8 +47,11 @@ export const imagesModule = createCapabilityModule({
 | `@velaros-ai/velaros/images` | Node | `imageOperations`、空间端口 `ImageSpacePort` 与调用上下文、端口上流动的数据 |
 | `@velaros-ai/velaros/images/contracts` | 任何进程 | 上限 `ImageLimits`、`view` 的入参与结果、模型面 `VelarImagesModule` |
 | `@velaros-ai/velaros/images/local` | Node | 本机看图端口 `createLocalImagePort` |
+| `@velaros-ai/velaros/images/renderer` | Chromium 渲染进程 | 用 `imageUpload.prepare` 生成聊天附件的模型预览 |
 
 ## 约定
+
+- `view` 的每项可以指定空间内的 `path` 或当前任务上传图片的 `attachmentId`。按 ID 查看默认给预览，`original: true` 取归档原图，`region` 按原图像素裁剪。
 
 - 路径解析、越界与许不许看都由空间端口的 `locate` 决定，越界抛 `PERMISSION`；本机端口不设范围，读解开符号链接之后的文件。
 - 宿主不给 `attachImage` 时整个 `view` 不可用（`PLATFORM`），一个文件都不读；图只经这个通道交出，结果里没有像素。

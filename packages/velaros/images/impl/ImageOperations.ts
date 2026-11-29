@@ -33,7 +33,7 @@ const log = Log.tag('ImageOperations')
  * 文本文件用读文件的能力读；PDF 与其他文档不在这里看。
  */
 export interface ImageOperationsApi {
-  /** @AgentView 看一批图片（最多 10 张）：图交给你看，返回值里只有尺寸。
+  /** @AgentView 看一批图片（最多 10 张）：用 path 看文件，或用 attachmentId 看上传预览；需要细节时用 original 或 region。
    * @OperationEffect none
    */
   view(input: ImageViewInput, ctx: ImageOperationContext): Promise<ImageViewResult>
@@ -67,7 +67,7 @@ export class ImageOperations implements ImageOperationsApi {
         log.debug('one image in a view batch failed', { code: failure.code })
         firstFailure ??= failure
         files.push({
-          path: String(item.path),
+          path: item.path ?? item.attachmentId!,
           error: { code: failure.code, message: failure.message },
         })
       }
@@ -82,10 +82,21 @@ export class ImageOperations implements ImageOperationsApi {
    * 大多数图不用动——压分辨率只是给超限的图兜底，裁一块只在模型自己要放大看时才发生。
    */
   private async viewOne(item: ImageViewItem, ctx: ImageOperationContext): Promise<ImageViewed> {
-    const { target, shown } = await ctx.images.locate(
-      this.platform.normalizeUserPathInput(item.path)
-    )
-    const buffer = await readImageFile(target, shown, ImageLimits.fileBytes)
+    let shown: string
+    let buffer: Buffer
+    if (item.attachmentId) {
+      if (!ctx.readAttachment) throw new AppError('UNAVAILABLE', '这个宿主没有上传图片读取端口')
+      const upload = await ctx.readAttachment(
+        item.attachmentId,
+        item.original === true || isPresent(item.region)
+      )
+      shown = upload.label
+      buffer = Buffer.from(upload.data, 'base64')
+    } else {
+      const target = await ctx.images.locate(this.platform.normalizeUserPathInput(item.path!))
+      shown = target.shown
+      buffer = await readImageFile(target.target, shown, ImageLimits.fileBytes)
+    }
     const media = detectMediaType(buffer)
     if (media?.kind !== 'image') {
       throw new AppError(
@@ -107,7 +118,7 @@ export class ImageOperations implements ImageOperationsApi {
 
     const fits =
       !region &&
-      Math.max(size.width, size.height) <= ImageLimits.edge &&
+      (item.attachmentId || Math.max(size.width, size.height) <= ImageLimits.edge) &&
       base64Length(buffer.byteLength) <= ImageLimits.base64Bytes
     if (fits) {
       const entry = {

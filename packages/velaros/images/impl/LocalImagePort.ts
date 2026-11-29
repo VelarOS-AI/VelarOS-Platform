@@ -7,12 +7,25 @@
 import { resolveRealPath } from '@velaros-ai/core/utils/RealPath'
 
 import type { ImageSpacePort, LocalImagePortOptions } from '../contract/requires.js'
-import type { ImageLocation, ImageResizeRequest, ImageResizeResult } from '../types/space.js'
+import type {
+  ImageLocation,
+  ImageRaster,
+  ImageResizeRequest,
+  ImageResizeResult,
+} from '../types/space.js'
+import { resizeImageRaster } from '../utils/raster.js'
 import { resizeImageWithSips } from '../utils/sips.js'
 
 /** 按配置建一个本机看图端口。 */
 export function createLocalImagePort(options: LocalImagePortOptions): ImageSpacePort {
   return new LocalImagePort(options)
+}
+
+/** 将宿主的像素解码器接入裁剪与缩图端口。 */
+export function createImageRasterResizer(
+  decode: (data: Buffer) => ImageRaster
+): (request: ImageResizeRequest) => Promise<ImageResizeResult> {
+  return async (request) => resizeImageRaster(decode(request.data), request)
 }
 
 export class LocalImagePort implements ImageSpacePort {

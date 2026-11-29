@@ -155,6 +155,7 @@ export interface OperationRuntimeApi {
 import type {
   ModelContinuation,
   ModelHistoryMessage,
+  ModelImage,
   ModelRequestLayout,
   ModelResponseFormat,
   ModelToolExchange,
@@ -163,6 +164,8 @@ import type {
 
 /** 中立请求的实际文本编码口，供编译器与供应商适配器共用。 */
 export interface ModelRequestEncoderApi {
+  /** 核对宿主上传的原生图片；本次上传可以分多次模型请求交付。 */
+  validateUserImages(images: readonly ModelImage[]): void
   /** 校验并封存真实发送的结构化响应格式。 */
   response(request: ModelTurnRequest): ModelResponseFormat
   /** 从同一 schema 校验完整响应，返回不可变 JSON；不执行任何业务动作。 */

@@ -1,8 +1,18 @@
+import type { ContextRef } from '@velaros-ai/context'
+import type { ModelImage } from '@velaros-ai/kernel'
+
 import type { ProgramDescriptor } from '../../system/types/programs.js'
 
 import type { ExecutionOutputState } from './execution-output.js'
 import type { ObservationDynamicState } from './observation.js'
 import type { ScriptRetention } from './results.js'
+
+/** 单张用户图片的预览与原图分段引用。 */
+export interface UserImageArchive {
+  readonly image: ModelImage
+  readonly originalMediaType: string
+  readonly originals: readonly ContextRef[]
+}
 
 /** 领域登记的声明式纯快照计划；input 由指定提供者按固定合同核对。 */
 export interface SnapshotObservationPlan {
@@ -201,6 +211,8 @@ export interface ProgramLeaseState extends ObservationDynamicState {
     readonly contentHash: string
   }>
   readonly pendingFrame?: string
+  readonly pendingUserImagePreview?: { readonly batchId: string; readonly count: number }
+  readonly userImagePreview?: { readonly batchId: string; readonly count: number }
   readonly pendingVisible?: readonly string[]
   readonly previousVisible?: readonly string[]
   readonly pendingObservation?: string

@@ -268,7 +268,11 @@ export const GovernedModules = [
     impl: 'src/impl',
     utils: 'src/utils',
     tuning: 'tuning.ts',
-    layers: [['AgentSupervisor.ts', 'ActRunService.ts'], ['ActLoop.ts'], ['ContextPlanner.ts']],
+    layers: [
+      ['AgentSupervisor.ts', 'ActRunService.ts'],
+      ['ActLoop.ts'],
+      ['ContextPlanner.ts', 'UserImageUploads.ts'],
+    ],
     browserSafeEntries: ['contracts.ts'],
     invariants: 'spec/invariants.md',
     acceptance: 'spec/acceptance.test.ts',
@@ -357,15 +361,15 @@ export const GovernedModules = [
     impl: 'images/impl',
     utils: 'images/utils',
     tuning: 'tuning.ts',
-    // 根入口读磁盘，只给 Node；渲染进程只能加载可移植数据
-    browserSafeEntries: ['contracts.ts'],
+    // 根入口读磁盘，只给 Node；renderer 单独准备上传预览。
+    browserSafeEntries: ['contracts.ts', 'renderer.ts'],
     // 空间端口：velaros:images 的 view 经 ctx.images 调它；每个方法都必须有操作在调
     hostPort: 'ImageSpacePort',
     hostPortField: 'images',
     surfaceFile: 'images/impl/ImageOperations.ts',
     layers: [
       // 代码面 images 命名空间的 view，与本机看图端口，互不依赖
-      ['ImageOperations.ts', 'LocalImagePort.ts'],
+      ['ImageOperations.ts', 'LocalImagePort.ts', 'ImageUpload.ts'],
     ],
     invariants: 'images/spec/invariants.md',
     acceptance: 'images/spec/acceptance.test.ts',

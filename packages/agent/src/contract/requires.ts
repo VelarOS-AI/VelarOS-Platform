@@ -119,7 +119,10 @@ export interface ActContextPort {
     /** 本周期允许在实际请求历史中保留此前已接纳的帧。 */
     retainFrames: boolean
     /** 候选投影只在本地试算，不消费交付租约。 */
-    project(maxChars: number): Promise<{
+    project(
+      maxChars: number,
+      maxImages?: number
+    ): Promise<{
       body: string
       images: readonly ModelImage[]
       dynamic?: ModelDynamicInput

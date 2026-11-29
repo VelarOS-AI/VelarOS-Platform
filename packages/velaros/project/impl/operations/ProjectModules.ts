@@ -100,6 +100,8 @@ class ProjectModules implements ProjectModulesApi {
       context: (call) => ({
         abortSignal: call.signal,
         images,
+        readAttachment:
+          options.readAttachment && ((id, original) => options.readAttachment!(id, original, call)),
         attachImage: (image) => call.attach({ type: 'image-data', ...image }),
       }),
     })

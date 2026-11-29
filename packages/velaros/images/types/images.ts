@@ -3,6 +3,12 @@
  * 从 `@velaros-ai/velaros/images/contracts` 取。
  */
 
+/** 上传原图与可选预览；浏览器不支持缩图时只返回原图。 */
+export interface ImageUploadPrepared {
+  readonly data: string
+  readonly preview?: { data: string; mediaType: string }
+}
+
 /** @AgentView 图上的一块，按原图的像素算。 */
 export interface ImageRegion {
   x: number
@@ -17,7 +23,12 @@ export interface ImageRegion {
  * 大图会被压小再给你；压完看不清的地方，拿 region 把那一块单独要来看。
  */
 export interface ImageViewItem {
-  path: string
+  /** 项目或宿主空间内的文件路径；与 attachmentId 二选一。 */
+  path?: string
+  /** 当前任务上传图片的归档 ID；默认取预览，与 path 二选一。 */
+  attachmentId?: string
+  /** 只用于 attachmentId；取归档原图。附带 region 时按原图像素裁剪。 */
+  original?: boolean
   region?: ImageRegion
 }
 

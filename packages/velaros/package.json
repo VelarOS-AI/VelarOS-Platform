@@ -1,6 +1,6 @@
 {
   "name": "@velaros-ai/velaros",
-  "version": "0.12.20",
+  "version": "0.12.21",
   "velaros": {
     "platform": "0.7"
   },
@@ -41,6 +41,10 @@
     "./images/local": {
       "types": "./dist/images/local.d.ts",
       "import": "./dist/images/local.js"
+    },
+    "./images/renderer": {
+      "types": "./dist/images/renderer.d.ts",
+      "import": "./dist/images/renderer.js"
     },
     "./execution": {
       "types": "./dist/execution/index.d.ts",

@@ -61,6 +61,7 @@ import type {
 } from '../types/observation.js'
 import type { PreparedScript } from '../types/program.js'
 import type { ScriptRetention } from '../types/results.js'
+import type { UserImageArchive } from '../types/runtime.js'
 import type {
   ObservationCollection,
   ProgramLeaseState,
@@ -191,7 +192,8 @@ export interface ProgramContextApi {
     signal: AbortSignal,
     maxChars?: number,
     retained?: ReadonlyArray<Pick<SegmentEntry, 'ref' | 'outputViews' | 'fullMaterial'>>,
-    candidate?: boolean
+    candidate?: boolean,
+    maxImages?: number
   ): Promise<{
     body: string
     /** 本地候选正式发布时才登记，默认 project 已登记。 */
@@ -1533,7 +1535,8 @@ export class ProgramContext implements ProgramContextApi {
     signal: AbortSignal,
     maxChars: number = ActRuntimeTuning.frameChars,
     retained: ReadonlyArray<Pick<SegmentEntry, 'ref' | 'outputViews' | 'fullMaterial'>> = [],
-    candidate = false
+    candidate = false,
+    maxImages: number = ModelImageLimits.count
   ): Promise<{
     body: string
     images: readonly ModelImage[]
@@ -1555,7 +1558,7 @@ export class ProgramContext implements ProgramContextApi {
       ...(!isEmpty(view.goals)
         ? [
             {
-              title: 'user:image',
+              title: 'user:image-batch',
               after: Math.max(0, Math.min(...view.goals.map((goal) => goal.record.sequence)) - 1),
             },
           ]
@@ -1575,7 +1578,7 @@ export class ProgramContext implements ProgramContextApi {
     let imageBytes = 0
     const attachImage = (image: ModelImage): boolean => {
       if (
-        images.length >= ModelImageLimits.count ||
+        images.length >= maxImages ||
         image.data.length > ModelImageLimits.imageBytes ||
         imageBytes + image.data.length > ModelImageLimits.totalBytes
       )
@@ -1604,35 +1607,37 @@ export class ProgramContext implements ProgramContextApi {
       resultRef?: string
       read: { module: string; export: string; operation: string; input: { ref: ContextRef } }
     }> = []
-    const taskImages = (snapshot?.records ?? []).filter(
+    const batch = (snapshot?.records ?? []).findLast(
       (record) =>
-        record.title === 'user:image' &&
+        record.title === 'user:image-batch' &&
         record.sources.some((ref) =>
           view.goals.some(
             (goal) => goal.record.ref.id === ref.id && goal.record.ref.sessionId === ref.sessionId
           )
         )
     )
-    const latestTaskImage = taskImages.at(-1)?.ref
-    for (const record of taskImages) {
-      const data = await this.storage.get(this.sessionId, record.objectId)
-      if (isNull(data)) throw new AppError('NOT_FOUND', '用户图片记录缺失')
-      const image = JSON.parse(data) as ModelImage
-      // 最新任务图跨文本追问保持可见；旧图保留引用，不挤占视觉上下文。
-      const eligible = record.ref.id === latestTaskImage?.id
-      const attached = eligible && attachImage(image)
-      imageReferences.push({
-        ref: record.ref,
-        attached,
-        deferred: eligible && !attached,
-        label: image.label,
-        read: {
-          module: 'velaros:system',
-          export: 'memory',
-          operation: 'read',
-          input: { ref: record.ref },
-        },
-      })
+    const batchBody = batch ? await this.storage.get(this.sessionId, batch.objectId) : null
+    if (batch && isNull(batchBody)) throw new AppError('NOT_FOUND', '用户图片批次目录缺失')
+    const uploads: ReadonlyArray<{ ref: ContextRef; label: string }> = batchBody
+      ? JSON.parse(batchBody)
+      : []
+    const previousPreview =
+      state.userImagePreview?.batchId === batch?.ref.id ? state.userImagePreview : undefined
+    let shown = 0
+    if (uploads.length === 1 || !previousPreview) {
+      const requested = uploads.slice(0, maxImages)
+      if (!isEmpty(requested)) {
+        const records = await this.snapshot(requested.map(({ ref }) => ({ refId: ref.id })))
+        const byId = new Map(records?.records.map((record) => [record.ref.id, record.objectId]))
+        for (const { ref } of requested) {
+          const objectId = byId.get(ref.id)
+          const body = objectId && (await this.storage.get(this.sessionId, objectId))
+          if (!body) throw new AppError('NOT_FOUND', '用户图片记录缺失')
+          const { image } = JSON.parse(body) as UserImageArchive
+          if (!attachImage(image)) break
+          shown++
+        }
+      }
     }
     const leaseMissing: Array<{
       key: string
@@ -2348,7 +2353,20 @@ export class ProgramContext implements ProgramContextApi {
           referenceOnly: results.filter((item) => !item.bodyIncluded).map((item) => item.ref),
         },
         omittedLeaseCount: allVisible.length - visible.length,
-        imagesOmitted: imageReferences.some((item) => !item.attached),
+        imagesOmitted: shown < uploads.length || imageReferences.some((item) => !item.attached),
+        userImages: batch && {
+          total: uploads.length,
+          previewsInRequest: shown,
+          previewed: previousPreview?.count ?? shown,
+          read: {
+            module: 'velaros:system',
+            export: 'memory',
+            operation: 'read',
+            input: { ref: batch.ref },
+          },
+          advice:
+            '清单数组按上传顺序编号。本帧随请求交付前 previewsInRequest 张预览。分批调用 velaros:images 的 view({files:[{attachmentId:ref.id}]}) 看预览；需要细节时加 original:true 或 region。全量检查要逐批记录每张的结果及失败，先释放已完成批次的结果租约再读下一批；未附图不得当作已看。',
+        },
         imageDelivery: {
           attached: images.length,
           base64Bytes: imageBytes,
@@ -2372,6 +2390,8 @@ export class ProgramContext implements ProgramContextApi {
         (current) => ({
           ...current,
           pendingFrame: frameId,
+          pendingUserImagePreview:
+            batch && !previousPreview ? { batchId: batch.ref.id, count: shown } : undefined,
           pendingObservationSource: state.observation,
           pendingOutputPresentation: outputPresentation,
           pendingObservation: observation?.id,
@@ -2466,6 +2486,8 @@ export class ProgramContext implements ProgramContextApi {
           previousVisible: state.pendingVisible,
           pendingVisible: undefined,
           pendingFrame: undefined,
+          userImagePreview: state.pendingUserImagePreview ?? state.userImagePreview,
+          pendingUserImagePreview: undefined,
           previousObservation: state.pendingObservation,
           pendingObservation: undefined,
           completedTurns,

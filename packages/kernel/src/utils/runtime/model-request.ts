@@ -2,7 +2,7 @@ import { isUndefined } from '@velaros-ai/core'
 import { isArray, isEmpty, isPlainObject, isString } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
-import { ModelImageLimits } from '../../contract/constants.js'
+import { ModelImageLimits, UserImageLimits } from '../../contract/constants.js'
 import type {
   ModelContextStatus,
   ModelContinuation,
@@ -104,13 +104,28 @@ export function driverModelPrompt(request: ModelTurnRequest): string {
 
 /** 附件在能力边界与发送边界使用同一数据及容量规则。 */
 export function validateModelImages(images: readonly ModelImage[]): void {
+  validateImageBatch(images, ModelImageLimits)
+}
+
+/** 用户附件的归档总量与一次模型请求的交付总量独立。 */
+export function validateUserImages(images: readonly ModelImage[]): void {
+  validateImageBatch(images, UserImageLimits)
+}
+
+/** 两条边界共用单图格式与字节校验。 */
+function validateImageBatch(
+  images: readonly ModelImage[],
+  limits: { readonly count: number; readonly totalBytes: number; readonly imageBytes: number }
+): void {
   if (
-    images.length > ModelImageLimits.count ||
-    images.reduce((bytes, image) => bytes + image.data.length, 0) > ModelImageLimits.totalBytes
+    images.length > limits.count ||
+    images.reduce((bytes, image) => bytes + (isString(image?.data) ? image.data.length : 0), 0) >
+      limits.totalBytes
   )
     throw new AppError('LIMIT', '图像附件超过单次容量')
   for (const image of images)
     if (
+      !image ||
       image.type !== 'image-data' ||
       (!isUndefined(image.origin) && !['user', 'capability'].includes(image.origin)) ||
       !/^image\/(png|jpeg|webp|gif)$/u.test(image.mediaType) ||
@@ -118,7 +133,7 @@ export function validateModelImages(images: readonly ModelImage[]): void {
       image.label.length > 4000 ||
       !isString(image.data) ||
       isEmpty(image.data) ||
-      image.data.length > ModelImageLimits.imageBytes ||
+      image.data.length > limits.imageBytes ||
       image.data.length % 4 !== 0 ||
       !/^[A-Za-z0-9+/]*={0,2}$/u.test(image.data)
     )

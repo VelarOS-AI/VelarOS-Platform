@@ -13,7 +13,9 @@
  * 这里的每个接口都必须从根入口导出。
  */
 
+import type { OperationContext } from '@velaros-ai/kernel'
 import type {
+  ImageAttachment,
   ImageResizeRequest,
   ImageResizeResult,
   ImageSpacePort,
@@ -440,6 +442,8 @@ export interface ProjectCapabilityModuleOptions {
 export interface ProjectImagesModuleOptions extends ProjectCapabilityModuleOptions {
   /** 宿主可选的缩图与裁图端口；未提供时超过上限的图片明确拒绝。 */
   readonly resizeImage?: ImageSpacePort['resizeImage']
+  /** 当前调用会话的上传附件。 */
+  readAttachment?(id: string, original: boolean, call: OperationContext): Promise<ImageAttachment>
 }
 
 /**

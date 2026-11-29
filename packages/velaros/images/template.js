@@ -2,6 +2,8 @@
 // 图不在返回值里：view 成功表示已归档；下一帧看 attached/deferred 状态，已展示的图由结果租约保留，按需释放。memory.read 不会重新展示像素，要再看可按原路径 view。
 import { view } from 'velaros:images'
 
+// 从 runtime.materialStatus.userImages 的清单读取附件 ID。分批用 view({files: [{attachmentId}]}) 看预览；需要细节加 original: true 或 region。
+
 // 看一张图（截图、设计稿、报错截图）：返回值里只有尺寸；sent 比原图小就说明压过。
 async function look(path = 'screenshot.png') {
   const [image] = (await view({ files: [{ path }] })).files

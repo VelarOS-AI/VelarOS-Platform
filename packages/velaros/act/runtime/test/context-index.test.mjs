@@ -1,59 +1,88 @@
 import assert from 'node:assert/strict'
 
-test('historical user images remain recallable without crowding out latest input images', async (t) => {
-  const f = await fixture(t)
-  const image = { type: 'image-data', mediaType: 'image/png', data: 'YWJj' }
-  const old = []
-  for (let i = 0; i < 21; i++)
-    old.push(
-      await f.context.append({
-        kind: 'audit',
-        title: 'user:image',
-        body: JSON.stringify({ ...image, label: `old-${i}` }),
-        sources: [f.goal.ref],
-      })
-    )
-  const latest = await f.context.append({ kind: 'user', body: 'Inspect this latest image' })
-  await f.view.appendGoal(latest.ref)
-  const current = await f.context.append({
-    kind: 'audit',
-    title: 'user:image',
-    body: JSON.stringify({ ...image, label: 'latest' }),
-    sources: [latest.ref],
+test('a 200-image upload attaches only a budgeted preview and can recall the remaining originals', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'runtime-image-batch-'))
+  const storage = localContextStorage({ path: join(root, 'context.sqlite') })
+  const requests = []
+  const preview =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII='
+  const original =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWAAAAABJRU5ErkJggg=='
+  const model = {
+    id: 'upload-batch',
+    limits: { contextTokens: 34_000, inputTokens: 30_000, outputTokens: 2_000 },
+    estimate: async (request) => ({
+      tokens: 12_000 + (request.images?.length ?? 0) * 2_000,
+      precision: 'exact',
+      basis: 'test',
+    }),
+    async *stream(request) {
+      requests.push(request)
+      if (requests.length === 1) {
+        const batch = runtimeFrame(request).materialStatus.userImages
+        assert.equal(batch.total, 200)
+        assert(request.images.length > 1 && request.images.length < 20)
+        assert.equal(batch.previewsInRequest, request.images.length)
+        assert.deepEqual(
+          request.images.map((image) => image.data),
+          request.images.map(() => preview)
+        )
+        assert.equal(request.images[0].label, '1. image-1.png')
+        const { text } = await session.context.read(batch.read.input.ref, { limit: 60_000 })
+        const manifest = JSON.parse(text)
+        assert.equal(manifest.length, 200)
+        const tag = marker(request)
+        const chosen = manifest.at(-1).ref.id
+        yield {
+          type: 'text',
+          text:
+            `${tag} execute\n` +
+            `import {view} from 'velaros:images'; export default await view({files:[{attachmentId:${JSON.stringify(chosen)}},{attachmentId:${JSON.stringify(chosen)},original:true}]});` +
+            `\n${tag}\n`,
+        }
+        yield { type: 'finish', reason: 'stop' }
+        return
+      }
+      yield* done(request)
+    },
+  }
+  const module = createCapabilityModule({
+    surface: VelarImagesModule,
+    implementation: imageOperations,
+    instanceId: 'test-uploaded-images',
+    context: (call) => ({
+      abortSignal: call.signal,
+      images: {
+        locate: () => assert.fail('upload lookup should not access the filesystem'),
+      },
+      readAttachment: (id, original) => session.readImageAttachment(id, original, call.signal),
+      attachImage: (image) => call.attach({ type: 'image-data', ...image }),
+    }),
   })
-  const view = {
-    id: 'images',
-    scope: { sessionId: 's', revision: 0 },
-    goals: await Promise.all(
-      [f.goal, latest].map((record) => f.context.projectInput(record.ref, 6000))
-    ),
-    capsule: {},
-    mandatory: [],
-    evidence: [],
-    gaps: [],
-    readSet: [],
-    progress: { step: 0, repeatedSteps: 0, stalled: false, evidence: [] },
-  }
-  for (let i = 0; i < 2; i++) {
-    const projected = await f.programs.project(view, undefined, [], signal(), 100000)
-    assert.deepEqual(
-      projected.images.map((item) => item.label),
-      ['latest']
-    )
-    const status = JSON.parse(projected.body).materialStatus
-    assert.equal(status.imageDelivery.deferred, 0)
-    assert.equal(
-      status.imageReferences.find((item) => item.ref.id === current.ref.id).attached,
-      true
-    )
-    for (const record of old) {
-      const ref = status.imageReferences.find((item) => item.ref.id === record.ref.id)
-      assert.equal(ref.attached, false)
-      assert.equal(ref.deferred, false)
-      assert.deepEqual(ref.read.input.ref, record.ref)
-      assert.equal(JSON.parse((await f.context.read(record.ref)).text).data, image.data)
-    }
-  }
+  const runtime = await createTestRuntime({ storage, model, modules: [module] })
+  t.after(async () => {
+    await runtime.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const session = await runtime.openSession('image-batch')
+  let final
+  const images = Array.from({ length: 200 }, (_, index) => ({
+    type: 'image-data',
+    mediaType: 'image/png',
+    data: original,
+    label: `image-${index + 1}.png`,
+    preview: { mediaType: 'image/png', data: preview },
+  }))
+  for await (const event of session.submit({ text: 'Look at the upload', images })) final = event
+  assert.equal(final.status, 'completed')
+  assert.equal(requests.length, 2)
+  assert.equal(runtimeFrame(requests[1]).materialStatus.userImages.previewsInRequest, 0)
+  assert.equal(requests[1].images.length, 2)
+  assert(requests[1].images.every((image) => /200\. image-200\.png/.test(image.label)))
+  assert.deepEqual(
+    requests[1].images.map((image) => image.data),
+    [preview, original]
+  )
 })
 
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -68,7 +97,12 @@ import { localContextStorage } from '@velaros-ai/context/node'
 import { ContextMemory } from '../../../dist/act/runtime/impl/ContextMemory.js'
 import { ProgramContext } from '../../../dist/act/runtime/impl/ProgramContext.js'
 import { RecentContext } from '../../../dist/act/runtime/impl/RecentContext.js'
+import { createCapabilityModule } from '../../../dist/act/runtime/index.js'
 import { ActRuntimeTuning } from '../../../dist/act/runtime/utils/tuning.js'
+import { imageOperations, VelarImagesModule } from '../../../dist/images/index.js'
+
+import { done, marker, runtimeFrame } from './support/model-turn.mjs'
+import { createTestRuntime } from './support/runtime-fixture.mjs'
 
 test('same parent task across user inputs bounds completed child history and recalls exact archived entries', async (t) => {
   const f = await fixture(t)

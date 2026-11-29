@@ -19,6 +19,7 @@ import { AgentTuning } from '../utils/tuning.js'
 
 import type { ActLoopApi } from './ActLoop.js'
 import { ActLoop } from './ActLoop.js'
+import { userImageUploads } from './UserImageUploads.js'
 
 /** 持久运行管理，宿主不再自行维护平行状态机。 */
 export interface ActRunServiceApi {
@@ -237,6 +238,8 @@ class ActRunService implements ActRunServiceApi {
     const value = isString(input) ? { text: input } : input
     if (!value.text && !value.files?.length && !value.images?.length)
       throw new AppError('VALIDATION', '输入不能为空')
+    const images = value.images ?? []
+    userImageUploads.validate(images)
     this.steering++
     this.turnController.abort(new AppError('CANCELLED', '新的用户输入已到达'))
     const write = this.inputWrites.then(async () => {
@@ -245,16 +248,7 @@ class ActRunService implements ActRunServiceApi {
         { text: value.text ?? '[用户图片输入]', files: value.files },
         signal
       )
-      for (const image of value.images ?? [])
-        await this.options.context.append(
-          {
-            kind: 'audit',
-            title: 'user:image',
-            body: JSON.stringify({ ...image, origin: 'user' }),
-            sources: [record.ref],
-          },
-          signal
-        )
+      await userImageUploads.archive(this.options.context, record.ref, images, signal)
       // 输入在持久化接受之前使旧验收失效；与完成 CAS 竞争失败时明确拒绝本次引导。
       if (this.status !== 'idle') await this.options.view.appendGoal(record.ref, signal)
       const text = await this.options.storage.get(record.ref.sessionId, record.objectId)

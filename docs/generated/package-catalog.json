@@ -91,7 +91,7 @@
       "domain": "foundations",
       "directory": "packages/velaros",
       "name": "@velaros-ai/velaros",
-      "version": "0.12.20",
+      "version": "0.12.21",
       "description": "Agent runtime with Node.js, Execa and diff; on-demand project transactions and application capabilities; host execution infrastructure.",
       "exportSubpaths": [
         ".",
@@ -115,6 +115,7 @@
         "./images",
         "./images/contracts",
         "./images/local",
+        "./images/renderer",
         "./memory",
         "./memory/contracts",
         "./node",

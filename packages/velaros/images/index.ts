@@ -21,6 +21,7 @@ export type {
 export type {
   ImageAttachment,
   ImageLocation,
+  ImageRaster,
   ImageResizeRequest,
   ImageResizeResult,
 } from './types/space.js'

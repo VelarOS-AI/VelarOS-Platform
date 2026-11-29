@@ -5,3 +5,4 @@
 
 // ── 类实现的产品面接口：定义在类上方，这里登记 ────────────────
 export type { ImageOperationsApi } from '../impl/ImageOperations.js'
+export type { ImageUploadApi } from '../impl/ImageUpload.js'

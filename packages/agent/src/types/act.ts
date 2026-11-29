@@ -17,6 +17,10 @@ export interface ActImage {
   readonly data: string
   readonly label: string
 }
+/** 用户上传保留原图；宿主准备的预览用于常规模型请求。 */
+export interface ActImageUpload extends ActImage {
+  readonly preview?: Pick<ActImage, 'data' | 'mediaType'>
+}
 /** 用户输入，文字、文件引用与真实多模态图片至少提供一项。 */
 export interface ActInput {
   /** 父监督器填充的消息来源（引导或续跑）；仅标识来源，不授予权限，持久身份仍以输入 ref 为准。 */
@@ -30,7 +34,7 @@ export interface ActInput {
   /** 已保存到当前会话的文件引用。 */
   readonly files?: readonly ActInputFile[]
   /** 原始图片数据，与正文独立编码。 */
-  readonly images?: readonly ActImage[]
+  readonly images?: readonly ActImageUpload[]
 }
 /** 核心循环的状态，由真实生命周期变化驱动。 */
 export type ActRunStatus =

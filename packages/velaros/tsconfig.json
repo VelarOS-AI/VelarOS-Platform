@@ -14,6 +14,7 @@
       "@velaros-ai/velaros/images": ["packages/velaros/images/index.ts"],
       "@velaros-ai/velaros/images/contracts": ["packages/velaros/images/contracts.ts"],
       "@velaros-ai/velaros/images/local": ["packages/velaros/images/local.ts"],
+      "@velaros-ai/velaros/images/renderer": ["packages/velaros/images/renderer.ts"],
       "@velaros-ai/velaros/sandbox": ["packages/velaros/sandbox/index.ts"],
       "@velaros-ai/velaros/sandbox/contracts": ["packages/velaros/sandbox/contracts.ts"],
       "@velaros-ai/velaros/sandbox/local": ["packages/velaros/sandbox/local.ts"],

@@ -34,6 +34,7 @@ import { boundedModelOperation, boundedModelStream } from '../utils/model-stream
 import { AgentTuning, ContextPlanTuning } from '../utils/tuning.js'
 
 import { ContextPlanner } from './ContextPlanner.js'
+import { userImageUploads } from './UserImageUploads.js'
 
 /** 唯一模型回合推进器，由运行服务持有。 */
 export interface ActLoopApi {
@@ -166,16 +167,8 @@ export class ActLoop implements ActLoopApi {
         throw new AppError('VALIDATION', '输入需要文字、文件引用或图片')
       if (!isUndefined(inputValue.task) && !['continue', 'new'].includes(inputValue.task))
         throw new AppError('VALIDATION', '任务模式无效')
-      const images =
-        inputValue.images?.map((image) => ({ ...image, origin: 'user' as const })) ?? []
-      modelRequestEncoder.messages({
-        instructions: '',
-        materials: [],
-        images,
-        response: { type: 'text' },
-        mode: 'work',
-        outputTokens: 1,
-      })
+      const images = inputValue.images ?? []
+      userImageUploads.validate(images)
       const user = await this.options.context.ingest(
         {
           text: inputValue.text ?? (inputValue.images?.length ? '[用户图片输入]' : ''),
@@ -183,11 +176,7 @@ export class ActLoop implements ActLoopApi {
         },
         controller.signal
       )
-      for (const image of images)
-        await this.options.context.append(
-          { kind: 'audit', title: 'user:image', body: JSON.stringify(image), sources: [user.ref] },
-          controller.signal
-        )
+      await userImageUploads.archive(this.options.context, user.ref, images, controller.signal)
       await this.options.view.begin(user.ref, controller.signal, inputValue.task ?? 'continue')
       ownsView = true
       let content = await this.options.context.readInput(user.ref)
@@ -1002,10 +991,11 @@ export class ActLoop implements ActLoopApi {
       return Math.max(0, compiled.estimate.tokens - plain.estimate.tokens)
     }
     let cycle: Awaited<ReturnType<typeof frames.beginFrame>> | undefined
-    const compose = async (maxChars: number) => {
+    let maxImages: number | undefined
+    const assemble = async (maxChars: number) => {
       cycle ??= await frames.beginFrame(evidence, signal, budget)
       if (!cycle.retainFrames) retain = false
-      const projected = await cycle.project(maxChars)
+      const projected = await cycle.project(maxChars, maxImages)
       const phase = frames.phase?.() ?? { phase: 'work' as const, instructions: '' }
       const logical = projected.history ?? []
       const retained = retain ? this.retained(logical, projected.images) : undefined
@@ -1063,8 +1053,19 @@ export class ActLoop implements ActLoopApi {
         historyTokens: retained ? await historyTokens(compiled, logical, projected.images) : 0,
       }
     }
-    const fits = (current: Awaited<ReturnType<typeof compose>>) =>
+    const fits = (current: Awaited<ReturnType<typeof assemble>>) =>
       current.compiled.okToSend && current.compiled.estimate.tokens <= window
+    const compose = async (maxChars: number) => {
+      let current = await assemble(maxChars)
+      while (!fits(current) && current.images.length && maxImages !== 0) {
+        if (isUndefined(maxImages) && current.images.length === 1) break
+        maxImages = Math.floor(
+          Math.min(current.images.length, maxImages ?? current.images.length) / 2
+        )
+        current = await assemble(maxChars)
+      }
+      return current
+    }
     // 候选只在本地编译；不清除已接受前缀、不确认交付。增长按重新积累前缀的布局保守估算。
     const recoveryGrowth = () => {
       const samples = [...recovery.increases].sort((a, b) => a - b)

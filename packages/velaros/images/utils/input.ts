@@ -1,6 +1,13 @@
 /** view 的入参核对：入参来自模型的程序，程序只查过语法、不查类型，数值范围、空字符串、错形状都在这里拦。 */
 
-import { isArray, isFiniteNumber, isPlainObject, isPresent, isString } from '@velaros-ai/core'
+import {
+  isArray,
+  isBoolean,
+  isFiniteNumber,
+  isPlainObject,
+  isPresent,
+  isString,
+} from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { ImageLimits } from '../contract/constants.js'
@@ -21,9 +28,18 @@ export function viewItems(input: unknown): readonly ImageViewItem[] {
       `view 一次最多 ${ImageLimits.viewFiles} 张，这里给了 ${files.length} 张；分几次调用`
     )
   return files.map((file, index) => {
-    if (!isPlainObject(file) || !isString(file.path) || !file.path.trim())
-      throw new AppError('VALIDATION', `files[${index}] 要是 { path: 'a.png' } 这样带 path 的对象`)
-    if (!isPresent(file.region)) return { path: file.path }
+    const path =
+      isPlainObject(file) && isString(file.path) && file.path.trim() ? file.path : undefined
+    const attachmentId =
+      isPlainObject(file) && isString(file.attachmentId) && file.attachmentId.trim()
+        ? file.attachmentId
+        : undefined
+    if (!isPlainObject(file) || Boolean(path) === Boolean(attachmentId))
+      throw new AppError('VALIDATION', `files[${index}] 必须指定 path 或 attachmentId 中的一项`)
+    if (isPresent(file.original) && (!attachmentId || !isBoolean(file.original)))
+      throw new AppError('VALIDATION', `files[${index}].original 仅用于 attachmentId，必须是布尔值`)
+    const target = { path, attachmentId, original: file.original === true }
+    if (!isPresent(file.region)) return target
     const region = file.region
     const values = isPlainObject(region) ? [region.x, region.y, region.width, region.height] : []
     if (
@@ -38,6 +54,6 @@ export function viewItems(input: unknown): readonly ImageViewItem[] {
       )
     }
     const [x, y, width, height] = values as number[]
-    return { path: file.path, region: { x: x!, y: y!, width: width!, height: height! } }
+    return { ...target, region: { x: x!, y: y!, width: width!, height: height! } }
   })
 }

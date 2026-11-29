@@ -7,6 +7,7 @@ import type { ModelRequestEncoderApi } from '../../contract/provides.js'
 import type {
   ModelContinuation,
   ModelHistoryMessage,
+  ModelImage,
   ModelRequestLayout,
   ModelResponseFormat,
   ModelToolExchange,
@@ -18,11 +19,16 @@ import {
   driverModelMessages,
   driverModelPrompt,
   driverModelToolExchange,
+  validateUserImages,
 } from '../../utils/runtime/model-request.js'
 import { immutableOperationJson } from '../../utils/runtime/operation-schema.js'
 
 class ModelRequestEncoder implements ModelRequestEncoderApi {
   private readonly validators = new WeakMap<object, ValidateFunction>()
+
+  public validateUserImages(images: readonly ModelImage[]): void {
+    validateUserImages(images)
+  }
 
   public response(request: ModelTurnRequest): ModelResponseFormat {
     const response = request.response

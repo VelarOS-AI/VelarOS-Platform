@@ -20,6 +20,7 @@ export type {
   ActEvent,
   ActFrameSegment,
   ActImage,
+  ActImageUpload,
   ActInput,
   ActInputFile,
   ActInteraction,

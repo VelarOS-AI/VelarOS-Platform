@@ -285,6 +285,8 @@ export interface RuntimeSessionDependencies {
 
 /** 一个会话共享上下文，模型回合有序，执行任务按并发预算运行。 */
 export interface VelarosSession {
+  /** 按当前任务的附件 ID 读取上传预览或原图。 */
+  readImageAttachment(id: string, original: boolean, signal: AbortSignal): Promise<ModelImage>
   /** 读取已完成逻辑任务的固定材料范围，不启动或恢复模型。 */
   completedTask(): Promise<Nullable<RuntimeCompletedTask>>
   /** 分页列举已固定任务范围内的原始材料。 */
@@ -409,6 +411,14 @@ export class RuntimeSession implements VelarosSession {
       })
       return items.filter((record) => record.sequence <= task.through)
     })
+  }
+
+  public readImageAttachment(
+    id: string,
+    original: boolean,
+    signal: AbortSignal
+  ): Promise<ModelImage> {
+    return this.memory.readImageAttachment(id, original, signal)
   }
 
   public async readTaskMaterial(
@@ -1381,7 +1391,8 @@ export class RuntimeSession implements VelarosSession {
     const dynamicDeliveries = new Set<string>()
     return {
       retainFrames: true,
-      project: (budget: number) => this.project(budget, stable, memory),
+      project: (budget: number, maxImages?: number) =>
+        this.project(budget, stable, memory, maxImages),
       reconcile: async (...args: Parameters<typeof memory.reconcile>) => {
         const result = await memory.reconcile(...args)
         if (result.dynamic) dynamicDeliveries.add(result.body)
@@ -1431,7 +1442,8 @@ export class RuntimeSession implements VelarosSession {
   private async project(
     maxChars: number,
     stable: Awaited<ReturnType<RuntimeSession['prepareFrame']>>,
-    memory: Awaited<ReturnType<ContextMemoryApi['beginFrame']>>
+    memory: Awaited<ReturnType<ContextMemoryApi['beginFrame']>>,
+    maxImages?: number
   ) {
     const { stores, tool, goal, goalControl, environment } = stable
     const inventory = boundedInventory(
@@ -1460,7 +1472,7 @@ export class RuntimeSession implements VelarosSession {
       (goalControl ? JSON.stringify(goalControl).length : 0) +
       (stores ? JSON.stringify(stores).length : 0) +
       (tool ? JSON.stringify(tool).length : 0)
-    const projected = await memory.project(Math.max(1, maxChars - extra))
+    const projected = await memory.project(Math.max(1, maxChars - extra), maxImages)
     const frame = JSON.parse(projected.body)
     if (
       !stable.observationScope ||

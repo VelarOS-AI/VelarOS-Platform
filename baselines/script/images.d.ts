@@ -6,7 +6,7 @@
  * 文本文件用读文件的能力读；PDF 与其他文档不在这里看。
  */
 declare module 'velaros:images' {
-  /** 看一批图片（最多 10 张）：图交给你看，返回值里只有尺寸。
+  /** 看一批图片（最多 10 张）：用 path 看文件，或用 attachmentId 看上传预览；需要细节时用 original 或 region。
    */
   export function view(input: ImageViewInput): Promise<ImageViewResult>
 
@@ -29,7 +29,12 @@ declare module 'velaros:images' {
    * 大图会被压小再给你；压完看不清的地方，拿 region 把那一块单独要来看。
    */
   interface ImageViewItem {
-    path: string
+    /** 项目或宿主空间内的文件路径；与 attachmentId 二选一。 */
+    path?: string
+    /** 当前任务上传图片的归档 ID；默认取预览，与 path 二选一。 */
+    attachmentId?: string
+    /** 只用于 attachmentId；取归档原图。附带 region 时按原图像素裁剪。 */
+    original?: boolean
     region?: ImageRegion
   }
 

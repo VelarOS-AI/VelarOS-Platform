@@ -75,7 +75,6 @@ const PermanentFailureMarkers = [
   'permission denied',
   'unauthorized',
 ]
-const GatewayStreamResetMaxRetries = 2
 
 /** 只把能安全当成瞬时传输/服务端故障的失败判成可重试；判不出来就返回 null，交给调用方失败。 */
 export function planProviderRetry(
@@ -94,7 +93,8 @@ export function planProviderRetry(
     /\blast upstream error:.*\bstream error:\s*stream id \d+;\s*protocol_error\b/u.test(lower)
   if (
     (gatewayUnavailable &&
-      (!gatewayStreamReset || options.retryIndex > GatewayStreamResetMaxRetries)) ||
+      (!gatewayStreamReset ||
+        options.retryIndex > ModelTuning.retry.gatewayStreamResetMaxRetries)) ||
     isPermanentFailure(lower) ||
     [...facts.codes].some((code) => PermanentErrorCodes.has(code)) ||
     facts.codes.has('ABORT_ERR') ||
@@ -145,7 +145,9 @@ export function planProviderRetry(
     delayMs,
     message: retryMessage(kind, facts.messages[0]),
   }
-  return gatewayStreamReset ? { ...decision, maxRetries: GatewayStreamResetMaxRetries } : decision
+  return gatewayStreamReset
+    ? { ...decision, maxRetries: ModelTuning.retry.gatewayStreamResetMaxRetries }
+    : decision
 }
 
 /** SDK 的流失败可能是嵌套数据而非 Error；只取错误文案，不把请求对象串进诊断。 */

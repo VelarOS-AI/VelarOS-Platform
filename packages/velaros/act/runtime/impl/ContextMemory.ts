@@ -45,7 +45,7 @@ import type {
   RuntimeNoteRead,
   WorkspaceNote,
 } from '../types/memory.js'
-import type { ScriptDecisionBasis } from '../types/runtime.js'
+import type { ScriptDecisionBasis, UserImageArchive } from '../types/runtime.js'
 import type {
   ContextSegment,
   FoldedGoals,
@@ -117,6 +117,8 @@ export interface ContextMemoryApi {
   ): Promise<{ items: readonly WorkspaceEntry[]; nextAfter: Nullable<string> }>
   /** 宿主读取确定版本的笔记正文页，隐藏内部归档封装。 */
   readNote(input: RuntimeNoteRead, signal: AbortSignal): Promise<RuntimeNoteContent>
+  /** 当前任务授权的上传图，按需返回预览或原始字节。 */
+  readImageAttachment(id: string, original: boolean, signal: AbortSignal): Promise<ModelImage>
   /** 按原始引用召回笔记的归档内容。 */
   read(
     ref: ContextRef,
@@ -132,7 +134,7 @@ export interface ContextMemoryApi {
     signal: AbortSignal,
     maxChars: number
   ): Promise<{
-    project(maxChars: number): ReturnType<ContextMemoryApi['project']>
+    project(maxChars: number, maxImages?: number): ReturnType<ContextMemoryApi['project']>
     reconcile: ContextMemoryApi['reconcile']
     publish(body: string, signal: AbortSignal): Promise<ContextRef>
   }>
@@ -547,6 +549,41 @@ export class ContextMemory implements ContextMemoryApi {
     return this.context.read(ref, { offset, limit })
   }
 
+  public async readImageAttachment(
+    id: string,
+    original: boolean,
+    signal: AbortSignal
+  ): Promise<ModelImage> {
+    const ref = { sessionId: this.id, id }
+    const { record } = await this.materialSnapshot(ref, signal)
+    if (record?.title !== 'user:image')
+      throw new AppError('NOT_FOUND', '当前任务中没有这张上传图片')
+    const body = await this.storage.get(this.id, record.objectId)
+    if (isNull(body)) throw new AppError('NOT_FOUND', '上传图片归档缺失')
+    const { image, originalMediaType, originals } = JSON.parse(body) as UserImageArchive
+    if (!original || !originals.length) return image
+    const snapshot = await this.snapshot(
+      signal,
+      originals.map((part) => ({ refId: part.id }))
+    )
+    const records = new Map(snapshot?.records.map((part) => [part.ref.id, part]))
+    const data: string[] = []
+    for (const part of originals) {
+      signal.throwIfAborted()
+      const entry = records.get(part.id)
+      if (
+        part.sessionId !== this.id ||
+        entry?.title !== 'user:image-original' ||
+        entry.sources[0]?.id !== record.sources[0]?.id
+      )
+        throw new AppError('NOT_FOUND', '上传原图分段缺失')
+      const chunk = await this.storage.get(this.id, entry.objectId)
+      if (isNull(chunk)) throw new AppError('NOT_FOUND', '上传原图分段缺失')
+      data.push(chunk)
+    }
+    return { ...image, mediaType: originalMediaType, data: data.join('') }
+  }
+
   /** 读回的材料在最近送达的一帧里因容量不够只给了引用：按分区记一次缺页，同一帧同一份只记一次。 */
   private async fault(ref: ContextRef, signal: AbortSignal): Promise<void> {
     const snapshot = await this.snapshot(signal, [{ title: 'context:delivered', latest: true }])
@@ -733,10 +770,20 @@ export class ContextMemory implements ContextMemoryApi {
       throw new AppError('STALE_VIEW', '准备期间上下文事实发生变化')
     let published = false
     return {
-      project: async (budget) =>
-        budget === maxChars
+      project: async (budget, maxImages) =>
+        budget === maxChars && isUndefined(maxImages)
           ? initial
-          : this.projectFrame(view, observation, images, signal, budget, true, prepared, save),
+          : this.projectFrame(
+              view,
+              observation,
+              images,
+              signal,
+              budget,
+              true,
+              prepared,
+              save,
+              maxImages
+            ),
       reconcile: (body, history, previous, currentSignal) => {
         const audit = audits.get(JSON.parse(body).frameId)
         if (!audit) throw new AppError('NOT_FOUND', '候选上下文帧不属于本周期')
@@ -813,7 +860,8 @@ export class ContextMemory implements ContextMemoryApi {
     maxChars: number,
     reuseRetained: boolean,
     prepared?: Awaited<ReturnType<ContextMemory['prepareFrame']>>,
-    save?: (input: Parameters<ContextRuntime['append']>[0]) => void
+    save?: (input: Parameters<ContextRuntime['append']>[0]) => void,
+    maxImages?: number
   ): ReturnType<ContextMemoryApi['project']> {
     const stable = prepared ?? (await this.prepareFrame(maxChars, signal))
     const {
@@ -896,7 +944,8 @@ export class ContextMemory implements ContextMemoryApi {
       signal,
       Math.max(1, maxChars - base.length - cards.used),
       retained,
-      Boolean(save)
+      Boolean(save),
+      maxImages
     )
     const material = JSON.parse(frame.body)
     const sequence = new Map(
@@ -978,7 +1027,8 @@ export class ContextMemory implements ContextMemoryApi {
         maxChars,
         false,
         save ? stable : undefined,
-        save
+        save,
+        maxImages
       )
     // 正文已在段内历史里的结果，本帧尾只留状态与引用；当次源码在产生它的那条响应里
     const inHistory = new Set(

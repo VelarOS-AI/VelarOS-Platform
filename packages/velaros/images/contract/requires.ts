@@ -36,6 +36,8 @@ export interface ImageOperationContext {
   abortSignal: AbortSignal
   /** 这个空间的端口：作用域与缩图都经它。 */
   images: ImageSpacePort
+  /** 当前任务上传的预览或原图，用独立附件身份定位。 */
+  readAttachment?: (id: string, original: boolean) => Promise<ImageAttachment>
   /** 把一张图交给模型看：宿主收着，在这次结果后面按顺序放出来。没有这个通道时 view 用不了。 */
   attachImage?: (image: ImageAttachment) => void
 }

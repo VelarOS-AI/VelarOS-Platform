@@ -111,6 +111,8 @@ export const ModelTuning = Object.freeze({
   }),
   /** 瞬时故障重试。 */
   retry: Object.freeze({
+    /** 上游流被重置时最多重新连接几次。 */
+    gatewayStreamResetMaxRetries: 2,
     /** 第一次重试的退避基数，毫秒；之后按指数翻倍。 */
     initialDelayMs: 2_000,
     /** 单次退避的上限，毫秒。 */

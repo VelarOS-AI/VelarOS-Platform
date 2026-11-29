@@ -27,6 +27,15 @@ export interface ImageResizeResult {
   height: number
 }
 
+/** Electron 宿主注入的像素操作，不要求 images 直接加载 Electron。 */
+export interface ImageRaster {
+  isEmpty(): boolean
+  getSize(): { width: number; height: number }
+  crop(region: ImageRegion): ImageRaster
+  resize(options: { width: number; height: number; quality: 'best' }): ImageRaster
+  toPNG(): Buffer
+}
+
 /** 交给模型看的一张图：宿主经调用上下文收走，放到这次结果后面。 */
 export interface ImageAttachment {
   mediaType: string

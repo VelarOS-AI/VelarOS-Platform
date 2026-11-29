@@ -15,6 +15,16 @@ export const ModelImageLimits = Object.freeze({
   imageBytes: 4 * 1024 * 1024,
 })
 
+/** 一次用户上传可以分多帧交付；上限按 Base64 字节计。 */
+export const UserImageLimits = Object.freeze({
+  /** 每条用户输入的最大上传张数。 */
+  count: 200,
+  /** 原图 Base64 数据的批次总字节上限。 */
+  totalBytes: 64 * 1024 * 1024,
+  /** 单张原图 Base64 数据的字节上限。 */
+  imageBytes: 16 * 1024 * 1024,
+})
+
 /**
  * 四根独立演进的版本轴。
  *
