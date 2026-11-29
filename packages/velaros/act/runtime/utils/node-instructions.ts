@@ -26,17 +26,17 @@ export function nodeRuntimeInstructions(
     `Node.js ESM/顶层 await；预装 ${NodeDefaultPackages.join('、')}；宿主：import {execa} from "${NodeRuntimePackagePrefix}execa"。`,
     `cwd:${JSON.stringify(cwd)}；独立进程，跨轮状态存文件或 store。`,
     `默认 ${CodeSurfaceLimits.timeoutMs}ms；options.timeoutMs 为 1..${CodeSurfaceLimits.maxExecutionTimeoutMs} 整数。I/O/子进程计时，宿主等待停表；父期限/取消优先，引用不继承时限。核终态，未知先查回执。`,
-    '执行命令用 Execa 标签模板，例如 await execa(options)`${command} -e ${pattern} ${paths}`。保持默认 shell:false。固定参数写在模板里，动态值通过 ${} 传入，数组按元素传参。',
-    '含反斜杠的正则先用 String.raw 构造，再作为变量传入模板。rg 搜索原文用 -F，多项分别用 -e。',
-    '非交互命令设 stdin:"ignore" 和 timeout。有输入时设 input 或写完关闭 child.stdin。execFile 不支持 input，需让 stdin 收到 EOF。',
+    '命令用 await execa(opts)`${cmd} -e ${pattern} ${paths}`。默认 shell:false，固定参数写模板，变量走 ${}，数组逐项传参。',
+    '正则先用 String.raw 构造再插入。rg 搜原文用 -F，多项分开传 -e。',
+    '非交互命令设 stdin:"ignore"、timeout。有输入用 input 或写完关闭 child.stdin。execFile 需手动关闭 stdin。',
     'runtime.inventory:runtimeImport/fallbackVersion=宿主依赖；裸名按工作区解析。',
-    '用 node:fs/promises 处理文件。专项 npm 依赖由工作区或能力模块提供，版本和 README 见目录。复用有效材料，按需提取结果。',
+    '用 node:fs/promises 处理文件。专项依赖的来源、版本与 README 见目录。按需复用材料。',
     ...(modules.includes('velaros:system-environment')
       ? [
           'velaros:system.environment 管 npm：list/search/describe 查询，apply 安装/换版/卸载，rollback 回退。跨会话持久，单次固定版本；核该版 README/类型并验证。',
         ]
       : []),
-    'execa 9：command/cwd/durationMs；reject:false 查 failed/stdout/stderr/timedOut/signal/code。长结果可用 velaros.output 的 process 视图；显式提取普通 JSON 字段，仍核实业务统计与诊断。',
+    'execa 9：command/cwd/durationMs；reject:false 查 failed/stdout/stderr/timedOut/signal/code。长结果用 velaros.output 的 process 视图。提取 JSON 字段并核实统计和诊断。',
     '后台/委派核身份、进度、错误、退出；等回执续跑。时长不证明有效，停滞先诊断。',
     '以用户目标、实际产物和执行回执确认结果；进程成功退出不等于任务完成。遵守任务范围与授权，保留已有成果，按当前任务选择必要验证。',
     '独立读/算批量核结果；依赖 await。副作用留回执，断流核状态，未知不重放。',
