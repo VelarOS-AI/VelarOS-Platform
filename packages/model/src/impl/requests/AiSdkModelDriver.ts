@@ -335,6 +335,7 @@ class AiSdkModelDriver implements ModelDriver {
       if (APICallError.isInstance(error) && !isUndefined(error.statusCode))
         Object.assign(failure, { httpStatus: error.statusCode })
       if (retry) Object.assign(failure, { retryAfterMs: retry.delayMs })
+      if (retry?.maxRetries !== undefined) Object.assign(failure, { maxRetries: retry.maxRetries })
       yield failure
     } finally {
       // 清理不等待不合作的供应商；return 的迟到失败也不能变成未处理拒绝。

@@ -193,6 +193,27 @@ test('a gateway with no available upstream account does not retry its nested str
   ).toBeNull()
 })
 
+test('a gateway 503 with an upstream HTTP/2 reset gets a bounded reconnect', () => {
+  const failure = {
+    status: 503,
+    responseHeaders: { 'retry-after': '3' },
+    responseBody: JSON.stringify({
+      error: {
+        code: 'auth_unavailable',
+        message:
+          'no auth available (last upstream error: stream error: stream ID 1; PROTOCOL_ERROR; received from peer)',
+      },
+    }),
+  }
+  expect(modelProviderRetry.plan(failure, { retryIndex: 1 })).toMatchObject({
+    kind: 'network',
+    delayMs: 3000,
+    maxRetries: 2,
+  })
+  expect(modelProviderRetry.plan(failure, { retryIndex: 3 })).toBeNull()
+  expect(modelProviderRetry.plan({ ...failure, status: 401 }, { retryIndex: 1 })).toBeNull()
+})
+
 test('SDK JSON response bodies override transient HTTP status with permanent provider facts', () => {
   for (const detail of [
     { code: 'insufficient_quota', message: 'Account credits exhausted' },

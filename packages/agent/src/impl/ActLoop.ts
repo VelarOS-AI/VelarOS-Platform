@@ -400,7 +400,7 @@ export class ActLoop implements ActLoopApi {
                   throw AppError.withFields(
                     delta.code === 'context-limit' ? 'CONTEXT_BUDGET' : 'MODEL_PROVIDER',
                     delta.message,
-                    { retryAfterMs: delta.retryAfterMs }
+                    { retryAfterMs: delta.retryAfterMs, maxRetries: delta.maxRetries }
                   )
                 if (delta.type === 'usage') {
                   if (measured) throw new AppError('PROTOCOL', '模型重复返回用量')
@@ -593,13 +593,20 @@ export class ActLoop implements ActLoopApi {
                 message: error instanceof Error ? error.message : String(error),
               }
               if (!controller.signal.aborted && this.options.control?.pending()) continue turns
-              const retryDelay = (error as { retryAfterMs?: number }).retryAfterMs
+              const { retryAfterMs: retryDelay, maxRetries } = error as {
+                retryAfterMs?: number
+                maxRetries?: number
+              }
+              const retryLimit = Math.min(
+                AgentTuning.providerRetries,
+                maxRetries ?? AgentTuning.providerRetries
+              )
               if (
                 !attemptSignal.aborted &&
                 (error as { code?: string }).code === 'MODEL_PROVIDER' &&
                 Number.isFinite(retryDelay) &&
                 retryDelay! >= 0 &&
-                providerRetries < AgentTuning.providerRetries
+                providerRetries < retryLimit
               ) {
                 // 此响应尚未被接受，没有任何脚本被派发；每次重新请求继续计入预算和追踪。
                 const delayMs = Math.min(30_000, retryDelay! * 2 ** providerRetries)
@@ -624,7 +631,7 @@ export class ActLoop implements ActLoopApi {
                     turnId: audit.ref.id,
                     message: error instanceof Error ? error.message : String(error),
                     attempt,
-                    maxAttempts: AgentTuning.providerRetries,
+                    maxAttempts: retryLimit,
                   }
                 await modelProviderRetry.wait(delayMs, attemptSignal)
                 continue

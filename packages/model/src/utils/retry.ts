@@ -56,7 +56,6 @@ const ProviderErrorCodes = new Set([
 const PermanentErrorCodes = new Set([
   'INVALID_API_KEY',
   'AUTHENTICATION_ERROR',
-  'AUTH_UNAVAILABLE',
   'INVALID_REQUEST_ERROR',
   'VALIDATION_FAILED',
   'CONTEXT_LENGTH_EXCEEDED',
@@ -68,8 +67,6 @@ const PermanentErrorCodes = new Set([
 /** 一看就不该重试的失败：鉴权、入参、上下文超长、模型不存在。 */
 const PermanentFailureMarkers = [
   'authentication',
-  'auth_unavailable',
-  'no auth available',
   'context length',
   'context window',
   'invalid api key',
@@ -78,6 +75,7 @@ const PermanentFailureMarkers = [
   'permission denied',
   'unauthorized',
 ]
+const GatewayStreamResetMaxRetries = 2
 
 /** 只把能安全当成瞬时传输/服务端故障的失败判成可重试；判不出来就返回 null，交给调用方失败。 */
 export function planProviderRetry(
@@ -86,7 +84,17 @@ export function planProviderRetry(
 ): Nullable<ModelProviderRetryDecision> {
   const facts = collectErrorFacts(error)
   const lower = facts.messages.join(' ').toLowerCase()
+  const gatewayUnavailable =
+    facts.codes.has('AUTH_UNAVAILABLE') ||
+    includesAny(lower, ['auth_unavailable', 'no auth available'])
+  // 上游连接被重置时，网关可暂时挑不出账号。这和 API Key 无效是两种故障。
+  const gatewayStreamReset =
+    gatewayUnavailable &&
+    facts.statuses.has(503) &&
+    /\blast upstream error:.*\bstream error:\s*stream id \d+;\s*protocol_error\b/u.test(lower)
   if (
+    (gatewayUnavailable &&
+      (!gatewayStreamReset || options.retryIndex > GatewayStreamResetMaxRetries)) ||
     isPermanentFailure(lower) ||
     [...facts.codes].some((code) => PermanentErrorCodes.has(code)) ||
     facts.codes.has('ABORT_ERR') ||
@@ -101,6 +109,7 @@ export function planProviderRetry(
     facts.codes.has('RATE_LIMIT_EXCEEDED') ||
     includesAny(lower, ['rate limit', 'too many requests', 'resource exhausted'])
   const network =
+    gatewayStreamReset ||
     [...facts.codes].some((code) => NetworkErrorCodes.has(code)) ||
     includesAny(lower, [
       'connection reset',
@@ -131,11 +140,12 @@ export function planProviderRetry(
   const exponential = initialDelayMs * 2 ** Math.max(0, options.retryIndex - 1)
   const delayMs = Math.min(maxDelayMs, Math.max(0, retryAfterMs ?? exponential))
   const kind = rateLimited ? 'rate-limit' : network ? 'network' : 'provider'
-  return {
+  const decision: ModelProviderRetryDecision = {
     kind,
     delayMs,
     message: retryMessage(kind, facts.messages[0]),
   }
+  return gatewayStreamReset ? { ...decision, maxRetries: GatewayStreamResetMaxRetries } : decision
 }
 
 /** SDK 的流失败可能是嵌套数据而非 Error；只取错误文案，不把请求对象串进诊断。 */

@@ -282,6 +282,7 @@ export interface ModelProviderRetryDecision {
   readonly kind: 'network' | 'rate-limit' | 'provider'
   readonly delayMs: number
   readonly message: string
+  readonly maxRetries?: number
 }
 
 /** 凭据来自哪里：产品配置、环境变量、这个 provider 不要凭据，或者缺。 */

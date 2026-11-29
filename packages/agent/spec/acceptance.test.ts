@@ -4155,7 +4155,7 @@ test('INV-47 retrying an interrupted unaccepted frame resets decoding and never 
 })
 
 test('INV-47 interrupted response retries are bounded and permanent rejection or cancellation never retries', async () => {
-  for (const mode of ['transient', 'permanent', 'cancelled'] as const) {
+  for (const mode of ['transient', 'gateway-reset', 'permanent', 'cancelled'] as const) {
     const f = runFixture()
     const controller = new AbortController()
     let calls = 0
@@ -4172,12 +4172,13 @@ test('INV-47 interrupted response retries are bounded and permanent rejection or
         code: 'provider',
         message: 'fixture interrupted',
         ...(mode === 'permanent' ? {} : { retryAfterMs: 0 }),
+        ...(mode === 'gateway-reset' ? { maxRetries: 2 } : {}),
       }
     }
     const service = createActRunService(f.options)
     const events = []
     for await (const event of service.submit('work', controller.signal)) events.push(event)
-    expect(calls).toBe(mode === 'transient' ? 6 : 1)
+    expect(calls).toBe(mode === 'transient' ? 6 : mode === 'gateway-reset' ? 3 : 1)
     expect(
       events
         .filter((event) => event.type === 'model-retry')
@@ -4191,7 +4192,12 @@ test('INV-47 interrupted response retries are bounded and permanent rejection or
             [4, 5],
             [5, 5],
           ]
-        : []
+        : mode === 'gateway-reset'
+          ? [
+              [1, 2],
+              [2, 2],
+            ]
+          : []
     )
     expect(executed).toBe(0)
     expect(events.some((event) => event.type === 'accepted')).toBe(false)
