@@ -1,3 +1,8 @@
+# 仓库日志
+
+- 禁止在仓库根目录创建或追加日志文件，命令重定向和脚本写入也遵守这条规则。
+- 默认将命令输出留在终端。需要保存临时日志时，写入 `.velaros-workspace/` 下的子目录或系统临时目录。
+
 # 仓库打包规则
 
 - 临时核验 workspace tarball 时，使用 `bun run check:package-pack -- <包目录名>`，例如 `bun run check:package-pack -- browser`。

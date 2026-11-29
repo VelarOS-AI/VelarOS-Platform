@@ -26,7 +26,9 @@ export function nodeRuntimeInstructions(
     `Node.js ESM/顶层 await；预装 ${NodeDefaultPackages.join('、')}；宿主：import {execa} from "${NodeRuntimePackagePrefix}execa"。`,
     `cwd:${JSON.stringify(cwd)}；独立进程，跨轮状态存文件或 store。`,
     `默认 ${CodeSurfaceLimits.timeoutMs}ms；options.timeoutMs 为 1..${CodeSurfaceLimits.maxExecutionTimeoutMs} 整数。I/O/子进程计时，宿主等待停表；父期限/取消优先，引用不继承时限。核终态，未知先查回执。`,
-    '非交互命令设 stdin:"ignore"、timeout；有输入时用 execa(cmd,args,{input:text,timeout:10000}) 或写完关闭 child.stdin。execFile 不支持 input；stdin 需 EOF。',
+    '执行命令用 Execa 标签模板，例如 await execa(options)`${command} -e ${pattern} ${paths}`。保持默认 shell:false。固定参数写在模板里，动态值通过 ${} 传入，数组按元素传参。',
+    '含反斜杠的正则先用 String.raw 构造，再作为变量传入模板。rg 搜索原文用 -F，多项分别用 -e。',
+    '非交互命令设 stdin:"ignore" 和 timeout。有输入时设 input 或写完关闭 child.stdin。execFile 不支持 input，需让 stdin 收到 EOF。',
     'runtime.inventory:runtimeImport/fallbackVersion=宿主依赖；裸名按工作区解析。',
     '用 node:fs/promises 处理文件。专项 npm 依赖由工作区或能力模块提供，版本和 README 见目录。复用有效材料，按需提取结果。',
     ...(modules.includes('velaros:system-environment')

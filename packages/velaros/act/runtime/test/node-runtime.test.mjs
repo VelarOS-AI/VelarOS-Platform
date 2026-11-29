@@ -2193,7 +2193,7 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     const changes=diffLines('before\\n','after\\n');
     if(!changes.some(change=>change.added)) throw Error('diff unavailable');
     await writeFile('saved.mjs', "import {execa} from 'execa';import {diffLines} from 'diff';console.log((await execa(process.execPath,['-p','6*7'])).stdout,diffLines('a','b').length);");
-    await writeFile('fixture.txt','answer: 42');
+    await writeFile('fixture.txt','answer: 42\\nScanDesign(');
     if(!(await globby(['*.txt'])).includes('fixture.txt')) throw Error('globby failed');
     const match=await execa(rgPath,['--fixed-strings','42','fixture.txt']);
     console.log(match.stdout);
@@ -2201,8 +2201,10 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     if(!openInput.timedOut) throw Error('Expected the native open-stdin child to wait for EOF');
     const closedInput=await execa(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>console.log('eof'))"],{stdin:'ignore',timeout:2000});
     if(closedInput.stdout!=='eof') throw Error('Noninteractive child did not observe EOF');
-    const searched=await execa(rgPath,['--fixed-strings','answer: 42','.'],{stdin:'ignore',timeout:2000});
-    if(!searched.stdout.includes('fixture.txt:answer: 42')) throw Error('Explicit search path did not select workspace files');
+    const pattern=String.raw\`\\bScanDesign\\(\`;
+    const run=execa({stdin:'ignore',timeout:2000});
+    const searched=await run\`\${rgPath} -e \${pattern} -- .\`;
+    if(!searched.stdout.endsWith('fixture.txt:ScanDesign(')) throw Error('Unexpected search result: '+JSON.stringify(searched.stdout));
     console.log('noninteractive-stdin-and-search-passed');
     await writeFile('packages.mjs',"import {rgPath} from '@vscode/ripgrep';import {globby} from 'globby';console.log(Boolean(rgPath), (await globby('*.txt')).length, 6*7);");
     console.log((await execa(process.execPath,['packages.mjs'])).stdout);
