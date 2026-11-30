@@ -18,7 +18,6 @@ import type {
 } from '@velaros-ai/kernel'
 import { createOperationRuntime } from '@velaros-ai/kernel'
 import type { ModelDriver } from '@velaros-ai/model'
-import type { ScriptPackageDefinition } from '@velaros-ai/script'
 import type { MemoryScopePort } from '@velaros-ai/velaros/memory'
 
 import { EvidenceModuleId } from '../../search/contract/constants.js'
@@ -29,18 +28,16 @@ import {
   ContextMaterialsModuleId,
   GoalModuleId,
   LocalMemoryModuleId,
-  LongTermMemoryModuleIds,
   MemoryModuleId,
-  PersistentMemoryModuleId,
   StoreModuleId,
   StoreReadModuleId,
   StoreWriteModuleId,
+  SystemMembers,
   SystemPackageSpecifier,
 } from '../../system/contract/constants.js'
 import type { StoreSessionApi } from '../../system/impl/StoreSession.js'
 import { StoreSession } from '../../system/impl/StoreSession.js'
 import { systemModules } from '../../system/impl/SystemModules.js'
-import { systemMembers } from '../../system/utils/members.js'
 import {
   ModelToolLimits,
   VelarosAgentBudget,
@@ -48,7 +45,10 @@ import {
   VelarosRunLimits,
 } from '../contract/constants.js'
 import type { RuntimeSessionContext, VelarosRuntimeOptions } from '../contract/requires.js'
+import type { WorkflowBranch, WorkflowProvider } from '../types/inventory.js'
 import type { ActTracePage, ActTraceQuery } from '../types/trace.js'
+import { systemPackage } from '../utils/inventory.js'
+import { prompt } from '../utils/prompts.generated.js'
 
 import { BudgetedModelDriver } from './BudgetedModelDriver.js'
 import { ChildTaskMaterials } from './ChildTaskMaterials.js'
@@ -66,6 +66,8 @@ import { standardModules } from './StandardModules.js'
 
 /** 一份由共享主干装配好的运行时。 */
 export interface VelarosRuntime {
+  /** 注册会话工作分支，返回只注销本次注册的函数。每帧按会话读取，分支不授予能力。 */
+  registerWorkflow(id: string, provider: WorkflowProvider): () => void
   /** 分页读取主线或持久归属下的支线原始上下文、响应、脚本与回执；不唤醒模型。 */
   trace(rootSessionId: string, input?: ActTraceQuery): Promise<ActTracePage>
   /** 只读根会话当前任务的支线目录，不重建历史追踪正文。 */
@@ -101,7 +103,9 @@ class ComposedRuntime implements VelarosRuntime {
     }
   >()
   private readonly kernel: OperationRuntimeApi
-  private readonly sessions = new Map<string, VelarosSession>()
+  private readonly moduleIds: readonly string[]
+  private readonly sessions = new Map<string, RuntimeSession>()
+  private readonly workflowProviders = new Map<string, WorkflowProvider>()
   private closing?: Promise<void>
   private readonly effects = new EffectScheduler()
   private readonly diagnostics: RuntimeDiagnostics
@@ -156,6 +160,7 @@ class ComposedRuntime implements VelarosRuntime {
       (options.model || options.agents || options.context?.maintenance?.model)
     )
       this.maintenance = new ContextMaintenance({
+        promptLanguage: options.promptLanguage,
         preview: (id) => {
           const access = this.programAccess.get(id)
           if (!access) throw new AppError('UNAVAILABLE', '父会话不可用')
@@ -170,13 +175,18 @@ class ComposedRuntime implements VelarosRuntime {
           this.scopes.set(id, { kind: 'context' })
           const materials = this.kernel.describe(ContextMaterialsModuleId)
           const session = new RuntimeSession(id, {
+            promptLanguage: options.promptLanguage,
             readHistory: (read) => this.readHistory(rootSessionId, read),
             environment: options.environment,
-            packages: [this.systemPackage(id)],
+            packages: (modules) => [systemPackage(modules)],
             allowedModules: () => this.allowedModuleIds(id),
             tool: {
               ...tool,
-              instructions: `本会话材料合同：\n${materials.declarations}`,
+              instructions: prompt(
+                options.promptLanguage,
+                'runtime.auxiliary.materials-contract',
+                materials.declarations
+              ),
             },
             memory: { recentRecords: 32, recentShare: 0.4 },
             protocol: {
@@ -243,6 +253,7 @@ class ComposedRuntime implements VelarosRuntime {
       })
     if (options.search)
       this.search = new AdvancedSearch({
+        promptLanguage: options.promptLanguage,
         tools: this.tools,
         storage: options.storage,
         evidence: createEvidenceAccess(options.context?.sources ?? []),
@@ -258,13 +269,18 @@ class ComposedRuntime implements VelarosRuntime {
           this.scopes.set(id, { kind: 'search' })
           const evidence = this.kernel.describe(EvidenceModuleId)
           const session = new RuntimeSession(id, {
+            promptLanguage: options.promptLanguage,
             readHistory: (read) => this.readHistory(rootSessionId, read),
             environment: options.environment,
-            packages: [this.systemPackage(id)],
+            packages: (modules) => [systemPackage(modules)],
             allowedModules: () => this.allowedModuleIds(id),
             tool: {
               deliveryReady: () => activation.deliveryReady(),
-              instructions: `本会话证据合同：\n${evidence.declarations}`,
+              instructions: prompt(
+                options.promptLanguage,
+                'runtime.auxiliary.evidence-contract',
+                evidence.declarations
+              ),
               pressure: () => activation.pressure(),
               deadline: () => activation.deadline(),
               executionDeadline: () => activation.executionDeadline(),
@@ -400,11 +416,6 @@ class ComposedRuntime implements VelarosRuntime {
             if (!access) throw new AppError('UNAVAILABLE', '会话尚未打开')
             return access.programCatalog
           },
-          view: (id) => {
-            const view = this.sessions.get(id)?.view
-            if (!view) throw new AppError('SESSION_NOT_OPEN', '当前会话尚未打开')
-            return view
-          },
         }),
         ...options.modules,
       ].map((module) => this.scheduleEffects(module)),
@@ -416,35 +427,63 @@ class ComposedRuntime implements VelarosRuntime {
       bindings.push(...page.items.map((item) => item.binding))
       offset = page.nextOffset
     }
+    this.moduleIds = bindings.map((binding) => binding.moduleId)
     this.binding = new SessionExecutionBinding(input.storage, input.binding, bindings)
   }
 
-  private systemPackage(id: string): ScriptPackageDefinition {
-    const allowed = new Set(this.allowedModuleIds(id))
-    return {
-      specifier: SystemPackageSpecifier,
-      exports: Object.fromEntries(systemMembers((module) => allowed.has(module))),
+  private allowedModuleIds(id: string): readonly string[] {
+    const scope = this.scopes.get(id)
+    if (!scope) return []
+    const memory = this.memoryModule(id, scope.kind)
+    return this.moduleIds.filter((module) =>
+      SystemMembers.memory.includes(module) ? module === memory : this.allows(id, module)
+    )
+  }
+
+  public registerWorkflow(id: string, provider: WorkflowProvider): () => void {
+    if (this.closing) throw new AppError('CLOSED', '运行时已关闭')
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/u.test(id))
+      throw new AppError('VALIDATION', '工作流注册 ID 必须是 1 到 96 个标识字符')
+    if (this.workflowProviders.has(id)) throw new AppError('CONFLICT', `工作流已注册：${id}`)
+    const registration: WorkflowProvider = (request, signal) => provider(request, signal)
+    this.workflowProviders.set(id, registration)
+    return () => {
+      if (this.workflowProviders.get(id) === registration) this.workflowProviders.delete(id)
     }
   }
 
-  private allowedModuleIds(id: string): readonly string[] {
-    const ids: string[] = []
-    let offset: Nullable<number> = 0
-    while (!isNull(offset)) {
-      const page = this.kernel.list({ offset })
-      ids.push(
-        ...page.items
-          .filter((item) => this.allows(id, item.binding.moduleId))
-          .map((item) => item.binding.moduleId)
-      )
-      offset = page.nextOffset
-    }
-    return ids
+  private async workflow(sessionId: string, signal: AbortSignal): Promise<WorkflowBranch[]> {
+    const kind = this.scopes.get(sessionId)?.kind
+    if (kind !== 'main' && kind !== 'agent') return []
+    const language = this.options.promptLanguage ?? 'en'
+    const audience = kind === 'main' ? 'main' : 'worker'
+    const entries = await Promise.all(
+      [...this.workflowProviders].map(async ([id, provider]) => {
+        try {
+          const branches = await provider({ sessionId, language, audience }, signal)
+          signal.throwIfAborted()
+          if (new Set(branches.map((branch) => branch.id)).size !== branches.length)
+            throw new AppError('CONFLICT', `工作流分支 ID 重复：${id}`)
+          return [id, provider, branches] as const
+        } catch (error) {
+          signal.throwIfAborted()
+          Log.tag('ActRuntime').caught(`读取工作流分支失败：${id}`, error)
+          return [id, provider, []] as const
+        }
+      })
+    )
+    return entries.flatMap(([id, provider, branches]) =>
+      this.workflowProviders.get(id) === provider
+        ? branches.map((branch) => ({ ...branch, id: `${id}/${branch.id}` }))
+        : []
+    )
   }
 
   private allows(id: string, module: string): boolean {
     const scope = this.scopes.get(id)
-    if (!scope || this.options.moduleAccess?.(id, module) === false) return false
+    if (!scope) return false
+    if (SystemMembers.memory.includes(module)) return module === this.memoryModule(id, scope.kind)
+    if (this.options.moduleAccess?.(id, module) === false) return false
     if (module === ExecutionsModuleId) return true
     if (module === GoalModuleId) return scope.kind === 'main'
     if (module === ContextMaterialsModuleId)
@@ -463,34 +502,37 @@ class ComposedRuntime implements VelarosRuntime {
               : StoreReadModuleId)
       )
     }
-    if (LongTermMemoryModuleIds.includes(module))
-      return scope.kind === 'main' && Boolean(this.options.memory)
-    if (module === LocalMemoryModuleId)
-      return (
-        scope.kind === 'search' ||
-        (!this.allows(id, MemoryModuleId) && !this.allows(id, PersistentMemoryModuleId))
-      )
-    if (scope.kind === 'search')
-      return module !== MemoryModuleId && !!this.search?.allows(id, module)
+    if (scope.kind === 'search') return !!this.search?.allows(id, module)
     if (scope.kind !== 'main' && module === 'velaros:agents') return false
     if (
       scope.kind === 'agent' &&
       (this.options.modelTools?.maxDepth ?? ModelToolLimits.maxDepth) < 2 &&
-      (module === MemoryModuleId || module === 'velaros:search')
+      module === 'velaros:search'
     )
       return false
-    if (module === MemoryModuleId)
-      return (
-        !this.allows(id, PersistentMemoryModuleId) &&
-        Boolean(
-          this.maintenance &&
-          (this.taskModels.has(id) ||
-            (this.options.context?.maintenance && this.options.context.maintenance.model))
-        )
-      )
     if (scope.modules && !scope.modules.includes(module) && !systemModules.owns(module))
       return false
     return module !== 'velaros:evidence'
+  }
+
+  private memoryModule(
+    id: string,
+    kind: 'main' | 'search' | 'agent' | 'context'
+  ): Optional<string> {
+    if (kind === 'context') return undefined
+    const canOrganize =
+      this.maintenance &&
+      (this.taskModels.has(id) ||
+        (this.options.context?.maintenance && this.options.context.maintenance.model)) &&
+      (kind === 'main' ||
+        (kind === 'agent' && (this.options.modelTools?.maxDepth ?? ModelToolLimits.maxDepth) >= 2))
+    return SystemMembers.memory.find(
+      (module) =>
+        (module === LocalMemoryModuleId ||
+          (module === MemoryModuleId ? canOrganize : kind === 'main' && this.memories.has(id))) &&
+        this.moduleIds.includes(module) &&
+        this.options.moduleAccess?.(id, module) !== false
+    )
   }
 
   private async openChild(job: AgentJob, input: Optional<AgentStart>, signal: AbortSignal) {
@@ -541,7 +583,7 @@ class ComposedRuntime implements VelarosRuntime {
     })
     let prepared: Optional<RuntimeSessionContext>
     let materials: Optional<ChildTaskMaterials>
-    let session: VelarosSession
+    let session: RuntimeSession
     let parentTask: Optional<Awaited<ReturnType<ChildTaskMaterials['open']>>>
     try {
       prepared = await this.options.prepareSession?.(
@@ -558,6 +600,7 @@ class ComposedRuntime implements VelarosRuntime {
       materials = node ? new ChildTaskMaterials(this.options.storage, node.directory) : undefined
       parentTask = await materials?.open(job, activity.signal)
       session = new RuntimeSession(job.sessionId, {
+        promptLanguage: this.options.promptLanguage,
         readHistory: (read) => this.readHistory(rootSessionId, read),
         audience: 'worker',
         executionDepth: this.options.executionDepth,
@@ -567,7 +610,7 @@ class ComposedRuntime implements VelarosRuntime {
         instructions: [
           prepared?.instructions ?? profile.instructions,
           parentTask
-            ? '你负责本次派发指定的范围，父任务输入用于核对相关要求。环境中的 parentTask 是原始输入的文件索引；goals 按输入顺序列出原文和附件 path，摘录有缺口时用 Shell 或 node:fs 补读。'
+            ? prompt(this.options.promptLanguage, 'runtime.worker.parent-task')
             : undefined,
         ]
           .filter(Boolean)
@@ -576,7 +619,8 @@ class ComposedRuntime implements VelarosRuntime {
           ? (input, signal) => this.maintenance!.maintain(job.sessionId, input, signal)
           : undefined,
         stores: this.stores.get(job.sessionId),
-        packages: [this.systemPackage(job.sessionId)],
+        packages: (modules) => [systemPackage(modules)],
+        workflow: (signal) => this.workflow(job.sessionId, signal),
         allowedModules: () => this.allowedModuleIds(job.sessionId),
         agents: this.agents,
         settleModelTools: (executionId) =>
@@ -862,6 +906,7 @@ class ComposedRuntime implements VelarosRuntime {
         this.tools.root(id)
         if (this.options.model) this.taskModels.set(id, this.options.model)
         session = new RuntimeSession(id, {
+          promptLanguage: this.options.promptLanguage,
           readHistory: (read) => this.readHistory(id, read),
           node: prepared?.node ?? this.options.node,
           instructions: prepared?.instructions ?? this.options.instructions,
@@ -875,7 +920,8 @@ class ComposedRuntime implements VelarosRuntime {
               ? (input, signal) => this.maintenance!.maintain(id, input, signal)
               : undefined,
           stores: this.stores.get(id),
-          packages: [this.systemPackage(id)],
+          packages: (modules) => [systemPackage(modules)],
+          workflow: (signal) => this.workflow(id, signal),
           allowedModules: () => this.allowedModuleIds(id),
           agents: this.agents,
           settleModelTools: (executionId) =>

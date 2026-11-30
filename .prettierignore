@@ -3,6 +3,7 @@
 # Generated output: generators and their checks compare these byte for byte.
 baselines/
 **/contract/surface.ts
+**/prompts.generated.ts
 
 # Model-facing code templates: their layout is the example the model reads and is
 # embedded verbatim in the generated surfaces.

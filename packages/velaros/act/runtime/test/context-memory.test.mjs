@@ -19,7 +19,7 @@ import {
   memoryMessageKey,
   memoryObservation,
   memoryOutput,
-  memoryPrompt,
+  memoryPrompt as renderMemoryPrompt,
   memoryTaskHistory,
 } from '../../../dist/act/runtime/utils/context-memory.js'
 import { decisionStateProjection } from '../../../dist/act/runtime/utils/decision-state.js'
@@ -36,6 +36,20 @@ import { baseNotes, baseText, done, historyEntries, turn } from './support/model
 import { createTestRuntime as createRuntime } from './support/runtime-fixture.mjs'
 
 const signal = new AbortController().signal
+
+const memoryPrompt = (body, previous) => renderMemoryPrompt(body, previous, 'zh')
+
+class ChineseContextMemory extends ContextMemory {
+  constructor(id, context, storage, view, programs, recent, policy, journal) {
+    super(id, context, storage, view, programs, recent, policy, journal, 'zh')
+  }
+}
+
+class ChineseRecentContext extends RecentContext {
+  constructor(id, context, storage) {
+    super(id, context, storage, 'zh')
+  }
+}
 
 test('INV-58 new and legacy output representations share actual prompt bounds and preserve failure gaps', () => {
   const value = 'alpha("beta");\n'.repeat(40)
@@ -74,9 +88,10 @@ test('INV-58 new and legacy output representations share actual prompt bounds an
           task: { goals: [] },
           workspace: { notes: [] },
           observation: {
+            sourceRef: 'observed-script',
             text: projection.prompt,
             presentation: { ...(format === 'text' ? { format } : {}), allocatedChars: cap },
-            collectionIssues: ['CAPTURE_FAILURE'],
+            failure: { code: 'CAPTURE_FAILURE' },
           },
           recent: {
             results: [
@@ -111,10 +126,16 @@ test('INV-58 new and legacy output representations share actual prompt bounds an
         prompt.length <=
           memoryPrompt(JSON.stringify(empty)).length + 2 * cap + '当次输出：\n'.length + 1
       )
-      assert(prompt.includes('CAPTURE_FAILURE'))
+      const observation = memoryObservation(original, 'zh').dynamic
+      const current = JSON.parse(observation.text).current
+      assert.match(current.failure, /CAPTURE_FAILURE/)
+      assert(observation.text.length <= ObservationLimits.defaultChars)
       assert(prompt.includes('DOMAIN_FAILURE'))
       assert.equal(prompt.includes('required-body-unavailable'), missing)
-      if (delivered) assert.equal(prompt.split(delivered).length - 1, 2)
+      if (delivered) {
+        assert.equal(prompt.split(delivered).length - 1, 1)
+        assert.equal(memoryOutput(current.text, format), delivered)
+      }
       assert.equal(JSON.stringify(frame), original)
     }
 })
@@ -413,13 +434,13 @@ async function fixture(
   const session = await runtime.openSession('s')
   await session.context.append({ kind: 'user', body: 'Investigate without losing progress' })
   const programs = new ProgramContext('s', session.context, storage)
-  const memory = new ContextMemory(
+  const memory = new ChineseContextMemory(
     's',
     session.context,
     storage,
     session.view,
     programs,
-    new RecentContext('s', session.context, storage),
+    new ChineseRecentContext('s', session.context, storage),
     options.context?.memory
   )
   t.after(async () => {
@@ -1760,6 +1781,7 @@ test('INV-19 workspace revisions survive reopening, compare-and-swap conflicts n
   const runtime = await createRuntime({
     storage: localContextStorage({ path: join(f.root, 'context.sqlite') }),
     modules: [],
+    model: f.model,
   })
   try {
     const session = await runtime.openSession('s')
@@ -2192,8 +2214,8 @@ test('workspace directory and recovery cards stay bounded even when many notes a
 test('INV-50 folding seals older history into a listed volume and the next segment re-delivers kept records and leased results', async (t) => {
   const f = await fixture(t)
   const programs = new ProgramContext('s', f.session.context, f.storage)
-  const recent = new RecentContext('s', f.session.context, f.storage)
-  const memory = new ContextMemory(
+  const recent = new ChineseRecentContext('s', f.session.context, f.storage)
+  const memory = new ChineseContextMemory(
     's',
     f.session.context,
     f.storage,
@@ -2253,8 +2275,8 @@ test('INV-50 folding seals older history into a listed volume and the next segme
 test('INV-52 current constraints and unresolved items remain separate from immutable history while task bodies stay chronological', async (t) => {
   const f = await fixture(t)
   const programs = new ProgramContext('s', f.session.context, f.storage)
-  const recent = new RecentContext('s', f.session.context, f.storage)
-  const memory = new ContextMemory(
+  const recent = new ChineseRecentContext('s', f.session.context, f.storage)
+  const memory = new ChineseContextMemory(
     's',
     f.session.context,
     f.storage,
@@ -2376,8 +2398,8 @@ test('INV-52 current constraints and unresolved items remain separate from immut
 test('INV-54 rereading material squeezed to a reference in the last frame is a fault, and folding adjusts the note share by faults', async (t) => {
   const f = await fixture(t)
   const programs = new ProgramContext('s', f.session.context, f.storage)
-  const recent = new RecentContext('s', f.session.context, f.storage)
-  const memory = new ContextMemory(
+  const recent = new ChineseRecentContext('s', f.session.context, f.storage)
+  const memory = new ChineseContextMemory(
     's',
     f.session.context,
     f.storage,
@@ -3031,8 +3053,8 @@ test('INV-69 an authorization reset during projection drops stale retained outpu
       const input = (await f.storage.load('s')).records.findLast((item) => item.kind === 'user')
       await f.session.view.begin(input.ref, signal)
       const programs = new ProgramContext('s', f.session.context, f.storage)
-      const recent = new RecentContext('s', f.session.context, f.storage)
-      const memory = new ContextMemory(
+      const recent = new ChineseRecentContext('s', f.session.context, f.storage)
+      const memory = new ChineseContextMemory(
         's',
         f.session.context,
         f.storage,
@@ -3226,7 +3248,7 @@ test('INV-69 required recall unions only delivered pages of one complete block o
 test('INV-69 required recall proof follows the actual retained carrier and never changes another source', async (t) => {
   const f = await fixture(t)
   const programs = new ProgramContext('s', f.session.context, f.storage)
-  const recent = new RecentContext('s', f.session.context, f.storage)
+  const recent = new ChineseRecentContext('s', f.session.context, f.storage)
   const source = await archiveRequired(f, programs, ['original\n'.repeat(90)], 512)
   const page = await f.memory.readMaterial(source, 0, 12000, signal, '/output/blocks/0/value')
   const carrier = await archiveRequired(f, programs, [page])
@@ -3305,7 +3327,7 @@ test('INV-68 only matching block proof clears a gap and mixed full/reference out
     ['required_1']
   )
   await f.memory.acknowledge(initial.frameId, signal)
-  const recent = new RecentContext('s', f.session.context, f.storage)
+  const recent = new ChineseRecentContext('s', f.session.context, f.storage)
   const segment = await recent.segment(signal)
   const entry = segment.entries.find((item) => item.ref === ref.id)
   assert.deepEqual(
@@ -3376,8 +3398,8 @@ test('INV-68 equal text under another result identity does not satisfy an unseen
 test('INV-68 a matching history block cannot clear a non-display completion requirement', async (t) => {
   const f = await fixture(t)
   const programs = new ProgramContext('s', f.session.context, f.storage)
-  const recent = new RecentContext('s', f.session.context, f.storage)
-  const memory = new ContextMemory(
+  const recent = new ChineseRecentContext('s', f.session.context, f.storage)
+  const memory = new ChineseContextMemory(
     's',
     f.session.context,
     f.storage,
@@ -3411,7 +3433,7 @@ test('INV-68 a matching history block cannot clear a non-display completion requ
 test('INV-68 zero history, released references, folded bodies and authorization reset carry no stale proof', async (t) => {
   const f = await fixture(t)
   const programs = new ProgramContext('s', f.session.context, f.storage)
-  const recent = new RecentContext('s', f.session.context, f.storage)
+  const recent = new ChineseRecentContext('s', f.session.context, f.storage)
   const value = 'required original\n'.repeat(200)
   const ref = await archiveRequired(f, programs, [value])
   const view = requiredView()
@@ -3419,7 +3441,7 @@ test('INV-68 zero history, released references, folded bodies and authorization 
   await f.memory.acknowledge(JSON.parse(first.body).frameId, signal)
   const segment = await recent.segment(signal)
   assert(segment.entries.find((item) => item.ref === ref.id).outputProofs.length)
-  const noHistory = new ContextMemory(
+  const noHistory = new ChineseContextMemory(
     's',
     f.session.context,
     f.storage,
@@ -3468,7 +3490,7 @@ test('INV-68 zero history, released references, folded bodies and authorization 
 
 test('INV-58 text output leaves frozen legacy history byte-identical and renders new entries directly', async (t) => {
   const f = await fixture(t)
-  const recent = new RecentContext('s', f.session.context, f.storage)
+  const recent = new ChineseRecentContext('s', f.session.context, f.storage)
   const value = 'alpha("beta");\n'.repeat(40)
   const capture = {
     config: {},
@@ -3765,8 +3787,8 @@ test('INV-69 cross-carrier omission preserves other blocks, other refs and selec
           }
         }
       }
-      const recent = new RecentContext('s', f.session.context, f.storage)
-      const memory = new ContextMemory(
+      const recent = new ChineseRecentContext('s', f.session.context, f.storage)
+      const memory = new ChineseContextMemory(
         's',
         f.session.context,
         f.storage,
@@ -4926,7 +4948,7 @@ test('full assistant history preserves original prose and JSON without adding ru
     frame.history.filter((item) => item.role === 'assistant').map((item) => item.content),
     bodies
   )
-  const recent = new RecentContext('s', f.session.context, f.storage)
+  const recent = new ChineseRecentContext('s', f.session.context, f.storage)
   const segment = await recent.segment(signal)
   assert(segment)
   const first = await recent.project({ ...segment, entries: [] }, [], 24000, signal)

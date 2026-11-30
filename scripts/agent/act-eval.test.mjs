@@ -17,7 +17,8 @@ const readonlyHostUnavailable =
     : false
 /** 本帧会变的协议与阶段说明从独立 protocol 读取，系统提示在会话内不变。 */
 const protocolText = (request) => request.protocol
-const marker = (request) => protocolText(request).match(/当前帧标记：(@@\w+)。/u)[1]
+const marker = (request) =>
+  protocolText(request).match(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/u)[1]
 const block = (request, kind, source) =>
   `${marker(request)} ${kind}()\n${source}\n${marker(request)}`
 const model = (stream) => ({
@@ -652,11 +653,15 @@ const latestOutput = (request) =>
       const split = message.content.indexOf('\n')
       const row = JSON.parse(split < 0 ? message.content : message.content.slice(0, split))
       const body = split < 0 ? '' : message.content.slice(split + 1)
-      const output = body.indexOf('当次输出：\n')
-      row.text = output < 0 ? body : body.slice(output + '当次输出：\n'.length)
+      const output = /(?:当次输出：|Execution output:)\n/u.exec(body)
+      row.text = output ? body.slice(output.index + output[0].length) : body
       if (row.origin !== 'runtime-execution' || !row.text) return []
       // 结果 JSON 后可能接调用回执；回执不是输出值的一部分。
-      const result = JSON.parse(row.text.split('\n调用回执快照（origin=runtime-receipt）')[0])
+      const result = JSON.parse(
+        row.text.split(
+          /\n(?:调用回执快照（origin=runtime-receipt）|Operation receipt snapshot \(origin=runtime-receipt\))/u
+        )[0]
+      )
       return result.result?.value?.default === undefined ? [] : [result.result.value.default]
     } catch {
       return []

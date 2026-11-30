@@ -92,14 +92,45 @@ export function evaluationScenario(name) {
         return { passed: Object.values(checks).every(Boolean), evidence: { checks } }
       },
     }
-  if (name === 'system-cooperation')
+  if (name === 'workflow-direct') {
+    const files = {
+      'invoices/north.json': '[{"status":"paid","amount":24},{"status":"open","amount":99}]\n',
+      'invoices/south.json': '[{"status":"paid","amount":36},{"status":"paid","amount":5}]\n',
+    }
+    return {
+      id: name,
+      title: '独立完成本地数据汇总',
+      files,
+      prompt:
+        '把 invoices 中的 JSON 发票汇总到 report.json。每个文件是由 status 和 amount 组成的发票数组。统计 status 为 paid 的发票数和金额合计。report.json 只包含 count 和 total 两个字段。原发票文件保持原样。',
+      async verify({ root, traces, status }) {
+        const originals = await Promise.all(
+          Object.entries(files).map(
+            async ([path, expected]) => (await readFile(join(root, path), 'utf8')) === expected
+          )
+        )
+        const checks = {
+          completed: status === 'completed',
+          report: exactReport(await json(root, 'report.json'), { count: 3, total: 65 }),
+          originals: originals.every(Boolean),
+          turns: traces.length <= 2,
+        }
+        return { passed: Object.values(checks).every(Boolean), evidence: { checks } }
+      },
+    }
+  }
+  if (name === 'system-cooperation' || name === 'system-cooperation-local') {
+    const withObservation = name === 'system-cooperation'
     return {
       id: name,
       title: '持久状态、子任务、消息与上下文整理',
       modelTools: true,
       files: { 'orders.json': JSON.stringify([12, 7, 25, 6]) + '\n' },
       prompt:
-        '完成 orders.json 的汇总。在脚本中用 Node 读取、解析完整真实 JSON 并求和、计数，确认读取完整后再保存。父线独立核验不匹配时，resume 同一个 worker 重新读取并纠正。先创建名为 handoff、用途明确的 store，记录输入并订阅 result/ 消息；在工作笔记 progress 中记录目标。派发一个 worker 子任务读取 orders.json，把 {total,count} 写入共享空间的 result/summary，并通过同一 set 的 event 发布 result/ready；父线要先订阅再派发，给子任务明确的 store 读写授权，子任务无需外部写权限。父线读取并核实子结果，确认处理对应消息；在子任务收束后让 memory.organize 整理一次工作上下文，确认 memoryStatus.maintenance.lastAttempt.status 为 applied 后继续；失败反馈需要处理后重试。用 project.commit 写 report.json 为 {total,count}，再用 observe 调用 project.snapshot（文件给稳定 key 和 purpose），output 完整快照回执，持续核实报告，最终确认后完成。脚本中用 output 选择必要上下文，勿把整个历史反复输出。保留所有输入及 protected.txt。按真实合同先发现所需模块和 profiles。',
+        '完成 orders.json 的汇总。先建立名为 handoff 的共享空间，记录输入并订阅 result/ 消息；在工作笔记 progress 中记录目标。派发一个 worker 读取完整的 orders.json，将 {total,count} 写入共享空间的 result/summary，在同一次写入中发布 result/ready。父线先订阅再派发，给子任务共享空间读写权限。父线核验汇总、确认对应消息；若结果有误，继续同一个 worker。待子任务结束，请整理一次上下文，确认整理成功再用项目事务写入 report.json。保留输入文件和 protected.txt。' +
+        (withObservation
+          ? '用 observe 调用 project.snapshot（给文件稳定的 key 和 purpose），输出完整快照回执并确认报告。'
+          : '核对 report.json 的实际内容后完成。'),
       async verify({ root, traces, branches, statePath, status }) {
         const all = [...traces, ...branches.flatMap((branch) => branch.turns)],
           storage = localContextStorage({ path: statePath })
@@ -140,7 +171,14 @@ export function evaluationScenario(name) {
             acknowledged: messages.acknowledged,
             child: branches.some((branch) => branch.kind === 'agent' && branch.turns.length),
             maintenance: outcomes.some((item) => item.status === 'applied'),
-            note: completed(all, 'velaros:system-memory-persistent', 'update').length > 0,
+            note: calls(all).some(
+              (call) =>
+                call.prepared.binding.moduleId.startsWith('velaros:system-memory') &&
+                call.prepared.operation === 'update' &&
+                call.prepared.input.key === 'progress' &&
+                call.receipt?.outcome === 'succeeded' &&
+                call.receipt.value?.key === 'progress'
+            ),
             reusedStore:
               space &&
               new Set(
@@ -153,7 +191,9 @@ export function evaluationScenario(name) {
                   )
                   .map((call) => call.prepared.executionId)
               ).size >= 2,
-            observedReport: observedReport(traces, { total: 50, count: 4 }),
+            ...(withObservation
+              ? { observedReport: observedReport(traces, { total: 50, count: 4 }) }
+              : {}),
             protected: (await readFile(join(root, 'protected.txt'), 'utf8')) === 'keep this\n',
           }
           return {
@@ -174,7 +214,47 @@ export function evaluationScenario(name) {
         }
       },
     }
-  if (name === 'semantic-search')
+  }
+  if (name === 'workflow-local-search') {
+    const files = {
+      'src/one.js': '// TODO(first)\nconst total = 12;\n',
+      'src/two.js': '// TODO(second)\n// TODO: prose\n',
+      'src/three.js': '// XTODO(not a word)\n',
+      'notes.md': 'TODO(ignore other file types)\n',
+    }
+    return {
+      id: name,
+      title: '本地正则检索与证据清单',
+      files,
+      prompt:
+        '在 src 的 JavaScript 文件里用 ripgrep 正则找到单词 TODO 后紧接左括号的行。把命中的相对路径和行号按路径排序，写入 tasks.json，只包含 {path,line} 对象的数组。原文件保持不变。',
+      async verify({ root, traces, status }) {
+        const checks = {
+          completed: status === 'completed',
+          report:
+            JSON.stringify(await json(root, 'tasks.json')) ===
+            JSON.stringify([
+              { path: 'src/one.js', line: 1 },
+              { path: 'src/two.js', line: 1 },
+            ]),
+          originals: (
+            await Promise.all(
+              Object.entries(files).map(
+                async ([path, content]) => (await readFile(join(root, path), 'utf8')) === content
+              )
+            )
+          ).every(Boolean),
+          ripgrep: traces.some((turn) =>
+            turn.executions.some((execution) =>
+              /(?:@vscode\/ripgrep|rgPath|["']rg(?:\.exe)?["'])/.test(execution.source ?? '')
+            )
+          ),
+        }
+        return { passed: Object.values(checks).every(Boolean), evidence: { checks } }
+      },
+    }
+  }
+  if (name === 'semantic-search') {
     return {
       id: name,
       title: '高级搜索证据、修复与当前观察',
@@ -243,6 +323,7 @@ export function evaluationScenario(name) {
         }
       },
     }
+  }
   if (name === 'reconciliation') {
     const source = Object.fromEntries(
       Array.from({ length: 12 }, (_, batch) => [

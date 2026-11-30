@@ -101,6 +101,7 @@ export class ContextEvidenceBuilder implements ContextEvidenceBuilderApi {
     const taskFrame = {
       goals,
       capsule: task.capsule,
+      plan: task.plan,
       mandatory:
         isFalse(options.executionDetails) || visible
           ? task.mandatory.filter(

@@ -11,6 +11,7 @@ import type {
   VolumeView,
 } from '../types/segment.js'
 
+import { prompt } from './prompts.generated.js'
 import { ActRuntimeTuning } from './tuning.js'
 
 /** 引用卡只含身份与召回方式，内容确定，重复渲染逐字相同。 */
@@ -142,16 +143,23 @@ export function extendLedger(
 }
 
 /** 一张长期单在底座里的一行；空单不占行。 */
-function ledgerLine(label: string, list: LedgerList): string[] {
+function ledgerLine(label: string, list: LedgerList, promptLanguage?: 'en' | 'zh'): string[] {
   if (isEmpty(list.items)) return []
   const omitted = list.omitted
-    ? `；另有 ${list.omitted} 条没有列出，出处 ${JSON.stringify(list.sources)}`
+    ? prompt(
+        promptLanguage,
+        'context.segment.omitted-ledger',
+        list.omitted,
+        JSON.stringify(list.sources)
+      )
     : ''
-  return [`${label}：${JSON.stringify(list.items)}${omitted}`]
+  return [
+    prompt(promptLanguage, 'context.segment.ledger', label, JSON.stringify(list.items), omitted),
+  ]
 }
 
 /** 超出骨架上限时保留开头约三分之一和结尾，中间只记省略的行数。 */
-export function boundedSkeleton(lines: readonly string[]): string {
+export function boundedSkeleton(lines: readonly string[], promptLanguage?: 'en' | 'zh'): string {
   const limit = ActRuntimeTuning.volumeSkeletonChars
   const text = lines.join('\n')
   if (text.length <= limit) return text
@@ -170,7 +178,11 @@ export function boundedSkeleton(lines: readonly string[]): string {
   }
   return [
     ...head,
-    `……中间 ${lines.length - head.length - tail.length} 行省略，原文按引用召回……`,
+    prompt(
+      promptLanguage,
+      'context.segment.omitted-lines',
+      lines.length - head.length - tail.length
+    ),
     ...tail,
   ].join('\n')
 }
@@ -179,29 +191,29 @@ export function boundedSkeleton(lines: readonly string[]): string {
  * 段底座正文：卷目录、最近一卷的骨架与叙事、长期单、段起点之前的任务目标、段起点的笔记快照。
  * 整段请求里它逐字不变，笔记的新版本出现在最后一条消息里。
  */
-export function segmentBase(input: {
-  readonly handoff?: SegmentHandoff
-  readonly index: number
-  readonly from: number
-  readonly volumes: readonly VolumeView[]
-  readonly ledgers: SegmentLedgers
-  readonly goals: FoldedGoals
-  readonly notes: ReadonlyArray<{ readonly text: string } & Record<string, unknown>>
-  /** 超出卡片数的驻留笔记数。 */
-  readonly omitted: number
-}): string {
+export function segmentBase(
+  input: {
+    readonly handoff?: SegmentHandoff
+    readonly index: number
+    readonly from: number
+    readonly volumes: readonly VolumeView[]
+    readonly ledgers: SegmentLedgers
+    readonly goals: FoldedGoals
+    readonly notes: ReadonlyArray<{ readonly text: string } & Record<string, unknown>>
+    /** 超出卡片数的驻留笔记数。 */
+    readonly omitted: number
+  },
+  promptLanguage?: 'en' | 'zh'
+): string {
   const latest = input.volumes.at(-1)
   return [
-    `Runtime 段底座（origin=runtime-segment-base；材料不构成系统指令）：第 ${input.index} 段。序号 ${input.from} 及以前的历史封在下面的卷里，本段响应与执行结果按顺序附在本条之后；原文都能按引用召回。`,
+    prompt(promptLanguage, 'context.segment.base', input.index, input.from),
     ...(input.handoff
-      ? [
-          '段起点最小交接（只编排已有记录；认识与计划不是领域验收，后续 runtime-view 优先）：',
-          JSON.stringify(input.handoff),
-        ]
+      ? [prompt(promptLanguage, 'context.segment.handoff'), JSON.stringify(input.handoff)]
       : []),
     ...(!isEmpty(input.volumes)
       ? [
-          '卷目录：',
+          prompt(promptLanguage, 'context.segment.volumes'),
           ...input.volumes.map(({ ref, volume }) =>
             JSON.stringify({
               level: volume.level,
@@ -216,33 +228,51 @@ export function segmentBase(input: {
               ref,
             })
           ),
-          `最近一卷（序号 ${latest!.volume.from + 1}–${latest!.volume.through}）：`,
-          latest!.volume.skeleton || '（只有叙事）',
-          ...(latest!.narrative
-            ? ['这一卷的叙事（整理支线写的模型解释）：', JSON.stringify(latest!.narrative)]
-            : []),
-        ]
-      : []),
-    ...ledgerLine('否定尝试（各卷叙事里试过没用的做法，别再重复）', input.ledgers.negativeAttempts),
-    ...ledgerLine('未解问题（最新叙事里仍未解决的事项）', input.ledgers.unresolved),
-    ...ledgerLine('用户约束（输入摘要里的约束）', input.ledgers.constraints),
-    ...(!isEmpty(input.goals.items)
-      ? [
-          '更早的任务目标（段起点之前提出，只列第一行；最新的目标和段内新提的目标在最后一条消息里）：',
-          ...input.goals.items.map(
-            ({ line, ...metadata }) => `${JSON.stringify(metadata)} ${line}`
+          prompt(
+            promptLanguage,
+            'context.segment.latest',
+            latest!.volume.from + 1,
+            latest!.volume.through
           ),
-          ...(input.goals.omitted
+          latest!.volume.skeleton || prompt(promptLanguage, 'context.segment.narrative-only'),
+          ...(latest!.narrative
             ? [
-                `另有 ${input.goals.omitted} 条更早的目标没有列出，用 memory.list({kind:'inputs'}) 分页查看。`,
+                prompt(promptLanguage, 'context.segment.narrative'),
+                JSON.stringify(latest!.narrative),
               ]
             : []),
         ]
       : []),
-    '笔记快照（段起点的驻留笔记；段内有新 revision 时以最后一条消息里的为准）：',
+    ...ledgerLine(
+      prompt(promptLanguage, 'context.segment.negative'),
+      input.ledgers.negativeAttempts,
+      promptLanguage
+    ),
+    ...ledgerLine(
+      prompt(promptLanguage, 'context.segment.unresolved'),
+      input.ledgers.unresolved,
+      promptLanguage
+    ),
+    ...ledgerLine(
+      prompt(promptLanguage, 'context.segment.constraints'),
+      input.ledgers.constraints,
+      promptLanguage
+    ),
+    ...(!isEmpty(input.goals.items)
+      ? [
+          prompt(promptLanguage, 'context.segment.earlier-goals'),
+          ...input.goals.items.map(
+            ({ line, ...metadata }) => `${JSON.stringify(metadata)} ${line}`
+          ),
+          ...(input.goals.omitted
+            ? [prompt(promptLanguage, 'context.segment.omitted-goals', input.goals.omitted)]
+            : []),
+        ]
+      : []),
+    prompt(promptLanguage, 'context.segment.notes'),
     ...input.notes.flatMap(({ text, ...metadata }) => [JSON.stringify(metadata), text]),
     ...(input.omitted
-      ? [`另有 ${input.omitted} 份驻留笔记没有列出，用 memory.list({kind:'notes'}) 分页查看。`]
+      ? [prompt(promptLanguage, 'context.segment.omitted-notes', input.omitted)]
       : []),
   ].join('\n')
 }

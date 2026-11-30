@@ -545,6 +545,10 @@ test(
       search,
       model: model(async function* (request) {
         if (++main === 1) {
+          const tree = runtimeFrame(request).inventory.workflow.investigate
+          const capability = tree.capabilities.find(({ module }) => module === 'velaros:search')
+          assert.deepEqual(Object.keys(capability.operations).sort(), ['profiles', 'read'])
+          assert(tree.branches.some(({ id }) => id === 'platform/search-unavailable'))
           yield execute(request, lookup)
           yield finish
         } else yield* done(request)

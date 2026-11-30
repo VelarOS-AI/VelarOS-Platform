@@ -56,7 +56,9 @@ export function observedInputWindows(pages) {
         if (
           frame?.role !== 'user' ||
           typeof frame.content !== 'string' ||
-          !frame.content.startsWith('Runtime 本帧工作内存（origin=runtime-view）')
+          !/^(?:Runtime 本帧工作内存（origin=runtime-view）|Runtime working memory for this frame \(origin=runtime-view\))/u.test(
+            frame.content
+          )
         )
           return []
         const status = JSON.parse(frame.content.split('\n').at(-1))

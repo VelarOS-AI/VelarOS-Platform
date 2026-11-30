@@ -36,8 +36,7 @@ import { shapeExecutionStop, shapeOperationFailure } from '../utils/capability-f
 import {
   nodeCapabilityBridge,
   nodeCapabilityClient,
-  nodeCapabilityDeclarations,
-  nodeOperationDeclarations,
+  nodeCapabilityDocumentation,
 } from '../utils/node-client.js'
 import { nodeProgramSource } from '../utils/node-program.js'
 import { createOutputCollector, validateOutputOptions } from '../utils/output-capture.js'
@@ -375,10 +374,16 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         const client = `${name}.mjs`
         const documentation = `${name}.d.ts`
         const operationDirectory = `${name}-operations`
-        const operationDocs = nodeOperationDeclarations(
+        const aliases = (request.packages ?? []).flatMap((pkg) =>
+          Object.entries(pkg.exports)
+            .filter(([, target]) => target === namespace)
+            .map(([member]) => ({ module: pkg.specifier, member, namespace }))
+        )
+        const { declarations, operationDocs } = nodeCapabilityDocumentation(
           request.host?.modules[namespace]?.declarations ?? '',
           namespace,
-          operations
+          operations,
+          aliases[0]
         )
         controller.signal.throwIfAborted()
         if (!isEmpty(Object.keys(operationDocs))) {
@@ -399,14 +404,10 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           signal: controller.signal,
         })
         controller.signal.throwIfAborted()
-        await writeFile(
-          join(catalog, documentation),
-          nodeCapabilityDeclarations(
-            request.host?.modules[namespace]?.declarations ?? '',
-            namespace
-          ),
-          { mode: 0o600, signal: controller.signal }
-        )
+        await writeFile(join(catalog, documentation), declarations, {
+          mode: 0o600,
+          signal: controller.signal,
+        })
         const entry = {
           module: namespace,
           summary: request.host?.modules[namespace]?.summary ?? namespace,
@@ -427,10 +428,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         }
         index.push(entry)
         // 组合包的公开导入和底层模块共享同一份声明，发现面与实际 exports 保持一致。
-        for (const pkg of request.packages ?? [])
-          for (const [member, target] of Object.entries(pkg.exports))
-            if (target === namespace)
-              index.push({ ...entry, module: pkg.specifier, member, namespace })
+        for (const alias of aliases) index.push({ ...entry, ...alias })
       }
       controller.signal.throwIfAborted()
       await writeFile(

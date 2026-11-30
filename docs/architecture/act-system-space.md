@@ -28,7 +28,6 @@
 | memory.read | 按 ref/offset/limit 读取原文；ref 支持当前会话短 ID 或完整 ContextRef |
 | memory.update | 以 key/baseRevision 更新自己的笔记 |
 | memory.updateActive | 按当前版本与原文证据解决或取代旧未解事项，不修改用户约束 |
-| memory.plan | 只给要改的字段，修改自己维护的任务计划 |
 | memory.retain / release | 控制当前笔记或执行结果的自动展示；原文可召回 |
 | memory.recall | 主线按 id 或 query 召回长期记忆正文，offset/limit 分页；作用域由宿主固定 |
 | memory.save / remove | 主线显式保存或删除跨会话长期记忆；save 同 id 整条覆盖，tags 省略沿用 |
@@ -46,6 +45,8 @@ list/read/recall 无写效果，可用于观察。update/updateActive/plan/retai
 所有材料读取保持当前会话、逻辑任务及搜索授权代次边界。用户输入通过已有分块 readInput 读取；任务 artifact 使用原 readArtifact 权限检查；源码、结果、笔记及诊断引用使用同一存储的有界读取。调用不重跑原脚本。
 
 ## 原始调用与返回
+
+任务计划由模型在执行协议的 `plan` 选项维护。记忆负责笔记和材料，目标负责持久验收条件，计划记录当前任务的步骤及进度。
 
 模板统一通过模块目录按需读取；返回的声明和模板来自当前会话的实际授权模块：
 

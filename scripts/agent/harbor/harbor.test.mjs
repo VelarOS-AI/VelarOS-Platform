@@ -659,7 +659,9 @@ test('the first model request reports the shell that the local host will actuall
         assert(shell.commandDiscovery)
         assert.match(request.instructions, /Node.js/u)
         assert.match(request.instructions, /index.json/u)
-        const marker = request.protocol.match(/当前帧标记：(@@s[0-9a-z]+)。/)[1]
+        const marker = request.protocol.match(
+          /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
+        )[1]
         yield { type: 'text', text: `Ready.\n${marker} done` }
         yield { type: 'usage', inputTokens: 1000, outputTokens: 100 }
         yield { type: 'finish', reason: 'stop' }
@@ -691,7 +693,9 @@ test('a candidate working window reaches real context planning and remains bound
         limits: { contextTokens: 128000, inputTokens: 110000, outputTokens: 12000 },
         estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
         async *stream(request) {
-          const marker = request.protocol.match(/当前帧标记：(@@s[0-9a-z]+)。/)[1]
+          const marker = request.protocol.match(
+            /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
+          )[1]
           yield { type: 'text', text: `Ready.\n${marker} done` }
           yield { type: 'usage', inputTokens: 1000, outputTokens: 100 }
           yield { type: 'finish', reason: 'stop' }
@@ -721,7 +725,9 @@ test(
       estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
       async *stream(request) {
         cacheKeys.add(request.cacheKey)
-        const marker = request.protocol.match(/当前帧标记：(@@s[0-9a-z]+)。/)[1]
+        const marker = request.protocol.match(
+          /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
+        )[1]
         calls++
         yield {
           type: 'text',
@@ -792,7 +798,9 @@ test(
         ...model,
         async *stream(request) {
           nextCacheKey = request.cacheKey
-          const marker = request.protocol.match(/当前帧标记：(@@s[0-9a-z]+)。/)[1]
+          const marker = request.protocol.match(
+            /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
+          )[1]
           yield { type: 'text', text: `Done.\n${marker} done` }
           yield { type: 'usage', inputTokens: 1000, outputTokens: 10 }
           yield { type: 'finish', reason: 'stop' }
@@ -829,7 +837,9 @@ test('a frozen task-retention candidate keeps accepted receipt history stable ac
             request.materials.find((material) => material.origin === 'runtime-view').text
           )
           currentResults.push(frame.partitions.recent.results)
-          const marker = request.protocol.match(/当前帧标记：(@@s[0-9a-z]+)。/)[1]
+          const marker = request.protocol.match(
+            /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
+          )[1]
           const receipt = request.history.find(
             (message) =>
               message.role === 'user' && message.content.startsWith('{"origin":"runtime-execution"')
@@ -856,7 +866,7 @@ test('a frozen task-retention candidate keeps accepted receipt history stable ac
     assert.equal(receipts.length, 3)
     const header = JSON.parse(receipts[0].split('\n')[0])
     assert.equal(header.bodyIncluded, true)
-    const body = JSON.parse(receipts[0].split('\n当次输出：\n')[1])
+    const body = JSON.parse(receipts[0].split(/\n(?:当次输出：|Execution output:)\n/u)[1])
     assert.equal(body.result.value.default, 1)
     // Expiry changes the current lease; it never rewrites an already accepted history body.
     assert(receipts.every((receipt) => receipt === receipts[0]))
@@ -900,7 +910,9 @@ test('an image-enabled candidate delivers project images as multimodal model inp
       limits: { contextTokens: 128000, inputTokens: 110000, outputTokens: 12000 },
       estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
       async *stream(request) {
-        const marker = request.protocol.match(/当前帧标记：(@@s[0-9a-z]+)。/)[1]
+        const marker = request.protocol.match(
+          /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
+        )[1]
         calls++
         if (calls === 2) assert(request.images.some((image) => image.data === png))
         yield {
@@ -940,7 +952,9 @@ test('a discovery-only candidate keeps project, npm and images available without
       limits: { contextTokens: 128000, inputTokens: 110000, outputTokens: 12000 },
       estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
       async *stream(request) {
-        const marker = request.protocol.match(/当前帧标记：(@@s[0-9a-z]+)。/)[1]
+        const marker = request.protocol.match(
+          /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
+        )[1]
         calls++
         if (calls === 1) {
           assert(!request.instructions.includes('常驻模块 velaros:'))

@@ -15,6 +15,7 @@ import type {
 } from '../types/act.js'
 import type { ActPendingInteraction, ActRequestPrefix } from '../types/runtime.js'
 import { boundedModelOperation } from '../utils/model-stream.js'
+import { prompt } from '../utils/prompts.generated.js'
 import { AgentTuning } from '../utils/tuning.js'
 
 import type { ActLoopApi } from './ActLoop.js'
@@ -245,7 +246,10 @@ class ActRunService implements ActRunServiceApi {
     const write = this.inputWrites.then(async () => {
       signal.throwIfAborted()
       const record = await this.options.context.ingest(
-        { text: value.text ?? '[用户图片输入]', files: value.files },
+        {
+          text: value.text ?? prompt(this.options.promptLanguage, 'input.images.placeholder'),
+          files: value.files,
+        },
         signal
       )
       await userImageUploads.archive(this.options.context, record.ref, images, signal)

@@ -180,6 +180,15 @@ test('INV-3 目录集中展示系统包，成员合同和模板可直接检查�
   assert.equal(root.value.modules.operations.release, undefined)
   assert.deepEqual(Object.keys(root.value.goal.operations), ['get', 'update'])
   assert.equal(root.value.goal.operations.update.allowedModes[0], 'execute')
+  const selected = await execute(
+    f.session,
+    `${prelude}output(await system.modules.describe({module:'velaros:system',exports:['memory.update','store.get']}));`
+  )
+  assert.deepEqual(Object.keys(selected.value.exports.memory.operations), ['update'])
+  assert.deepEqual(Object.keys(selected.value.exports.store.operations), ['get'])
+  assert.match(selected.value.declarations, /export function update\(input: WorkspaceUpdate\)/)
+  assert.doesNotMatch(selected.value.declarations, /export function organize\(/)
+  assert.equal(selected.value.template, '')
 })
 
 test('INV-3 业务模板统一通过 describe 按需读取，查询本身不运行业务操作', async (t) => {
@@ -330,8 +339,19 @@ test('INV-7 过滤授权后分页，不出现空页跳过可见能力', async ()
   }))
   const kernel = createOperationRuntime({ modules: definitions, journal: {} })
   try {
+    let listCalls = 0
+    const described = []
     const catalog = new SystemCatalog({
-      kernel: () => kernel,
+      kernel: () => ({
+        list(query) {
+          listCalls++
+          return kernel.list(query)
+        },
+        describe(id) {
+          described.push(id)
+          return kernel.describe(id)
+        },
+      }),
       allows: (_session, id) => ['velaros:b', 'velaros:d'].includes(id),
     })
     const page = catalog.list('s', { limit: 1, space: 'capability' })
@@ -340,19 +360,23 @@ test('INV-7 过滤授权后分页，不出现空页跳过可见能力', async ()
       ['velaros:b']
     )
     assert.equal(page.nextOffset, 1)
+    assert.deepEqual(described, ['velaros:b'])
     const next = catalog.list('s', { limit: 1, offset: page.nextOffset, space: 'capability' })
     assert.deepEqual(
       next.items.map((item) => item.specifier),
       ['velaros:d']
     )
     assert.equal(next.nextOffset, null)
+    assert.deepEqual(described, ['velaros:b', 'velaros:d'])
     assert.throws(() => catalog.describe('s', { module: 'velaros:a' }), {
       code: 'CAPABILITY_DENIED',
     })
+    const callsBeforeDirectLookup = listCalls
     assert.equal(
       catalog.describe('s', { module: 'velaros:b' }).template,
       kernel.describe('velaros:b').template
     )
+    assert.equal(listCalls, callsBeforeDirectLookup)
     assert.throws(() => catalog.describe('s', { module: 'velaros:unknown' }), {
       code: 'CAPABILITY_DENIED',
     })
@@ -715,7 +739,7 @@ test('memory unifies input, saved source, note and result discovery with paged r
   assert(read.value.totalChars > 20)
 })
 
-test('memory note retention is versioned, idempotent when resident and plan updates use the same entry', async (t) => {
+test('memory note retention is versioned and idempotent when resident', async (t) => {
   const f = await fixture(t)
   const note = await execute(
     f.session,
@@ -738,11 +762,6 @@ test('memory note retention is versioned, idempotent when resident and plan upda
     `${prelude}try{await system.memory.retain({ref:${ref}})}catch(error){output(error.code)}`
   )
   assert.equal(stale.value, 'WORKSPACE_CONFLICT')
-  await execute(
-    f.session,
-    `${prelude}await system.memory.plan({nextObjective:'Run tests',hypotheses:[],decisions:[],openQuestions:[]});`
-  )
-  assert.equal((await f.session.view.inspect()).capsule.nextObjective, 'Run tests')
   await submit(f.session)
 })
 

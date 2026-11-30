@@ -7,6 +7,7 @@ import { NativeExecutionSchema } from '../contract/surface.js'
 import type { ScriptProtocolRecord, ScriptProtocolSubmission } from '../types/program.js'
 import type { ScriptProtocolOptions } from '../types/runtime.js'
 import { scriptInputCopy } from '../utils/program-context.js'
+import { prompt } from '../utils/prompts.generated.js'
 import {
   parseDeclaration,
   protocolConfig,
@@ -53,7 +54,8 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
     options: ScriptProtocolOptions = {},
     inputs: Readonly<Record<string, unknown>> = {},
     private readonly canFinishText: () => boolean = () => false,
-    private readonly allowPlainReply = true
+    private readonly allowPlainReply = true,
+    private readonly promptLanguage?: 'en' | 'zh'
   ) {
     this.config = protocolConfig(options)
     if (
@@ -63,7 +65,7 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
     )
       throw protocolFailure('帧标记无效')
     this.inputs = scriptInputCopy(inputs)
-    this.instructions = protocolInstructions(marker, options, this.inputs)
+    this.instructions = protocolInstructions(marker, options, this.inputs, this.promptLanguage)
   }
 
   public reset(): void {
@@ -128,16 +130,17 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
     }
     if (this.active)
       throw protocolFailure(
-        `控制段缺少闭合标记。闭合行必须逐字为：\n${this.marker}\n请核对标记后重新输出完整响应；不能只补闭合行。`,
+        prompt(this.promptLanguage, 'protocol.decision.unclosed', this.marker),
         this.active.line
       )
     this.ended = true
-    const { observe, executions } = compileScriptRecords(
+    const submission: ScriptProtocolSubmission = compileScriptRecords(
       this.records,
       this.config,
       this.inputs,
       NativeExecutionSchema
     )
+    const { observe, executions, plan } = submission
     // 无控制回合可以是普通答复，但真实旧帧的控制头不能据此升级成完成答复。
     if (this.canFinishText() && isEmpty(this.records) && !this.done)
       for (const line of this.message.split(/\r?\n/u)) {
@@ -160,16 +163,17 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
         !this.message.trim() ||
         !isEmpty(this.records)) &&
       isUndefined(observe) &&
-      isEmpty(executions)
+      isEmpty(executions) &&
+      isUndefined(plan)
     )
       throw protocolFailure(
         protocolDecisionInstructions(
           this.marker,
           this.config,
-          this.allowPlainReply && this.config.allowed.includes('done')
+          this.allowPlainReply && this.config.allowed.includes('done'),
+          this.promptLanguage
         )
       )
-    const submission: ScriptProtocolSubmission = { observe, executions }
     const result = {
       message: this.message,
       done:
@@ -182,7 +186,8 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
       events: this.events,
     }
     if (!isUndefined(this.completion)) Object.assign(result, { completion: this.completion })
-    if (!isUndefined(observe) || !isEmpty(executions)) Object.assign(result, { submission })
+    if (!isUndefined(observe) || !isEmpty(executions) || !isUndefined(plan))
+      Object.assign(result, { submission })
     return result
   }
 
@@ -204,7 +209,12 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
     }
     if (this.active)
       throw protocolFailure(
-        `上一 ${this.config.names[this.active.kind]} 控制段尚未闭合，不能嵌套。闭合行必须逐字为：\n${this.marker}\n下一控制头不能代替闭合行。请先闭合原段，再另起下一控制头，并重新输出完整响应；不能只补闭合行。`,
+        prompt(
+          this.promptLanguage,
+          'protocol.decision.nested',
+          this.config.names[this.active.kind],
+          this.marker
+        ),
         this.line
       )
     if (this.done) throw protocolFailure('完成声明之后不能再声明控制操作', this.line)

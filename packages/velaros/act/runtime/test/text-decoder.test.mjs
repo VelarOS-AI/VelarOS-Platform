@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { ScriptTurnDecoder } from '../../../dist/act/runtime/impl/ScriptTurnDecoder.js'
+import { ScriptTurnDecoder as PlatformScriptTurnDecoder } from '../../../dist/act/runtime/impl/ScriptTurnDecoder.js'
+
+function chineseDecoder(...args) {
+  const [marker, options, inputs, canFinish, allowPlainReply] = args
+  return new PlatformScriptTurnDecoder(marker, options, inputs, canFinish, allowPlainReply, 'zh')
+}
 
 const marker = '@@s12345678'
 const block = (header, body = '') => `${marker} ${header}\n${body}${body ? '\n' : ''}${marker}\n`
 const decode = (text, options = {}, inputs = {}) => {
-  const d = new ScriptTurnDecoder(marker, options, inputs)
+  const d = chineseDecoder(marker, options, inputs)
   d.push(text)
   return d.finish()
 }
@@ -26,7 +31,7 @@ test('INV-86 stalled protocol-exterior whitespace is bounded across chunks witho
   const limit = 32
   const program = block('execute', source)
   for (const size of [1, 2, 7, 64]) {
-    const decoder = new ScriptTurnDecoder(marker, { maxIdleWhitespaceChars: limit })
+    const decoder = chineseDecoder(marker, { maxIdleWhitespaceChars: limit })
     decoder.push(program)
     const whitespace = ' \t\r\n\u2003'.repeat(8)
     assert.throws(
@@ -80,7 +85,7 @@ test('post-program commentary stays in the raw response while progress and expli
     for (const ending of ['', `${tag} done()\nVerified answer.`]) {
       const response = `I will inspect the files.\n${program}Unconfirmed post-program commentary.\n${ending}`
       for (let split = 0; split <= response.length; split++) {
-        const decoder = new ScriptTurnDecoder(tag)
+        const decoder = chineseDecoder(tag)
         const events = [
           ...decoder.push(response.slice(0, split)),
           ...decoder.push(response.slice(split)),
@@ -105,7 +110,7 @@ test('post-program commentary stays in the raw response while progress and expli
 
 test('inter-program commentary never becomes a reply or changes blob and observer payloads', () => {
   const response = `${block('blobs("payload")', raw)}Unconfirmed blob commentary.\n${block('observe', source)}Unconfirmed observer commentary.\n${block('execute', source)}Unconfirmed execution commentary.`
-  const decoder = new ScriptTurnDecoder(marker)
+  const decoder = chineseDecoder(marker)
   const events = [...response].flatMap((char) => decoder.push(char))
   const result = decoder.finish()
   events.push(...result.events)
@@ -125,7 +130,7 @@ test('INV-12 every stream split preserves Markdown, opaque payload and program p
   assert.equal(expected.submission.executions[0].program.blobs.payload, raw)
   assert.equal(expected.submission.executions[0].async, true)
   for (let at = 0; at <= text.length; at++) {
-    const d = new ScriptTurnDecoder(marker)
+    const d = chineseDecoder(marker)
     const events = [...d.push(text.slice(0, at)), ...d.push(text.slice(at))]
     const result = d.finish()
     events.push(...result.events)
@@ -145,7 +150,7 @@ test('INV-12 every stream split preserves Markdown, opaque payload and program p
       raw
     )
   }
-  const d = new ScriptTurnDecoder(marker)
+  const d = chineseDecoder(marker)
   for (const char of text) d.push(char)
   assert.equal(d.finish().submission.executions.length, 1)
 })
@@ -172,7 +177,7 @@ test('eight-digit and archived markers preserve exact matching across stream spl
     const options = tag.startsWith('@@scope_') ? { markerPrefix: '@@scope_' } : {}
     const response = `${tag} execute()\n${source}\n${tag}\n${tag} done\nVerified.`
     for (let split = 0; split <= response.length; split++) {
-      const decoder = new ScriptTurnDecoder(tag, options)
+      const decoder = chineseDecoder(tag, options)
       decoder.push(response.slice(0, split))
       decoder.push(response.slice(split))
       const result = decoder.finish()
@@ -181,7 +186,7 @@ test('eight-digit and archived markers preserve exact matching across stream spl
       assert.equal(result.submission.executions[0].program.source, source)
     }
     const wrong = `${tag.slice(0, -1)}${tag.endsWith('a') ? 'b' : 'a'}`
-    const decoder = new ScriptTurnDecoder(tag, options)
+    const decoder = chineseDecoder(tag, options)
     decoder.push(`${tag} execute()\n${source}\n${wrong}\n`)
     assert.throws(() => decoder.finish(), /控制段缺少闭合标记/u)
   }
@@ -193,7 +198,7 @@ test('INV-66 closing marker permits trailing spaces across stream splits without
     for (const spaces of [' ', '   ']) {
       const response = `${marker} execute()\n${payload}\n${marker}${spaces}${ending}`
       for (let split = 0; split <= response.length; split++) {
-        const decoder = new ScriptTurnDecoder(marker)
+        const decoder = chineseDecoder(marker)
         const events = [
           ...decoder.push(response.slice(0, split)),
           ...decoder.push(response.slice(split)),
@@ -238,7 +243,7 @@ test('INV-66 closing marker permits trailing spaces across stream splits without
 
 test('configuration, reference edits, full bundles and immutable host parameters use one decoder', () => {
   const inputs = { target: { path: 'original' } }
-  const d = new ScriptTurnDecoder(marker, { names: { execute: 'run', done: 'finish' } }, inputs)
+  const d = chineseDecoder(marker, { names: { execute: 'run', done: 'finish' } }, inputs)
   inputs.target.path = 'changed'
   d.push(`${block('run({inputRef:"host:target"})', source)}${marker} finish`)
   assert.equal(d.finish().submission.executions[0].program.input.path, 'original')
@@ -269,7 +274,7 @@ test('history headers survive incremental text without creating or replacing a s
     limit: 1024,
   }
   const wire = block(`observe(${JSON.stringify({ history })})`)
-  const decoder = new ScriptTurnDecoder(marker)
+  const decoder = chineseDecoder(marker)
   for (const character of wire) decoder.push(character)
   assert.deepEqual(decoder.finish().submission, { observe: { history }, executions: [] })
   const mixed = decode(block('execute', source) + wire).submission
@@ -323,7 +328,7 @@ test('response, header, block budgets and decoder reset are bounded', () => {
     () => decode(block('execute', source) + block('execute', source), { maxBlocks: 1 }),
     /数量/
   )
-  const d = new ScriptTurnDecoder(marker)
+  const d = chineseDecoder(marker)
   d.push(`${marker} execute\n`)
   assert.throws(() => d.finish())
   d.reset()
@@ -333,7 +338,7 @@ test('response, header, block budgets and decoder reset are bounded', () => {
 
 test('internal delivery requirement is checked at finish and respects configured declaration names', () => {
   let required = false
-  const decoder = new ScriptTurnDecoder(
+  const decoder = chineseDecoder(
     marker,
     { names: { execute: 'run', done: 'finish' }, allowed: ['execute', 'done'] },
     {},
@@ -354,13 +359,13 @@ test('internal delivery requirement is checked at finish and respects configured
       return true
     }
   )
-  const plain = new ScriptTurnDecoder(marker)
+  const plain = chineseDecoder(marker)
   plain.push('Markdown remains parseable.')
   assert.equal(plain.finish().message, 'Markdown remains parseable.')
 })
 
 test('decision repair only suggests controls allowed in the current scope', () => {
-  const decoder = new ScriptTurnDecoder(marker, { allowed: ['observe'] }, {}, () => true)
+  const decoder = chineseDecoder(marker, { allowed: ['observe'] }, {}, () => true)
   decoder.push('I will inspect the project.')
   assert.throws(
     () => decoder.finish(),
@@ -397,7 +402,7 @@ test('INV-63 a new header before closure names the active declaration and exact 
   ]) {
     const name = options.names?.[kind] ?? kind
     const next = options.names?.execute ?? 'execute'
-    const decoder = new ScriptTurnDecoder(marker, options)
+    const decoder = chineseDecoder(marker, options)
     const text = `${marker} ${name}(${kind === 'blobs' ? '"payload"' : ''})\nPRIVATE_BLOB_BODY\n${marker} ${next}()\n`
     assert.throws(
       () => {
@@ -414,15 +419,13 @@ test('INV-63 a new header before closure names the active declaration and exact 
       }
     )
   }
-  assert(new ScriptTurnDecoder(marker).instructions.includes('blobs 原文结束后也必须'))
+  assert(chineseDecoder(marker).instructions.includes('blobs 原文结束后也必须'))
   assert.match(
-    new ScriptTurnDecoder(marker, { names: { blobs: 'raw', execute: 'run' } }).instructions,
+    chineseDecoder(marker, { names: { blobs: 'raw', execute: 'run' } }).instructions,
     /先用 raw\("名称"\) 声明，再提交读取它的程序/
   )
   assert(
-    !new ScriptTurnDecoder(marker, { allowed: ['execute'] }).instructions.includes(
-      '原文结束后也必须'
-    )
+    !chineseDecoder(marker, { allowed: ['execute'] }).instructions.includes('原文结束后也必须')
   )
 })
 
@@ -431,15 +434,12 @@ test('normal work instructions begin with an allowed control and honor custom na
     [['execute', 'done'], { execute: 'run', done: 'finish' }, 'run'],
     [['observe'], { observe: 'inspect' }, 'inspect'],
   ]) {
-    const decoder = new ScriptTurnDecoder(marker, { allowed, names })
+    const decoder = chineseDecoder(marker, { allowed, names })
     assert.equal(decoder.instructions.split(`\n${marker} ${expected}()\n`).length - 1, 1)
     assert.doesNotMatch(decoder.instructions, /output\(1\)/)
     assert.match(decoder.instructions, /省略执行前的进度说明/)
   }
-  assert.doesNotMatch(
-    new ScriptTurnDecoder(marker, { allowed: ['done'] }).instructions,
-    /继续工作时/
-  )
+  assert.doesNotMatch(chineseDecoder(marker, { allowed: ['done'] }).instructions, /继续工作时/)
 })
 
 test('text executions default to segment retention while explicit and host durations take precedence', () => {

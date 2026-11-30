@@ -1,5 +1,6 @@
+import type { TaskPlan } from '@velaros-ai/context'
 import { createContextInvocationJournal } from '@velaros-ai/context'
-import { isNonBlankString } from '@velaros-ai/core'
+import { isNonBlankString, toNullable } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import type { GoalControl, GoalState } from '../../system/types/goal.js'
@@ -27,6 +28,8 @@ export interface SessionControlLease {
   readNote(input: RuntimeNoteRead): Promise<RuntimeNoteContent>
   /** 读取原目标及删除墓碑；尚无目标时为 null。 */
   getGoal(): Promise<Nullable<GoalState>>
+  /** 读取当前任务的模型计划，无需打开执行环境。 */
+  getPlan(): Promise<Nullable<TaskPlan>>
   /** 按 baseRevision 改变目标事实；resume 不启动或恢复模型。 */
   controlGoal(input: GoalControl): Promise<GoalState>
   /** 分页读取根会话或持久归属支线的现存事实；沿用共享正文预算，不重建模型请求。 */
@@ -91,6 +94,13 @@ class SessionControl implements SessionControlLease {
     return this.perform(async () => {
       if (!(await this.binding.assertControl(this.id))) return null
       return this.goal.get(this.signal)
+    })
+  }
+
+  public getPlan() {
+    return this.perform(async () => {
+      if (!(await this.binding.assertControl(this.id))) return null
+      return toNullable((await this.options.storage.loadMetadata(this.id))?.task?.plan)
     })
   }
 

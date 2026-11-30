@@ -103,7 +103,11 @@ export interface ActContextPort {
   /** 当前单次模型调用的绝对截止时间。 */
   deadline?(): number
   /** 每次模型请求前给出阶段和控制提醒。 */
-  phase?(): { phase: 'work' | 'maintenance' | 'finalizing'; instructions: string }
+  phase?(): {
+    phase: 'work' | 'maintenance' | 'finalizing'
+    instructions: string
+    promptIds?: readonly string[]
+  }
   /** 运行结束后的租约生命周期。 */
   end?(status: Optional<string>): Promise<void>
   /** 每个新业务回合运行稳定观察。 */
@@ -160,6 +164,9 @@ export interface ActProtocolPort {
 }
 /** 主干循环由 Velaros 统一装配。 */
 export interface ActLoopOptions {
+  /** 平台内建的模型提示词语言，缺省为英文。 */
+  readonly promptLanguage?: 'en' | 'zh'
+
   /** 协议解析独立端口。 */
   readonly protocol: ActProtocolPort
   /** 运行管理器注入的轮边界控制。 */

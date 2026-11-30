@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageName": "@velaros-ai/agent",
-  "acceptedPackageVersion": "10.1.3",
+  "acceptedPackageVersion": "10.2.0",
   "entries": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -10,7 +10,7 @@
         "ActAnswer\ttype\t8b9caf74f5ea3e22bc179d99305f3d8e5713e48ee6cf06b186e33b2b214da8b1",
         "ActChildSession\ttype\td87f890645f88721c1e73eb05f2511f21cad0d58b5877054a4d6e91035bb901d",
         "ActContextPolicy\ttype\ta01ed919bb16efb5de1267d8bfb98e286272c2074302cf0946aa1ae2ce3a8c5a",
-        "ActContextPort\ttype\t996a6fdfcbef3c5b8da73841ede86e636d1e0c9f2435d1e128ea2e32587ad22d",
+        "ActContextPort\ttype\te291a8842e9b7f7077c3d8c4e3b559c6562663f7ecfaad8412165a7e816f60cc",
         "ActDecodedTurn\ttype\t727c814781665a01d4d4112b7f2ae0d890966b74e0c6c04b9053df422adfbe1f",
         "ActEvent\ttype\tdedef3fb4e136d1bc43837336fe4aa109473be8c2f1f89b39115b4ca9042a46d",
         "ActExecutionPort\ttype\tb31b6d120d902f075188272f0d2564db4836c4897b7cc2bdfbdb4636a43273fe",
@@ -21,7 +21,7 @@
         "ActInputFile\ttype\t979a7cd520d1282c394c7d79c9836cd6b0073f0a63f6a98664fb76fc2f66ac8e",
         "ActInteraction\ttype\tf14783be2ff760eb296bd955de41d3ebc434758052475e38a042c5bfd9a685a6",
         "ActLoopControl\ttype\t391e6218edb168b9252f51b4ee59c8997b5556bbd53005206121adc6c29c217d",
-        "ActLoopOptions\ttype\tb72e30cd19f4cc5ab5ce55b2c5e22a9376f7bd12e38a467094d2812bdcb109b0",
+        "ActLoopOptions\ttype\tec32036958f0f3df5ae22fb16c7b5fdb6b6a9b8473d80ffdee2766d9ee1ce3d9",
         "ActPreview\ttype\ted9e9a2584957a5b292ccd1e1f0f8525975edf75b58cceb4ff265c7a84fcdda5",
         "ActProtocolPort\ttype\te92a6ff36edca8c43edf7f9aa85da9a2d35fc979a9744ae9f4f7a352cb7b1b5c",
         "ActRunEvent\ttype\ta78da92c0348b1148f9c0ae3082ae6917e75477897f084ed173287bc14e05945",

@@ -2,37 +2,213 @@ import { isEmpty } from '@velaros-ai/core'
 import type { ModuleDescription } from '@velaros-ai/kernel'
 import type { ScriptPackageDefinition } from '@velaros-ai/script'
 
-import type { RuntimeCapabilityHint, RuntimeInventory } from '../types/inventory.js'
+import { SystemPackageSpecifier } from '../../system/contract/constants.js'
+import { isSystemMember, systemMembers } from '../../system/utils/members.js'
+import { WorkflowStages } from '../contract/constants.js'
+import type {
+  RuntimeCapabilityHint,
+  RuntimeInventory,
+  WorkflowBranch,
+  WorkflowOperation,
+  WorkflowStage,
+} from '../types/inventory.js'
 
+import { prompt } from './prompts.generated.js'
 import { ActRuntimeTuning } from './tuning.js'
+
+/** 工作帧按阶段展示能力和宿主资源，避免维护第二份目录。 */
+export function presentInventory(input: RuntimeInventory) {
+  const { capabilities, branches, ...environment } = input
+  return {
+    ...environment,
+    workflow: Object.fromEntries(
+      WorkflowStages.map((stage) => [
+        stage,
+        {
+          capabilities: capabilities
+            .filter((capability) => capability.stage === stage)
+            .map(({ stage: _stage, ...capability }) => capability),
+          branches: branches
+            ?.filter((branch) => branch.stage === stage)
+            .map(({ stage: _stage, ...branch }) => branch),
+        },
+      ])
+    ),
+  }
+}
+
+/** 按公共入口归类。新领域能力默认落在执行，宿主可以附加更具体的使用分支。 */
+function capabilityStage(module: string, member?: string): WorkflowStage {
+  if (module === SystemPackageSpecifier) {
+    if (member === 'memory' || member === 'goal') return 'orient'
+    if (member === 'modules' || member === 'environment') return 'investigate'
+    if (member === 'executions') return 'verify'
+  }
+  if (
+    [
+      'velaros:web',
+      'velaros:search',
+      'velaros:evidence',
+      'velaros:features',
+      'velaros:skills',
+      'velaros:context-materials',
+      'velaros:code',
+    ].includes(module)
+  )
+    return 'investigate'
+  if (['velaros:devtools', 'velaros:cdp'].includes(module)) return 'verify'
+  return 'execute'
+}
+
+/** 用同一次授权取样生成系统组合包的公共导入入口。 */
+export function systemPackage(modules: readonly string[]): ScriptPackageDefinition {
+  const allowed = new Set(modules)
+  return {
+    specifier: SystemPackageSpecifier,
+    exports: Object.fromEntries(systemMembers((module) => allowed.has(module))),
+  }
+}
+
+/** 分支引用公共入口；隐藏未挂载的操作及其全部宿主数据。 */
+export function visibleWorkflow(
+  branches: readonly WorkflowBranch[],
+  capabilities: readonly RuntimeCapabilityHint[]
+): WorkflowBranch[] {
+  return branches.filter(
+    ({ use }) =>
+      !use ||
+      capabilities.some(
+        ({ module, member, operations }) =>
+          module === use.module && member === use.member && Object.hasOwn(operations, use.operation)
+      )
+  )
+}
+
+/** 平台工具按实际可导入依赖和协议组装；模块操作随后按当前授权过滤。 */
+export function platformWorkflow(
+  language: 'en' | 'zh',
+  packages: RuntimeInventory['packages'],
+  execute: boolean
+): WorkflowBranch[] {
+  const branch = (
+    tool:
+      | 'blobs'
+      | 'notes'
+      | 'organize'
+      | 'store'
+      | 'sessions'
+      | 'execa'
+      | 'ripgrep'
+      | 'project'
+      | 'remember',
+    stage: WorkflowStage,
+    use?: WorkflowOperation,
+    ...dependencies: string[]
+  ): WorkflowBranch => ({
+    id: `platform/${tool}`,
+    stage,
+    use,
+    when: prompt(language, `runtime.workflow.tools.${tool}.when`),
+    guidance: prompt(language, `runtime.workflow.tools.${tool}.guidance`, ...dependencies),
+  })
+  const branches = execute
+    ? [
+        branch('notes', 'execute', {
+          module: SystemPackageSpecifier,
+          member: 'memory',
+          operation: 'update',
+        }),
+        branch('organize', 'orient', {
+          module: SystemPackageSpecifier,
+          member: 'memory',
+          operation: 'organize',
+        }),
+        branch('remember', 'finish', {
+          module: SystemPackageSpecifier,
+          member: 'memory',
+          operation: 'save',
+        }),
+        branch('store', 'execute', {
+          module: SystemPackageSpecifier,
+          member: 'store',
+          operation: 'get',
+        }),
+        branch('sessions', 'execute', { module: 'velaros:sessions', operation: 'ask' }),
+        branch('project', 'execute', { module: 'velaros:project', operation: 'commit' }),
+        branch('blobs', 'execute'),
+      ]
+    : []
+
+  const execa = packages.find(({ name, error }) => name === 'execa' && !error)?.runtimeImport
+  if (execa) {
+    if (execute) branches.push(branch('execa', 'execute', undefined, execa))
+    const ripgrep = packages.find(
+      ({ name, error }) => name === '@vscode/ripgrep' && !error
+    )?.runtimeImport
+    if (ripgrep) branches.push(branch('ripgrep', 'investigate', undefined, ripgrep, execa))
+  }
+  return branches
+}
 
 /** 能力按实际公共导入入口列出；系统成员仍从组合包导入。 */
 export function capabilityHints(
   modules: readonly ModuleDescription[],
-  packages: readonly ScriptPackageDefinition[]
+  packages: readonly ScriptPackageDefinition[],
+  modes: ReadonlyArray<'execute' | 'observe'>
 ): RuntimeCapabilityHint[] {
   return modules.flatMap((description) => {
+    const operations = Object.fromEntries(
+      Object.entries(description.operations)
+        .filter(([, operation]) =>
+          modes.some(
+            (mode) =>
+              (mode === 'execute' || operation.effects === 'none') &&
+              (operation.allowedModes?.includes(mode) ?? true)
+          )
+        )
+        .map(([name, operation]) => [name, operation.summary])
+    )
+    if (isEmpty(Object.keys(operations))) return []
     const entries = packages.flatMap((pkg) =>
       Object.entries(pkg.exports)
         .filter(([, module]) => module === description.binding.moduleId)
         .map(([member]) => ({
           module: pkg.specifier,
           member,
+          stage: capabilityStage(pkg.specifier, member),
           summary: description.summary,
+          operations,
         }))
     )
     return !isEmpty(entries)
       ? entries
-      : [{ module: description.binding.moduleId, summary: description.summary }]
+      : isSystemMember(description.binding.moduleId)
+        ? []
+        : [
+            {
+              module: description.binding.moduleId,
+              stage: capabilityStage(description.binding.moduleId),
+              summary: description.summary,
+              operations,
+            },
+          ]
   })
 }
 
-/** 索引进入动态帧并计入预算；长目录折叠时保留完整数量与发现入口。 */
+/** 工作树优先保留所有能力和操作身份，其次保留用途和环境依赖。 */
 export function boundedInventory(input: RuntimeInventory, maxChars: number): RuntimeInventory {
-  const capabilities = input.capabilities.map((item) => ({
-    ...item,
-    summary: item.summary.slice(0, ActRuntimeTuning.inventorySummaryChars),
+  const capabilityEntries = input.capabilities.map((item) => ({
+    item,
+    operations: Object.entries(item.operations),
   }))
+  const describe = (chars: number, count = capabilityEntries.length) =>
+    capabilityEntries.slice(0, count).map(({ item, operations }) => ({
+      ...item,
+      summary: item.summary.slice(0, chars),
+      operations: Object.fromEntries(
+        operations.map(([name, summary]) => [name, summary.slice(0, chars)])
+      ),
+    }))
   const packages = input.packages.map((item) => ({
     ...item,
     error: item.error?.slice(0, ActRuntimeTuning.inventorySummaryChars),
@@ -41,23 +217,78 @@ export function boundedInventory(input: RuntimeInventory, maxChars: number): Run
     ...item,
     description: item.description.slice(0, ActRuntimeTuning.inventorySummaryChars),
   }))
+  const branches = input.branches?.map((branch) => ({
+    ...branch,
+    resourcesTotal: branch.resources?.length,
+    when: branch.when.slice(0, ActRuntimeTuning.inventorySummaryChars),
+    resources: branch.resources?.map((resource) => ({
+      ...resource,
+      summary: resource.summary.slice(0, ActRuntimeTuning.inventorySummaryChars),
+    })),
+  }))
   const result = {
     ...input,
-    capabilities,
+    capabilities: describe(ActRuntimeTuning.inventorySummaryChars),
     packages,
     skills,
+    branches,
     npm: input.npm && {
       ...input.npm,
       error: input.npm.error?.slice(0, ActRuntimeTuning.inventorySummaryChars),
     },
   }
-  const groups = [capabilities, packages, skills]
-  while (JSON.stringify(result).length > maxChars) {
-    const largest = groups
-      .filter((group) => !isEmpty(group))
-      .sort((left, right) => JSON.stringify(right).length - JSON.stringify(left).length)[0]
-    if (!largest) break
-    largest.pop()
+  const fits = () => JSON.stringify(presentInventory(result)).length <= maxChars
+  if (fits()) return result
+
+  // 在同一预算中保留最大的前缀或摘要长度，避免逐条删除后重建全目录。
+  const fit = (maximum: number, resize: (length: number) => void) => {
+    let lower = 0
+    let upper = maximum
+    while (lower < upper) {
+      const middle = Math.ceil((lower + upper) / 2)
+      resize(middle)
+      if (fits()) lower = middle
+      else upper = middle - 1
+    }
+    resize(lower)
   }
+
+  // 先保留全量模块和方法身份。环境依赖与补充资源可从各自的定向入口恢复。
+  result.capabilities = describe(0)
+  if (branches) {
+    // 指引可能含可执行示例。只在预算不足时折叠长指引，保留分支和资源身份。
+    for (const branch of branches.toReversed()) {
+      if ((branch.guidance?.length ?? 0) <= ActRuntimeTuning.inventorySummaryChars) continue
+      if (fits()) break
+      branch.guidance = undefined
+    }
+  }
+  if (!fits()) fit(packages.length, (count) => (result.packages = packages.slice(0, count)))
+  if (branches) {
+    for (const branch of branches.toReversed()) {
+      if (fits()) break
+      const resources = branch.resources ?? []
+      const optional = resources.filter((resource) => !resource.default).length
+      const minimum = optional === resources.length && optional > 0 ? 1 : 0
+      if (optional <= minimum) continue
+      fit(optional - minimum, (count) => {
+        let remaining = count + minimum
+        branch.resources = resources.filter((resource) => {
+          if (resource.default) return true
+          remaining -= 1
+          return remaining >= 0
+        })
+      })
+    }
+  }
+  if (!fits()) fit(skills.length, (count) => (result.skills = skills.slice(0, count)))
+  if (branches && !fits())
+    fit(branches.length, (count) => (result.branches = branches.slice(0, count)))
+  if (!fits()) fit(capabilityEntries.length, (count) => (result.capabilities = describe(0, count)))
+
+  const visibleCount = result.capabilities.length
+  fit(ActRuntimeTuning.inventorySummaryChars, (chars) => {
+    result.capabilities = describe(chars, visibleCount)
+  })
   return result
 }

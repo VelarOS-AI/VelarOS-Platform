@@ -1,4 +1,4 @@
-import type { ContextContent, ContextRef, ContextViewApi } from '@velaros-ai/context'
+import type { ContextContent, ContextRef } from '@velaros-ai/context'
 import type { ExclusiveSqliteLockApi } from '@velaros-ai/core/utils/ExclusiveSqliteLock'
 import type { ModelHistoryMessage, ModelImage, OperationRuntimeApi } from '@velaros-ai/kernel'
 import type { NodeRuntimeEnvironment } from '@velaros-ai/script'
@@ -54,8 +54,6 @@ export interface MemoryHost {
   readonly longTermMemory?: LongTermMemoryHost
   /** 当前会话的笔记和原文访问。 */
   programs(sessionId: string): MemorySession
-  /** 主模型自己的计划更新口。 */
-  view(sessionId: string): Pick<ContextViewApi, 'updateCapsule'>
   /** 有界整理服务。 */
   readonly maintenance?: ContextMaintenanceHost
 }
@@ -245,17 +243,15 @@ export interface ModulesOperationContext {
   readonly abortSignal: AbortSignal
 }
 
-/** `velaros:system-memory*` 每次调用的宿主上下文：本会话的笔记与原文、计划更新口，以及按装配给出的整理服务与长期记忆作用域。 */
+/** `velaros:system-memory*` 的会话笔记、原文，以及按装配给出的整理服务与长期记忆作用域。 */
 export interface SystemMemoryOperationContext {
   /** 本会话的笔记与原文访问。 */
   readonly memory: MemoryStore
-  /** 本会话的计划更新口。 */
-  readonly plans: Pick<ContextViewApi, 'updateCapsule'>
   /** 本会话的整理服务；没有整理能力的装配不给。 */
   readonly organizer?: MemoryOrganizerPort
   /** 宿主为主会话固定的长期记忆作用域；没装配长期记忆时不给。 */
   readonly longTerm?: MemoryScopePort
-  /** 这次执行的身份：计划更新归属于它。 */
+  /** 当前执行身份，用于核对材料与笔记修改的所有权。 */
   readonly executionId: string
   /** 调用的取消信号。 */
   readonly abortSignal: AbortSignal

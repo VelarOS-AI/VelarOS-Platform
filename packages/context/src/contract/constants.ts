@@ -95,3 +95,11 @@ export const TaskCapsuleLimits = Object.freeze({
   /** 每一条最多多少字符。 */
   itemChars: 1000,
 })
+
+/** 模型任务计划的存储和运行协议共用同一上限。 */
+export const TaskPlanLimits = Object.freeze({
+  /** 单个任务最多保留的计划步骤数。 */
+  steps: 16,
+  /** 每个计划步骤标题的 UTF-16 字符上限。 */
+  titleChars: 160,
+})

@@ -2110,8 +2110,8 @@ test('INV-42 fitting requests expose repeated material gaps to the main model wi
   for await (const event of service.submit('work')) expect(typeof event.type).toBe('string')
   // 缺页是工作集提示，实际容量仍足够，不另起一条模型工作流。
   expect(reasons.filter((reason) => reason === 'pressure')).toEqual([])
-  expect(overloads.at(-1)).toMatch(/3 次读回/)
-  expect(overloads.at(-1)).toContain('按需读取大段原文')
+  expect(overloads.at(-1)).toMatch(/reread material .* 3 times/)
+  expect(overloads.at(-1)).toContain('read long originals as needed')
   expect(overloads.at(-1)).not.toContain('observe')
   await service.close()
 })
@@ -4415,7 +4415,7 @@ test.each(['fits', 'overflow', 'window', 'provider-reject', 'timeout', 'abort'] 
     f.options.limits = { ...f.options.limits, timeoutMs: mode === 'timeout' ? 100 : 2000 }
     if (mode === 'window') f.options.frames.policy = { windowTokens: 2000 }
     f.options.model.estimate = async (request) => {
-      const repair = request.protocol?.includes('本帧上次响应未通过校验')
+      const repair = request.protocol?.includes('The previous response failed validation')
       if (repair && (mode === 'timeout' || mode === 'abort')) {
         if (mode === 'abort') abortTimer = setTimeout(() => controller.abort(), 20)
         return new Promise(() => {})

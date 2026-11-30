@@ -7,7 +7,7 @@ import type { RuntimeInstructionBlock, RuntimeInstructionManifest } from '../typ
 /** 装配和导出共享同一份正文；启用块按既有分隔符逐字拼接。 */
 export function assembleInstructionManifest(
   blocks: ReadonlyArray<Omit<RuntimeInstructionBlock, 'revision'>>
-): RuntimeInstructionManifest {
+): Omit<RuntimeInstructionManifest, 'language'> {
   const ids = new Set<string>()
   const resolved = blocks.map((block) => {
     if (ids.has(block.id)) throw new AppError('INVARIANT', `重复指令块：${block.id}`)

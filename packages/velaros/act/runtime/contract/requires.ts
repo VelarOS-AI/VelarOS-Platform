@@ -161,6 +161,9 @@ export interface ContextMaintenanceOptions {
 
 /** 正式 Runtime 的单一装配入口。 */
 export interface VelarosRuntimeOptions {
+  /** 平台内建的模型提示词语言，缺省为英文。 */
+  readonly promptLanguage?: 'en' | 'zh'
+
   /** 在主会话或业务子会话打开前装配独立上下文；返回资源由对应会话持有。 */
   prepareSession?(
     request: RuntimeSessionContextRequest,
@@ -425,6 +428,9 @@ import type { NpmClientApi } from '@velaros-ai/velaros/execution'
 
 /** 完成任务的后台记忆整理；材料与记忆作用域沿用宿主现有端口。 */
 export interface MemoryConsolidationOptions {
+  /** 本次内建知识整理提示词的语言，缺省为英文。 */
+  readonly promptLanguage?: 'en' | 'zh'
+
   /** 复用宿主解析的模型驱动。 */
   readonly model: ModelDriver
   /** 已完成任务的固定归档范围。 */

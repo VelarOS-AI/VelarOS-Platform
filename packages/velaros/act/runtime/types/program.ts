@@ -1,3 +1,4 @@
+import type { TaskPlan, TaskPlanStep } from '@velaros-ai/context'
 import type { CodeProgramRequest } from '@velaros-ai/script'
 
 import type { ObservationHistoryRequest } from './observation.js'
@@ -6,6 +7,8 @@ import type { ScriptSubmission } from './session.js'
 
 /** 完整响应内已经绑定原文与参数的程序提交。 */
 export interface ScriptProtocolSubmission {
+  /** 模型提交的可选计划快照，同一完整响应只允许一个。 */
+  readonly plan?: readonly TaskPlanStep[]
   /** 稳定观察更新或显式清除。 */
   readonly observe?: LooseOptional<ScriptSubmission['observe']>
   /** 按原文出现顺序执行的程序。 */
@@ -16,6 +19,12 @@ export interface ScriptProtocolSubmission {
     /** 仅共用编译器验证结构化控制后签发，不能由程序载荷设置。 */
     readonly control?: true | 'wait'
   }>
+}
+
+/** 与本次模型接纳的逻辑任务和运行租约绑定的计划变更。 */
+export interface PreparedTaskPlan {
+  readonly plan: TaskPlan
+  readonly leaseId: string
 }
 
 /** 检查后的候选程序，发布前不改变持久会话状态。 */

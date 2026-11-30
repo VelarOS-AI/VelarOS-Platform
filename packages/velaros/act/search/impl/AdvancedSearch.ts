@@ -30,6 +30,7 @@ import type {
   SearchResult,
   SearchState,
 } from '../types.js'
+import { prompt } from '../utils/prompts.generated.js'
 import { checkSearchRequest } from '../utils/requests.js'
 import { SearchTuning } from '../utils/tuning.js'
 
@@ -60,6 +61,9 @@ export interface AdvancedSearchApi {
 
 /** 搜索的装配依赖，避免创建第二套运行时。 */
 export interface AdvancedSearchDependencies {
+  /** 当前会话使用的内置模型提示词语言，缺省为英文。 */
+  readonly promptLanguage?: 'en' | 'zh'
+
   /** 搜索与全部模型支线共用的活动权、调用队列和祖先总账。 */
   readonly tools: ModelToolRuntimeApi
   /** 同一可靠存储。 */
@@ -432,6 +436,7 @@ export class AdvancedSearch implements AdvancedSearchApi {
       ])
       let saveTail = Promise.resolve()
       activation = new SearchActivation(state, {
+        promptLanguage: this.dependencies.promptLanguage,
         profile: { ...profile },
         model: this.dependencies.options.model,
         evidence: this.dependencies.evidence,
@@ -471,7 +476,7 @@ export class AdvancedSearch implements AdvancedSearchApi {
               target: item.target,
               stamp: item.stamp,
             })),
-            instructions: '按授权来源查询，返回证据、缺口和结论。',
+            instructions: prompt(this.dependencies.promptLanguage, 'search.worker.intent'),
           }),
           signal
         )) {

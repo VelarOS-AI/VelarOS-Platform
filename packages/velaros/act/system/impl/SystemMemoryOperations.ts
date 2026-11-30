@@ -3,10 +3,9 @@
  * 接口在本文件的类上方，按装配分三份：当前任务的工作记忆 `SystemMemoryOperationsWorkingApi`、安排整理的 `SystemMemoryOperationsOrganizeApi`、
  * 跨会话的长期记忆 `SystemMemoryOperationsLongTermApi`；四种合同投影（velaros:system-memory-local / system-memory / system-memory-persistent-local /
  * system-memory-persistent）各挂自己拿得到的那几份，实现是同一个类。
- * 工作记忆经会话的笔记存储与计划口读写，长期记忆复用 `velaros:memory` 的操作与宿主固定的作用域；上限由各自的存储核对。
+ * 工作记忆经会话的笔记存储读写，长期记忆复用 `velaros:memory` 的操作与宿主固定的作用域；上限由各自的存储核对。
  */
 
-import type { TaskCapsule } from '@velaros-ai/context'
 import { isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type {
@@ -42,7 +41,7 @@ import { assembledPort } from '../utils/ports.js'
 /**
  * @AgentView
  * 当前任务的工作记忆：用户输入、脚本、执行结果、笔记与交付物都按原文归档，list 查目录、read 按引用读原文（读取不续租、不重跑脚本）。
- * update 维护自己的笔记（key + baseRevision），plan 维护任务计划；retain、release 调整笔记与执行结果是否自动展示。笔记与计划是你的解释，不能覆盖真实回执。
+ * update 维护自己的笔记（key + baseRevision），retain、release 调整笔记与执行结果是否自动展示。笔记是你的解释，不能覆盖真实回执。
  * 改动只能在 execute 里做。
  */
 export interface SystemMemoryOperationsWorkingApi {
@@ -68,11 +67,6 @@ export interface SystemMemoryOperationsWorkingApi {
    * @OperationModes execute
    */
   update(input: WorkspaceUpdate, ctx: SystemMemoryOperationContext): Promise<WorkspaceEntry>
-  /** @AgentView 改自己的任务计划：只给要改的字段，其余保留，交回整份计划。
-   * @OperationEffect write
-   * @OperationModes execute
-   */
-  plan(input: Partial<TaskCapsule>, ctx: SystemMemoryOperationContext): Promise<TaskCapsule>
   /** @AgentView 保留一份笔记或执行结果的自动展示；不重跑脚本。
    * @OperationEffect write
    * @OperationModes execute
@@ -168,14 +162,6 @@ export class SystemMemoryOperations implements SystemMemoryOperationsApi {
   ): Promise<WorkspaceEntry> {
     ctx.abortSignal.throwIfAborted()
     return ctx.memory.update(input, ctx.abortSignal)
-  }
-
-  public async plan(
-    input: Partial<TaskCapsule>,
-    ctx: SystemMemoryOperationContext
-  ): Promise<TaskCapsule> {
-    ctx.abortSignal.throwIfAborted()
-    return ctx.plans.updateCapsule(input, ctx.abortSignal, ctx.executionId)
   }
 
   public async retain(

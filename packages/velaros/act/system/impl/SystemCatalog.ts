@@ -15,6 +15,7 @@ import type {
   SystemModuleQuery,
 } from '../types/modules.js'
 import { isSystemMember, systemMembers } from '../utils/members.js'
+import { selectModuleExports } from '../utils/module-declaration.js'
 
 /** 当前会话的规范包目录。 */
 export interface SystemCatalogApi {
@@ -31,30 +32,24 @@ export class SystemCatalog implements SystemCatalogApi {
 
   public list(sessionId: string, query: SystemModuleQuery): SystemModulePage {
     const available = this.available(sessionId)
-    const members = systemMembers((id) => available.some((item) => item.binding.moduleId === id))
+    const byId = new Map(available.map((item) => [item.binding.moduleId, item]))
+    const members = query.space === 'capability' ? [] : systemMembers((id) => byId.has(id))
     const memory = members.find(([name]) => name === 'memory')
-    const organize =
-      memory &&
-      available.find((item) => item.binding.moduleId === memory[1])!.operations.includes('organize')
-    const system: SystemModuleCard = {
+    const organize = memory && byId.get(memory[1])!.operations.includes('organize')
+    const system = {
       specifier: SystemPackageSpecifier,
-      space: 'system',
+      space: 'system' as const,
       summary: `发现能力，维护记忆、共享状态与材料引用${organize ? '、上下文整理' : ''}`,
-      exports: members.map(([name]) => name),
-      contentRevision: this.systemRevision(members),
       operations: members.flatMap(([name, id]) =>
-        available
-          .find((item) => item.binding.moduleId === id)!
-          .operations.map((operation) => `${name}.${operation}`)
+        byId.get(id)!.operations.map((operation) => `${name}.${operation}`)
       ),
     }
     const capabilities = available
       .filter((item) => !isSystemMember(item.binding.moduleId))
-      .map((item): SystemModuleCard => ({
+      .map((item) => ({
         ...item,
         specifier: item.binding.moduleId,
-        space: 'capability',
-        ...this.moduleIndex(this.host.kernel().describe(item.binding.moduleId)),
+        space: 'capability' as const,
       }))
     const keyword = query.query?.trim().toLowerCase()
     const cards = [...(isEmpty(members) ? [] : [system]), ...capabilities]
@@ -74,7 +69,15 @@ export class SystemCatalog implements SystemCatalogApi {
       SystemCatalogLimits.maxPage
     )
     return {
-      items: cards.slice(offset, offset + limit),
+      items: cards.slice(offset, offset + limit).map((card): SystemModuleCard => ({
+        ...card,
+        ...(card.space === 'system'
+          ? {
+              exports: members.map(([name]) => name),
+              contentRevision: this.systemRevision(members),
+            }
+          : this.moduleIndex(this.host.kernel().describe(card.specifier))),
+      })),
       nextOffset: offset + limit < cards.length ? offset + limit : null,
     }
   }
@@ -92,52 +95,43 @@ export class SystemCatalog implements SystemCatalogApi {
         `exports 必须包含 1 到 ${SystemCatalogLimits.maxExports} 个非空导出名`
       )
     const includeTemplate = input.template ?? isUndefined(selectedNames)
-    const available = this.available(sessionId)
-    const members = systemMembers((id) => available.some((item) => item.binding.moduleId === id))
     if (module !== SystemPackageSpecifier) {
       if (isSystemMember(module) || !this.host.allows(sessionId, module))
         throw new AppError('CAPABILITY_DENIED', '当前会话没有此能力')
-      const description = this.host.kernel().describe(module)
+      const full = this.host.kernel().describe(module)
+      const description = selectModuleExports(full, selectedNames)
       // 外部接入的模块（MCP）没有用法示例，交回空字符串，模型不必为它另写分支
       const template = description.template ?? ''
-      const index = this.moduleIndex(description)
-      const described: SystemModuleDescription = {
+      const index = this.moduleIndex(full)
+      return {
         ...description,
         template: includeTemplate ? template : '',
         contentRevision: index.contentRevision,
         specifier: module,
         space: 'capability',
       }
-      if (isUndefined(selectedNames)) return described
-      // 给了导出名：只交回它与它用到的类型，操作说明也只留它自己的
-      const slice = scriptPackageCompiler.sliceExports(
-        description.declarations,
-        module,
-        selectedNames
-      )
-      if (isNull(slice.declarations))
-        throw new AppError(
-          'MODULE_EXPORT',
-          `${module} 没有 ${slice.missing.join('、')}；它导出的有：${slice.exports.join('、')}`
-        )
-      return {
-        ...described,
-        declarations: slice.declarations,
-        operations: Object.fromEntries(
-          [...new Set(selectedNames)].flatMap((name) =>
-            isUndefined(description.operations[name]) ? [] : [[name, description.operations[name]]]
-          )
-        ),
-      }
     }
+    const available = new Set(this.available(sessionId).map((item) => item.binding.moduleId))
+    const members = systemMembers((id) => available.has(id))
+    const requestedMembers = selectedNames?.map((name) => name.split('.', 1)[0]!)
     const selected = members.filter(
-      ([name]) => isUndefined(selectedNames) || selectedNames.includes(name)
+      ([name]) => isUndefined(requestedMembers) || requestedMembers.includes(name)
     )
-    if (selectedNames?.some((name) => !selected.some(([memberName]) => memberName === name)))
+    if (requestedMembers?.some((name) => !selected.some(([memberName]) => memberName === name)))
       throw new AppError('CAPABILITY_DENIED', '系统成员不存在或未授权')
     if (isEmpty(selected)) throw new AppError('CAPABILITY_DENIED', '系统成员不存在或未授权')
     const descriptions = Object.fromEntries(
-      selected.map(([name, id]) => [name, this.host.kernel().describe(id)])
+      selected.map(([name, id]) => [
+        name,
+        selectModuleExports(
+          this.host.kernel().describe(id),
+          selectedNames?.includes(name)
+            ? undefined
+            : selectedNames
+                ?.filter((qualified) => qualified.startsWith(`${name}.`))
+                .map((qualified) => qualified.slice(name.length + 1))
+        ),
+      ])
     )
     const compiled = scriptPackageCompiler.compile(
       [{ specifier: SystemPackageSpecifier, exports: Object.fromEntries(selected) }],
@@ -167,7 +161,9 @@ export class SystemCatalog implements SystemCatalogApi {
       template: !includeTemplate
         ? ''
         : selectedNames && selected.length === 1
-          ? (descriptions[selected[0]![0]]!.template ?? '')
+          ? selectedNames.includes(selected[0]![0])
+            ? (descriptions[selected[0]![0]]!.template ?? '')
+            : ''
           : `// 当前成员：${selected.map(([name]) => name).join(', ')}\nimport {output} from 'velaros';\nimport * as system from 'velaros:system';\nasync function usage(){output(Object.keys(system));}`,
     }
   }

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import ts from 'typescript'
 
 import { createModuleExportSlicer } from '../src/utils/compiler'
-import { nodeOperationDeclarations } from '../src/utils/node-client'
+import { nodeCapabilityDocumentation } from '../src/utils/node-client'
 
 test('单操作文档保留注释和递归类型闭包，隔离其他操作与示例参数', () => {
   const source = `/** 所有操作共享当前授权队列。 */
@@ -13,7 +13,14 @@ test('单操作文档保留注释和递归类型闭包，隔离其他操作与�
     type Status = 'waiting' | 'done';
     interface Save { secret: string; }
   }`
-  const docs = nodeOperationDeclarations(source, 'velaros:queue', ['list', 'save'])
+  const { declarations, operationDocs: docs } = nodeCapabilityDocumentation(
+    source,
+    'velaros:queue',
+    ['list', 'save']
+  )
+  expect(declarations).toContain('function list')
+  expect(declarations).toContain('function save')
+  expect(docs.list).toContain('import * as capability from "velaros:queue";')
   expect(docs.list).toContain('读取当前队列')
   expect(docs.list).toContain('interface Item')
   expect(docs.list).toContain('type Status')
@@ -52,10 +59,6 @@ test('批量切片的类型闭包互不污染，空选择和缺失操作仍明�
     exports: ['read', 'write'],
     missing: ['absent'],
   })
-  expect(nodeOperationDeclarations(source, 'velaros:queue', ['read', 'absent'])).toHaveProperty(
-    'read'
-  )
-  expect(
-    Object.keys(nodeOperationDeclarations(source, 'velaros:queue', ['read', 'absent']))
-  ).toEqual(['read'])
+  const { operationDocs } = nodeCapabilityDocumentation(source, 'velaros:queue', ['read', 'absent'])
+  expect(Object.keys(operationDocs)).toEqual(['read'])
 })

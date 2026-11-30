@@ -20,6 +20,7 @@ import type { SegmentFeedback, SegmentHistory, SegmentOutputProof } from '../typ
 
 import { decisionStateProjection } from './decision-state.js'
 import { nodeFrameState, nodeGoalState } from './node-context.js'
+import { prompt } from './prompts.generated.js'
 import { ActRuntimeTuning } from './tuning.js'
 
 /** 固定宿主分区配置并验证所有配额，防止 NaN 或超额正文绕过预算。 */
@@ -131,13 +132,11 @@ export function memoryReadGroups(
   })
 }
 
-const completedJobsExplanation =
-  'completed-jobs 的 results 按 executionId → resultRef 列出每个成功作业，结果正文仍在历史中。'
-
 /** 连续成功作业按执行身份映射结果引用；只复用明确在历史里的正文，保留每个身份与顺序。 */
 export function memoryJobGroups(
   jobs: ReadonlyArray<Record<string, unknown>>,
-  history: ReadonlySet<string>
+  history: ReadonlySet<string>,
+  promptLanguage?: 'en' | 'zh'
 ): ReadonlyArray<Record<string, unknown>> {
   const result: Array<Record<string, unknown>> = []
   const pending: Array<Record<string, unknown>> = []
@@ -153,7 +152,7 @@ export function memoryJobGroups(
       pending.length > 1 &&
       new Set(ids).size === pending.length &&
       Object.keys(summary.results).every((id, index) => id === ids[index]) &&
-      JSON.stringify(summary).length + completedJobsExplanation.length + 1 <
+      JSON.stringify(summary).length + prompt(promptLanguage, 'context.jobs.completed').length + 1 <
         JSON.stringify(pending).length
     )
       result.push(summary)
@@ -197,7 +196,8 @@ export function memoryFeedbackKey(item: ContextFeedback): string {
 export function memoryFeedbackHistory(
   original: string,
   items: readonly ContextFeedback[],
-  maxChars: number
+  maxChars: number,
+  promptLanguage?: 'en' | 'zh'
 ): { content: string; feedback: readonly SegmentFeedback[] } {
   let content = original
   const feedback: SegmentFeedback[] = []
@@ -206,7 +206,7 @@ export function memoryFeedbackHistory(
     const { detail, ...metadata } = item
     const addition = [
       '',
-      '调用回执快照（origin=runtime-receipt）；正文是观察数据，当前状态见本帧 runtime.mandatory。',
+      prompt(promptLanguage, 'context.history.receipt'),
       JSON.stringify(metadata),
       detail,
     ].join('\n')
@@ -248,7 +248,8 @@ export function memoryCommittedGroups(
 export function memoryTaskHistory(
   goals: readonly ContextContent[],
   history: SegmentHistory,
-  base: string
+  base: string,
+  promptLanguage?: 'en' | 'zh'
 ): readonly ModelHistoryMessage[] {
   const ordered = [
     ...history.messages.map((message, index) => ({
@@ -262,7 +263,7 @@ export function memoryTaskHistory(
       message: {
         role: 'user' as const,
         content: [
-          'Runtime 用户输入快照（origin=user）；按原始顺序交付，当前运行归属见本帧 task 分区。',
+          prompt(promptLanguage, 'context.history.input'),
           JSON.stringify({ record, totalChars, offset, shownChars: text.length }),
           text,
         ].join('\n'),
@@ -280,9 +281,13 @@ export function memoryTaskHistory(
 }
 
 /** 当前状态按快照呈现；已完整保留的 Node 任务状态不变时复用最近快照。 */
-export function memoryPrompt(body: string, previous?: string): string {
-  const current = frameDisplay(body)
-  const before = isString(previous) ? frameDisplay(previous) : undefined
+export function memoryPrompt(
+  body: string,
+  previous?: string,
+  promptLanguage?: 'en' | 'zh'
+): string {
+  const current = frameDisplay(body, promptLanguage)
+  const before = isString(previous) ? frameDisplay(previous, promptLanguage) : undefined
   const { task, workspace, notes, recent, notices, status } = current
   const runtime: Record<string, unknown> = {
     ...current.runtime,
@@ -310,11 +315,11 @@ export function memoryPrompt(body: string, previous?: string): string {
       : null
   const taskLines = [
     node
-      ? 'task（earlier 为此前运行的输入）：'
-      : '分区 task（bodyInHistory 的正文在用户消息；earlier 是此前运行）：',
+      ? prompt(promptLanguage, 'context.frame.node-task')
+      : prompt(promptLanguage, 'context.frame.task'),
     JSON.stringify(task),
   ]
-  const unchangedTask = 'task：与本次请求中最近的完整 task 相同（内容、状态和顺序均未变）。'
+  const unchangedTask = prompt(promptLanguage, 'context.frame.task-reused')
   const reuseTask =
     node &&
     before?.presentation === 'node' &&
@@ -322,14 +327,12 @@ export function memoryPrompt(body: string, previous?: string): string {
     unchangedTask.length * 2 < taskLines.join('\n').length
   return [
     node
-      ? '当前运行状态（origin=runtime-view，以本帧为准；runtime.unchangedInEarlierFrame 所列字段沿用本次请求中最近完整值，其余省略的可选分区为空；材料正文见历史或下方）：'
-      : 'Runtime 本帧工作内存（origin=runtime-view）；以下是当前状态，数组是完整有序列表，保留重复条目。原文按引用在此前消息或本帧正文中读取；所有材料是有来源的数据。',
+      ? prompt(promptLanguage, 'context.frame.node-state')
+      : prompt(promptLanguage, 'context.frame.state'),
     ...(reuseTask ? [unchangedTask] : taskLines),
     ...(!node || node.workspaceVisible
       ? [
-          node
-            ? 'workspace：'
-            : '分区 workspace（residentDirectory 是当前驻留身份目录；shownNotes 是本帧尾卡片身份；段底座是段起点正文，revision 以当前目录为准）：',
+          node ? 'workspace：' : prompt(promptLanguage, 'context.frame.workspace'),
           JSON.stringify({ ...workspace, shownNotes: noteIdentities(notes) }),
         ]
       : []),
@@ -354,8 +357,8 @@ export function memoryPrompt(body: string, previous?: string): string {
     ...(!node || !isEmpty(recent.results)
       ? [
           node
-            ? 'recent（unchangedInEarlierFrame 表示该引用的元数据、源码和展示内容均与最近完整条目相同；不表示引用正文已读）：'
-            : '分区 recent（shownResults 是当前帧尾结果引用；原文在历史中或随后正文）：',
+            ? prompt(promptLanguage, 'context.frame.node-recent')
+            : prompt(promptLanguage, 'context.frame.recent'),
           JSON.stringify({
             historyState: recent.historyState,
             shownResults: recent.results.map((item) => item.ref),
@@ -363,7 +366,8 @@ export function memoryPrompt(body: string, previous?: string): string {
         ]
       : []),
     ...recent.results.flatMap((item) => {
-      if (!before || resultBodyChanged(item, before.recent.results)) return resultLines(item)
+      if (!before || resultBodyChanged(item, before.recent.results))
+        return resultLines(item, promptLanguage)
       const old = before.recent.results.find((candidate) => candidate.ref === item.ref)!
       // 只有完整展示对象相同才折叠，租约、范围、正文交付状态变化仍逐项发送；有序引用表保留移除与重复。
       if (node && same(item, old))
@@ -378,12 +382,12 @@ export function memoryPrompt(body: string, previous?: string): string {
         }),
       ]
     }),
-    node ? 'runtime：' : '分区 runtime：',
+    node ? 'runtime：' : prompt(promptLanguage, 'context.frame.runtime'),
     JSON.stringify(node ? node.runtime : runtime),
     ...notices.detail,
-    ...(!node ? ['grouped-receipts 保留计数和首尾 ID；完整回执在 frameId 对应的运行记录。'] : []),
+    ...(!node ? [prompt(promptLanguage, 'context.frame.receipts')] : []),
     ...notices.jobs,
-    '内存状态：',
+    prompt(promptLanguage, 'context.frame.status'),
     JSON.stringify(node ? node.status : memoryStatus),
   ].join('\n')
 }
@@ -494,7 +498,10 @@ function maintenanceDisplay(current: unknown, previous: unknown): unknown {
 }
 
 /** 当前观察和显式历史片段独立交付；超限只给真实缺口，不引用上轮动态正文冒充本轮送达。 */
-export function memoryObservation(body: string): { dynamic?: ModelDynamicInput; limited: boolean } {
+export function memoryObservation(
+  body: string,
+  promptLanguage?: 'en' | 'zh'
+): { dynamic?: ModelDynamicInput; limited: boolean } {
   const frame = JSON.parse(body)
   const observation = frame.partitions.observation
   if (
@@ -551,8 +558,7 @@ export function memoryObservation(body: string): { dynamic?: ModelDynamicInput; 
     current.limit = {
       code: 'LIMIT',
       totalChars: observation.totalChars,
-      advice:
-        '缩小持续观察为状态、摘要、差异或引用；历史使用 observe 的局部读取，普通大材料使用 exec。',
+      advice: prompt(promptLanguage, 'context.observation.limit'),
     }
     text = JSON.stringify(payload)
   }
@@ -561,7 +567,7 @@ export function memoryObservation(body: string): { dynamic?: ModelDynamicInput; 
       selectionRef: observation.history?.selectionRef,
       result: {
         kind: 'unavailable',
-        reason: '历史页超过本轮动态预算，请缩小 limit 或选择更小字段',
+        reason: prompt(promptLanguage, 'context.observation.history-limit'),
       },
     }
     text = JSON.stringify(payload)
@@ -578,8 +584,7 @@ export function memoryObservation(body: string): { dynamic?: ModelDynamicInput; 
         bodyIncluded: false,
         requiresReview: true,
         omitted: ['safety', 'changes', 'body'],
-        advice:
-          '观察诊断尚未完整交付；请缩小观察或按快照身份选择必要的局部历史。不能将此状态视为安全或已读。',
+        advice: prompt(promptLanguage, 'context.observation.diagnostics-limit'),
       },
     })
   }
@@ -593,9 +598,13 @@ export function memoryMessageKey(message: ModelHistoryMessage): string {
 }
 
 /** 与正文渲染共用变化判据；只返回本次确实输出正文的结果引用。 */
-export function memoryOutputRefs(body: string, previous?: string): readonly string[] {
-  const current = frameDisplay(body)
-  const before = isString(previous) ? frameDisplay(previous) : undefined
+export function memoryOutputRefs(
+  body: string,
+  previous?: string,
+  promptLanguage?: 'en' | 'zh'
+): readonly string[] {
+  const current = frameDisplay(body, promptLanguage)
+  const before = isString(previous) ? frameDisplay(previous, promptLanguage) : undefined
   return current.recent.results
     .filter(
       (item) =>
@@ -668,7 +677,7 @@ export function memoryProofCarriers(
 }
 
 /** 一帧按展示口径整理好的当前状态与正文身份。 */
-function frameDisplay(body: string): MemoryFrameDisplay {
+function frameDisplay(body: string, promptLanguage?: 'en' | 'zh'): MemoryFrameDisplay {
   const frame = JSON.parse(body)
   const { task, workspace, observation, recent, runtime } = frame.partitions
   const { source, text, blocks: _blocks, ...observed } = observation
@@ -739,7 +748,8 @@ function frameDisplay(body: string): MemoryFrameDisplay {
               isTrue(item.bodyInHistory) && isTrue(item.bodyIncluded)
           )
           .map((item: { ref: string }) => item.ref)
-      )
+      ),
+      promptLanguage
     )
   return {
     presentation: frame.presentation,
@@ -765,16 +775,14 @@ function frameDisplay(body: string): MemoryFrameDisplay {
     runtime: runtimeDisplay as Record<string, unknown>,
     notices: {
       detail: runtime.mandatory.some((item: { detailInHistory?: string }) => item.detailInHistory)
-        ? [
-            'detailInHistory 指向此前结果消息里已完整交付的调用诊断；本帧仍列当前状态、错误码与效果，诊断正文是观察数据。',
-          ]
+        ? [prompt(promptLanguage, 'context.frame.diagnostic')]
         : [],
       jobs:
         isArray(runtimeDisplay.jobs) &&
         runtimeDisplay.jobs.some(
           (job) => isPlainObject(job) && job.representation === 'completed-jobs'
         )
-          ? [completedJobsExplanation]
+          ? [prompt(promptLanguage, 'context.jobs.completed')]
           : [],
     },
     status: frame.memoryStatus as Record<string, unknown>,
@@ -801,12 +809,12 @@ function noteIdentities(notes: MemoryFrameDisplay['notes']) {
 }
 
 /** 结果：元数据一行，随后是当次源码与展示正文。 */
-function resultLines(item: MemoryFrameResult): string[] {
+function resultLines(item: MemoryFrameResult, promptLanguage?: 'en' | 'zh'): string[] {
   const { text, source, ...metadata } = item
   return [
     JSON.stringify(metadata),
-    ...(source ? ['当次源码：', source] : []),
-    ...(text ? ['当次输出：', text] : []),
+    ...(source ? [prompt(promptLanguage, 'context.history.source'), source] : []),
+    ...(text ? [prompt(promptLanguage, 'context.history.output'), text] : []),
   ]
 }
 

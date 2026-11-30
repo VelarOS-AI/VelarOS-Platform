@@ -15,6 +15,7 @@ const searchProfile = Object.freeze({
   projectionChars: 48_000,
   sourceQueries: 128,
   candidates: 256,
+  reads: 128,
   readBytes: 2_000_000,
 })
 

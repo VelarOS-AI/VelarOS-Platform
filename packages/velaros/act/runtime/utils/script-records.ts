@@ -1,3 +1,4 @@
+import { TaskPlanLimits } from '@velaros-ai/context'
 import {
   isBoolean,
   isEmpty,
@@ -36,6 +37,8 @@ export function compileScriptRecords(
     blobs[name] = record.body
   }
   let observe: ScriptProtocolSubmission['observe']
+  let plan: ScriptProtocolSubmission['plan']
+  let planOnly = false
   const executions: Array<ScriptProtocolSubmission['executions'][number]> = []
   for (const record of records.filter((record) => record.kind !== 'blobs')) {
     if (record.args.length > 1) throw protocolFailure('程序声明最多接受一个选项对象', record.line)
@@ -50,8 +53,34 @@ export function compileScriptRecords(
       clear,
       history,
       format,
+      plan: steps,
       ...fields
     } = options as Record<string, unknown>
+    if (!isUndefined(steps)) {
+      if (record.kind !== 'execute' || !isUndefined(control) || !isUndefined(plan))
+        throw protocolFailure('只允许为一次业务执行提交计划，执行控制不接受计划', record.line)
+      try {
+        const checked = modelRequestEncoder.output(
+          { type: 'json', name: 'exec', description: '任务计划', schema: executionSchema },
+          { code: '', options: { plan: steps } }
+        ) as NativeExecutionInput
+        plan = checked.options!.plan!
+        if (
+          plan.length > TaskPlanLimits.steps ||
+          plan.some(({ title }) => !title.trim() || title.length > TaskPlanLimits.titleChars)
+        )
+          throw protocolFailure(
+            `计划最多 ${TaskPlanLimits.steps} 步，标题需有 1 到 ${TaskPlanLimits.titleChars} 个字符`,
+            record.line
+          )
+      } catch (error) {
+        throw protocolFailure(error instanceof Error ? error.message : String(error), record.line)
+      }
+      if (!record.body.trim() && Object.keys(options).length === 1 && isEmpty(Object.keys(blobs))) {
+        planOnly = true
+        continue
+      }
+    }
     if (record.kind === 'observe' && !isUndefined(observe))
       throw protocolFailure('一份响应最多更新一次观察', record.line)
     if (
@@ -216,5 +245,7 @@ export function compileScriptRecords(
     if (record.kind === 'observe') observe = parsed.observe
     else executions.push({ program: parsed.execute!, async: background })
   }
-  return { observe, executions }
+  if (planOnly && (!isEmpty(executions) || !isUndefined(observe)))
+    throw protocolFailure('独立更新计划时只提交一个空源码声明')
+  return isUndefined(plan) ? { observe, executions } : { observe, executions, plan }
 }

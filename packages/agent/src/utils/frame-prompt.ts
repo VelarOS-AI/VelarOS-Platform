@@ -3,6 +3,8 @@ import { modelRequestEncoder, type ModelTurnRequest } from '@velaros-ai/kernel'
 
 import type { ActImage } from '../types/act.js'
 
+import { prompt } from './prompts.generated.js'
+
 /** 按完整身份和重复次数核对附件；失效返回 undefined，仍有效的附件不在帧尾重复发送。 */
 export function remainingFrameImages(
   current: readonly ActImage[],
@@ -23,18 +25,20 @@ export function remainingFrameImages(
   return remaining
 }
 
-/** 本帧协议段的标题；运行说明告诉模型控制标记只在这一段给出。 */
-const FrameHeading = '本帧协议（宿主生成；控制标记以最后出现的这一段为准）：'
-
 /**
  * 稳定材料与本轮协议分别编码；协议和动态观察处于不保留的尾区，
  * 不随已接受的稳定帧进入下一轮缓存前缀。
  */
-export function framedRequest(request: ModelTurnRequest, frame: string): ModelTurnRequest {
+export function framedRequest(
+  request: ModelTurnRequest,
+  frame: string,
+  promptLanguage?: 'en' | 'zh'
+): ModelTurnRequest {
   return {
     ...request,
-    compiledPrompt: modelRequestEncoder.encode(request),
-    protocol: `${request.response.type === 'tools' ? '本轮执行要求：' : FrameHeading}\n${frame}`,
+    promptLanguage,
+    compiledPrompt: modelRequestEncoder.encode({ ...request, promptLanguage }),
+    protocol: `${request.response.type === 'tools' ? prompt(promptLanguage, 'frame.heading.tools') : prompt(promptLanguage, 'frame.heading.text')}\n${frame}`,
   }
 }
 

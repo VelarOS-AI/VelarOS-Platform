@@ -28,6 +28,7 @@ import {
 } from '../../../dist/act/runtime/node.js'
 import { memoryObservation, memoryPrompt } from '../../../dist/act/runtime/utils/context-memory.js'
 import { executionPolicy } from '../../../dist/act/runtime/utils/execution-policy.js'
+import { platformWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
 import { createEnvironmentRegistry } from '../../../dist/act/system/index.js'
 import { createLocalShellHost } from '../../../dist/execution/local.js'
 import { skillCapabilityModules } from '../../../dist/skills/index.js'
@@ -1462,7 +1463,7 @@ test('runtime delivers native output to the next model turn with a small standar
     nativeToolExampleChars: 150,
   }
   // 执行策略是独立角色层；保留原 Node/协议预算，另设策略上界并防止重复注入。
-  const policy = executionPolicy(undefined, 'main')
+  const policy = executionPolicy(undefined, 'main', 'zh')
   assert.ok(policy.length <= 800, `execution policy: ${policy.length}`)
   assert.equal(requests[0].instructions.split(policy).length, 2)
   // 临时工作目录由测试宿主决定，测量常驻说明时统一路径长度。
@@ -1668,8 +1669,11 @@ test('INV-87 native goal text reuses only an exact delivered user input range', 
   const legacy = structuredClone(frame)
   delete legacy.presentation
   assert.deepEqual(
-    JSON.parse(memoryPrompt(JSON.stringify(legacy)).split('分区 runtime：\n')[1].split('\n')[0])
-      .goal,
+    JSON.parse(
+      memoryPrompt(JSON.stringify(legacy), undefined, 'zh')
+        .split('分区 runtime：\n')[1]
+        .split('\n')[0]
+    ).goal,
     goal
   )
 })
@@ -1721,6 +1725,7 @@ test('host filenames remain stable across catalog order and declarations are ord
     assert.match(data.docs, /export function read/)
     assert.equal(data.directDocs, data.docs)
     assert.match(data.directOperation, /export function read/)
+    assert.match(data.directOperation, /import \{shared as capability\} from "example:public"/)
     assert.match(data.docs, /export interface Item/)
     assert.match(data.docs, /通用宿主约束|读取实际值/)
     assert.doesNotMatch(data.docs, /declare module/)
@@ -2155,7 +2160,9 @@ test('native child status keeps actionable delivery metadata and recalls the imm
   const legacy = structuredClone(frame)
   delete legacy.presentation
   const full = JSON.parse(
-    memoryPrompt(JSON.stringify(legacy)).split('分区 runtime：\n')[1].split('\n')[0]
+    memoryPrompt(JSON.stringify(legacy), undefined, 'zh')
+      .split('分区 runtime：\n')[1]
+      .split('\n')[0]
   )
   assert.deepEqual(full.children, frame.partitions.runtime.children)
   for (const change of [
@@ -2184,16 +2191,24 @@ test('native child status keeps actionable delivery metadata and recalls the imm
 test('default npm packages work in entrypoints, saved files and child Node processes', async (t) => {
   const f = await fixture(t)
   const runner = createNodeCodeRunner(f.node)
+  const packages = nodeRuntimePackages.references(nodeRuntimePackages.defaults()).map((pkg) => ({
+    name: pkg.name,
+    runtimeImport: pkg.runtimeImport,
+    error: pkg.error?.message,
+  }))
+  const example = platformWorkflow('en', packages, true).find(({ id }) => id === 'platform/ripgrep')
+  const rgCall = example.guidance.match(/await execa\(rgPath,.*\)/u)?.[0]
+  assert.ok(rgCall)
   const source = `
-    import {execa} from 'execa';
+    import {execa} from 'velaros:npm/execa';
     import {diffLines} from 'diff';
-    import {rgPath} from '@vscode/ripgrep';
+    import {rgPath} from 'velaros:npm/@vscode/ripgrep';
     import {globby} from 'globby';
     import {writeFile} from 'node:fs/promises';
     const changes=diffLines('before\\n','after\\n');
     if(!changes.some(change=>change.added)) throw Error('diff unavailable');
     await writeFile('saved.mjs', "import {execa} from 'execa';import {diffLines} from 'diff';console.log((await execa(process.execPath,['-p','6*7'])).stdout,diffLines('a','b').length);");
-    await writeFile('fixture.txt','answer: 42\\nScanDesign(');
+    await writeFile('fixture.txt','answer: 42\\nTODO(');
     if(!(await globby(['*.txt'])).includes('fixture.txt')) throw Error('globby failed');
     const match=await execa(rgPath,['--fixed-strings','42','fixture.txt']);
     console.log(match.stdout);
@@ -2201,10 +2216,12 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     if(!openInput.timedOut) throw Error('Expected the native open-stdin child to wait for EOF');
     const closedInput=await execa(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>console.log('eof'))"],{stdin:'ignore',timeout:2000});
     if(closedInput.stdout!=='eof') throw Error('Noninteractive child did not observe EOF');
-    const pattern=String.raw\`\\bScanDesign\\(\`;
-    const run=execa({stdin:'ignore',timeout:2000});
-    const searched=await run\`\${rgPath} -e \${pattern} -- .\`;
-    if(!searched.stdout.endsWith('fixture.txt:ScanDesign(')) throw Error('Unexpected search result: '+JSON.stringify(searched.stdout));
+    const searched=${rgCall};
+    if(!searched.stdout.endsWith('fixture.txt:TODO(')) throw Error('Unexpected search result: '+JSON.stringify(searched.stdout));
+    const rgOptions={stdin:'ignore',timeout:2000,reject:false};
+    const noMatch=await execa(rgPath,['-F','-e','absent-text','--','fixture.txt'],rgOptions);
+    const badPath=await execa(rgPath,['-F','-e','42','--','absent-file.txt'],rgOptions);
+    if(noMatch.exitCode!==1 || badPath.exitCode!==2) throw Error('Unexpected ripgrep exit codes');
     console.log('noninteractive-stdin-and-search-passed');
     await writeFile('packages.mjs',"import {rgPath} from '@vscode/ripgrep';import {globby} from 'globby';console.log(Boolean(rgPath), (await globby('*.txt')).length, 6*7);");
     console.log((await execa(process.execPath,['packages.mjs'])).stdout);

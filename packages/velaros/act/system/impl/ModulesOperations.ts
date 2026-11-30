@@ -28,7 +28,7 @@ export interface ModulesOperationsApi {
     input: Optional<SystemModuleQuery>,
     ctx: ModulesOperationContext
   ): Promise<SystemModulePage>
-  /** @AgentView 读模块或指定导出的合同；exports 可同次读取多个导出及去重的依赖类型，指定导出时示例按 template: true 读取。
+  /** @AgentView 读模块或指定导出的合同；exports 可同次读取多个导出及去重的依赖类型，系统方法用成员.方法。
    * @OperationEffect none
    */
   describe(

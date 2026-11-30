@@ -347,7 +347,7 @@ test('unavailable program observations keep history and clear controls in both t
     (tool) => tool.name === 'observe'
   )
   assert.match(observe.description, /fixture read-only backend unavailable/)
-  assert.match(observe.description, /clear:true/)
+  assert.deepEqual(observe.schema, NativeObservationControlSchema)
   const clearAndExecute = [
     { kind: 'observe', options: { clear: true } },
     { kind: 'execute', code: source },
@@ -495,7 +495,9 @@ test(
             records = [{ kind: 'done', message: 'Verified' }]
           }
           if (transport === 'text') {
-            const frame = request.protocol.match(/当前帧标记：(@@\w+)。/)[1]
+            const frame = request.protocol.match(
+              /(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/
+            )[1]
             yield { type: 'text', text: encode(records).replaceAll(marker, frame) }
           } else
             for (const [index, record] of records.entries()) {
@@ -561,7 +563,9 @@ test('explicit tools rejects unsupported drivers and omitted transport falls bac
         estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
         async *stream(request) {
           assert.equal(request.response.type, 'text')
-          const tag = request.protocol.match(/当前帧标记：(@@\w+)。/)[1]
+          const tag = request.protocol.match(
+            /(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/
+          )[1]
           yield { type: 'text', text: `${tag} done()\nVerified` }
           yield { type: 'finish', reason: 'stop' }
         },
@@ -630,9 +634,8 @@ test('native program tools unwrap quoted options once and still validate the dec
 test('native raw-text guidance produces self-contained executable calls for scoped names', () => {
   for (const kind of ['execute', 'observe']) {
     const options = { allowed: [kind], names: { [kind]: 'work' } }
-    const rules = nativeProtocolRules(options)
-    assert.match(rules, /大段或多行 oldText\/newText 同样放 options\.blobs/)
-    assert.match(rules, /不内嵌为字符串、模板字符串或字符串拼接/)
+    const rules = nativeProtocolRules(options, 'zh')
+    assert.match(rules, /大段或多行 oldText\/newText 放 options\.blobs/)
     const example = JSON.parse(rules.match(/原文示例：(\{[^\n]+\})。/u)[1])
     example.options.blobs.content = raw
     const decoder = new NativeTurnDecoder(options)
@@ -668,7 +671,7 @@ test('a standalone blob rejection tells the model how to resubmit the full input
 
 test('native observation examples are valid calls and respect scoped tool names', () => {
   const options = { allowed: ['observe', 'done'], names: { observe: 'watch', done: 'finish' } }
-  const rules = nativeProtocolRules(options)
+  const rules = nativeProtocolRules(options, 'zh')
   assert.doesNotMatch(rules, /控制头|空段|闭合|@@|options\.async|options\.retain|blobs 用|\bexec\b/)
   assert.match(rules, /options\.blobs/)
   assert.match(rules, /watch.*整体替换当前观察/)
@@ -733,8 +736,8 @@ test('actual requests carry only their selected transport syntax with scoped nam
             assert(support, 'The real runner support query must precede model dispatch')
             instructions.set(transport, request.instructions)
             assert.match(request.instructions, /完整响应全部校验后才执行/)
-            assert.match(request.instructions, /大段原文放入 blobs[^\n]+多行 PowerShell、Bash、SQL/)
-            assert.match(request.instructions, /JavaScript 从 velaros:program 导入 blobs/)
+            assert.match(request.instructions, /大段原文用 blobs/)
+            assert.match(request.instructions, /import \{blobs\} from "velaros:program"/)
             if (transport === 'tools') {
               assert.equal(request.response.type, 'tools')
               const tool = request.response.tools.find((item) => item.name === 'watch')
@@ -742,12 +745,9 @@ test('actual requests carry only their selected transport syntax with scoped nam
                 tool.schema,
                 support.available ? NativeObservationSchema : NativeObservationControlSchema
               )
-              if (support.available)
-                assert.match(tool.description, /登记只读观察，下个正常业务轮采集/)
+              if (support.available) assert.match(tool.description, /登记.*只读观察/)
               else {
-                assert.match(tool.description, /只读程序观察不可用/)
-                assert.match(tool.description, /options\.history/)
-                assert.match(tool.description, /options\.clear:true/)
+                assert.match(tool.description, /只读源码不可用/)
                 assert(tool.description.includes(support.reason ?? '宿主未声明只读程序约束支持'))
               }
               assert.match(
@@ -790,8 +790,11 @@ test('actual requests carry only their selected transport syntax with scoped nam
                   request.instructions,
                   /watch 当前只支持空段 history 选择或 watch\(\{clear:true\}\) 退订/
                 )
-                assert(
-                  request.instructions.includes(support.reason ?? '宿主未声明只读程序约束支持')
+                const reason = support.reason ?? '宿主未声明只读程序约束支持'
+                assert(request.instructions.includes(reason))
+                assert.equal(
+                  request.instructions.indexOf(reason),
+                  request.instructions.lastIndexOf(reason)
                 )
               }
               assert.match(request.instructions, /literal\("名称"\) 段保留原文/)
@@ -800,7 +803,9 @@ test('actual requests carry only their selected transport syntax with scoped nam
                 request.instructions,
                 /JSON Schema|工具 Schema|options\.sourceRef|"code":""/
               )
-              const tag = request.protocol.match(/当前帧标记：(@@\w+)。/)[1]
+              const tag = request.protocol.match(
+                /(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/
+              )[1]
               assert(request.protocol.includes(`${tag} run()`))
               yield { type: 'text', text: `${tag} finish()\nChecked` }
             }

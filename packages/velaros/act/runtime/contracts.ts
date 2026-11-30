@@ -48,6 +48,7 @@ export type {
   ActTurnTrace,
 } from './types/trace.js'
 export type { RuntimeMetric } from './types/trace.js'
+export type { TaskPlan, TaskPlanStep } from '@velaros-ai/context'
 export type {
   SearchDraft,
   SearchEvidence,

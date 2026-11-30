@@ -250,6 +250,7 @@ export interface ContextSelection {
 export interface ContextTaskFrame {
   readonly goals: readonly ContextContent[]
   readonly capsule: TaskCapsule
+  readonly plan?: TaskPlan
   readonly mandatory: readonly ContextFeedback[]
   readonly lastStep?: ContextStepView
 }
@@ -275,16 +276,25 @@ export interface ContextEvidence {
   readonly recovery: ContextRef
 }
 /**
- * 模型可以更新的显式任务记忆，与真实回执分开；上限见 `TaskCapsuleLimits`。
- * @AgentView
- * 自己维护的任务计划：nextObjective 是下一步目标（最多 2000 个字符）；hypotheses 假设、decisions 已做的决定、openQuestions 待解的问题，各最多 16 条、每条最多 1000 个字符。
- * 计划是你自己的解释，不能代替真实回执。
+ * 已存量的工作摘要，用于保留历史解释与上下文整理材料。当前任务进度使用 TaskPlan。
  */
 export interface TaskCapsule {
   readonly nextObjective: string
   readonly hypotheses: readonly string[]
   readonly decisions: readonly string[]
   readonly openQuestions: readonly string[]
+}
+
+/** 模型自行维护的一个计划步骤。状态用于工作进度展示，事实另以回执为准。 */
+export interface TaskPlanStep {
+  readonly title: string
+  readonly status: 'pending' | 'in_progress' | 'done' | 'blocked'
+}
+
+/** 当前逻辑任务的计划快照；新任务从空计划开始。 */
+export interface TaskPlan {
+  readonly taskId: string
+  readonly steps: readonly TaskPlanStep[]
 }
 /** 强制反馈直接源于 Kernel 回执或执行器。 */
 export interface ContextFeedback {
@@ -414,6 +424,7 @@ export interface ContextTaskState {
   readonly status: ContextTaskStatus
   readonly goals: readonly ContextRef[]
   readonly capsule: TaskCapsule
+  readonly plan?: TaskPlan
   readonly lease: Nullable<{
     readonly id: string
     readonly expiresAt: number

@@ -110,6 +110,12 @@ test('INV-12 主线长期记忆统一包合同、模板、发现和真实存储�
   const description = await describeMemory(f.session)
   const operations = description.operations
   assert.equal(description.binding.moduleId, PersistentLocalMemoryModuleId)
+  await assert.rejects(
+    f.session.execute({
+      source: "import {update} from 'velaros:system-memory-local'; console.log(typeof update);",
+    }),
+    { code: 'SCRIPT_CHECK', executed: false }
+  )
   assert.deepEqual(
     [...operations].sort(),
     [
@@ -117,7 +123,6 @@ test('INV-12 主线长期记忆统一包合同、模板、发现和真实存储�
       'read',
       'update',
       'updateActive',
-      'plan',
       'retain',
       'release',
       'recall',
@@ -436,13 +441,9 @@ test(
       `await memory.save(${JSON.stringify(entry('danger'))});`,
       'await memory.remove({id:"watched"});',
     ]) {
-      await f.session.observe({ source: prelude + source })
-      await submit(f.session)
-      const frame = JSON.parse(
-        requests.at(-1).materials.findLast((item) => item.origin === 'runtime-view').text
-      )
-      assert.equal(frame.partitions.observation.failure.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
+      await assert.rejects(f.session.observe({ source: prelude + source }), { code: 'UNAVAILABLE' })
     }
+    assert.equal(requests.length, 0)
     assert.equal(writes, 0)
     const records = await createContextInvocationJournal(f.storage).list('main')
     assert.equal(
@@ -685,7 +686,6 @@ test(
         'read',
         'update',
         'updateActive',
-        'plan',
         'retain',
         'release',
         'organize',

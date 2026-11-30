@@ -130,9 +130,11 @@ export function contextProgress(
   const imagesChanged =
     JSON.stringify(previous?.lastStep?.attachments?.map((image) => image.hash) ?? []) !==
     JSON.stringify(frame.lastStep?.attachments?.map((image) => image.hash) ?? [])
+  const planChanged = JSON.stringify(frame.plan) !== JSON.stringify(previous?.plan)
   const noProgress = Boolean(
     previous &&
     !imagesChanged &&
+    !planChanged &&
     !script.changed &&
     !result.changed &&
     isEmpty(changes) &&
@@ -145,11 +147,13 @@ export function contextProgress(
         ['committed', 'partial', 'unknown'].includes(item.effect)
     )
   )
-  const repeatedSteps = newStep
-    ? noProgress
-      ? (previous?.progress?.repeatedSteps ?? 0) + 1
-      : 0
-    : (previous?.progress?.repeatedSteps ?? 0)
+  const repeatedSteps = planChanged
+    ? 0
+    : newStep
+      ? noProgress
+        ? (previous?.progress?.repeatedSteps ?? 0) + 1
+        : 0
+      : (previous?.progress?.repeatedSteps ?? 0)
   return {
     imagesChanged,
     step: task.step ?? 0,

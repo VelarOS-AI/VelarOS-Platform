@@ -506,7 +506,7 @@ const driver = (
   stream,
 })
 const finish = { type: 'finish', reason: 'stop' }
-const dataDriver = (stream) => ({ ...driver(stream), nativeTools: true })
+const dataDriver = (stream, estimate) => ({ ...driver(stream, estimate), nativeTools: true })
 const dataSnapshotOf = (request) => JSON.parse(request.materials[0].text).snapshot
 const dataMaterialOf = (request) => JSON.parse(request.materials[0].text).material
 const dataCall = (name, input, id = name) => ({ type: 'tool-call', value: { id, name, input } })
@@ -516,7 +516,7 @@ async function* deliverDataPatch(request, extra = {}) {
 }
 const execute = (request, source) => ({
   type: 'text',
-  text: `${request.protocol.match(/当前帧标记：(@@\w+)。/)[1]} execute()\n${source}\n${request.protocol.match(/当前帧标记：(@@\w+)。/)[1]}`,
+  text: `${request.protocol.match(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/)[1]} execute()\n${source}\n${request.protocol.match(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/)[1]}`,
 })
 const snapshotOf = (request) =>
   JSON.parse(JSON.parse(request.materials[0].text).partitions.task.goals[0].text).snapshot
@@ -528,7 +528,7 @@ async function* deliverPatch(request, extra = {}) {
   )
   yield {
     ...part,
-    text: `${part.text}\n${request.protocol.match(/当前帧标记：(@@\w+)。/)[1]} done`,
+    text: `${part.text}\n${request.protocol.match(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/)[1]} done`,
   }
   yield finish
 }
@@ -680,8 +680,16 @@ for(const ref of [${JSON.stringify(audit.ref)},{sessionId:'unrelated',id:'secret
       nativeTools: true,
     }
     const f = await setupTool(t, driver(done), maintenance)
+    const seed = await f.session.context.append({ kind: 'user', body: 'Resume a prior task' })
+    await f.session.view.begin(seed.ref)
+    await f.session.view.startStep('legacy-capsule')
+    await f.session.view.updateCapsule({
+      decisions: Array.from({ length: 8 }, (_, index) => `${index}: ${'context '.repeat(110)}`),
+    })
+    await f.session.view.settle([])
+    await f.session.view.end()
     await f.session.execute({
-      source: `import {memory} from 'velaros:system';await memory.plan({decisions:Array.from({length:8},(_,index)=>index+': '+'context '.repeat(110))});await memory.organize({focus:${JSON.stringify('f'.repeat(900) + marker + 'g'.repeat(900))}});`,
+      source: `import {memory} from 'velaros:system';await memory.organize({focus:${JSON.stringify('f'.repeat(900) + marker + 'g'.repeat(900))}});`,
     })
     await runTool(f)
     const state = await f.storage.load('root')
@@ -1376,47 +1384,53 @@ test('native maintenance locally sizes its initial evidence using the standard p
   )
 })
 
-test('explicit context request runs a separate leaf at a safe boundary; scripts and observer are not replayed', async (t) => {
-  let mainCalls = 0
-  let toolCalls = 0
-  const main = driver(async function* (request) {
-    mainCalls++
-    assert.equal(request.mode, 'work')
-    if (mainCalls === 1) {
-      yield execute(
-        request,
-        "import {output} from 'velaros';import {memory as context} from 'velaros:system';output(await context.organize({focus:'next investigate'}));"
-      )
-      yield finish
-    } else {
-      assert.match(JSON.stringify(request), /model-interpretation/)
-      yield* done(request)
-    }
-  })
-  const maintenance = dataDriver(async function* (request) {
-    toolCalls++
-    assert.match(request.instructions, /上下文整理工具/)
-    yield { type: 'usage', inputTokens: 11, outputTokens: 7 }
-    yield* deliverDataPatch(request)
-  })
-  const f = await setupDataTool(t, main, maintenance, { modelTools: { concurrency: 1 } })
-  await f.session.observe({ source: "import {output} from 'velaros';output('fresh observation');" })
-  await runTool(f)
-  assert.equal(mainCalls, 2)
-  assert.equal(toolCalls, 1)
-  const saved = await f.storage.load('root')
-  const results = await Promise.all(
-    saved.records
-      .filter((r) => /^script:.*:result$/.test(r.title))
-      .map(async (r) => JSON.parse(await f.storage.get('root', r.objectId)))
-  )
-  assert.equal(results.filter((r) => r.mode === 'observe').length, 2)
-  assert.equal(results.filter((r) => r.mode === 'execute').length, 1)
-  assert.equal((await f.session.view.inspect()).usage.inputTokens, 11)
-  assert(saved.records.some((r) => r.title === 'context-maintenance:applied'))
-  const binding = saved.records.findLast((r) => r.title.startsWith('model-tool:node:'))
-  assert.equal(JSON.parse(await f.storage.get('root', binding.objectId)).status, 'closed')
-})
+test(
+  'explicit context request runs a separate leaf at a safe boundary; scripts and observer are not replayed',
+  readOnlyScript,
+  async (t) => {
+    let mainCalls = 0
+    let toolCalls = 0
+    const main = driver(async function* (request) {
+      mainCalls++
+      assert.equal(request.mode, 'work')
+      if (mainCalls === 1) {
+        yield execute(
+          request,
+          "import {output} from 'velaros';import {memory as context} from 'velaros:system';output(await context.organize({focus:'next investigate'}));"
+        )
+        yield finish
+      } else {
+        assert.match(JSON.stringify(request), /model-interpretation/)
+        yield* done(request)
+      }
+    })
+    const maintenance = dataDriver(async function* (request) {
+      toolCalls++
+      assert.match(request.instructions, /上下文整理工具/)
+      yield { type: 'usage', inputTokens: 11, outputTokens: 7 }
+      yield* deliverDataPatch(request)
+    })
+    const f = await setupDataTool(t, main, maintenance, { modelTools: { concurrency: 1 } })
+    await f.session.observe({
+      source: "import {output} from 'velaros';output('fresh observation');",
+    })
+    await runTool(f)
+    assert.equal(mainCalls, 2)
+    assert.equal(toolCalls, 1)
+    const saved = await f.storage.load('root')
+    const results = await Promise.all(
+      saved.records
+        .filter((r) => /^script:.*:result$/.test(r.title))
+        .map(async (r) => JSON.parse(await f.storage.get('root', r.objectId)))
+    )
+    assert.equal(results.filter((r) => r.mode === 'observe').length, 2)
+    assert.equal(results.filter((r) => r.mode === 'execute').length, 1)
+    assert.equal((await f.session.view.inspect()).usage.inputTokens, 11)
+    assert(saved.records.some((r) => r.title === 'context-maintenance:applied'))
+    const binding = saved.records.findLast((r) => r.title.startsWith('model-tool:node:'))
+    assert.equal(JSON.parse(await f.storage.get('root', binding.objectId)).status, 'closed')
+  }
+)
 
 test('a frame exceeding capacity delegates to maintenance before the first business request and preserves native user images', async (t) => {
   let mainCalls = 0
@@ -1498,44 +1512,56 @@ test('fitting large notes permit successful business turns without paid pressure
 
 test('data maintenance has only fixed-snapshot reads and cannot discover system management', async (t) => {
   let calls = 0
+  let continuationChecks = 0
   let parentInput
   const f = await setupDataTool(
     t,
     driver(async function* (request) {
       yield* done(request)
     }),
-    dataDriver(async function* (request) {
-      calls++
-      assert(!request.instructions.includes('memory.organize'))
-      assert(!request.instructions.includes('modules.describe'))
-      assert.deepEqual(
-        request.response.tools.map((tool) => tool.name),
-        ['list', 'read', 'submit']
-      )
-      if (calls === 1) {
-        parentInput = dataMaterialOf(request).inputs[0].ref
-        yield dataCall('list', { limit: 1 })
-        yield finish
-      } else if (calls === 2) {
-        assert.match(JSON.stringify(request.history), /items/)
-        yield dataCall('read', { ref: parentInput, offset: 0, limit: 1000 }, 'allowed-read')
-        yield dataCall('read', { ref: { sessionId: 'unrelated', id: 'private' } }, 'denied-read')
-        yield finish
-      } else {
-        const exchange = request.history.findLast((message) =>
-          message.toolExchange?.results.some((result) => result.id === 'allowed-read')
-        ).toolExchange
-        assert.equal(
-          exchange.results.find((result) => result.id === 'allowed-read').output.text,
-          'work'
+    dataDriver(
+      async function* (request) {
+        calls++
+        assert(!request.instructions.includes('memory.organize'))
+        assert(!request.instructions.includes('modules.describe'))
+        assert.deepEqual(
+          request.response.tools.map((tool) => tool.name),
+          ['list', 'read', 'submit']
         )
-        assert.equal(
-          exchange.results.find((result) => result.id === 'denied-read').output.error.code,
-          'SCOPE_MISMATCH'
-        )
-        yield* deliverDataPatch(request)
+        if (calls === 1) {
+          parentInput = dataMaterialOf(request).inputs[0].ref
+          yield dataCall('list', { limit: 1 })
+          yield finish
+        } else if (calls === 2) {
+          assert.match(JSON.stringify(request.history), /items/)
+          yield dataCall('read', { ref: parentInput, offset: 0, limit: 1000 }, 'allowed-read')
+          yield dataCall('read', { ref: { sessionId: 'unrelated', id: 'private' } }, 'denied-read')
+          yield finish
+        } else {
+          const exchange = request.history.findLast((message) =>
+            message.toolExchange?.results.some((result) => result.id === 'allowed-read')
+          ).toolExchange
+          assert.equal(
+            exchange.results.find((result) => result.id === 'allowed-read').output.text,
+            'work'
+          )
+          assert.equal(
+            exchange.results.find((result) => result.id === 'denied-read').output.error.code,
+            'SCOPE_MISMATCH'
+          )
+          yield* deliverDataPatch(request)
+        }
+      },
+      async (request) => {
+        const continuing = request.history.some((entry) => entry.toolExchange)
+        if (continuing) continuationChecks++
+        return {
+          tokens: continuing && continuationChecks === 1 ? 90_001 : 1000,
+          precision: 'exact',
+          basis: 'continuation budget fixture',
+        }
       }
-    })
+    )
   )
   const receipt = await f.session.execute({
     source:
@@ -1544,11 +1570,19 @@ test('data maintenance has only fixed-snapshot reads and cannot discover system 
   assert(receipt.checked)
   await runTool(f)
   assert.equal(calls, 3)
-  const denied = await f.session.execute({
-    source: "import {list} from 'velaros:context-materials';await list({});",
-  })
-  assert(denied.result.failed)
-  assert.match(denied.result.process.stderr, /velaros:context-materials/)
+  assert(continuationChecks >= 3)
+  const state = await f.storage.load('root')
+  const outcome = state.records.findLast((record) => record.title === 'context-maintenance:outcome')
+  assert.equal(JSON.parse(await f.storage.get('root', outcome.objectId)).status, 'applied')
+  await assert.rejects(
+    f.session.execute({
+      source: "import {list} from 'velaros:context-materials';await list({});",
+    }),
+    (error) =>
+      error.code === 'SCRIPT_CHECK' &&
+      error.executed === false &&
+      error.diagnostics.some(({ message }) => message.includes('velaros:context-materials'))
+  )
 })
 
 test('last maintenance call directly delivers a partial patch with gaps and no recursive maintenance', async (t) => {
@@ -1936,7 +1970,7 @@ test('organize plus done delivers the actual outcome in another main request bef
       if (++calls === 1) {
         yield {
           type: 'text',
-          text: `${execute(request, "import {memory} from 'velaros:system';await memory.organize({focus:'Verify next steps'});").text}\n${request.protocol.match(/当前帧标记：(@@\w+)。/)[1]} done`,
+          text: `${execute(request, "import {memory} from 'velaros:system';await memory.organize({focus:'Verify next steps'});").text}\n${request.protocol.match(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/)[1]} done`,
         }
         yield finish
       } else {

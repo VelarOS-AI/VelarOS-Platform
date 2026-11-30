@@ -153,7 +153,7 @@ test('INV-28 automatic history exposes actionable controls while capacity diagno
     const notice = JSON.parse(body.split('Runtime ContextStatus:\n')[1]!)
     expect(notice.phase).toBe(phase)
     expect(notice.mode).toBe('partitioned')
-    expect(notice.history).toContain('自动')
+    expect(notice.history).toContain('automatically seals history')
     expect(notice.overload).toBe(contextStatus.overload)
     expect(notice.stall).toEqual(contextStatus.stall)
     for (const key of [

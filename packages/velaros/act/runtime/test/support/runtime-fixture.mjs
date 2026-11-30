@@ -16,7 +16,8 @@ export const testBinding = Object.freeze({
 
 /** 为机制测试提供真实 Node 进程；领域能力与持久存储由每个测试明确装配。 */
 export async function createTestRuntime(options, execution = {}) {
-  if (options.node || options.runner) return createRuntime({ binding: testBinding, ...options })
+  if (options.node || options.runner)
+    return createRuntime({ binding: testBinding, promptLanguage: 'zh', ...options })
   const directory = await mkdtemp(join(tmpdir(), 'velaros-runtime-test-node-'))
   const cwd = execution.cwd ?? process.cwd()
   const host = createLocalShellHost({
@@ -32,6 +33,7 @@ export async function createTestRuntime(options, execution = {}) {
   try {
     return await createRuntime({
       binding: testBinding,
+      promptLanguage: 'zh',
       ...options,
       node: createNodeExecutionEnvironment({ cwd, directory, host }),
       resources: [...(options.resources ?? []), resource],

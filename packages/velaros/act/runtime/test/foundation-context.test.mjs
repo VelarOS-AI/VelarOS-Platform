@@ -145,7 +145,7 @@ test('task projection: SQLite frame, recall, reopen and Node serialization prese
   frame.presentation = 'node'
   frame.memoryStatus.maintenance = { unresolved: [text] }
   const encoded = JSON.stringify(frame)
-  const prompt = memoryPrompt(encoded)
+  const prompt = memoryPrompt(encoded, undefined, 'zh')
   assert(prompt.includes('historicalInterpretation'))
   const shown = JSON.parse(prompt.split('内存状态：\n')[1]).maintenance
   assert.deepEqual(shown.unresolved, [text], 'no dangling pointer into filtered active.items')

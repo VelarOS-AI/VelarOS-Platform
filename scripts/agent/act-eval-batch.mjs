@@ -6,7 +6,9 @@ import { runActEvaluation } from './act-eval.mjs'
 export const evaluationScenarios = Object.freeze([
   'read-edit-observe',
   'workflow-local-edit',
+  'workflow-direct',
   'system-cooperation',
+  'system-cooperation-local',
   'semantic-search',
   'reconciliation',
 ])

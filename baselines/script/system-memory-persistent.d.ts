@@ -5,7 +5,7 @@
 
 /**
  * 当前任务的工作记忆：用户输入、脚本、执行结果、笔记与交付物都按原文归档，list 查目录、read 按引用读原文（读取不续租、不重跑脚本）。
- * update 维护自己的笔记（key + baseRevision），plan 维护任务计划；retain、release 调整笔记与执行结果是否自动展示。笔记与计划是你的解释，不能覆盖真实回执。
+ * update 维护自己的笔记（key + baseRevision），retain、release 调整笔记与执行结果是否自动展示。笔记是你的解释，不能覆盖真实回执。
  * 改动只能在 execute 里做。
  */
 declare module 'velaros:system-memory-persistent' {
@@ -37,10 +37,6 @@ declare module 'velaros:system-memory-persistent' {
   /** 改自己的一份笔记，交回它的新版本。
    */
   export function update(input: WorkspaceUpdate): Promise<WorkspaceEntry>
-
-  /** 改自己的任务计划：只给要改的字段，其余保留，交回整份计划。
-   */
-  export function plan(input: Partial<TaskCapsule>): Promise<TaskCapsule>
 
   /** 保留一份笔记或执行结果的自动展示；不重跑脚本。
    */
@@ -198,17 +194,6 @@ declare module 'velaros:system-memory-persistent' {
     readonly ref: ContextRef
     readonly resident: boolean
     readonly chars: number
-  }
-
-  /**
-   * 自己维护的任务计划：nextObjective 是下一步目标（最多 2000 个字符）；hypotheses 假设、decisions 已做的决定、openQuestions 待解的问题，各最多 16 条、每条最多 1000 个字符。
-   * 计划是你自己的解释，不能代替真实回执。
-   */
-  interface TaskCapsule {
-    readonly nextObjective: string
-    readonly hypotheses: readonly string[]
-    readonly decisions: readonly string[]
-    readonly openQuestions: readonly string[]
   }
 
   /** 保留一份笔记或执行结果的自动展示：结果按 turns 续租（不给是 task），笔记一直驻留到主动 release。 */

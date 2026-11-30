@@ -31,6 +31,7 @@ import type { ActRequestPrefix } from '../types/runtime.js'
 import { sessionCacheKey } from '../utils/cache-key.js'
 import { framedRequest, remainingFrameImages, requestChars } from '../utils/frame-prompt.js'
 import { boundedModelOperation, boundedModelStream } from '../utils/model-stream.js'
+import { prompt } from '../utils/prompts.generated.js'
 import { AgentTuning, ContextPlanTuning } from '../utils/tuning.js'
 
 import { ContextPlanner } from './ContextPlanner.js'
@@ -150,6 +151,7 @@ export class ActLoop implements ActLoopApi {
     const runId = this.options.control?.runId ?? crypto.randomUUID()
     this.completionFeedback = undefined
     let completionAttempts = 0
+    let previousPromptIds: readonly string[] = []
     let terminal: Optional<'completed' | 'cancelled' | 'failed' | 'context-blocked'>
     let heartbeat: Optional<ReturnType<TimerScope['every']>>
     let renewal: Optional<Promise<void>>
@@ -171,7 +173,11 @@ export class ActLoop implements ActLoopApi {
       userImageUploads.validate(images)
       const user = await this.options.context.ingest(
         {
-          text: inputValue.text ?? (inputValue.images?.length ? '[用户图片输入]' : ''),
+          text:
+            inputValue.text ??
+            (inputValue.images?.length
+              ? prompt(this.options.promptLanguage, 'input.images.placeholder')
+              : ''),
           files: inputValue.files,
         },
         controller.signal
@@ -263,6 +269,7 @@ export class ActLoop implements ActLoopApi {
           return
         }
         let compiled: CompiledModelRequest = frame
+        let protocolRepair = false
         const contextMs = performance.now() - projectionStarted
         let decoded: Optional<ActDecodedTurn>
         let acceptedTurnId = ''
@@ -295,7 +302,16 @@ export class ActLoop implements ActLoopApi {
           }
           let dispatched = false
           try {
+            const promptIds = protocolRepair
+              ? [...frame.promptIds, 'frame.repair.retry']
+              : frame.promptIds
             const auditPayload = {
+              prompts: {
+                language: compiled.request.promptLanguage ?? 'en',
+                active: promptIds,
+                entered: promptIds.filter((id) => !previousPromptIds.includes(id)),
+                exited: previousPromptIds.filter((id) => !promptIds.includes(id)),
+              },
               runId,
               turn,
               repair,
@@ -324,6 +340,7 @@ export class ActLoop implements ActLoopApi {
               },
               controller.signal
             )
+            previousPromptIds = promptIds
             await this.options.control?.applied?.(audit.ref.id, controller.signal)
             if (!inputApplied) {
               yield {
@@ -641,6 +658,7 @@ export class ActLoop implements ActLoopApi {
                 if (!repaired) throw error
                 frame = repaired
                 compiled = repaired
+                protocolRepair = false
                 continue
               }
               if (
@@ -659,11 +677,17 @@ export class ActLoop implements ActLoopApi {
                 controller.signal
               )
               yield { type: 'error', runId, message: `协议未通过，正在修复：${message}` }
+              protocolRepair = true
               compiled = await boundedModelOperation(
                 this.compiler.compileModelTurn(
                   {
                     ...frame.request,
-                    protocol: `${frame.request.protocol ?? ''}\n本帧上次响应未通过校验，任何程序都没有执行。请重新输出完整响应并修复：${message.slice(0, 4000)}`,
+                    protocol: prompt(
+                      this.options.promptLanguage,
+                      'frame.repair.retry',
+                      frame.request.protocol ?? '',
+                      message.slice(0, 4000)
+                    ),
                   },
                   this.options.model,
                   this.options.limits.safetyTokens,
@@ -959,7 +983,11 @@ export class ActLoop implements ActLoopApi {
         }
       : undefined
     const completionRecovery = completionStatus
-      ? `\n上次完成检查尚未通过：${JSON.stringify(completionStatus)}。先处理原因；修复或补充证据，不要自动重放存在未知效果的脚本。`
+      ? prompt(
+          this.options.promptLanguage,
+          'frame.feedback.completion',
+          JSON.stringify(completionStatus)
+        )
       : ''
     // 本次运行里连续没有进展的步数：从运行开始时的计数起算，用户新的输入之后重新给机会
     const repeated = evidence.progress.repeatedSteps
@@ -967,7 +995,7 @@ export class ActLoop implements ActLoopApi {
     const repeatedSteps = repeated - this.stallBase
     const reflection =
       repeatedSteps >= ContextPlanTuning.stallReflect
-        ? `\n反思轮：本次运行已连续 ${repeatedSteps} 步没有进展（程序、输出、证据和计划都没变，也没有写效果）。这一轮不要再跑同样的程序：先用 memory.plan 写下换什么办法，把试过没用的做法记进笔记，再继续。`
+        ? prompt(this.options.promptLanguage, 'frame.feedback.stall', repeatedSteps)
         : ''
     // 同一会话每帧同一个缓存键：认它的供应商把这个会话的请求路由到同一处前缀缓存
     const cacheKey = await sessionCacheKey(this.options.sessionId)
@@ -996,7 +1024,7 @@ export class ActLoop implements ActLoopApi {
       cycle ??= await frames.beginFrame(evidence, signal, budget)
       if (!cycle.retainFrames) retain = false
       const projected = await cycle.project(maxChars, maxImages)
-      const phase = frames.phase?.() ?? { phase: 'work' as const, instructions: '' }
+      const phase = frames.phase?.() ?? { phase: 'work' as const, instructions: '', promptIds: [] }
       const logical = projected.history ?? []
       const retained = retain ? this.retained(logical, projected.images) : undefined
       const history = retained ? retained.history : projected.history
@@ -1027,7 +1055,8 @@ export class ActLoop implements ActLoopApi {
           outputTokens,
           cacheKey,
         },
-        `${protocolInstructions}\n${phase.instructions}${completionRecovery}${reflection}`
+        `${protocolInstructions}\n${phase.instructions}${completionRecovery}${reflection}`,
+        this.options.promptLanguage
       )
       const compiled = await this.compiler.compileModelTurn(
         request,
@@ -1276,15 +1305,14 @@ export class ActLoop implements ActLoopApi {
     if (!fits(current)) current = await compose(Math.min(budget, limits.recoveryChars))
     if (!fits(current)) return null
     runway = this.planner.runway(current.compiled.estimate.tokens, window, current.retained)
-    const tighten =
-      '缩小当前工作集，把已确认的结论保留为简短笔记，按需读取大段原文，避免反复展示整份材料。'
+    const tighten = prompt(this.options.promptLanguage, 'context.status.shrink')
     const overload = faulting
-      ? `本段已经 ${faults} 次读回上一帧因容量不够只给了引用的材料，工作集本身装不下：${tighten}`
+      ? prompt(this.options.promptLanguage, 'context.status.reload', faults, tighten)
       : (folded ||
             this.planner.thrashing() ||
             Boolean(current.segment && this.planner.exhausted(current.segment.id))) &&
           runway < this.policy.minTurns
-        ? `工作集本身快装不下了：${tighten}`
+        ? prompt(this.options.promptLanguage, 'context.status.pressure', tighten)
         : undefined
     const status = (tokens: number) => {
       const turns = this.planner.runway(tokens, window, current.retained)
@@ -1306,8 +1334,7 @@ export class ActLoop implements ActLoopApi {
         outputReserve: outputTokens,
         safetyReserve: limits.safetyTokens,
         remainingTokens: Math.max(0, window - tokens),
-        advice:
-          '原文按引用归档；工作笔记是模型解释，引用不代表已读正文。输入段容量与输出额度分开计量，封存的历史可按引用召回。',
+        advice: prompt(this.options.promptLanguage, 'context.status.archive'),
         runway: {
           turns: Math.max(0, Math.floor(turns)),
           growthPerTurn: this.planner.growth(window, current.retained),
@@ -1325,8 +1352,7 @@ export class ActLoop implements ActLoopApi {
           repeatedSteps >= ContextPlanTuning.stallNotice
             ? {
                 repeatedSteps,
-                advice:
-                  '连续几步没有进展：先换办法，别重复同样的程序；试过没用的做法记进笔记或计划。',
+                advice: prompt(this.options.promptLanguage, 'context.status.stall'),
               }
             : undefined,
       }
@@ -1394,6 +1420,13 @@ export class ActLoop implements ActLoopApi {
     signal.throwIfAborted()
     return {
       frameRef: frameRef || undefined,
+      promptIds: [
+        compiled.request.response.type === 'tools' ? 'frame.heading.tools' : 'frame.heading.text',
+        'context.status',
+        ...(current.phase.promptIds ?? []),
+        ...(completionRecovery ? ['frame.feedback.completion'] : []),
+        ...(reflection ? ['frame.feedback.stall'] : []),
+      ],
       projection: {
         revision: evidence.scope.revision,
         cursor: 0,

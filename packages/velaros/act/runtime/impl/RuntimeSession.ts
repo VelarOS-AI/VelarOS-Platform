@@ -22,8 +22,9 @@ import type {
   ContextStorage,
   ContextViewApi,
   ModelView,
+  TaskPlan,
 } from '@velaros-ai/context'
-import { createContextReference } from '@velaros-ai/context'
+import { createContextReference, TaskPlanLimits } from '@velaros-ai/context'
 import { createContextRuntime, createContextView } from '@velaros-ai/context'
 import { isFalse, isTrue } from '@velaros-ai/core'
 import { Log } from '@velaros-ai/core'
@@ -56,9 +57,9 @@ import {
   createNodeCodeRunner,
   nodeRuntimePackages,
   scriptOutputs,
-  scriptPackageCompiler,
 } from '@velaros-ai/script'
 
+import { SearchModuleId } from '../../search/contract/constants.js'
 import {
   ExecutionsModuleId,
   ExecutionWaitLimits,
@@ -84,6 +85,7 @@ import {
   ObservationLimits,
   ObservationReuseLimits,
   TaskMaterialLimits,
+  WorkflowStages,
 } from '../contract/constants.js'
 import type {
   SnapshotObservationProvider,
@@ -91,7 +93,7 @@ import type {
   VelarosRuntimeOptions,
 } from '../contract/requires.js'
 import type { InstructionAudience, RuntimeInstructionManifest } from '../types/instructions.js'
-import type { RuntimeInventory } from '../types/inventory.js'
+import type { RuntimeInventory, WorkflowBranch } from '../types/inventory.js'
 import type {
   RuntimeCompletedTask,
   RuntimeNoteContent,
@@ -135,7 +137,13 @@ import { executionOutcome, isCompletedProcessFailure } from '../utils/execution-
 import { readExecutionOutput } from '../utils/execution-output.js'
 import { executionPolicy } from '../utils/execution-policy.js'
 import { assembleInstructionManifest } from '../utils/instruction-manifest.js'
-import { boundedInventory, capabilityHints } from '../utils/inventory.js'
+import {
+  boundedInventory,
+  capabilityHints,
+  platformWorkflow,
+  presentInventory,
+  visibleWorkflow,
+} from '../utils/inventory.js'
 import { readMaterialField } from '../utils/materials.js'
 import { residentContracts, runtimeInstructions } from '../utils/model-instructions.js'
 import { nativeProtocolRules, nativeToolName } from '../utils/native-protocol.js'
@@ -145,6 +153,7 @@ import {
   scriptControlIdentity,
   stableProgramJson,
 } from '../utils/program-context.js'
+import { prompt } from '../utils/prompts.generated.js'
 import { failedInvocationRecovery, invocationFeedbackDetails } from '../utils/results.js'
 import { protocolConfig, protocolProgramRules, protocolRules } from '../utils/script-protocol.js'
 import {
@@ -208,7 +217,11 @@ export interface RuntimeSessionModelTool {
   /** 专项执行的绝对期限；模型请求时限不裁剪脚本的执行窗口。 */
   executionDeadline?(): number
   /** 有界工作与最终交付的指令。 */
-  phase(): { phase: 'work' | 'maintenance' | 'finalizing'; instructions: string }
+  phase(): {
+    phase: 'work' | 'maintenance' | 'finalizing'
+    instructions: string
+    promptIds?: readonly string[]
+  }
   /** 返回受预算约束的专项运行事实，作为数据进入 runtime 分区。 */
   material?(maxChars: number): unknown
   /** 模型响应接纳后确认原请求中的专项材料，估算和候选编译不计入展示。 */
@@ -221,6 +234,9 @@ export interface RuntimeSessionModelTool {
 
 /** 会话由运行时注入的共享实例。 */
 export interface RuntimeSessionDependencies {
+  /** 当前会话使用的内置模型提示词语言，缺省为英文。 */
+  readonly promptLanguage?: 'en' | 'zh'
+
   /** 历史读取由 Runtime 的存储 owner 接纳、逐次核验根绑定并等待收束，与本会话执行关闭独立。 */
   readHistory<T>(read: () => Promise<T>): Promise<T>
   /** 业务执行深度；专项模型不注入通用任务策略。 */
@@ -248,8 +264,10 @@ export interface RuntimeSessionDependencies {
     input: { reason: 'boundary' | 'pressure' | 'provider'; targetChars: number },
     signal: AbortSignal
   ): Promise<boolean>
-  /** 当前装配的虚拟包，由声明与运行器共同使用。 */
-  readonly packages: readonly ScriptPackageDefinition[]
+  /** 从本次授权模块投影虚拟包，由声明与运行器共同使用。 */
+  packages(allowedModules: readonly string[]): readonly ScriptPackageDefinition[]
+  /** 读取当前会话的宿主工作分支，随后按实际操作授权筛选。 */
+  workflow?(signal: AbortSignal): Promise<readonly WorkflowBranch[]>
   /** 当前宿主范围中的模块；发现、检查和执行共用它。 */
   allowedModules(): readonly string[]
   /** 同一子运行调度器。 */
@@ -308,8 +326,10 @@ export interface VelarosSession {
   updateGoal(input: GoalUpdate): Promise<GoalState>
   /** 用户侧目标控制，包括保留历史的删除。 */
   controlGoal(input: GoalControl): Promise<GoalState>
-  /** 任务检查点与证据视图，仅宿主可访问完整控制面。 */
-  readonly view: ContextViewApi
+  /** 读取当前任务中模型已接纳的计划，用于宿主展示或恢复。 */
+  getPlan(): Promise<Nullable<TaskPlan>>
+  /** 任务检查点与证据视图；计划经模型控制协议提交。 */
+  readonly view: Omit<ContextViewApi, 'updateCapsule'>
   /** 会话的稳定身份。 */
   readonly id: string
   /** 宿主记录输入、读取原文和投影下一次请求的入口。 */
@@ -504,11 +524,13 @@ export class RuntimeSession implements VelarosSession {
   private pendingObservationScope?: Promise<Optional<string>>
   private acceptedDecision?: ScriptDecisionBasis
   private readonly executionRunner: CodeRunnerApi
+  private readonly promptLanguage: 'en' | 'zh'
 
   public constructor(
     public readonly id: string,
     private readonly dependencies: RuntimeSessionDependencies
   ) {
+    this.promptLanguage = dependencies.promptLanguage ?? 'en'
     this.goal = new SessionGoal(id, dependencies.storage)
     const observation = dependencies.contextOptions?.observation
     if (
@@ -532,7 +554,9 @@ export class RuntimeSession implements VelarosSession {
             observationPrograms: isTrue(observationSupport?.available),
             observationUnavailableReason:
               observationSupport?.reason ??
-              (!observationSupport ? '宿主未声明只读程序约束支持' : undefined),
+              (!observationSupport
+                ? prompt(this.promptLanguage, 'protocol.program.readonly-unsupported')
+                : undefined),
             presentation: 'node',
             allowed: dependencies.protocol?.allowed ?? ['blobs', 'observe', 'execute', 'done'],
           }
@@ -552,39 +576,46 @@ export class RuntimeSession implements VelarosSession {
       sources: dependencies.contextOptions?.sources ?? [],
       limits: dependencies.contextOptions?.limits,
     })
-    this.programs = new ProgramContext(id, this.context, dependencies.storage, {
-      unchanged: async (bindings, signal) => {
-        signal.throwIfAborted()
-        for (const binding of bindings) {
-          if (!dependencies.allowedModules().includes(binding.moduleId))
-            throw new AppError('PERMISSION', '当前会话已失去程序依赖授权')
-          if (
-            JSON.stringify(dependencies.kernel.bind(id, binding.moduleId)) !==
-            JSON.stringify(binding)
-          )
-            return false
-        }
-        return true
-      },
-      validate: async (program, signal) => {
-        signal.throwIfAborted()
-        const script = createKernelScriptSession({
-          packages: dependencies.packages,
-          allowedModules: dependencies.allowedModules(),
-          runtime: dependencies.kernel,
-          runner: this.executionRunner,
-          sessionId: id,
-          executionId: crypto.randomUUID(),
-          mode: 'execute',
-        })
-        const result = script.check(program)
-        if (!result.ok)
-          throw AppError.withFields('VALIDATION', '程序语法或当前 import 授权检查失败', {
-            diagnostics: result.diagnostics,
+    this.programs = new ProgramContext(
+      id,
+      this.context,
+      dependencies.storage,
+      {
+        unchanged: async (bindings, signal) => {
+          signal.throwIfAborted()
+          for (const binding of bindings) {
+            if (!dependencies.allowedModules().includes(binding.moduleId))
+              throw new AppError('PERMISSION', '当前会话已失去程序依赖授权')
+            if (
+              JSON.stringify(dependencies.kernel.bind(id, binding.moduleId)) !==
+              JSON.stringify(binding)
+            )
+              return false
+          }
+          return true
+        },
+        validate: async (program, signal) => {
+          signal.throwIfAborted()
+          const allowedModules = dependencies.allowedModules()
+          const script = createKernelScriptSession({
+            packages: dependencies.packages(allowedModules),
+            allowedModules,
+            runtime: dependencies.kernel,
+            runner: this.executionRunner,
+            sessionId: id,
+            executionId: crypto.randomUUID(),
+            mode: 'execute',
           })
-        return script.dependencies(program)
+          const result = script.check(program)
+          if (!result.ok)
+            throw AppError.withFields('VALIDATION', '程序语法或当前 import 授权检查失败', {
+              diagnostics: result.diagnostics,
+            })
+          return script.dependencies(program)
+        },
       },
-    })
+      this.promptLanguage
+    )
     this.executionProgress = new ExecutionProgress(this.programs, (error) => {
       this.backgroundFailure = error
       // 持久化失败需要主线处理；普通日志不触发业务决策。
@@ -606,7 +637,7 @@ export class RuntimeSession implements VelarosSession {
         return this.readExecution(input, signal)
       },
     }
-    this.history = new RecentContext(id, this.context, dependencies.storage)
+    this.history = new RecentContext(id, this.context, dependencies.storage, this.promptLanguage)
     this.memory = new ContextMemory(
       id,
       this.context,
@@ -615,7 +646,8 @@ export class RuntimeSession implements VelarosSession {
       this.programs,
       this.history,
       dependencies.memory ?? dependencies.contextOptions?.memory,
-      dependencies.journal
+      dependencies.journal,
+      this.promptLanguage
     )
     const modules = dependencies.allowedModules()
     if (
@@ -636,10 +668,11 @@ export class RuntimeSession implements VelarosSession {
         this.config,
         dependencies.inputs?.() ?? {},
         canFinishText,
-        !dependencies.tool
+        !dependencies.tool,
+        this.promptLanguage
       )
     const audience = dependencies.audience ?? (dependencies.tool ? 'auxiliary' : 'main')
-    const instructions = (this.instructionAssembly = assembleInstructionManifest([
+    const assembly = assembleInstructionManifest([
       {
         id: 'platform.runtime.environment',
         owner: '@velaros-ai/velaros',
@@ -651,28 +684,42 @@ export class RuntimeSession implements VelarosSession {
           this.executionRunner.environment === 'node'
             ? nodeRuntimeInstructions(
                 this.executionRunner.cwd ?? dependencies.node?.cwd ?? process.cwd(),
-                modules,
-                !isFalse(this.config.observationPrograms)
+                this.promptLanguage
               )
             : runtimeInstructions({
                 modules,
+                promptLanguage: this.promptLanguage,
                 resident: residentContracts(modules, dependencies.residentModules, (module) =>
                   dependencies.kernel.describe(module)
                 ),
-                summary: (module) => dependencies.kernel.describe(module).summary,
-                index: (module) => {
-                  const description = dependencies.kernel.describe(module)
-                  return scriptPackageCompiler.index(
-                    description.declarations,
-                    module,
-                    description.template
-                  )
-                },
-                storeMode: dependencies.stores?.mode,
-                maintain: Boolean(dependencies.maintain),
+                store: Boolean(dependencies.stores),
                 observe: this.config.allowed.includes('observe'),
               })
         }`,
+      },
+      {
+        id: 'platform.runtime.workflow',
+        owner: '@velaros-ai/velaros',
+        audience,
+        source: 'runtime/workflow',
+        enabled: true,
+        condition: 'task-frame: latest scoped capabilities and host branches',
+        text: `\n${[
+          prompt(this.promptLanguage, 'runtime.workflow.tree'),
+          ...WorkflowStages.map((stage) =>
+            prompt(this.promptLanguage, `runtime.workflow.${stage}`)
+          ),
+          !dependencies.tool &&
+            this.config.allowed.includes('execute') &&
+            prompt(
+              this.promptLanguage,
+              'runtime.workflow.plan',
+              TaskPlanLimits.steps,
+              TaskPlanLimits.titleChars
+            ),
+        ]
+          .filter(Boolean)
+          .join('\n')}`,
       },
       {
         id: 'platform.runtime.execution-policy',
@@ -681,7 +728,7 @@ export class RuntimeSession implements VelarosSession {
         source: 'runtime/execution-policy',
         enabled: audience !== 'auxiliary',
         condition: `executionDepth=${dependencies.executionDepth ?? 'medium'}; audience=${audience}`,
-        text: `\n${executionPolicy(dependencies.executionDepth, audience)}`,
+        text: `\n${executionPolicy(dependencies.executionDepth, audience, this.promptLanguage)}`,
       },
       {
         id: 'platform.runtime.program-protocol',
@@ -690,7 +737,7 @@ export class RuntimeSession implements VelarosSession {
         source: 'runtime/script-protocol',
         enabled: true,
         condition: 'program-protocol: resolved session configuration',
-        text: `\n\n${protocolProgramRules(this.config)}`,
+        text: `\n\n${protocolProgramRules(this.config, this.promptLanguage)}`,
       },
       {
         id: 'platform.runtime.transport-protocol',
@@ -699,7 +746,7 @@ export class RuntimeSession implements VelarosSession {
         source: 'runtime/transport-protocol',
         enabled: true,
         condition: `nativeTools=${nativeTools}`,
-        text: `\n${nativeTools ? nativeProtocolRules(this.config) : protocolRules(this.config)}`,
+        text: `\n${nativeTools ? nativeProtocolRules(this.config, this.promptLanguage) : protocolRules(this.config, this.promptLanguage)}`,
       },
       {
         id: 'platform.runtime.snapshot-plans',
@@ -741,10 +788,14 @@ export class RuntimeSession implements VelarosSession {
         enabled: Boolean(dependencies.instructions?.trim()),
         condition: 'Boolean(dependencies.instructions?.trim())',
         text: `${
-          dependencies.instructions?.trim() ? `\n宿主应用指令：\n${dependencies.instructions}` : ''
+          dependencies.instructions?.trim()
+            ? prompt(this.promptLanguage, 'runtime.host.instructions', dependencies.instructions)
+            : ''
         }`,
       },
-    ])).text
+    ])
+    this.instructionAssembly = { ...assembly, language: this.promptLanguage }
+    const instructions = assembly.text
     dependencies.register({
       recoveryChars: dependencies.limits.recoveryChars,
       validateCandidate: async (frame, signal) => {
@@ -756,13 +807,17 @@ export class RuntimeSession implements VelarosSession {
           : new ScriptTurnDecoder(
               this.createFrameMarker(),
               this.config,
-              dependencies.inputs?.() ?? {}
+              dependencies.inputs?.() ?? {},
+              undefined,
+              true,
+              this.promptLanguage
             )
         const candidate = JSON.parse(frame.body)
         if (this.executionRunner.environment === 'node') candidate.presentation = 'node'
         const body = JSON.stringify(candidate)
         // 与主循环同一布局：固定语法在系统前缀，当前控制身份和示例在帧尾
         const request: ModelTurnRequest = {
+          promptLanguage: this.promptLanguage,
           instructions,
           materials: [
             {
@@ -772,7 +827,7 @@ export class RuntimeSession implements VelarosSession {
               totalChars: body.length,
             },
           ],
-          compiledPrompt: `${memoryPrompt(body)}\n\n${decoder.instructions}`,
+          compiledPrompt: `${memoryPrompt(body, undefined, this.promptLanguage)}\n\n${decoder.instructions}`,
           history: frame.history,
           images: frame.images,
           response: 'response' in decoder ? decoder.response : { type: 'text' },
@@ -812,6 +867,7 @@ export class RuntimeSession implements VelarosSession {
         model: dependencies.model,
         limits: dependencies.limits,
         instructions,
+        promptLanguage: this.promptLanguage,
         protocol: {
           open: () => {
             if (nativeTools) return nativeDecoder()
@@ -824,7 +880,8 @@ export class RuntimeSession implements VelarosSession {
                 this.jobs.size === 0 &&
                 this.finalizers.size === 0 &&
                 !dependencies.agents?.pending(id),
-              !dependencies.tool
+              !dependencies.tool,
+              this.promptLanguage
             )
           },
         },
@@ -926,8 +983,8 @@ export class RuntimeSession implements VelarosSession {
                 completed: false,
                 reason:
                   request.response.type === 'tools'
-                    ? 'GOAL_ACTIVE: 目标仍在推进，请继续完成剩余工作；达成后调用 done，completion 写完成依据、message 写用户答复，运行时验收后一起完成任务与目标；确有阻碍时用 goal.update 记录依据。'
-                    : 'GOAL_ACTIVE: 目标仍在推进，请继续执行；达成后用 done("完成依据") 收尾，确有阻碍用 goal.update 记录依据',
+                    ? prompt(this.promptLanguage, 'frame.goal.blocked-native')
+                    : prompt(this.promptLanguage, 'frame.goal.blocked-text'),
                 recovery: 'repair',
               }
             const frameBasis = JSON.parse(
@@ -1045,13 +1102,8 @@ export class RuntimeSession implements VelarosSession {
   /** 每次模型请求重新读授权和依赖事实，首帧无需执行探索脚本。 */
   private async inventory(
     signal: AbortSignal,
-    maxChars: number,
     version?: (value: string) => void
   ): Promise<RuntimeInventory> {
-    const capabilities = capabilityHints(
-      this.dependencies.allowedModules().map((module) => this.dependencies.kernel.describe(module)),
-      this.dependencies.packages
-    )
     let packages: RuntimeInventory['packages'] = []
     let skills: RuntimeInventory['skills'] = []
     let npm: RuntimeInventory['npm']
@@ -1094,20 +1146,49 @@ export class RuntimeSession implements VelarosSession {
         }
       }
     }
-    return boundedInventory(
-      {
-        capabilities,
-        packages,
-        skills,
-        npm,
-        totals: {
-          capabilities: capabilities.length,
-          packages: packages.length,
-          skills: skills.length,
-        },
-      },
-      maxChars
+    const registered = await this.dependencies.workflow?.(signal)
+    const allowedModules = this.dependencies.allowedModules()
+    const execute = this.config.allowed.includes('execute')
+    const observe =
+      this.config.allowed.includes('observe') && !isFalse(this.config.observationPrograms)
+    const searchUnavailable =
+      allowedModules.includes(SearchModuleId) &&
+      this.dependencies.runner.observationSupport?.().available === false
+    const modes: Array<'execute' | 'observe'> = []
+    if (execute) modes.push('execute')
+    if (observe) modes.push('observe')
+    const capabilities = capabilityHints(
+      allowedModules.map((module) => {
+        const description = this.dependencies.kernel.describe(module)
+        if (module !== SearchModuleId || !searchUnavailable) return description
+        const { search: _search, ...operations } = description.operations
+        return { ...description, operations }
+      }),
+      this.dependencies.packages(allowedModules),
+      modes
     )
+    const builtins =
+      execute || observe ? platformWorkflow(this.promptLanguage, packages, execute) : []
+    if (execute && searchUnavailable)
+      builtins.push({
+        id: 'platform/search-unavailable',
+        stage: 'investigate',
+        when: prompt(this.promptLanguage, 'runtime.workflow.search-unavailable'),
+      })
+    const branches = visibleWorkflow([...builtins, ...(registered ?? [])], capabilities)
+    return {
+      capabilities,
+      packages,
+      skills,
+      branches,
+      npm,
+      totals: {
+        capabilities: capabilities.length,
+        packages: packages.length,
+        skills: skills.length,
+        branches: branches.length,
+      },
+    }
   }
 
   private executionDeadline(): Optional<number> {
@@ -1327,8 +1408,7 @@ export class RuntimeSession implements VelarosSession {
       nativeTools && goal?.status === 'active'
         ? {
             module: 'velaros:system-goal',
-            completion:
-              '持续目标仍为 active；达成后调用 done，completion 写完成依据、message 写用户答复，运行时验收后一起完成任务与目标；暂停或受阻时按当前版本更新 goal。',
+            completion: prompt(this.promptLanguage, 'frame.goal.active'),
           }
         : undefined
     const environment = {
@@ -1336,7 +1416,7 @@ export class RuntimeSession implements VelarosSession {
     }
     if (this.dependencies.parentTask) environment.parentTask = this.dependencies.parentTask
     let environmentVersion: string | undefined
-    const inventory = await this.inventory(signal, ActRuntimeTuning.inventoryChars, (value) => {
+    const inventory = await this.inventory(signal, (value) => {
       environmentVersion = value
     })
     return {
@@ -1346,6 +1426,7 @@ export class RuntimeSession implements VelarosSession {
       goalControl,
       environment,
       inventory,
+      plan: this.dependencies.tool ? undefined : (await this.view.inspect())?.plan,
       environmentVersion,
       observationHistory: history,
       observationScope,
@@ -1446,9 +1527,11 @@ export class RuntimeSession implements VelarosSession {
     maxImages?: number
   ) {
     const { stores, tool, goal, goalControl, environment } = stable
-    const inventory = boundedInventory(
-      stable.inventory,
-      Math.min(ActRuntimeTuning.inventoryChars, Math.floor(maxChars / 4))
+    const inventory = presentInventory(
+      boundedInventory(
+        stable.inventory,
+        Math.min(ActRuntimeTuning.inventoryChars, Math.floor(maxChars / 4))
+      )
     )
     const observedAt = Date.now()
     const deadline = this.executionDeadline()
@@ -1459,15 +1542,11 @@ export class RuntimeSession implements VelarosSession {
       runWindowDeadline: toNullable(this.runDeadline),
       runWindowRenewable: Boolean(this.dependencies.renewRuns),
     }
-    if (!isUndefined(deadline))
-      Object.assign(executionTime, {
-        planning:
-          '按剩余时间安排执行，长工作分段存档，预留验证与收尾；单个程序 timeout 不延长硬期限。',
-      })
     const extra =
       JSON.stringify(executionTime).length +
       JSON.stringify(environment).length +
       JSON.stringify(inventory).length +
+      (stable.plan ? JSON.stringify(stable.plan).length : 0) +
       (goal ? JSON.stringify(goal).length : 0) +
       (goalControl ? JSON.stringify(goalControl).length : 0) +
       (stores ? JSON.stringify(stores).length : 0) +
@@ -1504,13 +1583,14 @@ export class RuntimeSession implements VelarosSession {
       (goal: { record: { ref: { id: string } } }) =>
         this.runInputs.has(goal.record.ref.id) ? goal : { ...goal, earlier: true }
     )
+    if (stable.plan) frame.partitions.task.plan = stable.plan
     if (goal) frame.partitions.runtime.goal = goal
     if (goalControl) frame.partitions.runtime.goalControl = goalControl
     if (stores) frame.partitions.runtime.stores = stores
     if (tool) frame.partitions.runtime.modelTool = tool
     frame.memoryStatus.footprint.runtime = JSON.stringify(frame.partitions.runtime).length
     const body = JSON.stringify(frame)
-    return { ...projected, body, dynamic: memoryObservation(body).dynamic }
+    return { ...projected, body, dynamic: memoryObservation(body, this.promptLanguage).dynamic }
   }
 
   private async waitExecution(signal: AbortSignal): Promise<void> {
@@ -1649,6 +1729,10 @@ export class RuntimeSession implements VelarosSession {
     if (!this.agent) throw new AppError('UNAVAILABLE', '会话没有模型运行服务')
     const agent = this.agent
     return this.dependencies.readHistory(() => agent.inspect())
+  }
+
+  public getPlan(): Promise<Nullable<TaskPlan>> {
+    return this.dependencies.readHistory(async () => toNullable((await this.view.inspect())?.plan))
   }
   public async waitForChanges(signal: AbortSignal): Promise<void> {
     if (this.closed || !this.dependencies.stores)
@@ -1995,9 +2079,10 @@ export class RuntimeSession implements VelarosSession {
             })
         }
       }
+      const allowedModules = this.dependencies.allowedModules()
       const script = createKernelScriptSession({
-        packages: this.dependencies.packages,
-        allowedModules: this.dependencies.allowedModules(),
+        packages: this.dependencies.packages(allowedModules),
+        allowedModules,
         runtime: this.dependencies.kernel,
         runner: execute ? this.executionRunner : this.dependencies.runner,
         sessionId: this.id,
@@ -2945,6 +3030,12 @@ export class RuntimeSession implements VelarosSession {
       succeeded,
       delivery: isEmpty(input.executions) && !isUndefined(input.observe) ? 'dynamic' : 'history',
       results: calls.map((call) => {
+        if (
+          !isUndefined(input.plan) &&
+          isEmpty(input.executions) &&
+          call.name === nativeToolName('execute', this.config)
+        )
+          return { id: call.id, name: call.name, output: { planUpdated: succeeded } }
         const executionId =
           call.name === nativeToolName('execute', this.config)
             ? identities[executionIndex++]
@@ -3016,6 +3107,9 @@ export class RuntimeSession implements VelarosSession {
           (input.executions.length === 1 && input.executions[0].control ? 1 : 0)
       )
         throw new AppError('SCRIPT_QUEUE_LIMIT', '后台队列已达到本会话上限，先等待已有任务')
+      const task = await this.view.inspect()
+      if (!isUndefined(input.plan) && (this.dependencies.tool || !task?.id || !task.lease))
+        throw new AppError('PERMISSION', '只有当前主任务或业务子任务能维护计划')
       const saved = await this.programs.receipt(control)
       if (saved) {
         recoverScriptSubmission(saved, control)
@@ -3030,7 +3124,7 @@ export class RuntimeSession implements VelarosSession {
         : input.observe
           ? await this.prepareProgram(input.observe, control, signal, false, historyOwner)
           : undefined
-      const basis = toNullable((await this.view.inspect())?.view)
+      const basis = toNullable(task?.view)
       const executions: PreparedScript[] = []
       for (let index = 0; index < input.executions.length; index++) {
         const {
@@ -3076,7 +3170,10 @@ export class RuntimeSession implements VelarosSession {
         receipt,
         isEmpty(rejected) && !isUndefined(observe),
         !isEmpty(rejected),
-        signal
+        signal,
+        !isUndefined(input.plan)
+          ? { leaseId: task!.lease!.id, plan: { taskId: task!.id!, steps: input.plan } }
+          : undefined
       )
       if (!published.claimed) {
         recoverScriptSubmission(published.receipt, control)
@@ -3430,21 +3527,16 @@ export class RuntimeSession implements VelarosSession {
     let durationMs = 0
     try {
       // 仅编译器验证过的空源码控制操作缩小目录；普通源码保持原有能力与动态导入。
-      const allowedModules = this.dependencies.allowedModules()
+      const modules = this.dependencies.allowedModules()
+      const allowedModules = executionControl
+        ? modules.filter((id) => id === ExecutionsModuleId)
+        : modules
+      const packages = this.dependencies.packages(allowedModules)
       const session = createKernelScriptSession({
         packages: executionControl
-          ? this.dependencies.packages
-              .map((pkg) => ({
-                ...pkg,
-                exports: Object.fromEntries(
-                  Object.entries(pkg.exports).filter(([, target]) => target === ExecutionsModuleId)
-                ),
-              }))
-              .filter((pkg) => !isEmpty(Object.keys(pkg.exports)))
-          : this.dependencies.packages,
-        allowedModules: executionControl
-          ? allowedModules.filter((id) => id === ExecutionsModuleId)
-          : allowedModules,
+          ? packages.filter((pkg) => !isEmpty(Object.keys(pkg.exports)))
+          : packages,
+        allowedModules,
         runtime: this.dependencies.kernel,
         runner: mode === 'execute' ? this.executionRunner : this.dependencies.runner,
         sessionId: this.id,

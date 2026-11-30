@@ -5,7 +5,6 @@ export const ActRuntimeTuning = Object.freeze({
   /** 随机帧身份默认取八位十六进制；与既有身份冲突时逐位延长。 */
   frameMarkerChars: 8,
   /** 常驻能力索引的软字符配额；剩余完整目录从 modules.list 分页读取。 */
-  moduleIndexChars: 4096,
   /** 每帧能力、npm 与 Skill 引子的最大字符数，其余内容从完整目录按需读取。 */
   inventoryChars: 12000,
   /** 环境索引中每条用途或读取诊断的展示上限。 */

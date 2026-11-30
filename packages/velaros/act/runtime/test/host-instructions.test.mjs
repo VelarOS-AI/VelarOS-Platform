@@ -8,15 +8,14 @@ import { nodeRuntimePackages } from '@velaros-ai/script'
 
 import { createCapabilityModule } from '../../../dist/act/runtime/index.js'
 import { frameEnvironment } from '../../../dist/act/runtime/utils/environment.js'
-import { boundedInventory } from '../../../dist/act/runtime/utils/inventory.js'
-import { runtimeInstructions } from '../../../dist/act/runtime/utils/model-instructions.js'
+import { boundedInventory, presentInventory } from '../../../dist/act/runtime/utils/inventory.js'
 import { nodeRuntimeInstructions } from '../../../dist/act/runtime/utils/node-instructions.js'
 import { VelarBrowserModule } from '../../../dist/browser/contract/surface.js'
 import { VelarComputerModule } from '../../../dist/computer/contract/surface.js'
 import { VelarFeaturesModule } from '../../../dist/features/contract/surface.js'
 import { VelarOfficeModule } from '../../../dist/office/contract/surface.js'
 
-import { done, modelText, turn } from './support/model-turn.mjs'
+import { done, marker, modelText, turn } from './support/model-turn.mjs'
 import { unavailableCodeIndex, withProjectFixture } from './support/project-fixture.mjs'
 import {
   createTestRuntime as createRuntime,
@@ -38,44 +37,29 @@ const InstructionReviewBudgets = {
   fullChars: 3800,
   // 从宿主迁入的分档执行策略单独预算；基础协议预算不放宽。
   policyChars: 1100,
+  // 工作树从目标到完成的选路说明。
+  workflowChars: 2000,
   // 项目空间常驻可直接调用的事务合同，用于省掉查目录与声明的模型往返。
   projectChars: 1100,
 }
 test('基础 Node 提示不因挂载领域模块而自动注入工作区任务规则', () => {
-  const ordinary = nodeRuntimeInstructions('/workspace')
-  const specialized = nodeRuntimeInstructions('/workspace', [
-    'velaros:project',
-    'velaros:code',
-    'velaros:browser',
-  ])
-  assert.equal(specialized, ordinary)
+  const ordinary = nodeRuntimeInstructions('/workspace', 'zh')
   assert.match(ordinary, /Node.js ESM/)
-  assert.match(ordinary, /用 node:fs\/promises 处理文件/)
-  assert.ok(ordinary.includes('await execa(opts)`${cmd} -e ${pattern} ${paths}`'))
-  assert.match(ordinary, /默认 shell:false.*变量走/)
-  assert.match(ordinary, /String\.raw 构造再插入/)
-  assert.match(ordinary, /rg 搜原文用 -F，多项分开传 -e/)
   assert.doesNotMatch(ordinary, /fs-extra|lodash-es|date-fns|csv-parse|cheerio/)
-  assert.match(ordinary, /只输出命中项/)
+  assert.match(ordinary, /operationPaths\[操作名\]/)
   assert.doesNotMatch(ordinary, /commit\(|rgPath|velaros:code.query|新增测试|打包入口|inspect\(\{/)
 })
 
 test('调查停止与调整以证据为准，假设不冒充根因', async () => {
   const { executionPolicy } = await import('../../../dist/act/runtime/utils/execution-policy.js')
   for (const depth of ['low', 'medium', 'high', 'xhigh', 'max']) {
-    for (const audience of ['primary', 'worker']) {
-      const text = executionPolicy(depth, audience)
-      assert.match(text, /方法偏好可按证据调整，不是固定步骤/)
+    for (const audience of ['main', 'worker']) {
+      const text = executionPolicy(depth, audience, 'zh')
+      assert.match(text, /只调查会改变方案的未知/)
+      assert.match(text, /按新证据调整/)
       assert.match(text, /重叠写入先协调/)
-      assert.match(text, /交付列结果、检查回执、未覆盖和下一步/)
-      assert.match(text, /停止调查并执行/)
-      assert.match(text, /新证据改变关键假设时调整方案/)
-      assert.match(text, /不按固定调用次数收尾/)
-      assert.match(text, /区分观察、候选原因和已验证根因/)
-      assert.match(text, /不凭猜测修改环境或增加兜底/)
-      assert.match(text, /仅可信通过且相关输入未变才复用，不拿记录代替验收/)
-      assert.match(text, /失败、失效或覆盖缺口只扩大到受影响范围/)
-      assert.match(text, /区分计划、执行、交付和结果验证，不能逐级推定/)
+      assert.match(text, /区分假设与已验证根因/)
+      assert.match(text, /相关输入未变时可复用/)
       assert.ok(text.length <= InstructionReviewBudgets.policyChars)
     }
   }
@@ -100,9 +84,13 @@ async function fixture(t, options, execution = {}) {
   return { runtime, dataDir, session: await runtime.openSession('main') }
 }
 
-const inventory = (request) =>
-  JSON.parse(request.materials.find((item) => item.origin === 'runtime-view').text).partitions
-    .runtime.inventory
+function inventory(request) {
+  const { inventory } = JSON.parse(
+    request.materials.find((item) => item.origin === 'runtime-view').text
+  ).partitions.runtime
+  const capabilities = Object.values(inventory.workflow).flatMap((stage) => stage.capabilities)
+  return { ...inventory, capabilities }
+}
 
 test('宿主能力目录保留单行、多行与 CRLF 模块说明，缺失说明仍回退模块名', () => {
   const description = '持久命令台：开发服务器在任务结束后继续运行。'
@@ -194,7 +182,7 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
     assert.match(frame.instructions, /执行策略（high）/)
     assert.equal(frame.instructions.split('执行策略（').length - 1, 1)
   }
-  assert.match(childFrames[0].instructions, /子任务只在本次分配范围内理解全貌/)
+  assert.match(childFrames[0].instructions, /子任务只处理分配范围/)
   assert.ok(
     !inventory(childFrames[0]).capabilities.some((item) =>
       ['velaros:office', 'velaros:agents'].includes(item.module)
@@ -234,6 +222,18 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
   for await (const event of f.session.submit('What can this environment do?'))
     assert.notEqual(event.type, 'error', JSON.stringify(event))
   const first = inventory(frames[0])
+  assert.deepEqual(Object.keys(first.workflow), [
+    'orient',
+    'investigate',
+    'execute',
+    'verify',
+    'finish',
+  ])
+  assert.ok(first.workflow.orient.capabilities.some(({ member }) => member === 'goal'))
+  assert.ok(first.workflow.investigate.capabilities.some(({ member }) => member === 'modules'))
+  assert.ok(first.workflow.execute.capabilities.some(({ module }) => module === 'velaros:project'))
+  assert.ok(first.workflow.verify.capabilities.some(({ member }) => member === 'executions'))
+  assert.ok(first.workflow.finish.branches.every(({ id }) => id !== 'platform/remember'))
   for (const module of [
     'velaros:office',
     'velaros:computer',
@@ -241,15 +241,20 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
     'velaros:project',
   ]) {
     const card = first.capabilities.find((item) => item.module === module)
-    assert.equal(card.summary, f.runtime.describe(module).summary.slice(0, 180))
+    const description = f.runtime.describe(module)
+    assert.ok(card.summary && description.summary.startsWith(card.summary))
+    assert.deepEqual(Object.keys(card.operations), Object.keys(description.operations))
+    for (const [name, summary] of Object.entries(card.operations))
+      assert.ok(summary && description.operations[name].summary.startsWith(summary))
     assert.ok(frames[0].compiledPrompt.includes(module))
     assert.ok(frames[0].compiledPrompt.includes(card.summary))
     assert.ok(!frames[0].instructions.includes(f.runtime.describe(module).declarations))
   }
-  assert.ok(
+  assert.equal(
     first.capabilities.some(
       (item) => item.module === 'velaros:system' && item.member === 'environment'
-    )
+    ),
+    f.runtime.modules().items.some((item) => item.binding.moduleId === 'velaros:system-environment')
   )
   assert.ok(first.capabilities.every((item) => !item.module.startsWith('velaros:system-')))
   assert.ok(!JSON.stringify(first).includes('velaros:search'))
@@ -260,6 +265,20 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
     )
   assert.equal(first.totals.capabilities, first.capabilities.length)
   assert.match(frames[0].instructions, /runtime.inventory/)
+  const catalog = await f.session.execute({
+    source:
+      "import {modules} from 'velaros:system'; export default await modules.list({limit:64});",
+  })
+  assert.equal(catalog.result.value.nextOffset, null)
+  const listed = catalog.result.value.items.flatMap(({ specifier, operations }) =>
+    operations.map((operation) => `${specifier}/${operation}`)
+  )
+  const frameOperations = first.capabilities.flatMap(({ module, member, operations }) =>
+    Object.keys(operations).map(
+      (operation) => `${module}/${member ? `${member}.` : ''}${operation}`
+    )
+  )
+  assert.deepEqual(frameOperations.toSorted(), listed.toSorted())
 })
 
 test('INV-57 首帧后备包版本与执行进程实际工作区解析身份分别表达', async (t) => {
@@ -303,7 +322,10 @@ test('INV-57 首帧后备包版本与执行进程实际工作区解析身份分�
   )
   assert.equal(Object.hasOwn(hint, 'version'), false)
   assert.equal(hint.runtimeImport, 'velaros:npm/execa')
-  assert.match(frames[0].instructions, /import \{execa\} from "velaros:npm\/execa"/)
+  const execa = inventory(frames[0]).workflow.execute.branches.find(
+    ({ id }) => id === 'platform/execa'
+  )
+  assert.match(execa.guidance, /import \{execa\} from "velaros:npm\/execa"/)
   const history = JSON.stringify(frames[1].history)
   for (const value of [
     'workspace-export',
@@ -409,6 +431,8 @@ test('INV-57 大目录遵守展示预算并保留完整数量，常规环境保�
     capabilities: Array.from({ length: 40 }, (_, i) => ({
       module: `example:module-${i}`,
       summary: '用途说明'.repeat(100),
+      stage: 'execute',
+      operations: { read: '读取已有材料', write: '提交新内容' },
     })),
     packages: Array.from({ length: 128 }, (_, i) => ({
       name: `package-${i}`,
@@ -418,14 +442,60 @@ test('INV-57 大目录遵守展示预算并保留完整数量，常规环境保�
     totals: { capabilities: 40, packages: 128, skills: 1 },
   }
   const limited = boundedInventory(full, 1500)
-  assert.ok(JSON.stringify(limited).length <= 1500)
+  assert.ok(JSON.stringify(presentInventory(limited)).length <= 1500)
   assert.deepEqual(limited.totals, full.totals)
   assert.ok(
     limited.capabilities.length > 0 && limited.capabilities.length < full.capabilities.length
   )
-  assert.ok(limited.packages.length > 0 && limited.packages.length < full.packages.length)
+  assert.ok(limited.packages.length < full.packages.length)
+  for (const capability of limited.capabilities)
+    assert.deepEqual(Object.keys(capability.operations), ['read', 'write'])
   assert.equal(full.capabilities.length, 40)
   assert.equal(full.packages.length, 128)
+})
+
+test('INV-57 折叠长指引时保留分支、默认资源和可导入包', () => {
+  const guide = `const value = ${JSON.stringify('原始内容'.repeat(120))};\nconsole.log(value);`
+  const resource = { id: 'kept', summary: '默认资源', default: true, input: { choice: 'kept' } }
+  const optional = { id: 'optional', summary: '可选资源'.repeat(42) }
+  const inventory = {
+    capabilities: [],
+    packages: [{ name: 'example', fallbackVersion: '1.0.0' }],
+    skills: [],
+    branches: [
+      {
+        id: 'example/route',
+        stage: 'execute',
+        when: '生成资料',
+        guidance: guide,
+        resources: [optional, resource],
+      },
+    ],
+    totals: { capabilities: 0, packages: 1, skills: 0, branches: 1 },
+  }
+  const full = boundedInventory(inventory, 4096)
+  assert.equal(full.branches[0].guidance, guide)
+  const compactSize = JSON.stringify(
+    presentInventory({
+      ...full,
+      branches: [{ ...full.branches[0], guidance: undefined }],
+    })
+  ).length
+  const limited = boundedInventory(inventory, compactSize)
+  assert.equal(limited.branches[0].guidance, undefined)
+  assert.deepEqual(limited.branches[0].resources, [optional, resource])
+  assert.deepEqual(limited.packages, full.packages)
+  const minimalSize = JSON.stringify(
+    presentInventory({
+      ...full,
+      packages: [],
+      branches: [{ ...full.branches[0], guidance: undefined, resources: [resource] }],
+    })
+  ).length
+  const minimal = boundedInventory(inventory, minimalSize)
+  assert.deepEqual(minimal.branches[0].resources, [resource])
+  assert.equal(minimal.branches[0].resourcesTotal, 2)
+  assert.equal(inventory.branches[0].guidance, guide)
 })
 
 test('base instructions stay small while authorized packages are discoverable on demand', async (t) => {
@@ -455,6 +525,7 @@ test('base instructions stay small while authorized packages are discoverable on
       prefixChars <=
         InstructionReviewBudgets.prefixChars +
           InstructionReviewBudgets.policyChars +
+          InstructionReviewBudgets.workflowChars +
           (project ? InstructionReviewBudgets.projectChars : 0),
       `instruction prefix has ${prefixChars} characters`
     )
@@ -462,6 +533,7 @@ test('base instructions stay small while authorized packages are discoverable on
       instructions.length <=
         InstructionReviewBudgets.fullChars +
           InstructionReviewBudgets.policyChars +
+          InstructionReviewBudgets.workflowChars +
           (project ? InstructionReviewBudgets.projectChars : 0),
       'review full control semantics growth'
     )
@@ -472,9 +544,10 @@ test('base instructions stay small while authorized packages are discoverable on
   }
 })
 
-test('Node skill hints use the mounted Feature module or the actual file directory', async (t) => {
+test('the work tree exposes Feature only when the module is mounted', async (t) => {
   for (const available of [false, true]) {
     let instructions
+    let firstFrame
     const module = createCapabilityModule({
       surface: VelarFeaturesModule,
       instanceId: 'feature-hints',
@@ -490,26 +563,34 @@ test('Node skill hints use the mounted Feature module or the actual file directo
       modules: available ? [module] : [],
       model: driver(async function* (request) {
         instructions = request.instructions
+        firstFrame ??= inventory(request)
         yield* done(request)
       }),
     })
     for await (const event of f.session.submit('Describe available task methods.'))
       assert.notEqual(event.type, 'error')
-    assert.equal(instructions.includes('velaros:features.load({id})'), available)
-    assert.equal(instructions.includes('skills 的 directory/instructions'), !available)
+    assert.equal(
+      firstFrame.capabilities.some(
+        (item) => item.module === 'velaros:features' && Object.hasOwn(item.operations, 'load')
+      ),
+      available
+    )
+    assert.match(instructions, /skills 的 directory\/instructions/)
     assert.doesNotMatch(instructions, /velaros:skills/)
   }
 })
 
-test('Node hints expose only available collaboration and search capabilities without their contracts', async (t) => {
+test('the work tree exposes only available collaboration and search capabilities without their contracts', async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), 'runtime-capability-hints-'))
   t.after(() => rm(workspace, { recursive: true, force: true }))
   await writeFile(join(workspace, 'entry.ts'), 'export const value = 1\n')
   for (const agents of [false, true]) {
     for (const search of [false, true]) {
       let instructions
+      let firstFrame
       const model = driver(async function* (request) {
         instructions = request.instructions
+        firstFrame ??= inventory(request)
         yield* done(request)
       })
       const f = await fixture(
@@ -557,8 +638,14 @@ test('Node hints expose only available collaboration and search capabilities wit
       )
       for await (const event of f.session.submit('Explain the current task.'))
         assert.notEqual(event.type, 'error')
-      assert.equal(instructions.includes('velaros:agents'), agents)
-      assert.equal(instructions.includes('velaros:search'), search)
+      assert.equal(
+        firstFrame.capabilities.some((item) => item.module === 'velaros:agents'),
+        agents
+      )
+      assert.equal(
+        firstFrame.capabilities.some((item) => item.module === 'velaros:search'),
+        search
+      )
       assert(!instructions.includes('velaros:context-materials'))
       assert.doesNotMatch(instructions, /export function|AgentStartInput|SearchRequest/)
       const prefixChars = instructions.split('完整响应全部校验后才执行')[0].length
@@ -566,6 +653,7 @@ test('Node hints expose only available collaboration and search capabilities wit
         prefixChars <=
           InstructionReviewBudgets.prefixChars +
             InstructionReviewBudgets.policyChars +
+            InstructionReviewBudgets.workflowChars +
             InstructionReviewBudgets.projectChars,
         `instruction prefix has ${prefixChars} characters`
       )
@@ -573,6 +661,7 @@ test('Node hints expose only available collaboration and search capabilities wit
         instructions.length <=
           InstructionReviewBudgets.fullChars +
             InstructionReviewBudgets.policyChars +
+            InstructionReviewBudgets.workflowChars +
             InstructionReviewBudgets.projectChars,
         'review full control semantics growth'
       )
@@ -891,15 +980,17 @@ test('INV-57 the on-demand catalog contains every authorized package and complet
 
 test('resident modules must be a list of module names', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'runtime-resident-invalid-'))
+  const storage = await createTestStorage(dataDir)
   try {
     await assert.rejects(
       createRuntime({
-        storage: await createTestStorage(dataDir),
+        storage,
         residentModules: 'velaros:project',
       }),
       { code: 'VALIDATION' }
     )
   } finally {
+    await storage.close()
     await rm(dataDir, { recursive: true, force: true })
   }
 })
@@ -1101,12 +1192,13 @@ test('a failing host environment drops only its own entries and the run goes on'
 
 test('environment must be a function returning host entries', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'runtime-environment-invalid-'))
+  const storage = await createTestStorage(dataDir)
   try {
-    await assert.rejects(
-      createRuntime({ storage: await createTestStorage(dataDir), environment: { os: 'macOS' } }),
-      { code: 'VALIDATION' }
-    )
+    await assert.rejects(createRuntime({ storage, environment: { os: 'macOS' } }), {
+      code: 'VALIDATION',
+    })
   } finally {
+    await storage.close()
     await rm(dataDir, { recursive: true, force: true })
   }
 })
@@ -1131,34 +1223,150 @@ test('the frame clock writes the zone offset and weekday of the host time zone',
   }
 })
 
-test('large capability indexes keep complete export names and expose omitted directory entries', () => {
-  const modules = [
-    'velaros:modules',
-    'velaros:system-memory-local',
-    ...Array.from({ length: 80 }, (_, id) => `velaros:domain-${id}`),
-  ]
-  const instructions = runtimeInstructions({
-    modules,
-    maintain: false,
-    observe: false,
-    summary: (module) => `${module} 用途说明。`,
-    index: () => ({
-      exports: ['read', 'write', 'completeExportName'],
-      contentRevision: 'a'.repeat(64),
+test('workflow shows registered resources on the first request and removes them after unregistering', async (t) => {
+  const frames = []
+  let allowFeature = true
+  const feature = createCapabilityModule({
+    surface: VelarFeaturesModule,
+    instanceId: 'workflow-feature',
+    implementation: Object.fromEntries(
+      VelarFeaturesModule.methods.map((name) => [
+        name,
+        () => assert.fail('discovery invoked Feature'),
+      ])
+    ),
+    context: () => assert.fail('discovery requested Feature context'),
+  })
+  const f = await fixture(t, {
+    modules: [feature],
+    moduleAccess: (_sessionId, module) => module !== 'velaros:features' || allowFeature,
+    model: driver(async function* (request) {
+      frames.push(request)
+      yield* done(request)
     }),
   })
-  const note = instructions
-    .split('\n')
-    .find((line) => line.startsWith('本会话还能直接 import 这些模块'))
-  const entries = [...note.matchAll(/velaros:domain-\d+（[^）]+）/gu)]
-  assert(entries.length > 0 && entries.length < 80)
-  assert(note.length < 4300, '索引配额包含完整条目；目录说明只有固定额外成本')
-  for (const entry of entries) {
-    assert(entry[0].includes('exports: read, write, completeExportName'))
-    assert(entry[0].includes(`contentRevision: ${'a'.repeat(64)}`))
+  const unregister = f.runtime.registerWorkflow('product', (request) => {
+    assert.equal(request.sessionId, 'main')
+    assert.equal(request.audience, 'main')
+    return [
+      {
+        id: 'feature',
+        stage: 'investigate',
+        when: 'Advance a product task',
+        use: { module: 'velaros:features', operation: 'load' },
+        resources: [{ id: 'asset-review', summary: 'Review design assets before delivery' }],
+      },
+      {
+        id: 'denied',
+        stage: 'execute',
+        when: 'must not be serialized',
+        use: { module: 'product:private', operation: 'generate' },
+      },
+    ]
+  })
+  assert.throws(() => f.runtime.registerWorkflow('product', () => []), { code: 'CONFLICT' })
+  for await (const event of f.session.submit('Start the project'))
+    assert.notEqual(event.type, 'error')
+  const first = inventory(frames[0])
+  const featureBranch = first.workflow.investigate.branches.find(
+    ({ id }) => id === 'product/feature'
+  )
+  assert.equal(featureBranch?.resources[0].id, 'asset-review')
+  assert.ok(
+    Object.hasOwn(
+      first.workflow.investigate.capabilities.find((item) => item.module === 'velaros:features')
+        .operations,
+      'load'
+    )
+  )
+  assert.doesNotMatch(JSON.stringify(first), /product:private|must not be serialized/)
+  allowFeature = false
+  for await (const event of f.session.submit('Use current grants'))
+    assert.notEqual(event.type, 'error')
+  assert.doesNotMatch(JSON.stringify(inventory(frames.at(-1))), /velaros:features|asset-review/)
+  allowFeature = true
+  unregister()
+  for await (const event of f.session.submit('Continue the project'))
+    assert.notEqual(event.type, 'error')
+  const remaining = inventory(frames.at(-1)).workflow.investigate.branches
+  assert.ok(remaining.some(({ id }) => id === 'platform/ripgrep'))
+  assert.ok(remaining.every(({ id }) => !id.startsWith('product/')))
+})
+
+test('workflow hides script operations and command examples when the session only accepts a final answer', async (t) => {
+  let frame
+  const f = await fixture(t, {
+    protocol: { allowed: ['done'] },
+    model: driver(async function* (request) {
+      frame = request
+      yield* done(request)
+    }),
+  })
+  for await (const event of f.session.submit('Answer directly'))
+    assert.notEqual(event.type, 'error')
+  const tree = inventory(frame)
+  assert.equal(tree.totals.capabilities, 0)
+  assert.equal(tree.totals.branches, 0)
+  assert.doesNotMatch(frame.instructions, /task\.plan/)
+})
+
+test('the model maintains a durable plan in both transports, and a new task starts empty', async (t) => {
+  for (const transport of ['text', 'tools']) {
+    await t.test(transport, async (t) => {
+      const pending = [{ title: 'Verify the result', status: 'in_progress' }]
+      const completed = [{ title: 'Verify the result', status: 'done' }]
+      let requests = 0
+      const f = await fixture(t, {
+        protocol: { transport },
+        model: {
+          ...driver(async function* (request) {
+            const { task } = JSON.parse(
+              request.materials.find((item) => item.origin === 'runtime-view').text
+            ).partitions
+            const index = requests++
+            if (index === 0 || index === 3) assert.equal(task.plan, undefined)
+            else assert.deepEqual(task.plan.steps, index === 1 ? pending : completed)
+            if (index < 2) {
+              const code = index === 0 ? 'console.log("Verified")' : ''
+              const options = { plan: index === 0 ? pending : completed }
+              if (transport === 'text') {
+                const tag = marker(request)
+                yield {
+                  type: 'text',
+                  text: `${tag} execute(${JSON.stringify(options)})\n${code}\n${tag}`,
+                }
+              } else {
+                yield {
+                  type: 'tool-call',
+                  value: { id: `exec-${index}`, name: 'exec', input: { code, options } },
+                }
+              }
+            } else if (transport === 'text') {
+              yield* done(request, 'Verified.')
+              return
+            } else {
+              yield {
+                type: 'tool-call',
+                value: { id: `done-${index}`, name: 'done', input: { message: 'Verified.' } },
+              }
+            }
+            yield { type: 'finish', reason: 'stop' }
+          }),
+          nativeTools: transport === 'tools',
+        },
+      })
+      assert.equal(await f.session.getPlan(), null)
+      for await (const event of f.session.submit('Verify the result'))
+        assert.notEqual(event.type, 'error', JSON.stringify(event))
+      const current = await f.session.getPlan()
+      assert.ok(current.taskId)
+      assert.deepEqual(current.steps, completed)
+      for await (const event of f.session.submit({ text: 'Start a new task', task: 'new' }))
+        assert.notEqual(event.type, 'error', JSON.stringify(event))
+      assert.equal(await f.session.getPlan(), null)
+      assert.equal(requests, 4)
+    })
   }
-  assert(note.includes(`另有 ${80 - entries.length} 个模块`))
-  assert(note.includes('modules.list() 分页读取完整目录'))
 })
 
 test('instruction manifest exports the actual request prefix without mutable aliases', async (t) => {
@@ -1252,12 +1460,11 @@ test('trace binds instruction manifests to requests across preparation failure a
   assert.equal(new Set(refs).size, 1, 'repair reuses the successful preparation snapshot')
 })
 
-test('基础 Node 验收按当前任务和实际结果，不预设开发工作流', () => {
-  const text = nodeRuntimeInstructions('/workspace', ['velaros:project'])
-  assert.match(text, /实际产物和执行回执确认结果/)
-  assert.match(text, /按当前任务选择必要验证/)
+test('基础 Node 说明与工作区无关，工具用法位于工作树', () => {
+  const text = nodeRuntimeInstructions('/workspace', 'zh')
+  assert.doesNotMatch(text, /实际产物和执行回执确认结果/)
   assert.doesNotMatch(text, /临时必失败断言|验证用户及打包入口|收尾核要求、差异、回执/)
-  assert.match(text, /reject:false 查 failed\/stdout\/stderr/)
+  assert.doesNotMatch(text, /execa\(|rgPath/)
   assert.doesNotMatch(text, /新增测试|打包入口|项目要求|源码已改/)
 })
 
@@ -1282,23 +1489,105 @@ for (const executionDepth of [undefined, 'low', 'medium', 'high', 'xhigh', 'max'
     assert(policy.text.length <= InstructionReviewBudgets.policyChars)
     assert.equal(text.split('执行策略（').length - 1, 1)
     assert(text.includes(`执行策略（${executionDepth ?? 'medium'}）`))
-    assert.match(text, /所有档位均守住授权、安全/)
-    assert.match(text, /剩余未知不会实质改变方案或安全性时，停止调查/)
-    assert.match(text, /不猜测成功，不隐藏失败/)
-    assert.match(text, /不拿记录代替验收/)
-    assert.match(text, /区分计划、执行、交付和结果验证，不能逐级推定/)
-    assert.match(text, /仅可信通过且相关输入未变才复用/)
-    assert.match(text, /简单明确任务不扩大调查/)
+    assert.match(policy.text, /高风险或不可逆操作先查影响与所需授权/)
+    assert.match(policy.text, /只调查会改变方案的未知/)
     if (['high', 'xhigh', 'max'].includes(executionDepth)) {
-      assert.match(text, /先理解任务相关全貌再动手/)
-      assert.match(text, /允许主动委派/)
-    } else assert.match(text, /默认自己完成，不主动派子 agent/)
+      assert.match(policy.text, /有独立交付且协作收益超过交接成本时才委派/)
+    } else assert.match(policy.text, /默认自己完成/)
     if (executionDepth === 'low') assert.match(text, /最短可靠路径/)
-    if (executionDepth === 'max') assert.match(text, /寻找反例和高代价失败情形/)
+    if (executionDepth === 'max') assert.match(text, /寻找反例和高代价失败/)
   })
 }
 
 test('无效 executionDepth 在运行前拒绝', async () => {
   for (const executionDepth of [null, '', 'deep', 1, {}, []])
     await assert.rejects(createRuntime({ executionDepth }), /executionDepth/)
+})
+
+test('Platform prompt language reaches English and Chinese requests and expires repair text', async (t) => {
+  for (const promptLanguage of [undefined, 'zh']) {
+    const zh = promptLanguage === 'zh'
+    const frames = []
+    const f = await fixture(t, {
+      promptLanguage,
+      instructions: '宿主原文 / host source',
+      protocol: { allowed: ['observe', 'execute', 'done'] },
+      model: driver(async function* (request) {
+        frames.push(request)
+        if (frames.length === 1) {
+          yield { type: 'text', text: ' ' }
+          yield { type: 'finish', reason: 'stop' }
+        } else if (frames.length === 2) {
+          yield turn(request, {
+            execute: {
+              source:
+                "import {output} from 'velaros'; import {blobs} from 'velaros:program'; output(blobs.content)",
+              blobs: { content: '实际结果 / actual output' },
+            },
+          })
+          yield { type: 'finish', reason: 'stop' }
+        } else yield* done(request)
+      }),
+    })
+    const events = []
+    for await (const event of f.session.submit('用户原文 / user source')) events.push(event)
+    assert.equal(events.at(-1)?.status, 'completed', JSON.stringify(events))
+    assert.equal(frames.length, 3)
+    assert.equal(f.session.instructionManifest().language, zh ? 'zh' : 'en')
+    const [initial, repaired, next] = frames
+    const repairText = zh ? /本帧上次响应未通过校验/ : /The previous response failed validation/
+    assert.match(initial.instructions, zh ? /独立进程/ : /Each process is independent/)
+    assert.match(initial.instructions, /宿主原文 \/ host source/)
+    assert.match(initial.compiledPrompt, zh ? /当前运行状态/ : /Current runtime state/)
+    assert.match(initial.protocol, zh ? /当前帧标记/ : /Current frame marker/)
+    const { investigate, execute } = inventory(initial).workflow
+    const rg = investigate.branches.find(({ id }) => id === 'platform/ripgrep')
+    assert.match(rg.when, zh ? /检索本地文件/ : /Search local files/)
+    assert.match(rg.guidance, /velaros:npm\/@vscode\/ripgrep.*String\.raw`\\bTODO\\\(`/)
+    const execa = execute.branches.find(({ id }) => id === 'platform/execa')
+    assert.match(execa.guidance, /velaros:npm\/execa.*stdin:"ignore".*exitCode/)
+    assert.ok(execute.branches.some(({ id }) => id === 'platform/blobs'))
+    assert.match(modelText(next), /实际结果 \/ actual output/)
+    assert.ok(execute.branches.some(({ id }) => id === 'platform/notes'))
+    assert.match(repaired.protocol, repairText)
+    assert.doesNotMatch(initial.protocol, repairText)
+    assert.doesNotMatch(next.protocol, repairText)
+    assert.doesNotMatch(JSON.stringify(next.history), repairText)
+    const audits = []
+    for (const event of events.filter((item) => item.type === 'turn')) {
+      const trace = await f.session.trace(event.turnId, 100000)
+      audits.push(JSON.parse(trace.request.body).prompts)
+    }
+    assert.deepEqual(
+      audits.map((audit) => audit.language),
+      Array(3).fill(zh ? 'zh' : 'en')
+    )
+    assert(audits[1].entered.includes('frame.repair.retry'))
+    assert(audits[2].exited.includes('frame.repair.retry'))
+  }
+})
+
+test('Platform prompt language also applies to native tool descriptions', async (t) => {
+  for (const promptLanguage of ['en', 'zh']) {
+    const requests = []
+    const f = await fixture(t, {
+      promptLanguage,
+      protocol: { transport: 'tools' },
+      model: {
+        ...driver(async function* (request) {
+          requests.push(request)
+          yield { type: 'text', text: 'No execution needed.' }
+          yield { type: 'finish', reason: 'stop' }
+        }),
+        nativeTools: true,
+      },
+    })
+    for await (const event of f.session.submit('Brief reply')) assert.notEqual(event.type, 'error')
+    assert.equal(requests.length, 1)
+    const request = requests[0]
+    const zh = promptLanguage === 'zh'
+    assert.match(request.protocol, zh ? /本轮执行要求/ : /Current-turn execution requirements/)
+    const execute = request.response.tools.find((tool) => tool.name === 'exec')
+    assert.match(execute.description, zh ? /^执行一次程序/ : /^Run a program once/)
+  }
 })

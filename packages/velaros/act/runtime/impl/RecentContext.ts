@@ -35,6 +35,7 @@ import type {
 } from '../types/segment.js'
 import { memoryFeedbackHistory, memoryOutput } from '../utils/context-memory.js'
 import { programFailure } from '../utils/program-context.js'
+import { prompt } from '../utils/prompts.generated.js'
 import {
   archivedJson,
   boundedSkeleton,
@@ -88,7 +89,8 @@ export class RecentContext implements RecentContextApi {
   public constructor(
     private readonly id: string,
     private readonly context: ContextRuntime,
-    private readonly storage: ContextStorage
+    private readonly storage: ContextStorage,
+    private readonly promptLanguage?: 'en' | 'zh'
   ) {}
 
   private async snapshot(
@@ -516,7 +518,8 @@ export class RecentContext implements RecentContextApi {
       const { content, feedback } = memoryFeedbackHistory(
         rendered.content,
         current?.feedback ?? [],
-        cap
+        cap,
+        this.promptLanguage
       )
       const outputProofs =
         role === 'user' && current?.structuredOutput
@@ -664,8 +667,10 @@ export class RecentContext implements RecentContextApi {
           bodyIncluded: true,
           totalChars: record.chars,
         }),
-        ...(withSource && current?.source ? ['当次源码：', current.source] : []),
-        '当次输出：',
+        ...(withSource && current?.source
+          ? [prompt(this.promptLanguage, 'context.history.source'), current.source]
+          : []),
+        prompt(this.promptLanguage, 'context.history.output'),
         encoded,
       ].join('\n'),
       representation,
@@ -769,7 +774,12 @@ export class RecentContext implements RecentContextApi {
           kind: 'effect',
           ref: record.ref,
           text: skeletonLine(effect.operation),
-          status: `${effect.effect}:${effect.outcome};不可自动重放，不代表领域验收通过`,
+          status: prompt(
+            this.promptLanguage,
+            'context.history.effect',
+            effect.effect,
+            effect.outcome
+          ),
         })
     }
     const handoff: SegmentHandoff = {
@@ -781,8 +791,7 @@ export class RecentContext implements RecentContextApi {
           : undefined,
       entries,
       omitted,
-      recall:
-        '每类仅选最近记录；更早材料用 memory.list 分页，条目 ref 用 memory.read；交接缺席不表示没有风险，历史 transition 不是当前未解项。',
+      recall: prompt(this.promptLanguage, 'context.history.handoff'),
     }
     while (JSON.stringify(handoff).length > ActRuntimeTuning.handoffChars && !isEmpty(entries)) {
       entries.pop()
@@ -878,11 +887,25 @@ export class RecentContext implements RecentContextApi {
         const input = await this.context.readInput(record.ref, {
           limit: ActRuntimeTuning.volumeLineChars,
         })
-        lines.push(`用户 #${record.sequence}：${skeletonLine(input.text.split('\n')[0] ?? '')}`)
+        lines.push(
+          prompt(
+            this.promptLanguage,
+            'context.history.user',
+            record.sequence,
+            skeletonLine(input.text.split('\n')[0] ?? '')
+          )
+        )
       } else if (record.kind === 'assistant') {
         turns++
         const prose = responseProse((await this.storage.get(this.id, record.objectId)) ?? '')
-        lines.push(`模型 #${record.sequence}：${skeletonLine(prose ?? '（只有程序段）')}`)
+        lines.push(
+          prompt(
+            this.promptLanguage,
+            'context.history.assistant',
+            record.sequence,
+            skeletonLine(prose ?? prompt(this.promptLanguage, 'context.history.program-only'))
+          )
+        )
       } else if (/^script:(?:[a-f0-9]{8}|[0-9a-f-]{36}):result$/u.test(record.title)) {
         const body = archivedJson(await this.storage.get(this.id, record.objectId)) as {
           mode?: unknown
@@ -899,7 +922,23 @@ export class RecentContext implements RecentContextApi {
               .filter((key): key is string => isString(key))
           : []
         lines.push(
-          `结果 #${record.sequence}：${failure ? `失败 ${failure.code ?? ''} ${skeletonLine(failure.message)}`.trim() : '成功'}${keys.length ? `｜输出 ${keys.slice(0, 8).join(', ')}` : ''}｜${record.chars} 字符`
+          prompt(
+            this.promptLanguage,
+            'context.history.result',
+            record.sequence,
+            failure
+              ? prompt(
+                  this.promptLanguage,
+                  'context.history.failure',
+                  failure.code ?? '',
+                  skeletonLine(failure.message)
+                ).trim()
+              : prompt(this.promptLanguage, 'context.history.success'),
+            keys.length
+              ? prompt(this.promptLanguage, 'context.history.keys', keys.slice(0, 8).join(', '))
+              : '',
+            record.chars
+          )
         )
       } else if (record.title.startsWith('workspace:note:')) {
         const note = archivedJson(await this.storage.get(this.id, record.objectId))
@@ -910,8 +949,19 @@ export class RecentContext implements RecentContextApi {
       (item) => executions.has(item.executionId) && item.effect !== 'none'
     )
     for (const effect of effects.slice(0, 16))
-      lines.push(`写效果：${effect.operation}｜${effect.effect}｜${effect.outcome}`)
-    if (notes.size) lines.push(`笔记：${[...notes.values()].join(', ')}`)
+      lines.push(
+        prompt(
+          this.promptLanguage,
+          'context.history.write',
+          effect.operation,
+          effect.effect,
+          effect.outcome
+        )
+      )
+    if (notes.size)
+      lines.push(
+        prompt(this.promptLanguage, 'context.history.notes', [...notes.values()].join(', '))
+      )
     return {
       level: 1,
       from,
@@ -922,7 +972,7 @@ export class RecentContext implements RecentContextApi {
       effects: effects.length,
       notes: [...notes.values()].slice(-ActRuntimeTuning.volumeNotes),
       inputs,
-      skeleton: boundedSkeleton(lines),
+      skeleton: boundedSkeleton(lines, this.promptLanguage),
     }
   }
 

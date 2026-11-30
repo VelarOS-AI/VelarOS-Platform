@@ -73,6 +73,7 @@ import {
 } from '../utils/context-memory.js'
 import { decisionStateProjection } from '../utils/decision-state.js'
 import { executionMaterial, materialHistoryDelta, readMaterialField } from '../utils/materials.js'
+import { prompt } from '../utils/prompts.generated.js'
 import { segmentBase, skeletonLine } from '../utils/segment.js'
 import { noteEntry } from '../utils/session-notes.js'
 import { taskActiveProjection } from '../utils/task-projection.js'
@@ -193,7 +194,8 @@ export class ContextMemory implements ContextMemoryApi {
     private readonly programs: ProgramContextApi,
     private readonly recent: RecentContextApi,
     policy?: ContextMemoryPolicy,
-    private readonly journal?: ContextInvocationJournalApi
+    private readonly journal?: ContextInvocationJournalApi,
+    private readonly promptLanguage?: 'en' | 'zh'
   ) {
     this.policy = memoryPolicy(policy)
     this.sessionNotes = new SessionNotes(id, storage)
@@ -1231,8 +1233,7 @@ export class ContextMemory implements ContextMemoryApi {
     }
     if (decision.missing.some((item: { read?: unknown }) => item.read))
       Object.assign(decision, {
-        recall:
-          '必需输出补齐：用 missing[].read 作为 memory.read 输入，从 offset 0 开始；每页以 page.offset + page.text.length 续读，到该页返回的 page.totalChars 停止。每页原样 output(page, {key:唯一键,view:{mode:"full"}})。可在一次 execute 中逐页输出；只有本次模型历史实际完整保留的页连续覆盖该表示全文才满足。局部字段、裸 page.text、未展示完的页与初始摘录不计入覆盖；展示额度不足时分批读取，不自动 release。',
+        recall: prompt(this.promptLanguage, 'context.notice.required-output'),
       })
     if (save) {
       const register = frame.registerFrame
@@ -1516,8 +1517,7 @@ export class ContextMemory implements ContextMemoryApi {
           : {
               count: faults.length,
               recent: recentFaults,
-              advice:
-                '这些材料上一帧因容量不够只给了引用、随后又被读回。常用的内容记进笔记，或收紧观察和结果的展示；封段时会按缺页调整笔记份额。',
+              advice: prompt(this.promptLanguage, 'context.notice.faults'),
             },
         changes,
         policy: this.policy,
@@ -1533,8 +1533,6 @@ export class ContextMemory implements ContextMemoryApi {
                 pending,
               }
             : undefined,
-        advice:
-          '按当前能力合同维护工作记忆；检查分区占用、材料变化与整理回执。引用不代表正文已读。',
       },
     })
     const audit: Parameters<ContextRuntime['append']>[0] = {
@@ -1598,10 +1596,10 @@ export class ContextMemory implements ContextMemoryApi {
       body,
       images: resetAfterStart ? [] : frame.images,
       history: this.policy.recentRecords
-        ? memoryTaskHistory(goals, history, base)
+        ? memoryTaskHistory(goals, history, base, this.promptLanguage)
         : [{ role: 'user' as const, content: base, cacheBreakpoint: true }, ...history.messages],
-      prompt: memoryPrompt(body),
-      dynamic: memoryObservation(body).dynamic,
+      prompt: memoryPrompt(body, undefined, this.promptLanguage),
+      dynamic: memoryObservation(body, this.promptLanguage).dynamic,
       segment: status,
     }
   }
@@ -1870,20 +1868,23 @@ export class ContextMemory implements ContextMemoryApi {
         summaryRef: toNullable(summaries.get(ref.id)),
       })
     }
-    const text = segmentBase({
-      handoff: await this.recent.handoff(signal),
-      index: input.index,
-      from: input.from,
-      volumes,
-      ledgers: {
-        ...(await this.recent.ledgers(signal)),
-        constraints: { items: [], omitted: 0, sources: [] },
-        unresolved: { items: [], omitted: 0, sources: [] },
+    const text = segmentBase(
+      {
+        handoff: await this.recent.handoff(signal),
+        index: input.index,
+        from: input.from,
+        volumes,
+        ledgers: {
+          ...(await this.recent.ledgers(signal)),
+          constraints: { items: [], omitted: 0, sources: [] },
+          unresolved: { items: [], omitted: 0, sources: [] },
+        },
+        goals: { items: listed, omitted: earlier.length - listed.length },
+        notes: cards.cards,
+        omitted: cards.omitted,
       },
-      goals: { items: listed, omitted: earlier.length - listed.length },
-      notes: cards.cards,
-      omitted: cards.omitted,
-    })
+      this.promptLanguage
+    )
     const base = await this.context.append(
       {
         kind: 'audit',
@@ -1990,8 +1991,8 @@ export class ContextMemory implements ContextMemoryApi {
     if (!saved.proof)
       return {
         body,
-        prompt: memoryPrompt(body, previous),
-        dynamic: memoryObservation(body).dynamic,
+        prompt: memoryPrompt(body, previous, this.promptLanguage),
+        dynamic: memoryObservation(body, this.promptLanguage).dynamic,
       }
     const delivered = selected?.records.findLast((item) => item.title === 'context:delivered')
     const accepted = delivered
@@ -2015,7 +2016,7 @@ export class ContextMemory implements ContextMemoryApi {
       known.add(identity)
       carriers.push(carrier)
     }
-    const shown = new Set(memoryOutputRefs(body, previous))
+    const shown = new Set(memoryOutputRefs(body, previous, this.promptLanguage))
     const current: SegmentOutputProof[] = []
     for (const item of projected.partitions.recent.results as ReadonlyArray<{
       ref: string
@@ -2064,7 +2065,7 @@ export class ContextMemory implements ContextMemoryApi {
       }
     )
     projected.memoryStatus.footprint.runtime = JSON.stringify(projected.partitions.runtime).length
-    const observation = memoryObservation(JSON.stringify(projected))
+    const observation = memoryObservation(JSON.stringify(projected), this.promptLanguage)
     saved.observation = {
       ...saved.observation,
       snapshotId: projected.partitions.observation.snapshotId,
@@ -2087,7 +2088,7 @@ export class ContextMemory implements ContextMemoryApi {
       projected.partitions.runtime.decision.missing.push(gap)
     }
     const resolved = JSON.stringify(projected)
-    const prompt = memoryPrompt(resolved, previous)
+    const prompt = memoryPrompt(resolved, previous, this.promptLanguage)
     const proof: Parameters<ContextRuntime['append']>[0] = {
       kind: 'audit',
       title: `context:request-proof:${projected.frameId}`,

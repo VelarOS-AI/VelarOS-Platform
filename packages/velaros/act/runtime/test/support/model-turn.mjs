@@ -8,7 +8,9 @@ export function frameText(request) {
 export function marker(request) {
   const protocol = frameText(request)
   if (typeof protocol !== 'string') throw Error('missing frame protocol')
-  const value = [...protocol.matchAll(/当前帧标记：(@@\w+)。/g)].at(-1)
+  const value = [...protocol.matchAll(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/g)].at(
+    -1
+  )
   if (!value) throw Error('missing frame marker')
   return value[1]
 }
@@ -33,7 +35,8 @@ export function baseText(request) {
   return (
     request.history?.find(
       (message) =>
-        typeof message.content === 'string' && message.content.startsWith('Runtime 段底座（')
+        typeof message.content === 'string' &&
+        /^(?:Runtime 段底座（|Runtime segment base \()/u.test(message.content)
     )?.content ?? ''
   )
 }
@@ -66,8 +69,10 @@ export function historyEntries(request) {
       continue
     }
     const body = newline < 0 ? '' : message.content.slice(newline + 1)
-    const marker = '当次输出：\n'
-    const sourceMarker = '当次源码：\n'
+    const marker = body.match(/(?:当次输出：|Execution output:)\n/u)?.[0] ?? '当次输出：\n'
+    const sourceMarker = body.startsWith('Execution source:\n')
+      ? 'Execution source:\n'
+      : '当次源码：\n'
     const output = body.indexOf(marker)
     entries.push({
       role: message.role,

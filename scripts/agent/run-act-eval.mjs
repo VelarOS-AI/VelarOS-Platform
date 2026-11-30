@@ -108,7 +108,7 @@ export async function main(args) {
   })
   if (values.help) {
     console.log(
-      'node scripts/agent/run-act-eval.mjs --model-config /absolute/model.json --output /absolute/results [--scenario all|read-edit-observe|system-cooperation|semantic-search|reconciliation] [--repeat 3] [--turns 12] [--timeout-ms 120000]'
+      `node scripts/agent/run-act-eval.mjs --model-config /absolute/model.json --output /absolute/results [--scenario all|${evaluationScenarios.join('|')}] [--repeat 3] [--turns 12] [--timeout-ms 120000]`
     )
     return
   }

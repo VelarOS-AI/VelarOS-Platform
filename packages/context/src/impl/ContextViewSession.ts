@@ -235,6 +235,10 @@ export class ContextViewSession implements ContextViewApi {
               decisions: [],
               openQuestions: [],
             },
+            plan:
+              prior?.status === 'completed' || prior?.status === 'cancelled'
+                ? undefined
+                : prior?.plan,
             activeExecutions: {},
             provenance: prior?.provenance ?? [],
             executionId: `initial:${id}`,

@@ -9,6 +9,7 @@ export {
   DefaultScriptProtocolTransport,
   ObservationLimits,
   TaskMaterialLimits,
+  WorkflowStages,
 } from './contract/constants.js'
 export type { ActEventProjectorApi } from './contract/provides.js'
 export type { EventDeliveryApi } from './contract/provides.js'
@@ -60,6 +61,14 @@ export type {
   RuntimeInstructionBlock,
   RuntimeInstructionManifest,
 } from './types/instructions.js'
+export type {
+  WorkflowBranch,
+  WorkflowOperation,
+  WorkflowProvider,
+  WorkflowRequest,
+  WorkflowResource,
+  WorkflowStage,
+} from './types/inventory.js'
 export type {
   McpRawCallResult,
   McpResourceContent,
@@ -122,6 +131,7 @@ export type {
   ActTurnTrace,
 } from './types/trace.js'
 export type { RuntimeMetric } from './types/trace.js'
+export type { TaskPlan, TaskPlanStep } from '@velaros-ai/context'
 export type { OperationRuntimeCloseOptions, PendingInvocation } from '@velaros-ai/kernel'
 export type { VelarosSearchOptions } from '@velaros-ai/velaros/act/search'
 export type {

@@ -142,6 +142,8 @@ export interface ModelRequestLayout {
 
 /** 一次已经冻结的中立请求。 */
 export interface ModelTurnRequest {
+  /** 内建请求材料提示的语言；缺省为英文。 */
+  readonly promptLanguage?: 'en' | 'zh'
   /** 宿主为单次驱动派发生成的预算身份；不进入供应商消息、缓存键或模型材料。 */
   readonly budgetRequestId?: string
   /** ProviderRequestCompiler 封存的实际 prompt；驱动不能重新选择或压缩材料。 */

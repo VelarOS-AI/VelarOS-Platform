@@ -140,6 +140,7 @@ for (const scenario of ['recover', 'exhaust', 'cancel'])
           code: 'provider',
           message: 'connection reset',
           retryAfterMs: scenario === 'cancel' ? 10000 : 0,
+          maxRetries: 2,
         }
       },
     }

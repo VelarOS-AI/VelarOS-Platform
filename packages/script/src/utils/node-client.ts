@@ -67,7 +67,7 @@ const commitFiles = async input => {
 }
 
 /** 同源声明转为普通文件模块；保留注释、导出与全部依赖类型，不维护第二份操作合同。 */
-export function nodeCapabilityDeclarations(declarations: string, namespace: string): string {
+function nodeCapabilityDeclarations(declarations: string, namespace: string): string {
   const file = ts.createSourceFile(
     'host.d.ts',
     declarations,
@@ -93,12 +93,13 @@ export function nodeCapabilityDeclarations(declarations: string, namespace: stri
     .join('\n')
 }
 
-/** 从同一声明切出操作及传递类型闭包；注释和签名逐字保留，不另写能力文档。 */
-export function nodeOperationDeclarations(
+/** 一次投影模块声明和逐方法声明，示例使用工作树列出的公共入口。 */
+export function nodeCapabilityDocumentation(
   declarations: string,
   namespace: string,
-  operations: readonly string[]
-): Readonly<Record<string, string>> {
+  operations: readonly string[],
+  publicEntry?: { module: string; member: string }
+) {
   const flattened = nodeCapabilityDeclarations(declarations, namespace)
   const file = ts.createSourceFile(
     'operations.d.ts',
@@ -107,23 +108,26 @@ export function nodeOperationDeclarations(
     true,
     ts.ScriptKind.TS
   )
+  const methods = new Map<string, ts.FunctionDeclaration>()
+  for (const statement of file.statements)
+    if (ts.isFunctionDeclaration(statement) && statement.name && !methods.has(statement.name.text))
+      methods.set(statement.name.text, statement)
   const docs: Record<string, string> = Object.create(null)
   const slice = createModuleExportSlicer(declarations, namespace)
+  const importLine = publicEntry
+    ? `import {${publicEntry.member} as capability} from ${JSON.stringify(publicEntry.module)};`
+    : `import * as capability from ${JSON.stringify(namespace)};`
   for (const name of operations) {
-    const methods = file.statements.filter(
-      (statement): statement is ts.FunctionDeclaration =>
-        ts.isFunctionDeclaration(statement) && statement.name?.text === name
-    )
-    if (isEmpty(methods)) continue
+    const method = methods.get(name)
+    if (!method) continue
     const selected = slice([name]).declarations
     if (!selected) continue
-    const method = methods[0]!
     const required = method.parameters.filter(
       (parameter) => !parameter.questionToken && !parameter.initializer
     )
     const args = required.map((parameter) => parameter.name.getText(file)).join(', ')
-    const example = `/** 调用示例${!isEmpty(required) ? '（参数按上述声明填写）' : ''}：\n * import * as capability from ${JSON.stringify(namespace)};\n * console.log(await capability[${JSON.stringify(name)}](${args}));\n */`
+    const example = `/** 调用示例${!isEmpty(required) ? '（参数按上述声明填写）' : ''}：\n * ${importLine}\n * console.log(await capability[${JSON.stringify(name)}](${args}));\n */`
     docs[name] = `${nodeCapabilityDeclarations(selected, namespace)}\n\n${example}\n`
   }
-  return docs
+  return { declarations: flattened, operationDocs: docs }
 }

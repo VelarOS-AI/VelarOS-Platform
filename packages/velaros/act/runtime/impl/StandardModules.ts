@@ -1,5 +1,4 @@
 import type { AgentSupervisorApi } from '@velaros-ai/agent'
-import type { ContextViewApi } from '@velaros-ai/context'
 import { isPlainObject } from '@velaros-ai/core'
 import { isArray, isString } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
@@ -53,8 +52,6 @@ export interface StandardModulesHost extends ProgramsHost, ExecutionsHost {
   /** 配置存在时装配高级搜索。 */
   readonly search?: AdvancedSearchApi
 
-  /** 解析当前任务的观察与材料控制面。 */
-  view(sessionId: string): ContextViewApi
   /** 统一模块运行时，构建阶段通过此方法延迟取用。 */
   kernel(): OperationRuntimeApi
   /** 与上下文共用对象存储的持久日志。 */

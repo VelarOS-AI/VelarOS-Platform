@@ -59,7 +59,7 @@ import type {
   ObservationSnapshotSummary,
   ObservationSnapshotTransition,
 } from '../types/observation.js'
-import type { PreparedScript } from '../types/program.js'
+import type { PreparedScript, PreparedTaskPlan } from '../types/program.js'
 import type { ScriptRetention } from '../types/results.js'
 import type { UserImageArchive } from '../types/runtime.js'
 import type {
@@ -86,6 +86,7 @@ import {
   programFailure,
   programOutputViews,
 } from '../utils/program-context.js'
+import { prompt } from '../utils/prompts.generated.js'
 import { ActRuntimeTuning } from '../utils/tuning.js'
 
 /** 与 ContextStorage 共用记录的脚本上下文及可见租约。 */
@@ -144,14 +145,15 @@ export interface ProgramContextApi {
   version(ref: string): Promise<Optional<ScriptProgramVersion>>
   /** 获取已发布的提交回执；同一身份不同输入拒绝。 */
   receipt(control: ScriptControlIdentity): Promise<Optional<ScriptSubmissionReceipt>>
-  /** 原子发布本次全部源码、观察版本和执行占位，返回是否由本调用占位。 */
+  /** 原子发布源码、观察版本、执行占位及已接纳计划，返回是否由本调用占位。 */
   publish(
     prepared: readonly PreparedScript[],
     control: ScriptControlIdentity,
     receipt: ScriptSubmissionReceipt,
     activate: boolean,
     visible: boolean,
-    signal: AbortSignal
+    signal: AbortSignal,
+    plan?: PreparedTaskPlan
   ): Promise<{ receipt: ScriptSubmissionReceipt; claimed: boolean }>
   /** 原子发布仅改变展示规则的观察源码版本，不运行采集。 */
   editObservation(
@@ -236,7 +238,8 @@ export class ProgramContext implements ProgramContextApi {
     private readonly sessionId: string,
     private readonly context: ContextRuntime,
     private readonly storage: ContextStorage,
-    private readonly catalogValidator?: ProgramCatalogValidator
+    private readonly catalogValidator?: ProgramCatalogValidator,
+    private readonly promptLanguage?: 'en' | 'zh'
   ) {}
 
   private async catalogPublish(
@@ -997,7 +1000,8 @@ export class ProgramContext implements ProgramContextApi {
   private async update(
     change: (state: ProgramLeaseState, reset: number, owner: string) => ProgramLeaseState,
     additions: readonly ContextRecord[] = [],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    plan?: PreparedTaskPlan
   ): Promise<void> {
     for (let attempt = 0; attempt < 64; attempt++) {
       signal?.throwIfAborted()
@@ -1045,6 +1049,21 @@ export class ProgramContext implements ProgramContextApi {
       }
       const record = await this.record('script:lease-state', JSON.stringify(state))
       const metadata = { ...snapshot.metadata, version: snapshot.metadata.version + 1 }
+      if (plan) {
+        const task = snapshot.metadata.task
+        if (
+          !task ||
+          task.id !== plan.plan.taskId ||
+          task.lease?.id !== plan.leaseId ||
+          ['completed', 'cancelled', 'failed'].includes(task.status)
+        )
+          throw new AppError('STALE_VIEW', '提交计划的任务或执行租约已变化')
+        metadata.task = {
+          ...task,
+          revision: task.revision + 1,
+          plan: isEmpty(plan.plan.steps) ? undefined : plan.plan,
+        }
+      }
       signal?.throwIfAborted()
       {
         if (
@@ -1148,7 +1167,8 @@ export class ProgramContext implements ProgramContextApi {
     input: ScriptSubmissionReceipt,
     activate: boolean,
     visible: boolean,
-    signal: AbortSignal
+    signal: AbortSignal,
+    plan?: PreparedTaskPlan
   ): Promise<{ receipt: ScriptSubmissionReceipt; claimed: boolean }> {
     const receipt = JSON.parse(JSON.stringify(input)) as ScriptSubmissionReceipt
     const history =
@@ -1295,7 +1315,8 @@ export class ProgramContext implements ProgramContextApi {
           }
         },
         additions,
-        signal
+        signal,
+        receipt.status === 'rejected' ? undefined : plan
       )
     } catch (error) {
       if ((error as { code?: string }).code === 'SCRIPT_REPLAY')
@@ -2364,8 +2385,7 @@ export class ProgramContext implements ProgramContextApi {
             operation: 'read',
             input: { ref: batch.ref },
           },
-          advice:
-            '清单数组按上传顺序编号。本帧随请求交付前 previewsInRequest 张预览。分批调用 velaros:images 的 view({files:[{attachmentId:ref.id}]}) 看预览；需要细节时加 original:true 或 region。全量检查要逐批记录每张的结果及失败，先释放已完成批次的结果租约再读下一批；未附图不得当作已看。',
+          advice: prompt(this.promptLanguage, 'context.program.user-images'),
         },
         imageDelivery: {
           attached: images.length,
@@ -2373,7 +2393,7 @@ export class ProgramContext implements ProgramContextApi {
           limits: ModelImageLimits,
           deferred: imageReferences.filter((item) => item.deferred).length,
           advice: imageReferences.some((item) => item.deferred)
-            ? 'deferred 图片本帧没有交付，不能声称已看。先用 memory.release({ref: resultRef}) 释放旧结果（包括本批来源）的租约，再按原路径分批 images.view，每帧合计最多 20 张/20 MiB，单图最多 4 MiB；超大图先缩小。read 仅回读归档 JSON，不展示像素。持续观察的图像需修改 observe 减少数量或 clear 后分批查看；release 不会清除持续观察。用户图片占满时本轮没有剩余图像容量，需在新任务仅附必要图片；仅释放工具结果不能解决。不会自动补送。'
+            ? prompt(this.promptLanguage, 'context.program.deferred-images')
             : undefined,
         },
         imageReferences: imageReferences.slice(0, 32),

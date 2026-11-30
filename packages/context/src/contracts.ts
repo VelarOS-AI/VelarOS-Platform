@@ -59,6 +59,8 @@ export type {
   NoteWrite,
   RegisteredViewIntent,
   TaskCapsule,
+  TaskPlan,
+  TaskPlanStep,
   ViewIntentInput,
   WorkingSet,
   WorkingSetChange,

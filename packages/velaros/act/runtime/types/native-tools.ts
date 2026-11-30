@@ -1,3 +1,5 @@
+import type { TaskPlanStep } from '@velaros-ai/context'
+
 import type { ObservationHistoryRequest } from './observation.js'
 import type { ScriptRetention } from './results.js'
 import type { ScriptObservationEdit, ScriptSnapshotObservation } from './runtime.js'
@@ -16,6 +18,8 @@ export interface NativeProgramOptions {
 
 /** 一次性执行独有的调度与租约选项。 */
 export interface NativeExecutionOptions extends NativeProgramOptions {
+  /** 替换模型自己的计划，最多 16 步，每个标题 1 到 160 个字符；空数组清除。 */
+  readonly plan?: readonly TaskPlanStep[]
   /** 省略时短等待后返回作业身份，true 立即后台受理，false 优先等待完整结果；新输入、并行程序收束或子任务进展可提前返回，原程序继续且同批依赖顺序不变。 */
   readonly async?: boolean
   /** 空 code 时检查、等待或停止已有执行；等待通道与检查/停止通道独立，可在普通执行槽满时使用。 */

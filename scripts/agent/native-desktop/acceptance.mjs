@@ -68,7 +68,9 @@ async function main() {
     const text = JSON.stringify(body)
     const id = /native_fixture_(A|B|cancel|codex)/.exec(text)?.[1]
     assert.ok(id, 'fixture task identity absent')
-    const marker = [...text.matchAll(/当前帧标记：(@@[A-Za-z0-9_]+)/g)].at(-1)?.[1]
+    const marker = [
+      ...text.matchAll(/(?:当前帧标记：|Current frame marker: )(@@[A-Za-z0-9_]+)/g),
+    ].at(-1)?.[1]
     const native = body.tools?.some((tool) => (tool.name ?? tool.function?.name) === 'exec')
     if (id !== 'codex' && !native) assert.match(marker ?? '', /^@@s[a-f0-9]{8,}$/)
     const index = (state.get(id)?.length ?? 0) + 1
