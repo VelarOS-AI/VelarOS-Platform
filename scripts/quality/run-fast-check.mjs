@@ -63,7 +63,7 @@ if (built) {
     'task projection: SQLite',
     '编辑提示提供唯一提交入口',
     'Node 验收说明按实际改动',
-    'Platform 执行策略',
+    'Platform 工作树深度',
     'base instructions stay small',
     'Node hints expose only',
     'runtime delivers native output',

@@ -169,7 +169,7 @@ export interface VelarosRuntimeOptions {
     request: RuntimeSessionContextRequest,
     signal: AbortSignal
   ): Promise<RuntimeSessionContext>
-  /** 用户选择的执行深度；省略为 medium，独立于供应商推理参数回退，业务子任务继承。 */
+  /** 主会话和业务子任务的工作树深度，省略为 high，独立于供应商推理参数回退。 */
   readonly executionDepth?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   /** 宿主可信的主会话产品指令；追加到运行协议说明，参与真实请求预算，不传给专项模型工具。 */
   readonly instructions?: string

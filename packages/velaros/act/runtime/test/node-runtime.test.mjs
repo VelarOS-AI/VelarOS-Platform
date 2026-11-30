@@ -27,7 +27,6 @@ import {
   createNodeRuntime,
 } from '../../../dist/act/runtime/node.js'
 import { memoryObservation, memoryPrompt } from '../../../dist/act/runtime/utils/context-memory.js'
-import { executionPolicy } from '../../../dist/act/runtime/utils/execution-policy.js'
 import { platformWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
 import { createEnvironmentRegistry } from '../../../dist/act/system/index.js'
 import { createLocalShellHost } from '../../../dist/execution/local.js'
@@ -1462,16 +1461,15 @@ test('runtime delivers native output to the next model turn with a small standar
     // 具名 ripgrep 导入和可直接运行的 execa 示例，单独保留评审空间。
     nativeToolExampleChars: 150,
   }
-  // 执行策略是独立角色层；保留原 Node/协议预算，另设策略上界并防止重复注入。
-  const policy = executionPolicy(undefined, 'main', 'zh')
-  assert.ok(policy.length <= 800, `execution policy: ${policy.length}`)
-  assert.equal(requests[0].instructions.split(policy).length, 2)
+  // 系统层只讲通用工作流，深度选路在实际帧中。
+  const workflow = session
+    .instructionManifest()
+    .blocks.find(({ id }) => id === 'platform.runtime.workflow').text
+  assert.equal(requests[0].instructions.split(workflow).length, 2)
   // 临时工作目录由测试宿主决定，测量常驻说明时统一路径长度。
   const cwdEntry = `cwd:${JSON.stringify(f.cwd)}`
   assert.ok(requests[0].instructions.includes(cwdEntry))
-  const baseInstructions = requests[0].instructions
-    .replace(policy, '')
-    .replace(cwdEntry, 'cwd:"<workspace>"')
+  const baseInstructions = requests[0].instructions.replace(cwdEntry, 'cwd:"<workspace>"')
   assert.ok(
     baseInstructions.length <=
       instructionReview.maxChars + instructionReview.nativeToolExampleChars,

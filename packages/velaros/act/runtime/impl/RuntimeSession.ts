@@ -59,6 +59,7 @@ import {
   scriptOutputs,
 } from '@velaros-ai/script'
 
+import { AgentsModuleId } from '../../agents/contract/constants.js'
 import { SearchModuleId } from '../../search/contract/constants.js'
 import {
   ExecutionsModuleId,
@@ -81,6 +82,7 @@ import type {
 import type { GoalControl, GoalState, GoalUpdate } from '../../system/types/goal.js'
 import type { WorkspaceEntry } from '../../system/types/workspace.js'
 import {
+  DefaultWorkflowDepth,
   ExecutionObservabilityLimits,
   ObservationLimits,
   ObservationReuseLimits,
@@ -135,7 +137,6 @@ import { memoryObservation, memoryPrompt } from '../utils/context-memory.js'
 import { frameEnvironment } from '../utils/environment.js'
 import { executionOutcome, isCompletedProcessFailure } from '../utils/execution-outcome.js'
 import { readExecutionOutput } from '../utils/execution-output.js'
-import { executionPolicy } from '../utils/execution-policy.js'
 import { assembleInstructionManifest } from '../utils/instruction-manifest.js'
 import {
   boundedInventory,
@@ -162,6 +163,7 @@ import {
   observationResultValue,
 } from '../utils/snapshot-observation.js'
 import { ActRuntimeTuning } from '../utils/tuning.js'
+import { workflowSteps } from '../utils/workflow-steps.js'
 
 import type { ContextMemoryApi } from './ContextMemory.js'
 import { ContextMemory } from './ContextMemory.js'
@@ -672,6 +674,14 @@ export class RuntimeSession implements VelarosSession {
         this.promptLanguage
       )
     const audience = dependencies.audience ?? (dependencies.tool ? 'auxiliary' : 'main')
+    const depth = dependencies.executionDepth ?? DefaultWorkflowDepth
+    const execute = this.config.allowed.includes('execute')
+    const observe =
+      this.config.allowed.includes('observe') && !isFalse(this.config.observationPrograms)
+    const steps =
+      !dependencies.tool && (execute || observe) ? workflowSteps(this.promptLanguage, depth) : {}
+    const canDelegate =
+      !dependencies.tool && audience === 'main' && execute && modules.includes(AgentsModuleId)
     const assembly = assembleInstructionManifest([
       {
         id: 'platform.runtime.environment',
@@ -703,32 +713,35 @@ export class RuntimeSession implements VelarosSession {
         audience,
         source: 'runtime/workflow',
         enabled: true,
-        condition: 'task-frame: latest scoped capabilities and host branches',
+        condition: dependencies.tool
+          ? 'task-frame: specialist workflow'
+          : `task-frame: executionDepth=${depth}`,
         text: `\n${[
           prompt(this.promptLanguage, 'runtime.workflow.tree'),
-          ...WorkflowStages.map((stage) =>
-            prompt(this.promptLanguage, `runtime.workflow.${stage}`)
-          ),
-          !dependencies.tool &&
-            this.config.allowed.includes('execute') &&
-            prompt(
-              this.promptLanguage,
-              'runtime.workflow.plan',
-              TaskPlanLimits.steps,
-              TaskPlanLimits.titleChars
-            ),
-        ]
-          .filter(Boolean)
-          .join('\n')}`,
-      },
-      {
-        id: 'platform.runtime.execution-policy',
-        owner: '@velaros-ai/velaros',
-        audience,
-        source: 'runtime/execution-policy',
-        enabled: audience !== 'auxiliary',
-        condition: `executionDepth=${dependencies.executionDepth ?? 'medium'}; audience=${audience}`,
-        text: `\n${executionPolicy(dependencies.executionDepth, audience, this.promptLanguage)}`,
+          ...WorkflowStages.flatMap((stage) => {
+            const rules = [prompt(this.promptLanguage, `runtime.workflow.${stage}`)]
+            const step = steps[stage]
+            if (step) rules.push(step)
+            if (stage === 'orient') {
+              if (audience === 'worker')
+                rules.push(prompt(this.promptLanguage, 'runtime.workflow.worker'))
+              if (!dependencies.tool && execute && depth !== 'low')
+                rules.push(
+                  prompt(
+                    this.promptLanguage,
+                    'runtime.workflow.plan',
+                    TaskPlanLimits.steps,
+                    TaskPlanLimits.titleChars
+                  )
+                )
+            }
+            if (stage === 'investigate' && canDelegate && depth === 'max')
+              rules.push(prompt(this.promptLanguage, 'runtime.workflow.parallel-default'))
+            if (stage === 'execute' && canDelegate && depth !== 'max')
+              rules.push(prompt(this.promptLanguage, 'runtime.workflow.delegation-on-request'))
+            return rules
+          }),
+        ].join('\n')}`,
       },
       {
         id: 'platform.runtime.program-protocol',
@@ -1167,8 +1180,9 @@ export class RuntimeSession implements VelarosSession {
       this.dependencies.packages(allowedModules),
       modes
     )
+    const depth = this.dependencies.tool ? undefined : this.dependencies.executionDepth
     const builtins =
-      execute || observe ? platformWorkflow(this.promptLanguage, packages, execute) : []
+      execute || observe ? platformWorkflow(this.promptLanguage, packages, execute, depth) : []
     if (execute && searchUnavailable)
       builtins.push({
         id: 'platform/search-unavailable',

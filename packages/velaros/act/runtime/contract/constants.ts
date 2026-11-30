@@ -1,6 +1,9 @@
 /** 2026-10-07 同模型任务对照：tools 10/12、text 7/12；调用方可通过 protocol.transport 覆盖。 */
 export const DefaultScriptProtocolTransport = 'tools' as const
 
+/** 宿主未指定时使用标准工作流。 */
+export const DefaultWorkflowDepth = 'high' as const
+
 /** 工作树的阶段及展示顺序。 */
 export const WorkflowStages = Object.freeze([
   'orient',

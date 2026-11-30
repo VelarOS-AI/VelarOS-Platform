@@ -35,8 +35,6 @@ const InstructionReviewBudgets = {
   prefixChars: 2200,
   // 在前缀之上保留完整执行协议、控制语义与错误恢复说明。
   fullChars: 3800,
-  // 从宿主迁入的分档执行策略单独预算；基础协议预算不放宽。
-  policyChars: 1100,
   // 工作树从目标到完成的选路说明。
   workflowChars: 2000,
   // 项目空间常驻可直接调用的事务合同，用于省掉查目录与声明的模型往返。
@@ -48,22 +46,6 @@ test('基础 Node 提示不因挂载领域模块而自动注入工作区任务�
   assert.doesNotMatch(ordinary, /fs-extra|lodash-es|date-fns|csv-parse|cheerio/)
   assert.match(ordinary, /operationPaths\[操作名\]/)
   assert.doesNotMatch(ordinary, /commit\(|rgPath|velaros:code.query|新增测试|打包入口|inspect\(\{/)
-})
-
-test('调查停止与调整以证据为准，假设不冒充根因', async () => {
-  const { executionPolicy } = await import('../../../dist/act/runtime/utils/execution-policy.js')
-  for (const depth of ['low', 'medium', 'high', 'xhigh', 'max']) {
-    for (const audience of ['main', 'worker']) {
-      const text = executionPolicy(depth, audience, 'zh')
-      assert.match(text, /只调查会改变方案的未知/)
-      assert.match(text, /按新证据调整/)
-      assert.match(text, /重叠写入先协调/)
-      assert.match(text, /区分假设与已验证根因/)
-      assert.match(text, /相关输入未变时可复用/)
-      assert.ok(text.length <= InstructionReviewBudgets.policyChars)
-    }
-  }
-  assert.equal(executionPolicy('high', 'auxiliary'), '')
 })
 
 async function fixture(t, options, execution = {}) {
@@ -144,7 +126,7 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
   })
   const f = await fixture(t, {
     modules: [office],
-    executionDepth: 'high',
+    executionDepth: 'max',
     agents: {
       concurrency: 1,
       maxChildren: 1,
@@ -179,9 +161,24 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
   )
   assert.ok(childFrames.length > 0)
   for (const frame of [parentFrames[0], childFrames[0]]) {
-    assert.match(frame.instructions, /执行策略（high）/)
-    assert.equal(frame.instructions.split('执行策略（').length - 1, 1)
+    assert.match(frame.instructions, /investigate：[^\n]+\n改动前先盘查现状/)
   }
+  const delegation = inventory(parentFrames[0]).workflow.investigate.branches.find(
+    ({ id }) => id === 'platform/parallel-investigation'
+  )
+  assert.deepEqual(delegation.use, { module: 'velaros:agents', operation: 'start' })
+  assert.match(parentFrames[0].compiledPrompt, /platform\/parallel-investigation/)
+  assert.match(delegation.guidance, /负责范围、所需证据/)
+  assert.match(
+    parentFrames[0].instructions,
+    /先并行派发只读子任务取证.*start\(\{task\}\).*wait\(\{id\}\)/
+  )
+  assert.doesNotMatch(childFrames[0].instructions, /先并行派发只读子任务取证/)
+  assert.ok(
+    !inventory(childFrames[0]).workflow.investigate.branches.some(
+      ({ id }) => id === 'platform/parallel-investigation'
+    )
+  )
   assert.match(childFrames[0].instructions, /子任务只处理分配范围/)
   assert.ok(
     !inventory(childFrames[0]).capabilities.some((item) =>
@@ -524,7 +521,6 @@ test('base instructions stay small while authorized packages are discoverable on
     assert(
       prefixChars <=
         InstructionReviewBudgets.prefixChars +
-          InstructionReviewBudgets.policyChars +
           InstructionReviewBudgets.workflowChars +
           (project ? InstructionReviewBudgets.projectChars : 0),
       `instruction prefix has ${prefixChars} characters`
@@ -532,7 +528,6 @@ test('base instructions stay small while authorized packages are discoverable on
     assert(
       instructions.length <=
         InstructionReviewBudgets.fullChars +
-          InstructionReviewBudgets.policyChars +
           InstructionReviewBudgets.workflowChars +
           (project ? InstructionReviewBudgets.projectChars : 0),
       'review full control semantics growth'
@@ -652,7 +647,6 @@ test('the work tree exposes only available collaboration and search capabilities
       assert(
         prefixChars <=
           InstructionReviewBudgets.prefixChars +
-            InstructionReviewBudgets.policyChars +
             InstructionReviewBudgets.workflowChars +
             InstructionReviewBudgets.projectChars,
         `instruction prefix has ${prefixChars} characters`
@@ -660,7 +654,6 @@ test('the work tree exposes only available collaboration and search capabilities
       assert(
         instructions.length <=
           InstructionReviewBudgets.fullChars +
-            InstructionReviewBudgets.policyChars +
             InstructionReviewBudgets.workflowChars +
             InstructionReviewBudgets.projectChars,
         'review full control semantics growth'
@@ -1468,34 +1461,85 @@ test('基础 Node 说明与工作区无关，工具用法位于工作树', () =>
   assert.doesNotMatch(text, /新增测试|打包入口|项目要求|源码已改/)
 })
 
-// 真实请求验证策略归属与档位；驱动无供应商推理字段，策略仍按宿主选择生效。
-for (const executionDepth of [undefined, 'low', 'medium', 'high', 'xhigh', 'max']) {
-  test(`Platform 执行策略 ${executionDepth ?? '默认 medium'} 进入真实请求`, async (t) => {
+// 驱动无供应商推理字段，宿主档位仍改变真实请求中的工作树路径。
+const standardSteps = { orient: /验收条件/, investigate: /比较有实质差异/, verify: /失败路径/ }
+for (const [executionDepth, expected] of [
+  [undefined, standardSteps],
+  [
+    'low',
+    {
+      orient: /直接动手/,
+      investigate: /略过单独检索/,
+      execute: /省略任务未要求的计划、记忆和验证.*按回执交付/,
+    },
+  ],
+  ['medium', { orient: /直接影响/, investigate: /直接调用方/, verify: /直接影响/ }],
+  ['high', standardSteps],
+  [
+    'xhigh',
+    { orient: /验收条件/, investigate: /数据兼容/, execute: /按依赖分批/, verify: /恢复行为/ },
+  ],
+  [
+    'max',
+    {
+      orient: /关键未知/,
+      investigate: /先盘查现状/,
+      execute: /先确认能回退/,
+      verify: /代价最高/,
+      finish: /汇总主线和子任务/,
+    },
+  ],
+]) {
+  test(`Platform 工作树深度 ${executionDepth ?? '默认 high'} 进入真实请求`, async (t) => {
     const frames = []
+    const model = driver(async function* (request) {
+      frames.push(request)
+      yield* done(request)
+    })
     const f = await fixture(t, {
       executionDepth,
-      model: driver(async function* (request) {
-        frames.push(request)
-        yield* done(request)
-      }),
+      model,
+      agents:
+        executionDepth === 'max'
+          ? undefined
+          : {
+              concurrency: 1,
+              maxChildren: 1,
+              profiles: { reader: { modules: [], node: true, model } },
+            },
     })
     for await (const event of f.session.submit('核实任务')) assert.notEqual(event.type, 'error')
     assert(frames.length > 0)
     const text = frames[0].instructions
-    const policy = f.session
+    const workflow = f.session
       .instructionManifest()
-      .blocks.find((block) => block.id === 'platform.runtime.execution-policy')
-    assert(policy)
-    assert(policy.text.length <= InstructionReviewBudgets.policyChars)
-    assert.equal(text.split('执行策略（').length - 1, 1)
-    assert(text.includes(`执行策略（${executionDepth ?? 'medium'}）`))
-    assert.match(policy.text, /高风险或不可逆操作先查影响与所需授权/)
-    assert.match(policy.text, /只调查会改变方案的未知/)
-    if (['high', 'xhigh', 'max'].includes(executionDepth)) {
-      assert.match(policy.text, /有独立交付且协作收益超过交接成本时才委派/)
-    } else assert.match(policy.text, /默认自己完成/)
-    if (executionDepth === 'low') assert.match(text, /最短可靠路径/)
-    if (executionDepth === 'max') assert.match(text, /寻找反例和高代价失败/)
+      .blocks.find((block) => block.id === 'platform.runtime.workflow')
+    assert.match(workflow.condition, new RegExp(`executionDepth=${executionDepth ?? 'high'}`))
+    assert(workflow.text.length <= InstructionReviewBudgets.workflowChars)
+    assert.match(text, /高风险或不可逆操作先查影响和授权/)
+    assert.match(text, /只调查会改变方案的未知/)
+    assert.match(text, /区分假设与已核实证据/)
+    assert.match(text, /相关输入未变时复用可信检查/)
+    const { workflow: tree, capabilities } = inventory(frames[0])
+    for (const [stage, rule] of Object.entries(expected)) {
+      const lines = workflow.text.split('\n')
+      const line = lines.findIndex((text) => text.startsWith(`${stage}：`))
+      assert.ok(line >= 0)
+      assert.match(lines[line + 1], rule)
+    }
+    assert.ok(tree.investigate.capabilities.some(({ member }) => member === 'modules'))
+    assert.ok(!tree.investigate.branches.some(({ id }) => id === 'platform/parallel-investigation'))
+    assert.doesNotMatch(text, /先并行派发只读子任务取证/)
+    if (executionDepth !== 'max') {
+      assert.ok(capabilities.some(({ module }) => module === 'velaros:agents'))
+      assert.match(text, /用户明确要求子 Agent 协作时再派发/)
+    }
+    if (executionDepth === 'low') {
+      assert.doesNotMatch(text, /维护 task.plan/)
+      assert.ok(!tree.orient.branches.some(({ id }) => id === 'platform/organize'))
+      assert.ok(!tree.execute.branches.some(({ id }) => id === 'platform/notes'))
+      assert.ok(!tree.finish.branches.some(({ id }) => id === 'platform/remember'))
+    }
   })
 }
 

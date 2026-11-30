@@ -2,9 +2,11 @@ import { isEmpty } from '@velaros-ai/core'
 import type { ModuleDescription } from '@velaros-ai/kernel'
 import type { ScriptPackageDefinition } from '@velaros-ai/script'
 
+import { AgentsModuleId } from '../../agents/contract/constants.js'
 import { SystemPackageSpecifier } from '../../system/contract/constants.js'
 import { isSystemMember, systemMembers } from '../../system/utils/members.js'
 import { WorkflowStages } from '../contract/constants.js'
+import type { VelarosRuntimeOptions } from '../contract/requires.js'
 import type {
   RuntimeCapabilityHint,
   RuntimeInventory,
@@ -88,7 +90,8 @@ export function visibleWorkflow(
 export function platformWorkflow(
   language: 'en' | 'zh',
   packages: RuntimeInventory['packages'],
-  execute: boolean
+  execute: boolean,
+  depth?: VelarosRuntimeOptions['executionDepth']
 ): WorkflowBranch[] {
   const branch = (
     tool:
@@ -100,7 +103,8 @@ export function platformWorkflow(
       | 'execa'
       | 'ripgrep'
       | 'project'
-      | 'remember',
+      | 'remember'
+      | 'parallel-investigation',
     stage: WorkflowStage,
     use?: WorkflowOperation,
     ...dependencies: string[]
@@ -113,21 +117,25 @@ export function platformWorkflow(
   })
   const branches = execute
     ? [
-        branch('notes', 'execute', {
-          module: SystemPackageSpecifier,
-          member: 'memory',
-          operation: 'update',
-        }),
-        branch('organize', 'orient', {
-          module: SystemPackageSpecifier,
-          member: 'memory',
-          operation: 'organize',
-        }),
-        branch('remember', 'finish', {
-          module: SystemPackageSpecifier,
-          member: 'memory',
-          operation: 'save',
-        }),
+        ...(depth === 'low'
+          ? []
+          : [
+              branch('notes', 'execute', {
+                module: SystemPackageSpecifier,
+                member: 'memory',
+                operation: 'update',
+              }),
+              branch('organize', 'orient', {
+                module: SystemPackageSpecifier,
+                member: 'memory',
+                operation: 'organize',
+              }),
+              branch('remember', 'finish', {
+                module: SystemPackageSpecifier,
+                member: 'memory',
+                operation: 'save',
+              }),
+            ]),
         branch('store', 'execute', {
           module: SystemPackageSpecifier,
           member: 'store',
@@ -138,6 +146,13 @@ export function platformWorkflow(
         branch('blobs', 'execute'),
       ]
     : []
+  if (execute && depth === 'max')
+    branches.push(
+      branch('parallel-investigation', 'investigate', {
+        module: AgentsModuleId,
+        operation: 'start',
+      })
+    )
 
   const execa = packages.find(({ name, error }) => name === 'execa' && !error)?.runtimeImport
   if (execa) {
