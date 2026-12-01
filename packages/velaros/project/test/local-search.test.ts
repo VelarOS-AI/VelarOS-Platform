@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process'
+import * as fs from 'node:fs/promises'
 import { lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 
 import { createIgnorePolicy } from '@velaros-ai/core/path-rules'
 
@@ -13,6 +14,7 @@ import {
   shouldSkipProtectedSearchDirectory,
   shouldSkipSearchEntry,
 } from '../utils/local-search.js'
+import { ProjectTuning } from '../utils/tuning.js'
 
 describe('Local file search visibility', () => {
   test('逐行正则复用有界护栏，保留列号、大小写与 UTF-16 空匹配语义', () => {
@@ -96,6 +98,7 @@ describe('Local file search visibility', () => {
 
   test('global path search reports truncated only when more matches exist', async () => {
     const root = await mkdtemp(join(tmpdir(), 'velaros-file-search-'))
+    const statEntries = spyOn(fs, 'lstat')
     try {
       for (const name of ['file1.txt', 'file2.txt', 'file3.txt'])
         await writeFile(join(root, name), name)
@@ -106,6 +109,27 @@ describe('Local file search visibility', () => {
       const complete = await search.search(root, { query: 'file', limit: 3 })
       expect(complete.count).toBe(3)
       expect(complete.truncated).toBe(false)
+      expect([...new Set(statEntries.mock.calls.map(([path]) => path))]).toEqual([root])
+    } finally {
+      statEntries.mockRestore()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('content search preserves match details and skips oversized files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'velaros-file-search-'))
+    try {
+      await writeFile(join(root, 'small.txt'), 'a needle\n')
+      const large = Buffer.alloc(ProjectTuning.localSearch.fileBytes + 1, 'a')
+      large.write('a needle\n')
+      await writeFile(join(root, 'large.txt'), large)
+      const result = await createLocalFileSearch({ homeDir: root }).search(root, {
+        query: 'needle',
+        mode: 'content',
+      })
+      expect(result.matches).toEqual([
+        { path: 'small.txt', line: 1, column: 3, excerpt: 'a needle' },
+      ])
     } finally {
       await rm(root, { recursive: true, force: true })
     }

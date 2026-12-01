@@ -7,9 +7,14 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 
-import { createProjectKernel, type EditIntent, type ProjectKernel } from '../index'
+import {
+  createProjectContextSource,
+  createProjectKernel,
+  type EditIntent,
+  type ProjectKernel,
+} from '../index'
 import type { FileFilterInput } from '../types/provider'
 import { insideProject } from '../utils/agent/ports'
 
@@ -50,6 +55,44 @@ function replaceLine(path: string, baseRevision: string, line: number, text: str
 async function revisionOf(project: ProjectKernel, path: string): Promise<string> {
   return (await project.read({ path })).snapshot.revision
 }
+
+test('项目证据读取和复核各执行一次带路径授权的 stat', async () => {
+  await withRoot({ 'note.txt': 'original\n' }, async (root) => {
+    const kernel = await createProjectKernel({ root })
+    const source = createProjectContextSource({ id: 'project', sessionId: 'session', kernel })
+    const stat = spyOn(kernel, 'stat')
+    const scope = { sessionId: 'session', revision: 1 }
+    const target = { kind: 'resource', sourceId: 'project', resourceId: 'note.txt' } as const
+    const signal = new AbortController().signal
+    try {
+      const observed = await source.read(
+        scope,
+        target,
+        'full',
+        { kind: 'after-step' },
+        100,
+        signal
+      )
+      expect(observed.text).toBe('original\n')
+      expect(stat).toHaveBeenCalledTimes(1)
+
+      stat.mockClear()
+      expect(await source.validate(scope, observed.stamp, signal)).toBe('current')
+      expect(stat).toHaveBeenCalledTimes(1)
+
+      await writeFile(join(root, 'note.txt'), 'modified\n')
+      expect(await source.validate(scope, observed.stamp, signal)).toBe('changed')
+      expect(await source.authorize({ ...scope, sessionId: 'another' }, target, signal)).toBe(
+        false
+      )
+      expect(
+        await source.authorize(scope, { ...target, resourceId: '../outside' }, signal)
+      ).toBe(false)
+    } finally {
+      stat.mockRestore()
+    }
+  })
+})
 
 describe('同一个文件的项目内别名', () => {
   test('一次事务里两个入参指向同一个物理文件时，在写任何东西之前拒绝', async () => {

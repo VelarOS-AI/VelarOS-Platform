@@ -3,13 +3,13 @@
  * 给宿主自己的界面用（模型列目录、搜文本用命令）；遍历时跳过哪些条目由 `@velaros-ai/core/path-rules` 的忽略策略判定。
  */
 
-import { lstat, readdir, readFile } from 'node:fs/promises'
+import { lstat, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, extname, join, relative } from 'node:path'
 
 import { AppError } from '@velaros-ai/core/error'
 import { createIgnorePolicy } from '@velaros-ai/core/path-rules'
-import { textCodec } from '@velaros-ai/core/text-files'
+import { textCodec, textFileIo } from '@velaros-ai/core/text-files'
 
 import type { LocalFileSearchOptions } from '../../contract/requires.js'
 import type {
@@ -146,8 +146,12 @@ export class LocalFileSearch implements LocalFileSearchApi {
 
         abortSignal?.throwIfAborted()
         // 认不出是文本（二进制、非法字节、认不出的编码）的文件跳过，不读成替换字符再去匹配。
-        const bytes = await readFile(absolutePath).catch(() => null)
-        if (bytes === null) return false
+        const bytes = await textFileIo
+          .readBounded(absolutePath, ProjectTuning.localSearch.fileBytes)
+          .catch(() => {
+            // arch-guard:silent-catch-ok 无法读取的文件跳过，搜索继续处理其他条目。
+          })
+        if (!bytes) return false
         const textFile = textCodec.decode(bytes)
         if (!textFile) return false
 
@@ -201,26 +205,31 @@ export class LocalFileSearch implements LocalFileSearchApi {
       rulesFrom: 'repository',
       unrestricted: options.unrestricted,
     })
-    const visit = async (currentPath: string, depth: number): Promise<boolean> => {
+    const visit = async (directory: string, depth: number): Promise<boolean> => {
       abortSignal?.throwIfAborted()
       if (depth > maxDepth) return false
-      const stats = await lstat(currentPath).catch(() => null)
-      if (!stats || stats.isSymbolicLink()) return false
-
-      const type = stats.isDirectory() ? 'directory' : 'file'
-      if (currentPath !== rootPath) {
+      // 只在要进入目录时重新核对类型，避免把已被替换成符号链接的目录当作普通目录。
+      const stats = await lstat(directory).catch(() => null)
+      if (!stats?.isDirectory()) return false
+      const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+      entries.sort((left, right) => left.name.localeCompare(right.name, 'en'))
+      for (const entry of entries) {
+        abortSignal?.throwIfAborted()
+        if (entry.isSymbolicLink()) continue
+        const isDirectory = entry.isDirectory()
         if (
           shouldSkipSearchEntry(
-            basename(currentPath),
-            type === 'directory',
+            entry.name,
+            isDirectory,
             !!options.includeHidden,
             !!options.unrestricted
           )
         )
-          return false
-        if (await ignorePolicy.shouldSkip(currentPath, type === 'directory')) return false
+          continue
+        const currentPath = join(directory, entry.name)
+        if (await ignorePolicy.shouldSkip(currentPath, isDirectory)) continue
         if (
-          type === 'directory' &&
+          isDirectory &&
           shouldSkipProtectedSearchDirectory({
             platform: this.platform,
             homeDir: this.homeDir,
@@ -228,20 +237,13 @@ export class LocalFileSearch implements LocalFileSearchApi {
             candidatePath: currentPath,
           })
         )
-          return false
-        if (await onEntry(currentPath, type)) return true
-      }
-      if (type !== 'directory') return false
-
-      const names = await readdir(currentPath).catch(() => [])
-      names.sort((left, right) => left.localeCompare(right, 'en'))
-      for (const name of names) {
-        abortSignal?.throwIfAborted()
-        if (await visit(join(currentPath, name), depth + 1)) return true
+          continue
+        if (await onEntry(currentPath, isDirectory ? 'directory' : 'file')) return true
+        if (isDirectory && (await visit(currentPath, depth + 1))) return true
       }
       return false
     }
 
-    return visit(rootPath, 0)
+    return visit(rootPath, 1)
   }
 }

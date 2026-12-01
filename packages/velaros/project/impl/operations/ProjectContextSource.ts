@@ -18,6 +18,7 @@ import { AppError } from '@velaros-ai/core/error'
 import { ProjectErrorCodes } from '../../contract/constants.js'
 import type { ProjectContextSourceOptions } from '../../contract/requires.js'
 import type { Range } from '../../types/common.js'
+import type { FileStatResult } from '../../types/io.js'
 
 /** 项目证据的读取口，路径、编码、符号与版本沿用项目内核。 */
 export interface ProjectContextSourceApi extends ContextSourcePort {}
@@ -40,27 +41,7 @@ export class ProjectContextSource implements ProjectContextSourceApi {
     target: ContextTarget,
     signal: AbortSignal
   ): Promise<boolean> {
-    signal.throwIfAborted()
-    if (
-      target.kind !== 'resource' ||
-      target.sourceId !== this.id ||
-      (this.options.sessionId && this.options.sessionId !== scope.sessionId)
-    )
-      return false
-    try {
-      await this.options.kernel.stat({ path: target.resourceId })
-      signal.throwIfAborted()
-      return true
-    } catch (error) {
-      signal.throwIfAborted()
-      const reason = (error as { reason?: unknown } | null)?.reason
-      if (
-        reason === ProjectErrorCodes.permissionDenied ||
-        reason === ProjectErrorCodes.targetNotFound
-      )
-        return false
-      throw error
-    }
+    return !!(await this.statWithinScope(scope, target, signal))
   }
 
   public async search(
@@ -98,11 +79,11 @@ export class ProjectContextSource implements ProjectContextSourceApi {
     maxBytes: number,
     signal: AbortSignal
   ): Promise<ContextSourceRead> {
-    if (!(await this.authorize(scope, target, signal)) || target.kind !== 'resource')
+    const stat = await this.statWithinScope(scope, target, signal)
+    if (!stat || target.kind !== 'resource')
       throw new AppError('DENIED', '目标不在项目范围内')
     if (time.kind !== 'after-step')
       throw new AppError('UNSUPPORTED_TIME', '项目源提供当前版本；历史正文需使用已归档的材料引用')
-    const stat = await this.options.kernel.stat({ path: target.resourceId })
     if (!stat.exists || stat.kind !== 'file')
       throw new AppError('SOURCE_UNAVAILABLE', '文件不存在或不是文件')
     if (!stat.readableText || stat.isBinary)
@@ -174,17 +155,41 @@ export class ProjectContextSource implements ProjectContextSourceApi {
     stamp: ContextReadStamp,
     signal: AbortSignal
   ): Promise<'current' | 'changed' | 'unknown'> {
-    if (
-      !(await this.authorize(
-        scope,
-        { kind: 'resource', sourceId: stamp.sourceId, resourceId: stamp.resourceId },
-        signal
-      ))
+    const stat = await this.statWithinScope(
+      scope,
+      { kind: 'resource', sourceId: stamp.sourceId, resourceId: stamp.resourceId },
+      signal
     )
-      return 'changed'
-    const stat = await this.options.kernel.stat({ path: stamp.resourceId })
+    return stat?.revision && stat.revision === stamp.revision ? 'current' : 'changed'
+  }
+
+  /** 复用已通过路径核对的版本元数据，避免为授权和读取各扫描一次正文。 */
+  private async statWithinScope(
+    scope: ContextTaskScope,
+    target: ContextTarget,
+    signal: AbortSignal
+  ): Promise<FileStatResult | undefined> {
     signal.throwIfAborted()
-    return stat.revision && stat.revision === stamp.revision ? 'current' : 'changed'
+    if (
+      target.kind !== 'resource' ||
+      target.sourceId !== this.id ||
+      (this.options.sessionId && this.options.sessionId !== scope.sessionId)
+    )
+      return undefined
+    try {
+      const stat = await this.options.kernel.stat({ path: target.resourceId })
+      signal.throwIfAborted()
+      return stat
+    } catch (error) {
+      signal.throwIfAborted()
+      const reason = (error as { reason?: unknown } | null)?.reason
+      if (
+        reason === ProjectErrorCodes.permissionDenied ||
+        reason === ProjectErrorCodes.targetNotFound
+      )
+        return undefined
+      throw error
+    }
   }
 }
 
