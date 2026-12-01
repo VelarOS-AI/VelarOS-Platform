@@ -51,12 +51,10 @@ function updateHashWithFile(hash, absolutePath, displayPath) {
   hash.update('\0')
 }
 
-function updateHashWithTree(hash, root, displayRoot = relative(ROOT_DIR, root)) {
-  if (!existsSync(root)) {
-    hash.update(`missing\0${displayRoot}\0`)
-    return
-  }
+function buildTreeFiles(root, displayRoot) {
+  if (!existsSync(root)) return [{ kind: 'missing', displayPath: displayRoot }]
 
+  const files = []
   const visit = (directory) => {
     const entries = readdirSync(directory, { withFileTypes: true }).sort((left, right) =>
       left.name.localeCompare(right.name)
@@ -68,14 +66,23 @@ function updateHashWithTree(hash, root, displayRoot = relative(ROOT_DIR, root)) 
       if (entry.isDirectory()) {
         visit(absolutePath)
       } else if (entry.isSymbolicLink()) {
-        hash.update(`link\0${displayPath}\0${readlinkSync(absolutePath)}\0`)
+        files.push({ kind: 'link', absolutePath, displayPath })
       } else if (entry.isFile()) {
-        updateHashWithFile(hash, absolutePath, displayPath)
+        files.push({ kind: 'file', absolutePath, displayPath })
       }
     }
   }
 
   visit(root)
+  return files
+}
+
+function updateHashWithFiles(hash, files) {
+  for (const { kind, absolutePath, displayPath } of files) {
+    if (kind === 'file') updateHashWithFile(hash, absolutePath, displayPath)
+    else if (kind === 'link') hash.update(`link\0${displayPath}\0${readlinkSync(absolutePath)}\0`)
+    else hash.update(`missing\0${displayPath}\0`)
+  }
 }
 
 function collectReferencedBuildScripts(node) {
@@ -102,19 +109,39 @@ function collectReferencedBuildScripts(node) {
   return [...referenced].sort()
 }
 
-function computePackageInputFingerprint(node, dependencyFingerprints) {
-  const hash = createHash('sha256')
-  hash.update(`velaros-package-build-input-v${BUILD_CACHE_SCHEMA_VERSION}\0`)
-  hash.update(`${process.platform}\0${process.arch}\0${process.version}\0`)
-  updateHashWithTree(hash, node.dir, `packages/${node.dirName}`)
+function packageInputFiles(node) {
+  const files = buildTreeFiles(node.dir, `packages/${node.dirName}`)
 
   for (const relativePath of RootBuildInputPaths) {
     const absolutePath = resolve(ROOT_DIR, relativePath)
-    if (existsSync(absolutePath)) updateHashWithFile(hash, absolutePath, relativePath)
+    if (existsSync(absolutePath))
+      files.push({ kind: 'file', absolutePath, displayPath: relativePath })
   }
-  for (const scriptPath of collectReferencedBuildScripts(node)) {
-    updateHashWithFile(hash, scriptPath, relative(ROOT_DIR, scriptPath))
+  for (const absolutePath of collectReferencedBuildScripts(node)) {
+    files.push({ kind: 'file', absolutePath, displayPath: relative(ROOT_DIR, absolutePath) })
   }
+  return files
+}
+
+function buildFileStamp(files, facts = []) {
+  const paths = files.map(({ kind, absolutePath, displayPath }) => {
+    if (kind === 'missing') return [kind, displayPath]
+    if (kind === 'link') return [kind, displayPath, readlinkSync(absolutePath)]
+    const info = statSync(absolutePath, { bigint: true })
+    return [kind, displayPath, `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`]
+  })
+  return JSON.stringify([facts, paths])
+}
+
+function computePackageInputFingerprint(
+  node,
+  dependencyFingerprints,
+  files = packageInputFiles(node)
+) {
+  const hash = createHash('sha256')
+  hash.update(`velaros-package-build-input-v${BUILD_CACHE_SCHEMA_VERSION}\0`)
+  hash.update(`${process.platform}\0${process.arch}\0${process.version}\0`)
+  updateHashWithFiles(hash, files)
   for (const [name, fingerprint] of [...dependencyFingerprints.entries()].sort(([left], [right]) =>
     left.localeCompare(right)
   )) {
@@ -123,12 +150,17 @@ function computePackageInputFingerprint(node, dependencyFingerprints) {
   return hash.digest('hex')
 }
 
-function computeBuildOutputFingerprint(node) {
+function packageOutputFiles(node) {
   const distDirectory = resolve(node.dir, 'dist')
   if (!existsSync(distDirectory) || !statSync(distDirectory).isDirectory()) return null
+  return buildTreeFiles(distDirectory, `packages/${node.dirName}/dist`)
+}
+
+function computeBuildOutputFingerprint(node, files = packageOutputFiles(node)) {
+  if (!files) return null
   const hash = createHash('sha256')
   hash.update(`velaros-package-build-output-v${BUILD_CACHE_SCHEMA_VERSION}\0`)
-  updateHashWithTree(hash, distDirectory, `packages/${node.dirName}/dist`)
+  updateHashWithFiles(hash, files)
   return hash.digest('hex')
 }
 
@@ -146,7 +178,12 @@ function isBuildCache(value) {
       ([name, entry]) =>
         name.trim() !== '' &&
         isRecord(entry) &&
-        Object.keys(entry).length === 2 &&
+        (Object.keys(entry).length === 2 ||
+          (Object.keys(entry).length === 3 &&
+            isRecord(entry.stamps) &&
+            Object.keys(entry.stamps).length === 2 &&
+            typeof entry.stamps.input === 'string' &&
+            typeof entry.stamps.output === 'string')) &&
         typeof entry.inputFingerprint === 'string' &&
         /^[a-f0-9]{64}$/u.test(entry.inputFingerprint) &&
         typeof entry.outputFingerprint === 'string' &&
@@ -553,6 +590,7 @@ async function main() {
   await withBuildLock(() => {
     const cache = readBuildCache()
     const resolvedFingerprints = new Map()
+    let cacheNeedsRefresh = false
     for (const node of order) {
       const dependencyFingerprints = new Map(
         node.deps.flatMap((dependencyName) => {
@@ -560,38 +598,61 @@ async function main() {
           return fingerprint ? [[dependencyName, fingerprint]] : []
         })
       )
-      const inputFingerprint = computePackageInputFingerprint(node, dependencyFingerprints)
+      const files = packageInputFiles(node)
       if (!node.hasBuild) {
         buildPackage(node)
-        resolvedFingerprints.set(node.name, inputFingerprint)
+        resolvedFingerprints.set(
+          node.name,
+          computePackageInputFingerprint(node, dependencyFingerprints, files)
+        )
         continue
       }
-      const cached = cache.packages[node.name]
-      const outputFingerprint = options.incremental ? computeBuildOutputFingerprint(node) : null
-      if (
-        options.incremental &&
-        cached?.inputFingerprint === inputFingerprint &&
-        cached.outputFingerprint &&
-        outputFingerprint === cached.outputFingerprint
-      ) {
-        console.log(`· 跳过 ${node.name}（输入与 dist 均未变化）`)
-        resolvedFingerprints.set(node.name, inputFingerprint)
-        skippedCount += 1
-        continue
+      const cached = options.incremental ? cache.packages[node.name] : undefined
+      // 日常跳过构建时先比元数据。发布证明仍走下面同一套完整内容指纹。
+      const input = buildFileStamp(files, [
+        process.platform,
+        process.arch,
+        process.version,
+        ...dependencyFingerprints,
+      ])
+      const sameInput = cached?.stamps?.input === input
+      const inputFingerprint = sameInput
+        ? cached.inputFingerprint
+        : computePackageInputFingerprint(node, dependencyFingerprints, files)
+      if (cached?.inputFingerprint === inputFingerprint) {
+        const outputs = packageOutputFiles(node)
+        if (outputs) {
+          const output = buildFileStamp(outputs)
+          const sameOutput = cached.stamps?.output === output
+          if (sameOutput || computeBuildOutputFingerprint(node, outputs) === cached.outputFingerprint) {
+            if (!sameInput || !sameOutput) {
+              cached.stamps = { input, output }
+              cacheNeedsRefresh = true
+            }
+            console.log(`· 跳过 ${node.name}（输入与 dist 均未变化）`)
+            resolvedFingerprints.set(node.name, inputFingerprint)
+            skippedCount += 1
+            continue
+          }
+        }
       }
 
       buildPackage(node)
-      const builtOutputFingerprint = computeBuildOutputFingerprint(node)
+      const outputs = packageOutputFiles(node)
+      const builtOutputFingerprint = computeBuildOutputFingerprint(node, outputs)
       if (!builtOutputFingerprint)
         throw new Error(`构建 ${node.name} 后缺少 dist 产物，拒绝写入增量缓存。`)
       cache.packages[node.name] = {
         inputFingerprint,
         outputFingerprint: builtOutputFingerprint,
+        stamps: { input, output: buildFileStamp(outputs) },
       }
       writeBuildCache(cache)
+      cacheNeedsRefresh = false
       resolvedFingerprints.set(node.name, inputFingerprint)
       builtCount += 1
     }
+    if (cacheNeedsRefresh) writeBuildCache(cache)
   })
   console.log(`完成：构建 ${builtCount} 个包，跳过 ${skippedCount} 个未变化包。`)
 }

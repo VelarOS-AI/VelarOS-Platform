@@ -272,7 +272,8 @@ test('source-only resource dependencies prove real inputs without invented outpu
   const cache = JSON.parse(await readFile(f.cache, 'utf8'))
   assert.equal(Object.hasOwn(cache.packages, '@velaros-ai/resources'), false)
   for (const name of ['@velaros-ai/core', '@velaros-ai/app']) {
-    assert.deepEqual(proof[name], cache.packages[name])
+    const { inputFingerprint, outputFingerprint } = cache.packages[name]
+    assert.deepEqual(proof[name], { inputFingerprint, outputFingerprint })
     assert.match(proof[name].outputFingerprint, /^[a-f0-9]{64}$/u)
   }
   await assert.rejects(readdir(join(f.root, 'packages/resources/dist')), { code: 'ENOENT' })
@@ -368,6 +369,34 @@ test('incremental builds retain dependency order and rebuild changed dependency 
   await writeFile(join(f.root, 'packages/core/source.js'), 'export const changed = true')
   succeeded(f.run('--incremental'))
   assert.deepEqual(await f.order(), ['core', 'app', 'core', 'app'])
+  await f.verify()
+})
+
+test('unchanged incremental builds only look at source and output metadata', async (t) => {
+  const f = await fixture(t)
+  const hook = join(f.root, 'deny-build-body-reads.mjs')
+  await writeFile(
+    hook,
+    `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, dirname } from 'node:path';
+const read = fs.readFileSync;
+fs.readFileSync = (file, ...args) => {
+  if (typeof file === 'string' && (basename(file) === 'source.js' || basename(dirname(file)) === 'dist'))
+    throw new Error('unchanged package triggered a body read: ' + file);
+  return read(file, ...args);
+};
+syncBuiltinESMExports();
+`
+  )
+  succeeded(
+    spawnSync(process.execPath, ['--import', pathToFileURL(hook).href, f.runner, '--incremental'], {
+      encoding: 'utf8',
+      timeout: 15_000,
+      windowsHide: true,
+    })
+  )
+  assert.deepEqual(await f.order(), ['core', 'app'])
   await f.verify()
 })
 
