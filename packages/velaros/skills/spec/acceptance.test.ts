@@ -1,3 +1,4 @@
+import * as fs from 'node:fs/promises'
 import {
   cp,
   lstat,
@@ -15,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { Database } from 'bun:sqlite'
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { execa } from 'execa'
 
 import { AppError } from '@velaros-ai/core/error'
@@ -284,7 +285,10 @@ test('INV-9 按需会话发现全部 Skill，未勾选也能加载，重复并�
   expect(loaded[1]).toEqual(loaded[0])
   expect(session.skills).toHaveLength(1)
   expect(before.environment.packages).toHaveLength(0)
-  expect((await session.acquireRuntime(signal)).environment.packages[0]!.name).toBe('lazy-proof')
+  const after = await session.acquireRuntime(signal)
+  expect(after.environment.packages[0]!.name).toBe('lazy-proof')
+  expect(after.environment.skills).toBe(before.environment.skills)
+  expect(Object.isFrozen(after.environment.skills[0])).toBe(true)
   await f.registry.remove('lazy-proof')
   await expect(session.activate('lazy-proof', signal)).rejects.toMatchObject({ code: 'CONFLICT' })
   expect(await Bun.file(join(loaded[0]!.directory, 'SKILL.md')).exists()).toBe(true)
@@ -653,6 +657,9 @@ test('INV-4 越界链接、无效 Node 版本和安装后篡改都明确失败',
   const directory = await source(f.root, 'example')
   await writeFile(join(f.root, 'outside.txt'), 'outside')
   await symlink(join(f.root, 'outside.txt'), join(directory, 'outside'))
+  await expect(f.registry.validate(directory, new AbortController().signal)).rejects.toThrow(
+    '越过安装目录'
+  )
   await expect(f.registry.install({ directory }, new AbortController().signal)).rejects.toThrow(
     '越过安装目录'
   )
@@ -666,7 +673,10 @@ test('INV-4 越界链接、无效 Node 版本和安装后篡改都明确失败',
   delete manifest.engines
   await writeFile(join(directory, 'package.json'), JSON.stringify(manifest))
   const installed = await f.registry.install({ directory }, new AbortController().signal)
-  await writeFile(join(installed.directory, 'index.mjs'), 'export const tampered = true')
+  const installedEntry = join(installed.directory, 'index.mjs')
+  const contents = await readFile(installedEntry)
+  contents[0] = contents[0]! ^ 1
+  await writeFile(installedEntry, contents)
   await expect(f.registry.acquire(await selectAll(f.registry))).rejects.toThrow('安装收据不符')
 })
 
@@ -1092,6 +1102,27 @@ test('INV-6 静态校验不修改来源，当前索引只在发布成功后通�
   release()
   await f.registry.install({ directory }, signal)
   expect(notifications).toBe(2)
+})
+
+test('INV-6 静态校验只读取清单，安装收据记录资源的内容散列', async () => {
+  const f = await fixture()
+  const directory = await source(f.root, 'resource-guide')
+  const asset = join(directory, 'resource.bin')
+  await writeFile(asset, Buffer.alloc(128 * 1024, 37))
+  const signal = new AbortController().signal
+  const reads = spyOn(fs, 'readFile')
+  try {
+    expect((await f.registry.validate(directory, signal)).name).toBe('resource-guide')
+    expect(reads.mock.calls.some(([path]) => path === asset)).toBe(false)
+    const installed = await f.registry.install({ directory }, signal)
+    expect(reads.mock.calls.some(([path]) => path === asset)).toBe(false)
+    const receipt = JSON.parse(
+      await readFile(join(dirname(installed.directory), 'receipt.json'), 'utf8')
+    )
+    expect(receipt.files['resource.bin']).toMatch(/^[a-f0-9]{64}$/u)
+  } finally {
+    reads.mockRestore()
+  }
 })
 
 test('INV-6 旧安装索引明确拒绝，不转换或覆盖原文件', async () => {

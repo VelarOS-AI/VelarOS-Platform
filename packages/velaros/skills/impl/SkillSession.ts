@@ -4,7 +4,7 @@ import type { NodeRuntimeEnvironment, NodeRuntimeLease } from '@velaros-ai/scrip
 import type { SkillEnvironmentLease } from '../contract/provides.js'
 import type { SkillSessionOptions } from '../contract/requires.js'
 import type { SkillActivation } from '../types/skills.js'
-import { freezeSkillData } from '../utils/manifest.js'
+import { freezeSkillData, toNodeRuntimeSkill } from '../utils/manifest.js'
 
 /** 安装目录只用于发现；依赖环境在首次加载时取得，并保留到所有执行收束。 */
 export interface SkillSessionApi extends SkillEnvironmentLease {
@@ -21,6 +21,7 @@ class SkillSession implements SkillSessionApi {
   private closed = false
   private releasing?: Promise<void>
   private readonly leases: SkillEnvironmentLease[]
+  private readonly runtimeSkills: NodeRuntimeEnvironment['skills']
 
   public constructor(
     private readonly registry: SkillSessionOptions['registry'],
@@ -28,6 +29,7 @@ class SkillSession implements SkillSessionApi {
     private current: SkillEnvironmentLease
   ) {
     this.leases = [current]
+    this.runtimeSkills = freezeSkillData(catalog.map(toNodeRuntimeSkill))
   }
 
   public get environment(): NodeRuntimeEnvironment {
@@ -81,15 +83,7 @@ class SkillSession implements SkillSessionApi {
     return {
       environment: {
         ...this.environment,
-        skills: this.catalog.map((skill) => ({
-          name: skill.manifest.name,
-          version: skill.manifest.version,
-          description: skill.manifest.description,
-          directory: skill.directory,
-          instructions: skill.manifest.contribution.instructions,
-          packages: skill.manifest.contribution.packages,
-          capabilities: skill.grants,
-        })),
+        skills: this.runtimeSkills,
       },
       // 会话及后台执行共同持有全部环境，单个 Node 程序结束不能提前释放。
       release: async () => {},

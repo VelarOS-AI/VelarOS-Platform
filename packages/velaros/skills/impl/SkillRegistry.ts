@@ -35,8 +35,9 @@ import {
   parseSkillIndex,
   parseSkillLease,
   parseSkillReceipt,
+  toNodeRuntimeSkill,
 } from '../utils/manifest.js'
-import { skillInventory } from '../utils/package-io.js'
+import { skillInventory, validateSkillSource } from '../utils/package-io.js'
 
 import { BuiltinSkills } from './BuiltinSkills.js'
 import { SkillPackageFiles } from './SkillPackageFiles.js'
@@ -90,7 +91,7 @@ class SkillRegistry implements SkillRegistryApi {
 
   public async validate(directory: string, signal: AbortSignal): Promise<SkillManifest> {
     signal.throwIfAborted()
-    await skillInventory(directory, true, signal)
+    await validateSkillSource(directory, signal)
     const manifest = await this.files.manifest(directory, this.options.nodeVersion)
     signal.throwIfAborted()
     return manifest
@@ -130,7 +131,7 @@ class SkillRegistry implements SkillRegistryApi {
         throw new AppError('CONFLICT', '安装过程修改了 Skill 贡献清单')
       for (const name of manifest.contribution.packages)
         await this.files.packagePath(directory, name)
-      const receipt = await this.files.receipt(directory, manifest)
+      const receipt = await this.files.receipt(directory, manifest, signal)
       signal.throwIfAborted()
       await writeFile(join(staging, 'receipt.json'), JSON.stringify(receipt), { mode: 0o600 })
       return await this.locked(async () => {
@@ -229,24 +230,13 @@ class SkillRegistry implements SkillRegistryApi {
       const environment: NodeRuntimeEnvironment = {
         id,
         packages,
-        skills: skills.map((skill) => ({
-          name: skill.manifest.name,
-          version: skill.manifest.version,
-          description: skill.manifest.description,
-          directory: skill.directory,
-          instructions: skill.manifest.contribution.instructions,
-          packages: skill.manifest.contribution.packages,
-          capabilities: skill.grants,
-        })),
+        skills: skills.map(toNodeRuntimeSkill),
       }
       await writeJsonFileAtomically(
         join(directory, 'package.json'),
         { name: 'velaros-agent-environment', private: true, type: 'module' },
         { mode: 0o600 }
       )
-      await writeJsonFileAtomically(join(directory, 'environment.json'), environment, {
-        mode: 0o600,
-      })
       const leaseFile = join(this.root, 'leases', `${randomUUID()}.json`)
       await writeJsonFileAtomically(
         leaseFile,

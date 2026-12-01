@@ -10,7 +10,12 @@ import { scriptContractCompiler } from '@velaros-ai/script'
 
 import type { SkillManifest, SkillReceipt } from '../types/skills.js'
 import { parseSkillManifest, skillInstructionsManifest } from '../utils/manifest.js'
-import { containedSkillPath, readSkillText, skillInventory } from '../utils/package-io.js'
+import {
+  containedSkillPath,
+  readSkillText,
+  skillInventory,
+  validateSkillSource,
+} from '../utils/package-io.js'
 
 /** 安装文件和内容收据的唯一读取者，所有路径均限制在所属包内。 */
 export interface SkillPackageFilesApi {
@@ -19,7 +24,7 @@ export interface SkillPackageFilesApi {
   /** 读取标准清单或适配纯说明目录，并核验资源入口与 Node 版本。 */
   manifest(directory: string, nodeVersion: string, materialize?: boolean): Promise<SkillManifest>
   /** 为安装后的全部文件生成内容散列。 */
-  receipt(directory: string, manifest: SkillManifest): Promise<SkillReceipt>
+  receipt(directory: string, manifest: SkillManifest, signal?: AbortSignal): Promise<SkillReceipt>
   /** 当前内容必须逐项匹配安装收据。 */
   verify(directory: string, receipt: SkillReceipt): Promise<void>
   /** 按 Node 的依赖目录查找公开包并核对安装范围。 */
@@ -38,7 +43,7 @@ export class SkillPackageFiles implements SkillPackageFilesApi {
     const target = resolve(destination)
     if (target === root || target.startsWith(root + sep))
       throw new AppError('VALIDATION', 'Skill 暂存目录不能位于来源目录内')
-    await skillInventory(root, true, signal)
+    await validateSkillSource(root, signal)
     await cp(root, target, {
       recursive: true,
       dereference: false,
@@ -94,8 +99,12 @@ export class SkillPackageFiles implements SkillPackageFilesApi {
     return manifest
   }
 
-  public async receipt(directory: string, manifest: SkillManifest): Promise<SkillReceipt> {
-    return { manifest, files: await skillInventory(directory) }
+  public async receipt(
+    directory: string,
+    manifest: SkillManifest,
+    signal?: AbortSignal
+  ): Promise<SkillReceipt> {
+    return { manifest, files: await skillInventory(directory, false, signal) }
   }
 
   public async verify(directory: string, receipt: SkillReceipt): Promise<void> {

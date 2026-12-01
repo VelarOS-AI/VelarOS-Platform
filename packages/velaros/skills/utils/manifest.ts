@@ -7,9 +7,10 @@ import { z } from 'zod'
 
 import { isEmpty, isObject } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
+import type { NodeRuntimeSkill } from '@velaros-ai/script'
 
 import { SkillLimits } from '../contract/constants.js'
-import type { SkillIndex, SkillManifest, SkillReceipt } from '../types/skills.js'
+import type { SkillActivation, SkillIndex, SkillManifest, SkillReceipt } from '../types/skills.js'
 
 /** 与 npm 裸包名一致，保留 Node 和宿主使用的命名空间。 */
 export function isSkillPackageName(name: string): boolean {
@@ -232,4 +233,21 @@ export function freezeSkillData<T>(value: T): T {
     Object.freeze(value)
   }
   return value
+}
+
+/** 将已核对的安装代次投影为 Node 运行时的发现卡片。 */
+export function toNodeRuntimeSkill({
+  manifest,
+  directory,
+  grants,
+}: SkillActivation): NodeRuntimeSkill {
+  return {
+    name: manifest.name,
+    version: manifest.version,
+    description: manifest.description,
+    directory,
+    instructions: manifest.contribution.instructions,
+    packages: manifest.contribution.packages,
+    capabilities: grants,
+  }
 }
