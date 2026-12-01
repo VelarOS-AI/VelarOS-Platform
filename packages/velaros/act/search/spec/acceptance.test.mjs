@@ -33,6 +33,8 @@ test('INV-1 evidence 的实际操作与模板一致', () =>
 test('新搜索首次持久化采用当前正文引用格式，不依赖历史迁移', async (t) => {
   const storage = localContextStorage({ path: ':memory:' })
   t.after(() => storage.close())
+  const load = storage.load.bind(storage)
+  storage.load = async () => assert.fail('搜索占位和收尾不需要读取历史记录')
   let sessionId
   const search = new AdvancedSearch({
     storage,
@@ -75,9 +77,10 @@ test('新搜索首次持久化采用当前正文引用格式，不依赖历史�
     ),
     { code: 'UNAVAILABLE' }
   )
-  const state = await storage.load(sessionId)
+  const state = await load(sessionId)
   assert.equal(state.objectReferencesVersion, 1)
   assert(state.records.some((record) => record.title === 'search:state'))
+  storage.load = load
   const context = createContextRuntime({ storage, sessionId })
   const recent = new RecentContext(sessionId, context, storage)
   assert.equal(await recent.currentBoundary(new AbortController().signal), 0)

@@ -1473,13 +1473,13 @@ test('a search cannot report success when its unused finalization reservation fa
 
 test('failed durable claim release is surfaced after close and the in-memory activation is detached', async (t) => {
   const f = await lifecycle(t)
-  const cas = f.storage.compareAndSwap.bind(f.storage)
+  const cas = f.storage.compareAndSwapMetadata.bind(f.storage)
   let closing = false
   f.dependencies.close = async () => {
     f.closes++
     closing = true
   }
-  f.storage.compareAndSwap = async (...args) => {
+  f.storage.compareAndSwapMetadata = async (...args) => {
     if (closing && args[0] === f.searchSessionId) throw new Error('claim release failed')
     return cas(...args)
   }
@@ -1494,7 +1494,7 @@ test('failed durable claim release is surfaced after close and the in-memory act
     assert.equal((await f.state()).activation, f.call.invocation.id)
     assert.throws(() => f.search.activation(f.searchSessionId), { code: 'SEARCH_SCOPE' })
   } finally {
-    f.storage.compareAndSwap = cas
+    f.storage.compareAndSwapMetadata = cas
   }
 })
 

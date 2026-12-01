@@ -1,4 +1,5 @@
 import type {
+  ContextRecord,
   ContextRef,
   ContextStorage,
   ContextViewApi,
@@ -85,6 +86,7 @@ export interface AdvancedSearchDependencies {
 
 /** 高级搜索只装配共享会话；所有执行仍走同一 Kernel 和 ScriptAct。 */
 export class AdvancedSearch implements AdvancedSearchApi {
+  private static readonly StateTitle = 'search:state'
   private readonly active = new Map<string, SearchActivationApi>()
   private readonly pending = new Map<
     Promise<SearchResult>,
@@ -183,10 +185,31 @@ export class AdvancedSearch implements AdvancedSearchApi {
   }
 
   private async load(id: string): Promise<Optional<SearchState>> {
-    const snapshot = await this.dependencies.storage.load(id)
-    const record = snapshot?.records.findLast((item) => item.title === 'search:state')
+    const snapshot = await this.dependencies.storage.selectSnapshot(id, [
+      { title: AdvancedSearch.StateTitle, latest: true },
+    ])
+    return this.readState(id, snapshot?.records[0])
+  }
+
+  private async readState(id: string, record?: ContextRecord): Promise<Optional<SearchState>> {
     if (!record) return undefined
     return JSON.parse((await this.dependencies.storage.get(id, record.objectId))!) as SearchState
+  }
+
+  private async stateRecord(
+    sessionId: string,
+    objectId: string,
+    chars: number
+  ): Promise<Omit<ContextRecord, 'sequence'>> {
+    return {
+      ref: await createContextReference(this.dependencies.storage, sessionId),
+      kind: 'audit',
+      title: AdvancedSearch.StateTitle,
+      objectId,
+      chars,
+      sources: [],
+      createdAt: new Date().toISOString(),
+    }
   }
 
   private async saveState(
@@ -194,35 +217,27 @@ export class AdvancedSearch implements AdvancedSearchApi {
     activation: string,
     signal?: AbortSignal
   ): Promise<void> {
+    signal?.throwIfAborted()
     const body = JSON.stringify(state)
     const objectId = await this.dependencies.storage.put(state.sessionId, body)
+    let record: Omit<ContextRecord, 'sequence'> | undefined
     for (let attempt = 0; attempt < 32; attempt++) {
       signal?.throwIfAborted()
-      const snapshot = await this.dependencies.storage.load(state.sessionId)
-      const latest = snapshot?.records.findLast((record) => record.title === 'search:state')
-      if (
-        !snapshot ||
-        !latest ||
-        JSON.parse((await this.dependencies.storage.get(state.sessionId, latest.objectId))!)
-          .activation !== activation
-      )
+      const snapshot = await this.dependencies.storage.selectSnapshot(state.sessionId, [
+        { title: AdvancedSearch.StateTitle, latest: true },
+      ])
+      const latest = await this.readState(state.sessionId, snapshot?.records[0])
+      if (!snapshot || latest?.activation !== activation)
         throw new AppError('SEARCH_STALE', '搜索激活已被新的状态替代')
-      const record = {
-        ref: await createContextReference(this.dependencies.storage, state.sessionId),
-        sequence: snapshot.records.length + 1,
-        kind: 'audit' as const,
-        title: 'search:state',
-        objectId,
-        chars: body.length,
-        sources: [],
-        createdAt: new Date().toISOString(),
-      }
+      record ??= await this.stateRecord(state.sessionId, objectId, body.length)
+      signal?.throwIfAborted()
       if (
-        await this.dependencies.storage.compareAndSwap(state.sessionId, snapshot.version, {
-          ...snapshot,
-          version: snapshot.version + 1,
-          records: [...snapshot.records, record],
-        })
+        await this.dependencies.storage.compareAndSwapMetadata(
+          state.sessionId,
+          snapshot.metadata.version,
+          { ...snapshot.metadata, version: snapshot.metadata.version + 1 },
+          [record]
+        )
       )
         return
     }
@@ -247,13 +262,20 @@ export class AdvancedSearch implements AdvancedSearchApi {
       text += (await context.read(ref, { offset: text.length, limit: ActRuntimeTuning.readChars }))
         .text
     const report = JSON.parse(text) as SearchResult
-    const state = await this.load(`search:${ref.sessionId}:${report.searchId}`)
+    const sessionId = `search:${ref.sessionId}:${report.searchId}`
+    const title = `search:published:${ref.id}`
+    const snapshot = await this.dependencies.storage.selectSnapshot(sessionId, [
+      { title: AdvancedSearch.StateTitle, latest: true },
+      { title, latest: true },
+    ])
+    const state = await this.readState(
+      sessionId,
+      snapshot?.records.find((record) => record.title === AdvancedSearch.StateTitle)
+    )
     if (!state || state.parentSessionId !== ref.sessionId)
       throw new AppError('CHECKPOINT_EXPIRED', '搜索检查点不存在')
     // 报告必须是本搜索发布的记录，不接受模型自行拼接的任意 artifact。
-    const provenance = (await this.dependencies.storage.load(state.sessionId))?.records.some(
-      (record) => record.title === `search:published:${ref.id}`
-    )
+    const provenance = snapshot?.records.some((record) => record.title === title)
     if (!provenance) throw new AppError('SEARCH_REF', '引用不是 Runtime 发布的搜索报告')
     return { report, state }
   }
@@ -291,13 +313,9 @@ export class AdvancedSearch implements AdvancedSearchApi {
       input.profile ?? previous?.state.profile ?? this.dependencies.options.defaultProfile
     const profile = this.dependencies.options.profiles[profileName]
     if (!profile) throw new AppError('SEARCH_PROFILE', '搜索档位当前不可用')
-    const sources =
-      input.sources ??
-      previous?.state.sources ??
-      this.dependencies.evidence.sources().map((source) => source.id)
-    if (
-      sources.some((id) => !this.dependencies.evidence.sources().some((source) => source.id === id))
-    )
+    const availableSources = new Set(this.dependencies.evidence.sources().map((source) => source.id))
+    const sources = input.sources ?? previous?.state.sources ?? [...availableSources]
+    if (sources.some((id) => !availableSources.has(id)))
       throw new AppError('DENIED', '搜索来源当前不可用')
     const parent = this.dependencies.view(call.invocation.sessionId)
     const task = await parent.inspect()
@@ -370,13 +388,15 @@ export class AdvancedSearch implements AdvancedSearchApi {
       expiresAt: deadline,
     }
     // 跨连接 CAS 占位，崩溃的活动在期限前不重放。
-    const snapshot = (await this.dependencies.storage.load(sessionId)) ?? {
+    const snapshot = await this.dependencies.storage.selectSnapshot(sessionId, [
+      { title: AdvancedSearch.StateTitle, latest: true },
+    ])
+    const metadata = snapshot?.metadata ?? {
       version: 0,
       objectReferencesVersion: 1 as const,
-      records: [],
       workingSet: { revision: 0, cursor: 0, items: [] },
     }
-    const current = await this.load(sessionId)
+    const current = await this.readState(sessionId, snapshot?.records[0])
     if (
       this.active.has(sessionId) ||
       (current?.activation && (current.expiresAt ?? 0) > Date.now())
@@ -384,23 +404,17 @@ export class AdvancedSearch implements AdvancedSearchApi {
       throw new AppError('SEARCH_BUSY', '同一搜索已有活动续查')
     if (previous && current?.report?.id !== input.resume!.id)
       throw new AppError('CHECKPOINT_STALE', '搜索检查点已经变化')
-    const objectId = await this.dependencies.storage.put(sessionId, JSON.stringify(state))
-    const claim = {
-      ref: await createContextReference(this.dependencies.storage, sessionId),
-      sequence: snapshot.records.length + 1,
-      kind: 'audit' as const,
-      title: 'search:state',
-      objectId,
-      chars: JSON.stringify(state).length,
-      sources: [],
-      createdAt: new Date().toISOString(),
-    }
+    const body = JSON.stringify(state)
+    const objectId = await this.dependencies.storage.put(sessionId, body)
+    const claim = await this.stateRecord(sessionId, objectId, body.length)
+    call.signal.throwIfAborted()
     if (
-      !(await this.dependencies.storage.compareAndSwap(sessionId, snapshot.version, {
-        ...snapshot,
-        version: snapshot.version + 1,
-        records: [...snapshot.records, claim],
-      }))
+      !(await this.dependencies.storage.compareAndSwapMetadata(
+        sessionId,
+        metadata.version,
+        { ...metadata, version: metadata.version + 1 },
+        [claim]
+      ))
     )
       throw new AppError('SEARCH_BUSY', '并发搜索占位失败')
     let reserved = false
@@ -472,15 +486,17 @@ export class AdvancedSearch implements AdvancedSearchApi {
         },
         call.signal
       )
-      if (narrowed)
+      if (narrowed) {
+        const last = await this.dependencies.storage.selectSnapshot(sessionId, [{ last: 1 }])
         await context.append({
           kind: 'audit',
           title: 'search:history-reset',
           body: JSON.stringify({
             reason: 'authorization-changed',
-            atSequence: (await this.dependencies.storage.load(sessionId))!.records.length,
+            atSequence: last?.records[0]?.sequence ?? 0,
           }),
         })
+      }
       let reason = 'partial'
       let diagnostic = ''
       try {

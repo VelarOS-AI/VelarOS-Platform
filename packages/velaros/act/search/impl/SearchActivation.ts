@@ -500,11 +500,15 @@ export class SearchActivation implements SearchActivationApi {
   public async authorizeReference(ref: ContextRef, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
     if (ref.sessionId !== this.state.sessionId) throw new AppError('SCOPE_MISMATCH', '搜索引用越界')
-    const snapshot = await this.dependencies.storage.load(this.state.sessionId)
+    const resetTitle = 'search:history-reset'
+    const snapshot = await this.dependencies.storage.selectSnapshot(this.state.sessionId, [
+      { title: resetTitle, latest: true },
+      { refId: ref.id },
+    ])
+    signal.throwIfAborted()
     const reset = Math.max(
-      snapshot?.records.findLast((record) => record.title === 'search:history-reset')?.sequence ??
-        0,
-      snapshot?.task?.startedSequence ?? 0
+      snapshot?.records.findLast((record) => record.title === resetTitle)?.sequence ?? 0,
+      snapshot?.metadata.task?.startedSequence ?? 0
     )
     const record = snapshot?.records.find((item) => item.ref.id === ref.id)
     if (!record || record.sequence <= reset)
