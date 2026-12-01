@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 
 import type { OfficeOperationContext } from '../contract/requires'
 import type { OfficeConvertersApi } from '../impl/operations/OfficeConverters'
+import { officeConverters } from '../impl/operations/OfficeConverters'
 import { OfficeDocumentOperations } from '../impl/operations/OfficeDocumentOperations'
 import { OfficePdfOperations } from '../impl/operations/OfficePdfOperations'
 import { OfficeWorkspace, officeWorkspace } from '../impl/operations/OfficeWorkspace'
@@ -47,7 +48,7 @@ test.each(['text', 'render'])(
       pdfjsRuntime.load = async () => fake
       await expect(
         kind === 'text'
-          ? new TestRuntime().extractTextPages(path)
+          ? new TestRuntime().extractTextPages(path, { signal: new AbortController().signal })
           : new OfficeDocumentRenderer().renderPdfPagePng({ inputPath: path })
       ).rejects.toThrow('invalid PDF')
       expect(destroyed).toBe(1)
@@ -56,6 +57,66 @@ test.each(['text', 'render'])(
     }
   }
 )
+
+test('cancelling PDF text extraction releases the task before starting the next page', async () => {
+  await writeFile(join(root, 'source.pdf'), 'fake PDF')
+  const abort = new AbortController()
+  const enteredTextRead = Promise.withResolvers<void>()
+  const textContent = Promise.withResolvers<{ items: { str: string }[] }>()
+  const pages: number[] = []
+  let destroyed = 0
+  const fake: PdfjsModule = {
+    getDocument: () => ({
+      promise: Promise.resolve({
+        numPages: 2,
+        getPage: async (number) => {
+          pages.push(number)
+          return {
+            getTextContent: () => {
+              enteredTextRead.resolve()
+              return textContent.promise
+            },
+            getViewport: () => ({ width: 1, height: 1 }),
+            render: () => ({ promise: Promise.resolve() }),
+          }
+        },
+      }),
+      destroy: () => {
+        destroyed += 1
+      },
+    }),
+  }
+  class TestRuntime extends PdfjsRuntime {
+    public override async load() {
+      return fake
+    }
+  }
+  const operations = new OfficePdfOperations(officeWorkspace, officeConverters, new TestRuntime())
+  const pending = operations.readText(
+    { inputPath: 'source.pdf', maxPages: 2 },
+    {
+      abortSignal: abort.signal,
+      office: {
+        getRootPath: () => root,
+        inspectEnvironment: async () => ({ commands: [] }),
+        runCommand: async () => {
+          throw new Error('PDF text extraction must not run an external command')
+        },
+      },
+    }
+  )
+  const failure = new Error('cancel PDF text extraction')
+  try {
+    await Promise.race([enteredTextRead.promise, pending])
+    abort.abort(failure)
+    await expect(pending).rejects.toBe(failure)
+    expect(destroyed).toBe(1)
+    expect(pages).toEqual([1])
+  } finally {
+    textContent.resolve({ items: [{ str: 'late text' }] })
+  }
+})
+
 test.each(['write', 'copy'])(
   'exclusive %s preserves a concurrently created output',
   async (kind) => {

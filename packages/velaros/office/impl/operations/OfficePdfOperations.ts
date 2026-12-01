@@ -79,6 +79,7 @@ export class OfficePdfOperations implements OfficePdfOperationsApi {
     ctx.abortSignal.throwIfAborted()
     const path = await this.workspace.resolveInput(ctx, input.inputPath, ['.pdf'])
     const extracted = await this.pdfjs.extractTextPages(path, {
+      signal: ctx.abortSignal,
       pages: input.pages,
       maxPages: input.pages ? undefined : (input.maxPages ?? OfficePdfLimits.defaultReadPages),
     })

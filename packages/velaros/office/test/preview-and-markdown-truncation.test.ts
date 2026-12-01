@@ -139,6 +139,37 @@ describe('预览页数与 Markdown 截断的如实上报', () => {
     }
   )
 
+  test('写出完整的大型 Markdown，返回的文件前缀不会切断字符', async () => {
+    const root = await createRoot()
+    await writeFile(join(root, 'source.md'), 'source')
+    const context = createContext(root)
+    context.office.locateMarkItDown = () => ({
+      command: 'markitdown',
+      packageRoot: root,
+      version: 'test',
+    })
+    const maxChars = 1000
+    const notice = '\n\n<!-- 后续内容已按 maxChars 截断 -->'
+    const prefix = `\uFEFF${'字'.repeat(maxChars - notice.length - 2)}`
+    const markdown = `${prefix}📄${'正文\r\n'.repeat(250_000)}`
+    const resultOf = context.office.runCommand
+    context.office.runCommand = async (command, options) => {
+      const output = command.args[command.args.indexOf('-o') + 1]!
+      await writeFile(output, markdown, 'utf8')
+      return resultOf(command, options)
+    }
+
+    const result = await officeOperations.toMarkdown(
+      { inputPath: 'source.md', outputPath: 'result.md', maxChars },
+      context
+    )
+
+    expect(result.truncated).toBe(true)
+    expect(result.markdown).toBe(`${prefix}${notice}`)
+    expect(result.written).toMatchObject({ bytes: Buffer.byteLength(markdown), created: true })
+    expect(await readFile(join(root, 'result.md'), 'utf8')).toBe(markdown)
+  })
+
   test.each([false, true])(
     'Markdown 取消传给宿主，命令收尾后不再交付或发布文件（outputPath=%s）',
     async (write) => {

@@ -4,11 +4,12 @@
  * 走 stdout 或写临时文件两条路，再按 maxChars 截断交回给模型。
  */
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 
 import { currentPlatform } from '@velaros-ai/core/platform'
+import { textFileIo } from '@velaros-ai/core/text-files'
 
 import { OfficeMarkItDownInputExtensions } from '../../contract/constants.js'
 import type { OfficeOperationContext } from '../../contract/requires.js'
@@ -20,7 +21,7 @@ import type {
 import { buildMarkItDownCommand } from '../../utils/commands.js'
 import { conversionFailedError, markItDownUnavailableError } from '../../utils/errors.js'
 import { truncateMarkdown } from '../../utils/markdown.js'
-import { writeOfficeFile } from '../../utils/paths.js'
+import { copyOfficeOutput } from '../../utils/paths.js'
 import { OfficeTuning } from '../../utils/tuning.js'
 import type { MarkItDownLocatorApi } from '../runtime/MarkItDownLocator.js'
 import { createMarkItDownLocator } from '../runtime/MarkItDownLocator.js'
@@ -156,9 +157,11 @@ export class OfficeMarkdownOperations implements OfficeMarkdownOperationsApi {
         '.md',
         input.overwrite
       )
-      const markdown = await readFile(tempOutputPath, 'utf8')
-      const written = await writeOfficeFile(output, markdown, input.ctx.abortSignal)
-      const limited = truncateMarkdown(markdown, input.maxChars)
+      input.ctx.abortSignal.throwIfAborted()
+      // 每个 UTF-8 码点最多四字节，多读一个字符的空间用于判定是否截断。
+      const head = await textFileIo.readHead(tempOutputPath, (input.maxChars + 1) * 4)
+      const limited = truncateMarkdown(head.toString('utf8'), input.maxChars)
+      const written = await copyOfficeOutput(output, tempOutputPath, input.ctx.abortSignal)
       return {
         path: input.inputPath,
         markdown: limited.markdown,

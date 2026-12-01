@@ -1,5 +1,7 @@
 /** Markdown 原语：表格行解析、表格分隔行判定，以及返回给模型的 Markdown 截断。 */
 
+import { truncate } from '@velaros-ai/core'
+
 /**
  * 解析单行 Markdown 表格，保留中间空单元格并去掉首尾管道。
  *
@@ -31,7 +33,7 @@ export function truncateMarkdown(
 
   const notice = '\n\n<!-- 后续内容已按 maxChars 截断 -->'
   return {
-    markdown: `${markdown.slice(0, Math.max(0, maxChars - notice.length))}${notice.slice(0, maxChars)}`,
+    markdown: truncate(markdown, Math.max(0, maxChars - notice.length), notice.slice(0, maxChars)),
     truncated: true,
   }
 }

@@ -5,7 +5,7 @@
 
 import { readFile } from 'node:fs/promises'
 
-import { isUndefined } from '@velaros-ai/core'
+import { isUndefined, waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { OfficeErrorCodes } from '../../contract/constants.js'
@@ -23,7 +23,7 @@ export interface PdfjsRuntimeApi {
   /** 逐页提取文本型 PDF 的可选择文本；pages 指定离散页码，maxPages 只读前若干页，都不给就整本读。 */
   extractTextPages(
     path: string,
-    options?: { pages?: readonly number[]; maxPages?: number }
+    options: { signal: AbortSignal; pages?: readonly number[]; maxPages?: number }
   ): Promise<ExtractedPdfText>
 }
 
@@ -34,10 +34,14 @@ export class PdfjsRuntime implements PdfjsRuntimeApi {
 
   public async extractTextPages(
     path: string,
-    options: { pages?: readonly number[]; maxPages?: number } = {}
+    options: { signal: AbortSignal; pages?: readonly number[]; maxPages?: number }
   ): Promise<ExtractedPdfText> {
+    const { signal } = options
+    signal.throwIfAborted()
     const pdfjs = await this.load()
-    const bytes = new Uint8Array(await readFile(path))
+    signal.throwIfAborted()
+    const bytes = new Uint8Array(await waitWithSignal(readFile(path, { signal }), signal))
+    signal.throwIfAborted()
     const loadingTask = pdfjs.getDocument({
       data: bytes,
       useWorkerFetch: false,
@@ -45,7 +49,7 @@ export class PdfjsRuntime implements PdfjsRuntimeApi {
       standardFontDataUrl: getPdfjsStandardFontDataUrl(),
     })
     try {
-      const document = await loadingTask.promise
+      const document = await waitWithSignal(loadingTask.promise, signal)
       const pageCount = document.numPages
       const requestedPages = options.pages
         ? [...new Set(options.pages)]
@@ -64,8 +68,10 @@ export class PdfjsRuntime implements PdfjsRuntimeApi {
       }
       const pages: OfficePdfPage[] = []
       for (const pageNumber of requestedPages) {
-        const page = await document.getPage(pageNumber)
-        const content = await page.getTextContent()
+        signal.throwIfAborted()
+        const page = await waitWithSignal(document.getPage(pageNumber), signal)
+        signal.throwIfAborted()
+        const content = await waitWithSignal(page.getTextContent(), signal)
         // pdfjs 返回的是文本片段数组，这里压成单行文本，避免 Word 里出现大量碎片空白。
         const text = content.items
           .map((item: { str?: string }) => item.str ?? '')
@@ -76,7 +82,11 @@ export class PdfjsRuntime implements PdfjsRuntimeApi {
       }
       return { pageCount, pages }
     } finally {
-      await loadingTask.destroy()
+      try {
+        await loadingTask.destroy()
+      } finally {
+        signal.throwIfAborted()
+      }
     }
   }
 }
