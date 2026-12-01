@@ -1,13 +1,18 @@
 import { chmod, unlink } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
 
-import { isBlank, isNotUndefined, isUndefined, Log } from '@velaros-ai/core'
+import { isNotUndefined, isUndefined, Log } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { KernelRpcLimits } from '../../contract/constants'
 import type { KernelRegistration } from '../../contract/provides'
 import type { KernelRpcEndpoint } from '../../types/kernel'
-import type { KernelRpcEventFrame, KernelRpcRequest, KernelRpcSuccess } from '../../types/wire'
+import type {
+  KernelRpcEventFrame,
+  KernelRpcFrameTail,
+  KernelRpcRequest,
+  KernelRpcSuccess,
+} from '../../types/wire'
 import { KernelClientError } from '../../utils/errors'
 import { isNodeError } from '../../utils/fs'
 import {
@@ -21,6 +26,7 @@ import {
 } from '../../utils/rpc/endpoint'
 import {
   decodeKernelRpcRequest,
+  readKernelRpcChunk,
   readKernelRpcRequestId,
   readRequiredKernelRpcId,
   requireNonEmptyString,
@@ -71,7 +77,7 @@ export interface KernelLocalRpcServerConnection {
   /** 这条连接自己的能力会话账本；断开即全部作废。 */
   readonly sessions: CapabilitySessionLedger
   /** 还没读到换行的半行数据。 */
-  buffer: string
+  frameTail?: KernelRpcFrameTail
 }
 
 /**
@@ -184,7 +190,6 @@ export class KernelLocalRpcServer implements KernelLocalRpcServerApi {
       subscriptions: new Map(),
       controllers: new Map(),
       sessions: new CapabilitySessionLedger(),
-      buffer: '',
     }
     this.connections.add(context)
     socket.on('data', (chunk: string) => this.read(context, chunk))
@@ -194,6 +199,7 @@ export class KernelLocalRpcServer implements KernelLocalRpcServerApi {
 
   /** 断开一条连接：中止在途调用、退订、清会话，并把它从连接表里摘掉。 */
   private closeConnection(context: KernelLocalRpcServerConnection): void {
+    context.frameTail = undefined
     for (const controller of context.controllers.values()) controller.abort()
     context.controllers.clear()
     for (const registration of context.subscriptions.values()) {
@@ -206,24 +212,10 @@ export class KernelLocalRpcServer implements KernelLocalRpcServerApi {
 
   /** 按换行切帧；单帧或缓冲超过上限就断开这条连接。 */
   private read(context: KernelLocalRpcServerConnection, chunk: string): void {
-    context.buffer += chunk
-
-    let newlineIndex = context.buffer.indexOf('\n')
-    while (newlineIndex >= 0) {
-      const line = context.buffer.slice(0, newlineIndex)
-      context.buffer = context.buffer.slice(newlineIndex + 1)
-      if (Buffer.byteLength(line, 'utf8') > this.maxFrameBytes) {
-        this.rejectOversizedFrame(context)
-        return
-      }
-      if (!isBlank(line.trim())) {
-        void this.handleLine(context, line)
-      }
-      newlineIndex = context.buffer.indexOf('\n')
-    }
-    if (Buffer.byteLength(context.buffer, 'utf8') > this.maxFrameBytes) {
-      this.rejectOversizedFrame(context)
-    }
+    const { lines, tail, tooLarge } = readKernelRpcChunk(chunk, context.frameTail, this.maxFrameBytes)
+    context.frameTail = tail
+    for (const line of lines) void this.handleLine(context, line)
+    if (tooLarge) this.rejectOversizedFrame(context)
   }
 
   /** 回一帧「超长」失败并断开：超限的连接不值得继续读下去，回执里点明上限是多少。 */

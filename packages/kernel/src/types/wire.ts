@@ -11,6 +11,13 @@ import type {
 
 import type { KernelEvent } from './kernel.js'
 
+/** 本机 RPC 未收齐的一帧；每个片段仅计量一次，收到换行后再拼接。 */
+export interface KernelRpcFrameTail {
+  readonly text: string
+  readonly bytes: number
+  readonly previous: KernelRpcFrameTail | undefined
+}
+
 /** wire 上的隔离形态，取值与 ABI 的 {@link KernelModuleIsolation} 同一张表。 */
 export type CapabilityIsolation = KernelModuleIsolation
 

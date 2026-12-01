@@ -1,4 +1,12 @@
-import { isBlank, isEmpty, isNull, isObject, isPlainObject, isString } from '@velaros-ai/core'
+import {
+  isBlank,
+  isEmpty,
+  isNull,
+  isObject,
+  isPlainObject,
+  isString,
+  textLineSpans,
+} from '@velaros-ai/core'
 
 import type { KernelRpcMethod } from '../../contract/constants'
 import {
@@ -6,10 +14,39 @@ import {
   KernelErrorCodes,
   KernelRpcMethods,
 } from '../../contract/constants'
-import type { KernelRpcFailure, KernelRpcRequest } from '../../types/wire'
+import type { KernelRpcFailure, KernelRpcFrameTail, KernelRpcRequest } from '../../types/wire'
 import { KernelClientError, KernelError } from '../errors'
 
 const methodSet: ReadonlySet<string> = new Set(KernelRpcMethods)
+
+/** 在完整换行处一次拼接前面的文本片段。 */
+function joinKernelRpcLine(last: string, previous: KernelRpcFrameTail | undefined): string {
+  if (!previous) return last
+  const parts = [last]
+  for (let tail: KernelRpcFrameTail | undefined = previous; tail; tail = tail.previous)
+    parts.push(tail.text)
+  return parts.reverse().join('')
+}
+
+/** 处理 socket 已按 UTF-8 解码的文本块，逐段计量字节并保留超限前已经收齐的帧。 */
+export function readKernelRpcChunk(
+  chunk: string,
+  previous: KernelRpcFrameTail | undefined,
+  maxFrameBytes: number
+): { lines: string[]; tail: KernelRpcFrameTail | undefined; tooLarge: boolean } {
+  const lines: string[] = []
+  let tail = previous
+  for (const [from, to, terminated] of textLineSpans(chunk)) {
+    const text = chunk.slice(from, to)
+    const bytes = (tail?.bytes ?? 0) + Buffer.byteLength(text, 'utf8')
+    if (bytes > maxFrameBytes) return { lines, tail: undefined, tooLarge: true }
+    if (!terminated) return { lines, tail: { text, bytes, previous: tail }, tooLarge: false }
+    const line = joinKernelRpcLine(text, tail)
+    if (!isBlank(line)) lines.push(line)
+    tail = undefined
+  }
+  return { lines, tail, tooLarge: false }
+}
 
 /** 把一帧收进来的 JSON 解成 RPC 请求；类型不对、字段缺失或方法名不认识时抛带码的错误。 */
 export function decodeKernelRpcRequest(input: unknown): KernelRpcRequest {

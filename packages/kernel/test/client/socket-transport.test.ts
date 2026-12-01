@@ -7,6 +7,7 @@ import { AppError } from '@velaros-ai/core/error'
 
 import { KernelClient } from '../../src/impl/client/KernelClient'
 import { SocketKernelTransport } from '../../src/impl/client/SocketKernelTransport'
+import { readKernelRpcChunk } from '../../src/utils/rpc/frames'
 import { KernelProtocolVersion } from '../../src/utils/wire/version'
 
 import {
@@ -78,6 +79,19 @@ function callSuccess(callId: string, output: unknown) {
 }
 
 describe('kernel client socket transport', () => {
+  test('assembles fragmented UTF-8 frames and preserves complete lines before the byte limit', () => {
+    const frame = '{"image":"雪🙂"}'
+    const limit = Buffer.byteLength(frame, 'utf8')
+    const first = readKernelRpcChunk(' \r\n{"image":"雪', undefined, limit)
+    expect(first.lines).toEqual([])
+    expect(first.tooLarge).toBe(false)
+
+    const next = readKernelRpcChunk(`🙂"}\n{}\n${'雪'.repeat(limit)}`, first.tail, limit)
+    expect(next.lines).toEqual([frame, '{}'])
+    expect(next.tail).toBeUndefined()
+    expect(next.tooLarge).toBe(true)
+  })
+
   test('matches concurrent responses to their originating requestId', async () => {
     // Answering out of order proves correlation is by requestId, not arrival order.
     const pending: ReceivedRequest[] = []

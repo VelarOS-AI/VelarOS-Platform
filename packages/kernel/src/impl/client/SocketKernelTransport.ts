@@ -1,7 +1,6 @@
 import { createConnection, type Socket } from 'node:net'
 
 import {
-  isBlank,
   isBoolean,
   isNotUndefined,
   isNull,
@@ -24,8 +23,9 @@ import type {
   SocketKernelTransportOptions,
 } from '../../types/client'
 import type { KernelServiceHealth } from '../../types/kernel.js'
-import type { KernelRpcEventFrame, KernelRpcResponse } from '../../types/wire'
+import type { KernelRpcEventFrame, KernelRpcFrameTail, KernelRpcResponse } from '../../types/wire'
 import { fromKernelRpcError, type KernelClientError } from '../../utils/errors'
+import { readKernelRpcChunk } from '../../utils/rpc/frames'
 import {
   type CapabilityCallRequest,
   type CapabilityCallResponse,
@@ -80,7 +80,7 @@ export class SocketKernelTransport implements KernelClientTransport {
   private socket?: Socket
   private connecting?: Promise<Socket>
   private connectingSocket?: Socket
-  private buffer = ''
+  private frameTail?: KernelRpcFrameTail
   private requestSequence = 0
   private disposed = false
 
@@ -246,6 +246,7 @@ export class SocketKernelTransport implements KernelClientTransport {
     this.socket = undefined
     this.connecting = undefined
     this.connectingSocket = undefined
+    this.frameTail = undefined
     socket?.destroy()
     connectingSocket?.destroy()
     this.rejectPending(this.closedError())
@@ -392,21 +393,10 @@ export class SocketKernelTransport implements KernelClientTransport {
   }
 
   private read(chunk: string): void {
-    this.buffer += chunk
-    let newlineIndex = this.buffer.indexOf('\n')
-    while (newlineIndex >= 0) {
-      const line = this.buffer.slice(0, newlineIndex)
-      this.buffer = this.buffer.slice(newlineIndex + 1)
-      if (Buffer.byteLength(line, 'utf8') > this.maxFrameBytes) {
-        this.socket?.destroy()
-        return
-      }
-      if (!isBlank(line.trim())) this.handleFrame(line)
-      newlineIndex = this.buffer.indexOf('\n')
-    }
-    if (Buffer.byteLength(this.buffer, 'utf8') > this.maxFrameBytes) {
-      this.socket?.destroy()
-    }
+    const { lines, tail, tooLarge } = readKernelRpcChunk(chunk, this.frameTail, this.maxFrameBytes)
+    this.frameTail = tail
+    for (const line of lines) this.handleFrame(line)
+    if (tooLarge) this.socket?.destroy()
   }
 
   private handleFrame(line: string): void {
@@ -472,7 +462,7 @@ export class SocketKernelTransport implements KernelClientTransport {
   private onClose(socket: Socket): void {
     if (this.socket !== socket) return
     this.socket = undefined
-    this.buffer = ''
+    this.frameTail = undefined
     // 服务端订阅 id 随连接作废，但本地记录留着：下次连上时照原样重建（restoreSubscriptions）。
     this.eventHandlers.clear()
     this.rejectPending(this.disconnectedError())
