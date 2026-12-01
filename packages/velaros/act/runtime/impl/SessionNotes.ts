@@ -1,4 +1,4 @@
-import type { ContextRecordSelection, ContextStorage } from '@velaros-ai/context'
+import type { ContextRecord, ContextRecordSelection, ContextStorage } from '@velaros-ai/context'
 import { isNull, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
@@ -30,21 +30,54 @@ export interface SessionNotesApi {
 
 /** 当前笔记读取的唯一存储机制，与执行会话和控制租约共用任务授权边界。 */
 export class SessionNotes implements SessionNotesApi {
+  private static readonly NoteTitlePrefix = 'workspace:note:'
+  private static readonly HistoryResetTitle = 'search:history-reset'
+
   public constructor(
     private readonly id: string,
     private readonly storage: ContextStorage
   ) {}
 
-  private async snapshot(signal: AbortSignal, selections?: readonly ContextRecordSelection[]) {
+  /** 在同一次快照里固定旧任务授权水位和需要读取的笔记头。 */
+  private async catalog(signal: AbortSignal, selections?: readonly ContextRecordSelection[]) {
     signal.throwIfAborted()
-    const selected = selections ? await this.storage.selectSnapshot(this.id, selections) : undefined
+    const selected = selections
+      ? await this.storage.selectSnapshot(this.id, [
+          { title: SessionNotes.HistoryResetTitle, latest: true },
+          ...selections,
+        ])
+      : undefined
     const snapshot = selections
       ? selected
         ? { ...selected.metadata, records: selected.records }
         : null
       : await this.storage.load(this.id)
     signal.throwIfAborted()
-    return snapshot
+    const reset = Math.max(
+      snapshot?.records.findLast((record) => record.title === SessionNotes.HistoryResetTitle)
+        ?.sequence ?? 0,
+      snapshot?.task?.startedSequence ?? 0
+    )
+    const records = [
+      ...new Map(
+        (snapshot?.records ?? [])
+          .filter(
+            (record) =>
+              record.sequence > reset && record.title.startsWith(SessionNotes.NoteTitlePrefix)
+          )
+          .map((record) => [record.title, record])
+      ).values(),
+    ]
+    return { snapshot, reset, records }
+  }
+
+  /** 仅在调用方需要正文的记录上读取并解码。 */
+  private async readRecord(record: ContextRecord, signal: AbortSignal): Promise<WorkspaceNote> {
+    signal.throwIfAborted()
+    const body = await this.storage.get(this.id, record.objectId)
+    signal.throwIfAborted()
+    if (isNull(body)) throw new AppError('NOT_FOUND', '工作笔记原文缺失')
+    return JSON.parse(body) as WorkspaceNote
   }
 
   public async load(
@@ -52,35 +85,15 @@ export class SessionNotes implements SessionNotesApi {
     selective = false,
     selections: readonly ContextRecordSelection[] = []
   ): Promise<SessionNotesSnapshot> {
-    const snapshot = await this.snapshot(
+    const { snapshot, reset, records } = await this.catalog(
       signal,
       selective
-        ? [
-            { title: 'search:history-reset', latest: true },
-            { titlePrefix: 'workspace:note:', latestPerTitle: true },
-            ...selections,
-          ]
+        ? [{ titlePrefix: SessionNotes.NoteTitlePrefix, latestPerTitle: true }, ...selections]
         : undefined
     )
-    const reset = Math.max(
-      snapshot?.records.findLast((record) => record.title === 'search:history-reset')?.sequence ??
-        0,
-      snapshot?.task?.startedSequence ?? 0
-    )
-    const records = [
-      ...new Map(
-        (snapshot?.records ?? [])
-          .filter((record) => record.sequence > reset && record.title.startsWith('workspace:note:'))
-          .map((record) => [record.title, record])
-      ).values(),
-    ]
     const notes = []
-    for (const record of records) {
-      signal.throwIfAborted()
-      const body = await this.storage.get(this.id, record.objectId)
-      if (isNull(body)) throw new AppError('NOT_FOUND', '工作笔记原文缺失')
-      notes.push({ record, note: JSON.parse(body) as WorkspaceNote })
-    }
+    for (const record of records)
+      notes.push({ record, note: await this.readRecord(record, signal) })
     return { snapshot, reset, notes }
   }
 
@@ -89,26 +102,36 @@ export class SessionNotes implements SessionNotesApi {
     signal: AbortSignal
   ): Promise<{ items: readonly WorkspaceEntry[]; nextAfter: Nullable<string> }> {
     const limit = notePageLimit(input.limit)
-    const { notes } = await this.load(signal, true)
-    const items = notes
-      .map((item) => noteEntry(item.note, item.record))
-      .filter((item) => isUndefined(input.after) || item.key > input.after)
-      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-    const page = items.slice(0, limit)
-    return { items: page, nextAfter: items.length > limit ? page.at(-1)!.key : null }
+    const { records } = await this.catalog(signal, [
+      { titlePrefix: SessionNotes.NoteTitlePrefix, latestPerTitle: true },
+    ])
+    const matching = records
+      .filter(
+        (record) =>
+          isUndefined(input.after) ||
+          record.title.slice(SessionNotes.NoteTitlePrefix.length) > input.after
+      )
+      .sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0))
+    const items: WorkspaceEntry[] = []
+    for (const record of matching.slice(0, limit))
+      items.push(noteEntry(await this.readRecord(record, signal), record))
+    return { items, nextAfter: matching.length > limit ? items.at(-1)!.key : null }
   }
 
   public async readNote(input: RuntimeNoteRead, signal: AbortSignal): Promise<RuntimeNoteContent> {
     const { offset, limit } = noteReadRange(input)
-    const { notes } = await this.load(signal, true)
-    const entry = notes.find((item) => item.note.key === input.key)
-    if (!entry) throw new AppError('MEMORY_NOT_FOUND', '工作笔记不存在')
-    if (entry.note.revision !== input.revision)
+    const { records: [record] } = await this.catalog(signal, [
+      { title: `${SessionNotes.NoteTitlePrefix}${input.key}`, latest: true },
+    ])
+    if (!record) throw new AppError('MEMORY_NOT_FOUND', '工作笔记不存在')
+    const note = await this.readRecord(record, signal)
+    if (note.key !== input.key) throw new AppError('MEMORY_NOT_FOUND', '工作笔记不存在')
+    if (note.revision !== input.revision)
       throw new AppError('WORKSPACE_CONFLICT', '笔记版本已变化，请刷新目录')
     return {
-      entry: noteEntry(entry.note, entry.record),
-      text: entry.note.body.slice(offset, offset + limit),
-      totalChars: entry.note.body.length,
+      entry: noteEntry(note, record),
+      text: note.body.slice(offset, offset + limit),
+      totalChars: note.body.length,
       offset,
     }
   }

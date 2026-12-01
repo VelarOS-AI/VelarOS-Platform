@@ -18,8 +18,9 @@ async function fixture(t) {
     storage: await createTestStorage(dataDir),
     context: { maintenance: false },
   })
+  const runtimeOptions = await options()
   const runtime = await createRuntime({
-    ...(await options()),
+    ...runtimeOptions,
     model: {
       id: 'notes-test',
       limits: { contextTokens: 100000, inputTokens: 90000, outputTokens: 4096 },
@@ -35,7 +36,7 @@ async function fixture(t) {
     await rm(dataDir, { recursive: true, force: true })
   })
   const session = await runtime.openSession('notes')
-  return { runtime, session, options, frames }
+  return { runtime, session, options, frames, storage: runtimeOptions.storage }
 }
 async function write(session, key, body, baseRevision = 0) {
   return seedArchivedNote(session, { key, body, baseRevision })
@@ -112,4 +113,43 @@ test('host note pages are bounded, revisions conflict, and empty sessions are re
     { code: 'MEMORY_INPUT' }
   )
   assert.equal(f.frames.length, 0)
+})
+
+test('host note reads and directory pages only load their authorized note bodies', async (t) => {
+  const f = await fixture(t)
+  await f.session.context.ingest({ text: 'notes' })
+  await write(f.session, 'z', 'missing body fixture')
+  await write(f.session, 'b', 'second')
+  await write(f.session, 'a', 'first')
+  const titles = await f.storage.selectSnapshot('notes', [
+    { titlePrefix: 'workspace:note:', latestPerTitle: true },
+  ])
+  const byKey = new Map(
+    titles.records.map((record) => [record.title.slice('workspace:note:'.length), record.objectId])
+  )
+  const reads = []
+  const get = f.storage.get.bind(f.storage)
+  t.mock.method(f.storage, 'get', async (sessionId, objectId) => {
+    reads.push(objectId)
+    return objectId === byKey.get('z') ? null : get(sessionId, objectId)
+  })
+
+  const first = await f.session.listNotes({ limit: 1 })
+  assert.deepEqual(first.items.map((item) => item.key), ['a'])
+  assert.equal(first.nextAfter, 'a')
+  assert.deepEqual(reads.splice(0), [byKey.get('a')])
+  const second = await f.session.listNotes({ after: 'a', limit: 1 })
+  assert.deepEqual(second.items.map((item) => item.key), ['b'])
+  assert.equal(second.nextAfter, 'b')
+  assert.deepEqual(reads.splice(0), [byKey.get('b')])
+  assert.equal((await f.session.readNote({ key: 'a', revision: 1 })).text, 'first')
+  assert.deepEqual(reads.splice(0), [byKey.get('a')])
+  await assert.rejects(f.session.readNote({ key: 'z', revision: 1 }), { code: 'NOT_FOUND' })
+  assert.deepEqual(reads.splice(0), [byKey.get('z')])
+
+  await f.session.context.append({ kind: 'audit', title: 'search:history-reset', body: '{}' })
+  reads.length = 0
+  await assert.rejects(f.session.readNote({ key: 'a', revision: 1 }), { code: 'MEMORY_NOT_FOUND' })
+  assert.deepEqual(await f.session.listNotes({ limit: 1 }), { items: [], nextAfter: null })
+  assert.deepEqual(reads, [])
 })
