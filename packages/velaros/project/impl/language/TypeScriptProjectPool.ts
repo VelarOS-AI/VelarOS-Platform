@@ -8,6 +8,7 @@ import type {
   PooledTypeScriptProject,
   TypeScriptLanguageServiceLease,
   TypeScriptProjectCacheEntry,
+  TypeScriptProjectConfig,
 } from '../../types/typescript.js'
 import {
   cacheKeyBelongsToProject,
@@ -17,6 +18,7 @@ import {
   parseTypeScriptProjectConfig,
   projectCacheKeyOf,
   resolveDefaultLibFilePath,
+  safeReadFile,
   setPooledFile,
   TypeScriptExtensions,
 } from '../../utils/language/typescript-config.js'
@@ -74,11 +76,11 @@ export interface TypeScriptProjectPoolAccess {
  * ## 两级缓存，同一把键（`projectRoot\0configPath`）
  * | 表 | 存什么 | 何时失效 |
  * |---|---|---|
- * | `projectCache` | 解析好的 `tsconfig` 配置 + 源码快照 `diskFiles` | 配置、源码或依赖清单指纹变化 |
- * | `pooledProjects` | 活的 `ts.LanguageService` + 文件版本表 | 随 `projectCache` 失效而 `dispose` |
+ * | `projectCache` | 展开的配置、文件元数据与磁盘正文 | 编译选项、引用、文件集合或依赖清单变化时重建 |
+ * | `pooledProjects` | 活的 `ts.LanguageService` + 文件版本表 | 项目重建或池项回收时 `dispose` |
  *
  * 两表必须同生共死：配置变了却留着旧 service，等于用旧 `compilerOptions` 回答新问题。
- * 所以取缓存时在指纹不匹配时**先 dispose 池中 service 再重建快照**。
+ * 只改了已装入的源文件时，更新该文件的正文和版本，保留其余程序的增量缓存。
  *
  * ## 版本号是增量缓存的开关（改这里最容易把性能整没）
  * `getScriptVersion` 返回的号一变，TS 就丢弃该文件的解析与类型结果。所以 `setPooledFile`
@@ -150,14 +152,17 @@ class TypeScriptProjectPool implements TypeScriptProjectsApi, TypeScriptProjectP
 
       const diskContent = project.diskFiles.get(path)
       if (!isPresent(diskContent)) {
-        project.liveFiles.delete(path)
-        project.fileVersions.delete(path)
+        if (project.liveFiles.delete(path)) {
+          project.fileVersions.delete(path)
+          project.revision += 1
+        }
       } else {
         setPooledFile(project, path, diskContent)
       }
     }
 
     project.overlayPaths = nextOverlayPaths
+    const revision = project.revision
 
     return {
       service: project.service,
@@ -165,7 +170,8 @@ class TypeScriptProjectPool implements TypeScriptProjectsApi, TypeScriptProjectP
       compilerOptions: project.compilerOptions,
       config: cacheEntry.config,
       standardLibraryAvailable: isPresent(project.defaultLibFilePath),
-      isCurrent: () => this.pooledProjects.get(poolKey) === project,
+      isCurrent: () =>
+        this.pooledProjects.get(poolKey) === project && project.revision === revision,
     }
   }
 
@@ -187,6 +193,7 @@ class TypeScriptProjectPool implements TypeScriptProjectsApi, TypeScriptProjectP
       diskFiles: cacheEntry.diskFiles,
       liveFiles,
       fileVersions,
+      revision: 1,
       overlayPaths: new Set(),
       defaultLibFilePath: resolveDefaultLibFilePath(
         cacheEntry.config.compilerOptions,
@@ -210,7 +217,8 @@ class TypeScriptProjectPool implements TypeScriptProjectsApi, TypeScriptProjectP
     const config = parseTypeScriptProjectConfig(projectRoot, requestAbsolutePath)
     const cacheKey = projectCacheKeyOf(config)
     const cached = this.projectCache.get(cacheKey)
-    if (cached?.config.fingerprint === config.fingerprint) return cached
+    if (cached?.config.fingerprint === config.fingerprint && this.refreshFiles(cached, config))
+      return cached
 
     this.pooledProjects.get(cacheKey)?.service.dispose()
     this.pooledProjects.delete(cacheKey)
@@ -219,6 +227,29 @@ class TypeScriptProjectPool implements TypeScriptProjectsApi, TypeScriptProjectP
     const entry: TypeScriptProjectCacheEntry = { cacheKey, config, diskFiles }
     this.projectCache.set(cacheKey, entry)
     return entry
+  }
+
+  /** 结构不变时只读元数据变动的已装入文件；超出快照的依赖变化交给完整重建。 */
+  private refreshFiles(
+    cached: TypeScriptProjectCacheEntry,
+    config: TypeScriptProjectConfig
+  ): boolean {
+    const project = this.pooledProjects.get(cached.cacheKey)
+    if (!project) return false
+    const updated = new Map<string, string>()
+    for (const [path, token] of config.sourceTokens) {
+      if (cached.config.sourceTokens.get(path) === token) continue
+      if (!cached.diskFiles.has(path)) return false
+      const content = safeReadFile(path)
+      if (content === null) return false
+      updated.set(path, content)
+    }
+    for (const [path, content] of updated) {
+      cached.diskFiles.set(path, content)
+      if (!project.overlayPaths.has(path)) setPooledFile(project, path, content)
+    }
+    cached.config = config
+    return true
   }
 
   /** 把刚用到的项目挪到队尾，并淘汰超出上限的最久未用项目。 */

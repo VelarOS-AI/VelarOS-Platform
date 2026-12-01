@@ -14,13 +14,13 @@ export interface TypeScriptProjectConfig {
   configPath: Nullable<string>
   /** 解析后的编译选项，已按请求文件做过 allowJs 与模块推断的微调。 */
   compilerOptions: ts.CompilerOptions
-  /** 配置展开出来的根文件；无配置时为空数组，由磁盘枚举兜底。 */
-  fileNames: string[]
+  /** 配置展开或从磁盘枚举的根文件，以及本次看到的文件元数据。 */
+  sourceTokens: ReadonlyMap<string, string>
   /** 配置声明的项目引用。 */
   projectReferences?: readonly ts.ProjectReference[]
   /** 参与推断的 package.json 路径（最近的那个在前）。 */
   packageJsonPaths: string[]
-  /** 配置、源码与依赖清单的指纹；变了就整项重建。 */
+  /** 编译选项、引用、文件集合与依赖清单的指纹；变了就整项重建。 */
   fingerprint: string
 }
 
@@ -48,8 +48,10 @@ export interface PooledTypeScriptProject {
   diskFiles: Map<string, string>
   /** 语言服务真正看到的正文（磁盘快照叠上 overlay）。 */
   liveFiles: Map<string, string>
-  /** 每个文件的版本号；只在正文真的变了才加一，增量缓存才留得住。 */
+  /** 每个文件的版本号；只在正文真的变了才更新，增量缓存才留得住。 */
   fileVersions: Map<string, number>
+  /** 文件视图变化时递增，跨 await 的调用方据此确认它之前借到的视图仍有效。 */
+  revision: number
   /** 当前这一轮塞进去的脏文件路径。 */
   overlayPaths: Set<string>
   /** 本项目编译选项对应的默认标准库文件；`null` 表示没有候选目录能提供完整的标准库。 */
@@ -71,8 +73,7 @@ export interface TypeScriptLanguageServiceLease {
   /** 为 `false` 时语义诊断会把标准库全局名报成缺失，调用方只能信任语法层结果。 */
   standardLibraryAvailable: boolean
   /**
-   * 该服务是否仍是池中的活服务。跨 `await` 持有结果的调用方在继续使用前必须检查：
-   * 期间并发的 acquire 可能因指纹变化 dispose 了它，而被 dispose 的服务一调用就崩。
+   * 该服务和它的正文视图是否仍有效。跨 `await` 的调用方需在继续使用前检查。
    */
   isCurrent(): boolean
 }

@@ -1,9 +1,17 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { isArray, isNull, isNumber, isPlainObject, isString, Log } from '@velaros-ai/core'
+import {
+  fileMetadataToken,
+  isArray,
+  isNull,
+  isNumber,
+  isPlainObject,
+  isString,
+  Log,
+} from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { textCodec } from '@velaros-ai/core/text-files'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
@@ -253,7 +261,7 @@ export class ExternalLanguageServerClient implements ExternalLanguageServerClien
     )
     // 等待与打开文档同时接入同一个 Promise，读取失败或取消都不会留下无人接收的 rejection。
     try {
-      const [diagnostics] = await Promise.all([waiting, this.open(file)])
+      const [diagnostics] = await Promise.all([waiting, this.open(file, signal, true)])
       return { diagnostics, timedOut }
     } finally {
       cancelWaiting()
@@ -266,7 +274,7 @@ export class ExternalLanguageServerClient implements ExternalLanguageServerClien
     column: number,
     signal?: AbortSignal
   ): Promise<Nullable<ExternalLanguageHover>> {
-    await this.open(file)
+    await this.open(file, signal)
     const value = await this.request(
       'textDocument/hover',
       positionParams(file, line, column),
@@ -285,7 +293,7 @@ export class ExternalLanguageServerClient implements ExternalLanguageServerClien
     column: number,
     signal?: AbortSignal
   ): Promise<readonly ExternalLanguageLocation[]> {
-    await this.open(file)
+    await this.open(file, signal)
     const params =
       method === 'textDocument/references'
         ? { ...positionParams(file, line, column), context: { includeDeclaration: true } }
@@ -360,25 +368,39 @@ export class ExternalLanguageServerClient implements ExternalLanguageServerClien
     }
   }
 
-  /** 首次打开发 didOpen，之后每次同步正文发 didChange 并把版本号加一。 */
-  private async open(file: string): Promise<void> {
-    const uri = pathToFileURL(file).href
-    const decoded = textCodec.decode(await readFile(file))
+  /** 导航复用未变的文档；诊断仍发送正文以触发服务端推送新结果。 */
+  private async open(
+    file: string,
+    signal?: AbortSignal,
+    refreshDiagnostics = false
+  ): Promise<void> {
+    signal?.throwIfAborted()
+    const stats = await stat(file, { bigint: true })
+    signal?.throwIfAborted()
+    if (!stats.isFile()) throw new AppError('VALIDATION', `语言服务只接受普通文件：${file}`)
+    const token = stats.ino !== 0n && stats.ctimeNs !== 0n ? fileMetadataToken(stats) : undefined
+    if (!refreshDiagnostics && token && this.documents.get(file)?.token === token) return
+
+    const decoded = textCodec.decode(await readFile(file, { signal }))
     if (!decoded) throw new AppError('VALIDATION', `语言服务只接受可无损解码的文本文件：${file}`)
+    const after = token ? await stat(file, { bigint: true }).catch(() => null) : null
+    signal?.throwIfAborted()
+    const stableToken = after?.isFile() && fileMetadataToken(after) === token ? token : undefined
+    const uri = pathToFileURL(file).href
     const text = decoded.content
     const current = this.documents.get(file)
-    if (!current) {
-      this.documents.set(file, { languageId: this.spec.languageId, version: 1 })
-      this.notify('textDocument/didOpen', {
-        textDocument: { uri, languageId: this.spec.languageId, version: 1, text },
+    const version = (current?.version ?? 0) + 1
+    if (current) {
+      this.notify('textDocument/didChange', {
+        textDocument: { uri, version },
+        contentChanges: [{ text }],
       })
-      return
+    } else {
+      this.notify('textDocument/didOpen', {
+        textDocument: { uri, languageId: this.spec.languageId, version, text },
+      })
     }
-    current.version += 1
-    this.notify('textDocument/didChange', {
-      textDocument: { uri, version: current.version },
-      contentChanges: [{ text }],
-    })
+    this.documents.set(file, { version, token: stableToken })
   }
 
   /** 发一条请求；进程没起来就直接拒。 */

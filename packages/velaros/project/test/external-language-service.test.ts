@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,7 +16,7 @@ const roots: string[] = []
 /** 真实 Node stdio 往返：初始化可由文件屏障暂停，只发一轮诊断，hover 可保持在飞直至 stop。 */
 async function fixture(
   holdHover = false,
-  mode: 'normal' | 'tail' | 'response-tail' | 'stubborn' = 'normal',
+  mode: 'normal' | 'tail' | 'response-tail' | 'stubborn' | 'crash-once' = 'normal',
   pauseInitialize = false
 ) {
   const executable = nodeExecutable.resolve()
@@ -103,8 +103,14 @@ process.stdin.on('data', chunk => {
       setTimeout(() => send({ method: 'textDocument/publishDiagnostics', params: {
         uri: message.params.textDocument.uri, diagnostics: []
       } }), 100)
+    } else if (message.method === 'textDocument/didChange') {
+      appendFileSync('changed.jsonl', JSON.stringify(message.params.contentChanges[0].text) + '\\n')
     } else if (message.method === 'textDocument/hover') {
       writeFileSync('hovering', '')
+      if (${JSON.stringify(mode)} === 'crash-once' && !existsSync('crashed')) {
+        writeFileSync('crashed', '')
+        process.exit(1)
+      }
       if (${JSON.stringify(mode)} === 'response-tail') {
         exitAfterTailReady(${JSON.stringify(tailProgram)}.replace('__RESPONSE_ID__', String(message.id)))
         return
@@ -270,6 +276,43 @@ describe('ExternalLanguageService', () => {
     try {
       await service.hover('sample.foo', 1, 1)
       expect(JSON.parse(await readFile(join(root, 'opened.json'), 'utf8'))).toBe(text)
+    } finally {
+      await service.stop()
+    }
+  })
+
+  test('重复导航复用文档，等长改写并恢复修改时间仍同步新正文', async () => {
+    const { root, spec } = await fixture()
+    const file = join(root, 'sample.foo')
+    const time = new Date('2020-01-01T00:00:00Z')
+    await utimes(file, time, time)
+    const service = createExternalLanguageService(root, [spec])
+    try {
+      await service.hover('sample.foo', 1, 1)
+      await service.hover('sample.foo', 1, 1)
+      const changed = join(root, 'changed.jsonl')
+      await expect(readFile(changed, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+      await writeFile(file, 'EXAMPLE')
+      await utimes(file, time, time)
+      await service.hover('sample.foo', 1, 1)
+      expect(await readFile(changed, 'utf8')).toBe('"EXAMPLE"\n')
+    } finally {
+      await service.stop()
+    }
+  })
+
+  test('服务进程退出后下一次导航重新握手，并发请求只拉起一个进程', async () => {
+    const { root, spec } = await fixture(false, 'crash-once')
+    const service = createExternalLanguageService(root, [spec])
+    try {
+      await expect(service.hover('sample.foo', 1, 1)).rejects.toMatchObject({ code: 'CLOSED' })
+      const results = await Promise.all([
+        service.hover('sample.foo', 1, 1),
+        service.hover('sample.foo', 1, 1),
+      ])
+      expect(results.map((result) => result?.display)).toEqual(['ready', 'ready'])
+      expect(await readFile(join(root, 'starts'), 'utf8')).toBe('started\nstarted\n')
     } finally {
       await service.stop()
     }

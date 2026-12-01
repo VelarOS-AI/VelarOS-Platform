@@ -38,8 +38,8 @@ export interface ExternalLanguageDiagnosticsOutcome {
 
 /** 已经 `didOpen` 过的文档：后续改动按版本号发 `didChange`。 */
 export interface ExternalLanguageOpenDocument {
-  /** 打开时用的 LSP languageId。 */
-  readonly languageId: string
   /** 文档版本号，每次同步正文加一。 */
-  version: number
+  readonly version: number
+  /** 上次发送的正文对应的稳定文件元数据。 */
+  readonly token?: string
 }

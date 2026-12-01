@@ -215,14 +215,20 @@ class ExternalLanguageService implements ExternalLanguageServiceApi {
     for (const spec of candidates) {
       const existing = this.clients.get(spec.id)
       if (existing) {
-        await this.starting.get(spec.id)
-        signal?.throwIfAborted()
-        if (this.clients.get(spec.id) !== existing) throw new AppError('CLOSED', '语言服务已关闭。')
-        return existing
+        const opening = this.starting.get(spec.id)
+        if (opening) {
+          await opening
+          signal?.throwIfAborted()
+          if (this.clients.get(spec.id) !== existing)
+            throw new AppError('CLOSED', '语言服务已关闭。')
+          return existing
+        }
+        if (existing.status().state === 'ready') return existing
       }
       if (this.unavailable.has(spec.id)) continue
-      const client = new ExternalLanguageServerClient(this.projectRoot, spec)
-      this.clients.set(spec.id, client)
+      // 客户端仅在旧进程实际 close 后重启；close 前仍由同一个客户端负责排空。
+      const client = existing ?? new ExternalLanguageServerClient(this.projectRoot, spec)
+      if (!existing) this.clients.set(spec.id, client)
       const starting = client.start(signal)
       this.starting.set(spec.id, starting)
       try {

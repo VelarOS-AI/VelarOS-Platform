@@ -3,9 +3,10 @@
  * - `find_symbols` / `list_exports` 每个文件只解析一次导出名（不再逐个未导出符号整文件重解析）；
  * - `find_references` 提前停扫时如实标「至少」。
  */
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import * as fs from 'node:fs'
+import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 
@@ -107,6 +108,53 @@ describe('find_symbols / list_exports', () => {
 })
 
 describe('TypeScript 语言服务池', () => {
+  test('等长改写并恢复修改时间时，只重新读取变动文件并保留语言服务', async () => {
+    const directory = join(root, 'incremental-compiler')
+    await mkdir(directory)
+    const configPath = join(directory, 'tsconfig.json')
+    const request = join(directory, 'main.ts')
+    const dependency = join(directory, 'dependency.ts')
+    const time = new Date('2020-01-01T00:00:00Z')
+    const config = {
+      compilerOptions: { module: 'Preserve', target: 'ES2022', lib: ['ES2022'] },
+      include: ['*.ts'],
+    }
+    await writeFile(configPath, JSON.stringify(config))
+    await writeFile(request, "import { value } from './dependency'\nconst result: number = value\n")
+    await writeFile(dependency, 'export declare const value: number\n')
+    await utimes(dependency, time, time)
+    const acquire = () => typeScriptProjectPool.acquire(root, request, [request], new Map())
+    const first = acquire()
+    expect(first.service.getSemanticDiagnostics(request)).toEqual([])
+
+    await writeFile(dependency, 'export declare const value: string\n')
+    await utimes(dependency, time, time)
+    const reads = spyOn(fs, 'readFileSync')
+    try {
+      const current = acquire()
+      const sourcesRead = reads.mock.calls
+        .map(([path]) => (typeof path === 'string' ? resolve(path) : path))
+        .filter((path) => path === dependency || path === request)
+      expect(sourcesRead).toEqual([dependency])
+      expect(current.service).toBe(first.service)
+      expect(first.isCurrent()).toBe(false)
+      expect(current.service.getSemanticDiagnostics(request).map(({ code }) => code)).toEqual([
+        2322,
+      ])
+
+      await writeFile(
+        configPath,
+        JSON.stringify({ ...config, compilerOptions: { ...config.compilerOptions, strict: true } })
+      )
+      const reconfigured = acquire()
+      expect(reconfigured.service).not.toBe(current.service)
+      expect(reconfigured.compilerOptions.strict).toBe(true)
+    } finally {
+      reads.mockRestore()
+      typeScriptProjects.release(root)
+    }
+  })
+
   test('超过上限时淘汰最久未用的项目，池不再只增不减', async () => {
     typeScriptProjects.release()
     const roots: string[] = []

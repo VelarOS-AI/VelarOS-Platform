@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import * as ts from 'typescript'
 
 import {
-  isEmpty,
+  fileMetadataToken,
   isNonBlankString,
   isPlainObject,
   isPresent,
@@ -63,7 +63,7 @@ export function extensionWithDot(path: string): string {
 /** 读一个文件；不存在、不是文件或读不动都按缺席处理。 */
 export function safeReadFile(path: string): Nullable<string> {
   try {
-    if (!existsSync(path) || !statSync(path).isFile()) return null
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return null
     return textCodec.decode(readFileSync(path))?.content ?? null
   } catch {
     // arch-guard:silent-catch-ok safe 前缀语义：文件不可读按缺席处理
@@ -71,11 +71,11 @@ export function safeReadFile(path: string): Nullable<string> {
   }
 }
 
-/** 文件的大小与修改时间指纹；不存在时给 `missing`，一样能进缓存键。 */
+/** 使用文件身份和纳秒时间戳判断何时重读正文；不可读时用固定的缺席标记。 */
 function fileStatFingerprint(path: string): string {
   try {
-    const stats = statSync(path, { bigint: true })
-    return `${stats.size}:${stats.mtimeNs}`
+    const stats = statSync(path, { bigint: true, throwIfNoEntry: false })
+    return stats ? fileMetadataToken(stats) : 'missing'
   } catch {
     // arch-guard:silent-catch-ok 文件不存在或不可读时，以 missing 进入缓存指纹。
     return 'missing'
@@ -228,14 +228,7 @@ export function groupFilesByTypeScriptProject(
   projectRoot: string,
   absolutePaths: readonly string[]
 ): string[][] {
-  const parsedConfigs = new Map<string, Nullable<ts.ParsedCommandLine>>()
-  const parseConfig: ParseTypeScriptConfig = (configPath) => {
-    if (!parsedConfigs.has(configPath)) {
-      parsedConfigs.set(configPath, parseTypeScriptConfigFile(configPath))
-    }
-    return toNullable(parsedConfigs.get(configPath))
-  }
-
+  const parseConfig = createConfigReader()
   const groups = new Map<string, string[]>()
   for (const absolutePath of absolutePaths) {
     const configPath = findTypeScriptConfigPath(projectRoot, absolutePath, parseConfig)
@@ -249,6 +242,17 @@ export function groupFilesByTypeScriptProject(
     else groups.set(projectKey, [absolutePath])
   }
   return [...groups.values()]
+}
+
+/** 一次查找期间，归属检查与最后选中的配置共用同一份展开结果。 */
+function createConfigReader(): ParseTypeScriptConfig {
+  const parsedConfigs = new Map<string, Nullable<ts.ParsedCommandLine>>()
+  return (configPath) => {
+    if (!parsedConfigs.has(configPath)) {
+      parsedConfigs.set(configPath, parseTypeScriptConfigFile(configPath))
+    }
+    return toNullable(parsedConfigs.get(configPath))
+  }
 }
 
 /** 磁盘上属于这个项目目录的源文件路径，按上限截断。 */
@@ -287,22 +291,13 @@ function collectTypeScriptFilePathsFromDisk(projectDirectory: string): string[] 
   return paths
 }
 
-/** 磁盘上属于这个项目目录的源文件正文。 */
-function collectTypeScriptFilesFromDisk(projectDirectory: string): Map<string, string> {
-  const files = new Map<string, string>()
-  for (const path of collectTypeScriptFilePathsFromDisk(projectDirectory)) {
-    const content = safeReadFile(path)
-    if (isPresent(content)) files.set(path, content)
-  }
-  return files
-}
-
 /** 解析出一个（项目根，请求文件）对应的项目配置，连同判失效用的指纹。 */
 export function parseTypeScriptProjectConfig(
   projectRoot: string,
   requestAbsolutePath: string
 ): TypeScriptProjectConfig {
-  const configPath = findTypeScriptConfigPath(projectRoot, requestAbsolutePath)
+  const parseConfig = createConfigReader()
+  const configPath = findTypeScriptConfigPath(projectRoot, requestAbsolutePath, parseConfig)
   const packageJsonPaths = collectPackageJsonPaths(projectRoot, requestAbsolutePath)
   const packageModuleType = readPackageModuleType(packageJsonPaths[0])
   const isExplicitCommonJs = isExplicitCommonJsPath(requestAbsolutePath)
@@ -335,38 +330,35 @@ export function parseTypeScriptProjectConfig(
     fileNames: string[],
     projectReferences?: readonly ts.ProjectReference[]
   ): TypeScriptProjectConfig => {
+    const sourcePaths =
+      fileNames.length > 0 ? fileNames : collectTypeScriptFilePathsFromDisk(projectDirectory)
     const fingerprint = createHash('sha1')
-      .update(configPath ?? 'inferred')
-      .update(projectDirectory)
-      .update(JSON.stringify(compilerOptions))
-      .update(fileNames.join('\0'))
-    for (const packageJsonPath of packageJsonPaths) {
-      fingerprint.update(packageJsonPath)
-      fingerprint.update(fileStatFingerprint(packageJsonPath))
-    }
-    const sourcePaths = !isEmpty(fileNames)
-      ? fileNames
-      : collectTypeScriptFilePathsFromDisk(projectDirectory)
-    for (const sourcePath of sourcePaths) {
-      fingerprint.update(sourcePath)
-      fingerprint.update(fileStatFingerprint(sourcePath))
-    }
+      .update(
+        JSON.stringify([
+          projectDirectory,
+          compilerOptions,
+          projectReferences ?? [],
+          sourcePaths,
+          packageJsonPaths.map((path) => [path, fileStatFingerprint(path)]),
+        ])
+      )
+      .digest('hex')
 
     return {
       projectRoot,
       projectDirectory,
       configPath,
       compilerOptions,
-      fileNames,
+      sourceTokens: new Map(sourcePaths.map((path) => [path, fileStatFingerprint(path)])),
       projectReferences,
       packageJsonPaths,
-      fingerprint: fingerprint.digest('hex'),
+      fingerprint,
     }
   }
 
   if (!configPath) return createConfig(fallbackOptions, [])
 
-  const parsed = parseTypeScriptConfigFile(configPath)
+  const parsed = parseConfig(configPath)
   if (!parsed) return createConfig(fallbackOptions, [])
 
   return createConfig(
@@ -468,16 +460,9 @@ export function collectTypeScriptFilesFromConfig(
     addFile(entryPath)
   }
 
-  if (!isEmpty(config.fileNames)) {
-    for (const fileName of config.fileNames) addFile(fileName)
-    return files
-  }
-
-  for (const [path, content] of collectTypeScriptFilesFromDisk(config.projectDirectory)) {
+  for (const path of config.sourceTokens.keys()) {
     if (files.size >= DevelopmentTuning.typescriptProject.maxFiles) break
-    if (seen.has(path)) continue
-    seen.add(path)
-    files.set(path, content)
+    addFile(path)
   }
 
   return files
@@ -502,7 +487,8 @@ export function setPooledFile(
   // 无条件 +1 会让每次请求都重建整个 program：版本号是增量缓存的开关。
   if (project.liveFiles.get(fileName) === content) return
   project.liveFiles.set(fileName, content)
-  project.fileVersions.set(fileName, (project.fileVersions.get(fileName) ?? 0) + 1)
+  project.revision += 1
+  project.fileVersions.set(fileName, project.revision)
 }
 
 /** Electron 宿主按约定携带标准库的目录；Node / Bun 下读不到 `process.resourcesPath`，给 null。 */
