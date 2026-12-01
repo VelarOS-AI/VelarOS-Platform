@@ -142,37 +142,18 @@ export const CodeSurfaces = [
     templates: 'goal-template.js',
   },
   {
-    // 记忆：模型从 velaros:system 导入 memory 成员；按装配四选一挂上（有没有整理模型 × 有没有长期记忆），实现同一个
-    namespace: 'system-memory-local',
+    namespace: 'system-materials',
     directory: 'velaros',
     unit: 'act/system',
-    interfaces: ['SystemMemoryOperationsWorkingApi'],
-    templates: 'memory-local-template.js',
+    interfaces: ['SystemMaterialsOperationsApi'],
+    templates: 'materials-template.js',
   },
   {
     namespace: 'system-memory',
     directory: 'velaros',
     unit: 'act/system',
-    interfaces: ['SystemMemoryOperationsWorkingApi', 'SystemMemoryOperationsOrganizeApi'],
+    interfaces: ['SystemMemoryOperationsApi'],
     templates: 'memory-template.js',
-  },
-  {
-    namespace: 'system-memory-persistent-local',
-    directory: 'velaros',
-    unit: 'act/system',
-    interfaces: ['SystemMemoryOperationsLongTermApi', 'SystemMemoryOperationsWorkingApi'],
-    templates: ['memory-local-template.js', 'memory-long-term-template.js'],
-  },
-  {
-    namespace: 'system-memory-persistent',
-    directory: 'velaros',
-    unit: 'act/system',
-    interfaces: [
-      'SystemMemoryOperationsLongTermApi',
-      'SystemMemoryOperationsWorkingApi',
-      'SystemMemoryOperationsOrganizeApi',
-    ],
-    templates: ['memory-template.js', 'memory-long-term-template.js'],
   },
   {
     // 共享状态：模型从 velaros:system 导入 store 成员；按授权三选一挂上（能建空间 / 能写 / 只读），实现同一个

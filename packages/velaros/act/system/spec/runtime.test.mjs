@@ -14,11 +14,13 @@ import {
 } from '@velaros-ai/script'
 
 import { ContextMaintenanceState } from '../../../dist/act/system/impl/ContextMaintenanceState.js'
-import { memoryModule } from '../../../dist/act/system/impl/MemoryModule.js'
 import { SystemCatalog } from '../../../dist/act/system/impl/SystemCatalog.js'
 import { SystemMemoryOperations } from '../../../dist/act/system/impl/SystemMemoryOperations.js'
 import { done, turn } from '../../runtime/test/support/model-turn.mjs'
-import { createTestRuntime as createRuntime } from '../../runtime/test/support/runtime-fixture.mjs'
+import {
+  createTestRuntime as createRuntime,
+  seedArchivedNote,
+} from '../../runtime/test/support/runtime-fixture.mjs'
 
 const model = (stream) => ({
   id: 'system-test',
@@ -55,82 +57,35 @@ async function submit(session) {
 }
 const prelude = "import {output} from 'velaros';import * as system from 'velaros:system';"
 
-for (const organize of [false, true])
-  for (const persistent of [false, true])
-    test(`memory discovery reflects authorized context organization: organize=${organize}, persistent=${persistent}`, async () => {
-      const definition = memoryModule.create({ longTermMemory: {} }, organize, persistent)
-      const kernel = createOperationRuntime({ modules: [definition], journal: {} })
-      try {
-        const catalog = new SystemCatalog({ kernel: () => kernel, allows: () => true })
-        const description = kernel.describe(definition.binding.moduleId)
-        assert.equal(description.summary.includes('上下文整理'), organize)
-        assert.equal(description.summary.includes('长期记忆'), persistent)
-        assert.equal(Object.hasOwn(description.operations, 'organize'), organize)
-        const found = catalog.list('s', { query: '上下文整理' }).items
-        assert.equal(found.length, organize ? 1 : 0)
-        if (organize) {
-          assert.equal(found[0].specifier, 'velaros:system')
-          assert(found[0].operations.includes('memory.organize'))
-          const discovered = catalog.describe('s', {
-            module: found[0].specifier,
-            exports: ['memory'],
-          })
-          assert.match(discovered.declarations, /organize/)
-        }
-        const denied = new SystemCatalog({ kernel: () => kernel, allows: () => false })
-        assert.deepEqual(denied.list('s', { query: '上下文整理' }).items, [])
-      } finally {
-        await kernel.dispose()
-      }
-    })
-
 // 使用真实 Node、Kernel 与 ContextStorage，验证包入口没有另起执行路径。
-test('INV-2 系统命名空间和附属模块共用真实操作身份与输入/blob通道', async (t) => {
+test('INV-2 系统命名空间和附属模块使用同一归档操作身份', async (t) => {
   const f = await fixture(t)
+  const first = await execute(f.session, `${prelude}output('original');`)
   const result = await execute(
     f.session,
     `${prelude}
-import * as direct from 'velaros:system-memory';
+import * as direct from 'velaros:system-materials';
 import {input,blobs} from 'velaros:program';
-import {remember} from './note.js';
-const note=await remember(input.key,blobs.body);
-const memory=system.memory;
-const update=memory.update;
-let mutationRejected=false;
-try{system.memory={};}catch{mutationRejected=true;}
-let memberMutationRejected=false;
-try{memory.update=()=>{};}catch{memberMutationRejected=true;}
-output({note,namespaceSealed:Object.isSealed(system),namespaceExtensible:Object.isExtensible(system),mutationRejected,memoryUnchanged:system.memory===memory,
-memberSealed:Object.isSealed(memory),memberExtensible:Object.isExtensible(memory),memberMutationRejected,updateUnchanged:memory.update===update,sameNamespace:memory===direct});`,
+import {readOriginal} from './original.js';
+output({text:await readOriginal(input.ref), blob:blobs.body, same:system.materials===direct, sealed:Object.isSealed(system.materials)});`,
     {
-      input: { key: 'plan' },
-      blobs: { body: 'literal ` ${text} \\ 内容' },
+      input: { ref: first.receipt.resultRef },
+      blobs: { body: 'literal body' },
       modules: {
-        'note.js':
-          "import {memory as notes} from 'velaros:system';export async function remember(key,body){return notes.update({key,baseRevision:0,body});}",
+        'original.js':
+          "import {materials} from 'velaros:system';export async function readOriginal(ref){return (await materials.read({ref})).text;}",
       },
     }
   )
-  assert.equal(result.value.note.revision, 1)
-  assert.equal(result.value.namespaceSealed, true)
-  assert.equal(result.value.namespaceExtensible, false)
-  assert.equal(result.value.mutationRejected, true, JSON.stringify(result.value))
-  assert.equal(result.value.memoryUnchanged, true)
-  assert.equal(result.value.memberSealed, true)
-  assert.equal(result.value.memberExtensible, false)
-  assert.equal(result.value.memberMutationRejected, true)
-  assert.equal(result.value.updateUnchanged, true)
-  assert.equal(result.value.sameNamespace, true)
+  assert.equal(result.value.same, true)
+  assert.equal(result.value.sealed, true)
+  assert.equal(result.value.blob, 'literal body')
+  assert.match(result.value.text, /original/)
   const journal = await createContextInvocationJournal(f.storage).list('s')
   assert.deepEqual(
     journal.map((item) => [item.prepared.binding.moduleId, item.prepared.operation]),
-    [['velaros:system-memory', 'update']]
+    [['velaros:system-materials', 'read']]
   )
-  const text = await execute(
-    f.session,
-    `${prelude}output(await system.memory.read({ref:${JSON.stringify(result.value.note.ref)}}));`
-  )
-  assert.equal(JSON.parse(text.value.text).body, 'literal ` ${text} \\ 内容')
 })
 
 test('INV-3 目录集中展示系统包，成员合同和模板可直接检查执行', async (t) => {
@@ -143,10 +98,11 @@ test('INV-3 目录集中展示系统包，成员合同和模板可直接检查�
   assert.equal(listing.value.nextOffset, null)
   assert.deepEqual(listing.value.items[0].exports, [
     'modules',
+    'environment',
     'programs',
     'executions',
     'goal',
-    'memory',
+    'materials',
     'store',
   ])
   assert.deepEqual(
@@ -158,10 +114,10 @@ test('INV-3 目录集中展示系统包，成员合同和模板可直接检查�
   assert.equal(listing.value.items[0].binding, undefined)
   const result = await execute(
     f.session,
-    `${prelude}output(await system.modules.describe({module:'velaros:system',exports: ['memory'],template:true}));`
+    `${prelude}output(await system.modules.describe({module:'velaros:system',exports: ['materials'],template:true}));`
   )
-  assert.equal(result.value.exports.memory.binding.moduleId, 'velaros:system-memory')
-  assert.deepEqual(Object.keys(result.value.exports), ['memory'])
+  assert.equal(result.value.exports.materials.binding.moduleId, 'velaros:system-materials')
+  assert.deepEqual(Object.keys(result.value.exports), ['materials'])
   assert.equal(
     codeProgramChecker.typecheck({
       source: result.value.template,
@@ -176,17 +132,17 @@ test('INV-3 目录集中展示系统包，成员合同和模板可直接检查�
   )
   assert.deepEqual(listing.value.items[0].operations.toSorted(), root.value.operations.toSorted())
   await execute(f.session, root.value.template)
-  assert.equal(result.value.exports.memory.operations.organize.allowedModes[0], 'execute')
+  assert.equal(result.value.exports.materials.operations.release.allowedModes[0], 'execute')
   assert.equal(root.value.modules.operations.release, undefined)
   assert.deepEqual(Object.keys(root.value.goal.operations), ['get', 'update'])
   assert.equal(root.value.goal.operations.update.allowedModes[0], 'execute')
   const selected = await execute(
     f.session,
-    `${prelude}output(await system.modules.describe({module:'velaros:system',exports:['memory.update','store.get']}));`
+    `${prelude}output(await system.modules.describe({module:'velaros:system',exports:['materials.read','store.get']}));`
   )
-  assert.deepEqual(Object.keys(selected.value.exports.memory.operations), ['update'])
+  assert.deepEqual(Object.keys(selected.value.exports.materials.operations), ['read'])
   assert.deepEqual(Object.keys(selected.value.exports.store.operations), ['get'])
-  assert.match(selected.value.declarations, /export function update\(input: WorkspaceUpdate\)/)
+  assert.match(selected.value.declarations, /export function read\(input: MemoryReadInput\)/)
   assert.doesNotMatch(selected.value.declarations, /export function organize\(/)
   assert.equal(selected.value.template, '')
 })
@@ -243,51 +199,46 @@ test('INV-3 业务模板统一通过 describe 按需读取，查询本身不运�
   assert.equal(reads, 1)
 })
 
-test('INV-4 observe 无法修改自身状态，execute 后新笔记进入下一模型帧', async (t) => {
+test('INV-4 旧工作笔记可读且模型合同不提供编辑入口', async (t) => {
   const f = await fixture(t)
-  await f.session.observe({
-    source: `${prelude}await system.memory.update({key:'bad',baseRevision:0,body:'must not repeat'});`,
+  const note = await seedArchivedNote(f.session, {
+    key: 'progress',
+    baseRevision: 0,
+    body: 'next inspect state',
   })
-  await submit(f.session)
-  assert.match(
-    f.requests[0].materials[0].text,
-    process.platform === 'darwin' || process.platform === 'linux'
-      ? /OPERATION_MODE_DENIED/
-      : /SHELL_CONFINEMENT_UNAVAILABLE/
-  )
-  const empty = await execute(
+  const read = await execute(
     f.session,
-    `${prelude}output(await system.memory.list({kind:'notes'}));`
+    `${prelude}output(await system.materials.read({ref:${JSON.stringify(note.ref)}}));`
   )
-  assert.equal(empty.value.items.length, 0)
-  await execute(
+  assert.equal(JSON.parse(read.value.text).body, 'next inspect state')
+  const listing = await execute(
     f.session,
-    `${prelude}await system.memory.update({key:'progress',baseRevision:0,body:'next inspect state'});`
+    `${prelude}output((await system.modules.list({space:'system'})).items[0].operations);`
   )
-  await f.session.observe({ source: `${prelude}output(await system.memory.list({kind:'notes'}));` })
-  await submit(f.session)
-  const frame = JSON.parse(f.requests.at(-1).materials[0].text)
-  assert.equal(frame.partitions.workspace.notes[0].text, 'next inspect state')
-  assert.equal(frame.partitions.workspace.notes[0].read.module, 'velaros:system')
-  assert.equal(frame.partitions.workspace.notes[0].read.export, 'memory')
+  assert.deepEqual(listing.value.filter((name) => name.startsWith('materials.')).sort(), [
+    'materials.list',
+    'materials.read',
+    'materials.release',
+  ])
 })
 
 test('INV-5 系统调用始终经过宿主授权，引用不能跨会话', async (t) => {
   let deny = false
   const f = await fixture(t, {
     authorize: async (invocation) => {
-      if (deny && invocation.binding.moduleId === 'velaros:system-memory')
+      if (deny && invocation.binding.moduleId === 'velaros:system-materials')
         throw Object.assign(new Error('revoked'), { code: 'HOST_DENIED' })
     },
   })
-  const note = await execute(
-    f.session,
-    `${prelude}output(await system.memory.update({key:'private',baseRevision:0,body:'secret'}));`
-  )
+  const note = await seedArchivedNote(f.session, {
+    key: 'private',
+    baseRevision: 0,
+    body: 'secret',
+  })
   deny = true
   const blocked = await execute(
     f.session,
-    `${prelude}try{await system.memory.list({kind:'notes'});}catch(error){output(error.code);}`
+    `${prelude}try{await system.materials.list({kind:'notes'});}catch(error){output(error.code);}`
   )
   assert.equal(blocked.value, 'HOST_DENIED')
   deny = false
@@ -295,7 +246,7 @@ test('INV-5 系统调用始终经过宿主授权，引用不能跨会话', async
   await other.context.append({ kind: 'user', body: 'Other task' })
   const foreign = await execute(
     other,
-    `${prelude}try{await system.memory.read({ref:${JSON.stringify(note.value.ref)}});}catch(error){output(error.code);}`
+    `${prelude}try{await system.materials.read({ref:${JSON.stringify(note.ref)}});}catch(error){output(error.code);}`
   )
   assert.equal(foreign.value, 'SCOPE_MISMATCH')
 })
@@ -305,20 +256,20 @@ test('INV-6 结果租约和历史源码读取使用同一归档，统一读取�
   const first = await execute(f.session, `${prelude}output('once');`)
   const result = await execute(
     f.session,
-    `${prelude}const kept=await system.memory.retain({ref:${JSON.stringify(first.receipt.resultRef)},turns:3});const body=await system.memory.read({ref:${JSON.stringify(first.receipt.resultRef)}});const source=await system.memory.read({ref:${JSON.stringify(first.receipt.sourceRef)}});await system.memory.release({ref:${JSON.stringify(first.receipt.resultRef)}});output({kept,body,source});`
+    `${prelude}const body=await system.materials.read({ref:${JSON.stringify(first.receipt.resultRef)}});const source=await system.materials.read({ref:${JSON.stringify(first.receipt.sourceRef)}});const released=await system.materials.release({ref:${JSON.stringify(first.receipt.resultRef)}});output({released,body,source});`
   )
-  assert.equal(result.value.kept.executed, false)
+  assert.equal(result.value.released.executed, false)
   assert.match(result.value.body.text, /once/)
   assert.match(result.value.source.text, /once/)
   const old = await execute(
     f.session,
-    `import {output} from 'velaros';import {memory as programs} from 'velaros:system';output(await programs.read({ref:${JSON.stringify(first.receipt.sourceRef)}}));`
+    `import {output} from 'velaros';import {materials as programs} from 'velaros:system';output(await programs.read({ref:${JSON.stringify(first.receipt.sourceRef)}}));`
   )
   assert.equal(old.value.text, result.value.source.text)
   const log = await createContextInvocationJournal(f.storage).list('s')
   assert.equal(
-    log.filter((item) => item.prepared.binding.moduleId === 'velaros:system-memory').length,
-    5
+    log.filter((item) => item.prepared.binding.moduleId === 'velaros:system-materials').length,
+    4
   )
 })
 
@@ -639,7 +590,7 @@ test('INV-10 无业务能力的子任务具有自己的系统包，不继承父�
     if (++childCalls === 1) {
       yield turn(request, {
         execute: {
-          source: `${prelude}const before=await system.memory.list({kind:'notes'});if(before.items.length)throw new Error('parent leaked');await system.memory.update({key:'child',baseRevision:0,body:'own progress'});output(await system.modules.list({space:'capability'}));`,
+          source: `${prelude}const before=await system.materials.list({kind:'notes'});if(before.items.length)throw new Error('parent leaked');output('own progress');output(await system.modules.list({space:'capability'}));`,
         },
       })
       yield { type: 'finish', reason: 'stop' }
@@ -667,15 +618,12 @@ test('INV-10 无业务能力的子任务具有自己的系统包，不继承父�
     model: parentModel,
     agents: { profiles: { worker: { model: child, modules: [] } }, concurrency: 1, maxChildren: 1 },
   })
-  await execute(
-    f.session,
-    `${prelude}await system.memory.update({key:'parent',baseRevision:0,body:'private parent'});`
-  )
+  await seedArchivedNote(f.session, { key: 'parent', baseRevision: 0, body: 'private parent' })
   await submit(f.session)
   assert.equal(childCalls, 2)
   const parent = await execute(
     f.session,
-    `${prelude}output(await system.memory.list({kind:'notes'}));`
+    `${prelude}output(await system.materials.list({kind:'notes'}));`
   )
   assert.deepEqual(
     parent.value.items.map((item) => item.key),
@@ -683,7 +631,7 @@ test('INV-10 无业务能力的子任务具有自己的系统包，不继承父�
   )
 })
 
-test('INV-11 系统包保存的观察程序与工作笔记可以跨 Runtime 重启恢复', async () => {
+test('INV-11 执行源码与工作笔记可以跨 Runtime 重启恢复', async () => {
   const root = await mkdtemp(join(tmpdir(), 'system-resume-'))
   const path = join(root, 'state.sqlite')
   const open = async () =>
@@ -695,19 +643,16 @@ test('INV-11 系统包保存的观察程序与工作笔记可以跨 Runtime 重�
   try {
     const session = await runtime.openSession('persist')
     await session.context.append({ kind: 'user', body: 'Persistent task' })
-    await execute(
-      session,
-      `${prelude}await system.memory.update({key:'progress',baseRevision:0,body:'resume me'});`
-    )
-    const saved = await session.observe({
-      source: `${prelude}output(await system.memory.list({kind:'notes'}));`,
+    await seedArchivedNote(session, { key: 'progress', baseRevision: 0, body: 'resume me' })
+    const saved = await session.execute({
+      source: `${prelude}output(await system.materials.list({kind:'notes'}));`,
     })
     await runtime.close()
     runtime = await open()
     const resumed = await runtime.openSession('persist')
     const result = await execute(
       resumed,
-      `${prelude}output({notes:await system.memory.list({kind:'notes'}),source:await system.memory.read({ref:${JSON.stringify(saved.sourceRef)}})});`
+      `${prelude}output({notes:await system.materials.list({kind:'notes'}),source:await system.materials.read({ref:${JSON.stringify(saved.sourceRef)}})});`
     )
     assert.equal(result.value.notes.items[0].revision, 1)
     assert.match(result.value.source.text, /velaros:system/)
@@ -719,13 +664,16 @@ test('INV-11 系统包保存的观察程序与工作笔记可以跨 Runtime 重�
 
 test('memory unifies input, saved source, note and result discovery with paged reads', async (t) => {
   const f = await fixture(t)
-  const saved = await execute(
-    f.session,
-    `${prelude}output(await system.memory.update({key:'indexed',baseRevision:0,title:'Human title',body:'primary text'}));`
-  )
+  await seedArchivedNote(f.session, {
+    key: 'indexed',
+    baseRevision: 0,
+    title: 'Human title',
+    body: 'primary text',
+  })
+  const saved = await execute(f.session, `${prelude}output('non-empty script body');`)
   const listing = await execute(
     f.session,
-    `${prelude}output({inputs:await system.memory.list({kind:'inputs'}),programs:await system.memory.list({kind:'programs'}),results:await system.memory.list({kind:'results'}),notes:await system.memory.list({kind:'notes',query:'Human title'})});`
+    `${prelude}output({inputs:await system.materials.list({kind:'inputs'}),programs:await system.materials.list({kind:'programs'}),results:await system.materials.list({kind:'results'}),notes:await system.materials.list({kind:'notes',query:'Human title'})});`
   )
   assert(listing.value.inputs.items.some((item) => item.kind === 'user'))
   assert(listing.value.programs.items.some((item) => item.ref.id === saved.receipt.sourceRef))
@@ -733,48 +681,10 @@ test('memory unifies input, saved source, note and result discovery with paged r
   assert.equal(listing.value.notes.items[0].key, 'indexed')
   const read = await execute(
     f.session,
-    `${prelude}output(await system.memory.read({ref:${JSON.stringify(saved.receipt.sourceRef)},offset:0,limit:20}));`
+    `${prelude}output(await system.materials.read({ref:${JSON.stringify(saved.receipt.sourceRef)},offset:0,limit:20}));`
   )
   assert.equal(read.value.text.length, 20)
   assert(read.value.totalChars > 20)
-})
-
-test('memory note retention is versioned and idempotent when resident', async (t) => {
-  const f = await fixture(t)
-  const note = await execute(
-    f.session,
-    `${prelude}output(await system.memory.update({key:'pin',baseRevision:0,body:'pin me'}));`
-  )
-  const ref = JSON.stringify(note.value.ref)
-  const retained = await execute(
-    f.session,
-    `${prelude}output(await system.memory.retain({ref:${ref}}));`
-  )
-  assert.equal(retained.value.revision, 1)
-  const released = await execute(
-    f.session,
-    `${prelude}output(await system.memory.release({ref:${ref}}));`
-  )
-  assert.equal(released.value.revision, 2)
-  assert.equal(released.value.resident, false)
-  const stale = await execute(
-    f.session,
-    `${prelude}try{await system.memory.retain({ref:${ref}})}catch(error){output(error.code)}`
-  )
-  assert.equal(stale.value, 'WORKSPACE_CONFLICT')
-  await submit(f.session)
-})
-
-test('rejected note or intent validation records no effect and does not require world reconciliation', async (t) => {
-  const f = await fixture(t)
-  const result = await execute(
-    f.session,
-    `${prelude}const failures=[];for(const action of [()=>system.memory.update({key:'missing',baseRevision:0,resident:false}),()=>system.memory.organize({focus:'   '})]){try{await action()}catch(error){failures.push(error.code)}}output(failures);`
-  )
-  assert.deepEqual(result.value, ['MEMORY_INPUT', 'MEMORY_INPUT'])
-  const receipts = await createContextInvocationJournal(f.storage).list('s')
-  assert(receipts.every((item) => item.receipt.effect === 'none'))
-  await submit(f.session)
 })
 
 test('a file explicitly attached to a new task is readable while unrelated previous-task notes stay outside scope', async (t) => {
@@ -789,14 +699,14 @@ test('a file explicitly attached to a new task is readable while unrelated previ
       const goal = JSON.parse(request.materials[0].text).partitions.task.goals[0]
       assert.deepEqual(JSON.parse(goal.text).read, {
         module: 'velaros:system',
-        export: 'memory',
+        export: 'materials',
         operation: 'read',
         input: { ref: goal.record.ref },
       })
       checked = true
       yield turn(request, {
         execute: {
-          source: `${prelude}const file=await system.memory.read({ref:${JSON.stringify(file.ref)}});if(file.text!=='Reattached contents')throw Error('file missing');try{await system.memory.read({ref:${JSON.stringify(oldNote)}});throw Error('old note leaked')}catch(error){if(error.code!=='SCOPE_MISMATCH')throw error}output(file.text);`,
+          source: `${prelude}const file=await system.materials.read({ref:${JSON.stringify(file.ref)}});if(file.text!=='Reattached contents')throw Error('file missing');try{await system.materials.read({ref:${JSON.stringify(oldNote)}});throw Error('old note leaked')}catch(error){if(error.code!=='SCOPE_MISMATCH')throw error}output(file.text);`,
         },
       })
       yield { type: 'finish', reason: 'stop' }
@@ -808,11 +718,8 @@ test('a file explicitly attached to a new task is readable while unrelated previ
     body: 'Reattached contents',
   })
   const oldNote = (
-    await execute(
-      f.session,
-      `${prelude}output(await system.memory.update({key:'old',baseRevision:0,body:'Previous task secret'}));`
-    )
-  ).value.ref
+    await seedArchivedNote(f.session, { key: 'old', baseRevision: 0, body: 'Previous task secret' })
+  ).ref
   await submit(f.session)
   phase = 'new'
   const events = []
@@ -836,10 +743,10 @@ test('INV-3 模型可无参数发现并直接读取有类型的模板与声明',
   const f = await fixture(t)
   const result = await execute(
     f.session,
-    `${prelude}const page=await system.modules.list();const api=await system.modules.describe({module:'velaros:system',exports: ['memory'],template:true});output({count:page.items.length,template:api.template.slice(0,200),declarations:api.declarations});`
+    `${prelude}const page=await system.modules.list();const api=await system.modules.describe({module:'velaros:system',exports: ['materials'],template:true});output({count:page.items.length,template:api.template.slice(0,200),declarations:api.declarations});`
   )
   assert(result.value.count > 0)
-  assert.match(result.value.template, /memory/)
+  assert.match(result.value.template, /materials/)
   assert.match(result.value.declarations, /declare module/)
 })
 
@@ -878,114 +785,3 @@ for (const inputText of ['preserve '.repeat(160), '中文 "quoted" \\ path\n'.re
     assert(paged.recent.some((item) => item.text.length > 0))
     assert(JSON.stringify(paged).length <= Math.floor(completeInputSize / 2))
   })
-
-test('memory.updateActive: real Node import, discovery, effect, versioned update and execute-only contract', async (t) => {
-  // 显式的测试宿主授权，不放宽产品默认进程策略；临时目录只用于本测试。
-  const { createNodeExecutionEnvironment } = await import('../../../dist/act/runtime/node.js')
-  const { createLocalShellHost } = await import('../../../dist/execution/local.js')
-  const root = await mkdtemp(join(tmpdir(), 'active-question-node-'))
-  const host = createLocalShellHost({
-    cwd: root,
-    processConfinement: { mode: 'danger-full-access', workspaceRoot: root },
-  })
-  t.after(async () => {
-    await host.dispose()
-    await rm(root, { recursive: true, force: true })
-  })
-  const node = createNodeExecutionEnvironment({ cwd: root, directory: join(root, 'runs'), host })
-  const f = await fixture(t, { node })
-  const { ActiveContext } = await import('../../../dist/act/runtime/impl/ActiveContext.js')
-  await submit(f.session)
-  const goal = { ref: (await f.storage.loadMetadata('s')).task.goals.at(-1) }
-  await f.session.context.summarizeInput({
-    ref: goal.ref,
-    baseRevision: 0,
-    summary: 'Investigate',
-    constraints: ['Do not publish'],
-    unresolved: [],
-  })
-  await f.session.context.append({
-    kind: 'checkpoint',
-    title: 'context:volume-narrative',
-    body: JSON.stringify({ unresolved: ['Failure remains'] }),
-  })
-  const proof = await f.session.context.append({
-    kind: 'audit',
-    title: `script:${crypto.randomUUID()}:result`,
-    body: 'test passed',
-  })
-  const active = new ActiveContext('s', f.session.context, f.storage)
-  const before = await active.read(new AbortController().signal)
-  const question = before.items.find((item) => item.kind === 'question')
-  const input = {
-    baseRevision: before.revision,
-    changes: [
-      {
-        id: question.id,
-        status: 'resolved',
-        evidence: [{ ref: proof.ref, offset: 0, quote: 'test passed' }],
-      },
-    ],
-  }
-  const found = await execute(
-    f.session,
-    `${prelude}output(await system.modules.describe({module:'velaros:system',exports:['memory']}));`
-  )
-  assert.match(found.value.declarations, /updateActive/)
-  const source = `${prelude}import {input} from 'velaros:program';output(await system.memory.updateActive(input));`
-  const descriptor = f.runtime
-    .modules()
-    .items.find((card) => card.binding.moduleId.startsWith('velaros:system-memory'))
-  assert(descriptor)
-  const updated = await execute(f.session, source, { input })
-  assert.equal(updated.value.revision, before.revision + 1)
-  assert.deepEqual(updated.value.updated, [{ id: question.id, status: 'resolved' }])
-  const after = await active.read(new AbortController().signal)
-  assert(!after.items.some((item) => item.id === question.id))
-  assert.deepEqual(after.pendingInputs, before.pendingInputs)
-  const journal = await createContextInvocationJournal(f.storage).list('s')
-  const call = journal.findLast((item) => item.prepared.operation === 'updateActive')
-  assert(call)
-  assert.equal(call.receipt.effect, 'committed')
-  const stale = await f.session.execute({ source, input })
-  assert(stale.result.failed)
-  assert.deepEqual(await active.read(new AbortController().signal), after)
-  assert.deepEqual(found.value.exports.memory.operations.updateActive.allowedModes, ['execute'])
-  assert.equal(found.value.exports.memory.operations.updateActive.effects, 'write')
-  const rejected = (await createContextInvocationJournal(f.storage).list('s')).findLast(
-    (item) => item.prepared.operation === 'updateActive'
-  )
-  assert.equal(rejected.receipt.effect, 'none')
-})
-
-test('memory.updateActive: old host fails explicitly and generated limits use owning constants', async () => {
-  const operations = new SystemMemoryOperations()
-  await assert.rejects(
-    operations.updateActive(
-      { baseRevision: 0, changes: [] },
-      { memory: {}, abortSignal: new AbortController().signal }
-    ),
-    { code: 'UNAVAILABLE' }
-  )
-  const { ActiveContextLimits } = await import('../../../dist/act/system/contract/constants.js')
-  const definition = memoryModule.create({}, false, false)
-  const kernel = createOperationRuntime({ modules: [definition], journal: {} })
-  try {
-    const catalog = new SystemCatalog({ kernel: () => kernel, allows: () => true })
-    const description = catalog.describe('s', {
-      module: 'velaros:system',
-      exports: ['memory'],
-      template: true,
-    })
-    assert.match(description.declarations, new RegExp(`1 到 ${ActiveContextLimits.changes} 项`))
-    assert.match(description.declarations, new RegExp(`1 到 ${ActiveContextLimits.evidence} 段`))
-    assert.match(description.declarations, new RegExp(`1 到 ${ActiveContextLimits.textChars} 字符`))
-    assert.match(
-      description.declarations,
-      new RegExp(`1 到 ${ActiveContextLimits.quoteChars} 字符`)
-    )
-    assert.match(description.template, /memory\.updateActive/)
-  } finally {
-    await kernel.dispose()
-  }
-})

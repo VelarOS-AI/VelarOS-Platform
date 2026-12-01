@@ -1,6 +1,12 @@
 export { ScriptLeaseLimits } from '../system/contract/constants.js'
 export type { ModulesModuleApi } from '../system/index.js'
 export type { ModulesHost } from '../system/index.js'
+export type {
+  MemoryChangeReceipt,
+  MemoryScopeKind,
+  SessionMemoryAccess,
+  SessionMemoryPort,
+} from '../system/index.js'
 export { modulesModule } from '../system/index.js'
 export type { GoalControl, GoalState, GoalStatus, GoalUpdate } from '../system/types/goal.js'
 export type { StoreConfiguration, StoreGrant } from '../system/types/store.js'

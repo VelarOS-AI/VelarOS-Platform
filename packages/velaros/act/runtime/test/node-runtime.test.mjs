@@ -1922,7 +1922,7 @@ test('business children inherit an explicitly enabled Node scope and retain thei
   )
   assert(manifest?.artifacts.length > 0)
   const recalled = await session.execute({
-    source: `import {memory} from 'velaros:system';console.log(JSON.stringify(JSON.parse((await memory.read({ref:${JSON.stringify(manifest.ref)}})).text).artifacts));`,
+    source: `import {materials} from 'velaros:system';console.log(JSON.stringify(JSON.parse((await materials.read({ref:${JSON.stringify(manifest.ref)}})).text).artifacts));`,
   })
   assert.equal(recalled.checked, true)
   assert.equal(recalled.result.process.exitCode, 0)

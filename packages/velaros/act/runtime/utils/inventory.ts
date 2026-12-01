@@ -3,6 +3,7 @@ import type { ModuleDescription } from '@velaros-ai/kernel'
 import type { ScriptPackageDefinition } from '@velaros-ai/script'
 
 import { AgentsModuleId } from '../../agents/contract/constants.js'
+import { SearchModuleId } from '../../search/contract/constants.js'
 import { SystemPackageSpecifier } from '../../system/contract/constants.js'
 import { isSystemMember, systemMembers } from '../../system/utils/members.js'
 import { WorkflowStages } from '../contract/constants.js'
@@ -43,8 +44,8 @@ export function presentInventory(input: RuntimeInventory) {
 function capabilityStage(module: string, member?: string): WorkflowStage {
   if (module === SystemPackageSpecifier) {
     if (member === 'memory' || member === 'goal') return 'orient'
-    if (member === 'modules' || member === 'environment') return 'investigate'
-    if (member === 'executions') return 'verify'
+    if (member === 'modules') return 'investigate'
+    if (member === 'executions' || member === 'materials') return 'verify'
   }
   if (
     [
@@ -96,15 +97,17 @@ export function platformWorkflow(
   const branch = (
     tool:
       | 'blobs'
-      | 'notes'
-      | 'organize'
+      | 'recall'
       | 'store'
       | 'sessions'
       | 'execa'
       | 'ripgrep'
       | 'project'
       | 'remember'
-      | 'parallel-investigation',
+      | 'forget'
+      | 'advanced-search'
+      | 'package-environment'
+      | 'delegate-subtask',
     stage: WorkflowStage,
     use?: WorkflowOperation,
     ...dependencies: string[]
@@ -120,22 +123,22 @@ export function platformWorkflow(
         ...(depth === 'low'
           ? []
           : [
-              branch('notes', 'execute', {
+              branch('recall', 'orient', {
                 module: SystemPackageSpecifier,
                 member: 'memory',
-                operation: 'update',
-              }),
-              branch('organize', 'orient', {
-                module: SystemPackageSpecifier,
-                member: 'memory',
-                operation: 'organize',
-              }),
-              branch('remember', 'finish', {
-                module: SystemPackageSpecifier,
-                member: 'memory',
-                operation: 'save',
+                operation: 'recall',
               }),
             ]),
+        branch('remember', 'execute', {
+          module: SystemPackageSpecifier,
+          member: 'memory',
+          operation: 'save',
+        }),
+        branch('forget', 'execute', {
+          module: SystemPackageSpecifier,
+          member: 'memory',
+          operation: 'remove',
+        }),
         branch('store', 'execute', {
           module: SystemPackageSpecifier,
           member: 'store',
@@ -143,12 +146,18 @@ export function platformWorkflow(
         }),
         branch('sessions', 'execute', { module: 'velaros:sessions', operation: 'ask' }),
         branch('project', 'execute', { module: 'velaros:project', operation: 'commit' }),
+        branch('advanced-search', 'investigate', { module: SearchModuleId, operation: 'search' }),
+        branch('package-environment', 'execute', {
+          module: SystemPackageSpecifier,
+          member: 'environment',
+          operation: 'apply',
+        }),
         branch('blobs', 'execute'),
       ]
     : []
   if (execute && depth === 'max')
     branches.push(
-      branch('parallel-investigation', 'investigate', {
+      branch('delegate-subtask', 'execute', {
         module: AgentsModuleId,
         operation: 'start',
       })

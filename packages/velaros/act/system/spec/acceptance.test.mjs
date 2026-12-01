@@ -10,9 +10,7 @@ import {
   GoalLimits,
   MemoryReadLimits,
   MemoryRecallLimits,
-  OrganizeLimits,
   ProgramCatalogLimits,
-  ScriptLeaseLimits,
   StoreProjectionLimits,
   SystemCatalogLimits,
   WorkspaceLimits,
@@ -23,7 +21,8 @@ import {
   VelarModulesModule,
   VelarProgramsModule,
   VelarSystemGoalModule,
-  VelarSystemMemoryPersistentModule,
+  VelarSystemMaterialsModule,
+  VelarSystemMemoryModule,
   VelarSystemStoreModule,
 } from '../../../dist/act/system/contract/surface.js'
 import { contextModule } from '../../../dist/act/system/impl/ContextModule.js'
@@ -33,14 +32,16 @@ import {
   programsModule,
   storeModule,
 } from '../../../dist/act/system/index.js'
-import { MemoryLimits } from '../../../dist/memory/index.js'
 import { verifyModule } from '../../runtime/test/support/module-contract.mjs'
 test('INV-1 memory 的实际操作与模板一致', () =>
-  verifyModule(memoryModule, new URL('../memory-template.js', import.meta.url)))
-test('INV-1 本地 memory 的实际操作与模板一致', () =>
   verifyModule(
-    { create: (host) => memoryModule.create(host, false) },
-    new URL('../memory-local-template.js', import.meta.url)
+    { create: (host) => memoryModule.create({ ...host, longTermMemory: {} }, 'memory') },
+    new URL('../memory-template.js', import.meta.url)
+  ))
+test('INV-1 materials 的实际操作与模板一致', () =>
+  verifyModule(
+    { create: (host) => memoryModule.create(host, 'materials') },
+    new URL('../materials-template.js', import.meta.url)
   ))
 test('INV-1 modules 的实际操作与模板一致', () =>
   verifyModule(modulesModule, new URL('../modules-template.js', import.meta.url)))
@@ -115,19 +116,15 @@ test('INV-20 声明里写给模型的上限与常量表一致', () => {
   assert.deepEqual(VelarProgramsModule.operations.publish.allowedModes, ['execute'])
   assert.equal(VelarProgramsModule.operations.list.effects, 'none')
   assert.equal(VelarProgramsModule.operations.describe.effects, 'none')
-  documented(VelarSystemMemoryPersistentModule, [
+  documented(VelarSystemMaterialsModule, [
     `through 固定目录快照的结束序号；limit 每页最多 ${WorkspaceLimits.maxPage} 项`,
     `一页最多 ${ContextLimits.readChars} 个字符。读取不续租`,
     `最多 ${MemoryReadLimits.pointerChars} 个字符`,
-    `key 1 到 ${WorkspaceLimits.keyChars} 个字符`,
-    `title 最多 ${WorkspaceLimits.titleChars} 个字符，body 最多 ${WorkspaceLimits.bodyChars} 个字符，sources 是它依据的原文引用（最多 ${WorkspaceLimits.sources} 条）`,
-    `focus 是接下来要推进的工作（1 到 ${OrganizeLimits.focusChars} 个字符）`,
-    `不能释放的原文引用（最多 ${OrganizeLimits.preserve} 条）`,
-    `成功业务回合数（1 到 ${ScriptLeaseLimits.maxTurns}）`,
-    `limit 默认 ${MemoryRecallLimits.page}、最多 ${MemoryRecallLimits.maxPage}。`,
-    `最多 ${MemoryLimits.idChars} 个字符；标题最多 ${MemoryLimits.titleChars} 个字符、描述最多 ${MemoryLimits.descriptionChars} 个字符`,
-    `正文最多 ${MemoryLimits.contentChars} 个字符`,
-    `最多 ${MemoryLimits.tagCount} 个，每个最多 ${MemoryLimits.tagChars} 个字符`,
+  ])
+  documented(VelarSystemMemoryModule, [
+    `query 最多 ${MemoryRecallLimits.queryChars} 个字符`,
+    `text 最多 ${MemoryRecallLimits.textChars} 个字符`,
+    `最多 ${MemoryRecallLimits.idChars} 字符`,
   ])
   documented(VelarSystemStoreModule, [
     `只列当前任务在用的空间；limit 每页最多 ${StoreLimits.maxPage} 个`,

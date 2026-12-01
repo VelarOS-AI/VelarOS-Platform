@@ -35,7 +35,7 @@ const removal = store.prepareRemove({ id: 'release-flow' })
 declare const storage: ContextStorage
 declare const runner: CodeRunnerApi
 declare const binding: VelarosRuntimeOptions['binding']
-export const runtime = await createRuntime({ storage, runner, binding, memory: (sessionId) => store.scope(scopeOfSession(sessionId)) })
+export const runtime = await createRuntime({ storage, runner, binding, prepareSession: async ({sessionId}) => ({ memory: { primary: "project", scopes: { project: store.scope(scopeOfSession(sessionId)) } } }) })
 ```
 
 ## 入口

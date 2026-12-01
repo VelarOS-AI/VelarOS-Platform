@@ -755,7 +755,7 @@ for (const scenario of [
               }
             yield turn(request, {
               execute: {
-                source: `import {memory} from 'velaros:system';import {view} from 'velaros:images';for(const ref of ${JSON.stringify(results)})await memory.release({ref});await view({files:${JSON.stringify(remaining)}});`,
+                source: `import {materials} from 'velaros:system';import {view} from 'velaros:images';for(const ref of ${JSON.stringify(results)})await materials.release({ref});await view({files:${JSON.stringify(remaining)}});`,
               },
             })
             yield { type: 'finish', reason: 'stop' }

@@ -1912,7 +1912,12 @@ export class ProgramContext implements ProgramContextApi {
           deferred: eligible && !attached,
           label,
           resultRef: lease.ref,
-          read: { module: 'velaros:system', export: 'memory', operation: 'read', input: { ref } },
+          read: {
+            module: 'velaros:system',
+            export: 'materials',
+            operation: 'read',
+            input: { ref },
+          },
         })
       }
       const hasNative =
@@ -2031,7 +2036,7 @@ export class ProgramContext implements ProgramContextApi {
         location: { executionId: lease.executionId, pointer: '/' },
         read: {
           module: 'velaros:system',
-          export: 'memory',
+          export: 'materials',
           operation: 'read',
           ref: lease.ref,
         },
@@ -2157,7 +2162,12 @@ export class ProgramContext implements ProgramContextApi {
           deferred: observationEligible(index) && !observationAttached(index),
           label: observationImages[index]?.label,
           resultRef: observation?.id,
-          read: { module: 'velaros:system', export: 'memory', operation: 'read', input: { ref } },
+          read: {
+            module: 'velaros:system',
+            export: 'materials',
+            operation: 'read',
+            input: { ref },
+          },
         })
     }
     const required = new Map(
@@ -2338,7 +2348,7 @@ export class ProgramContext implements ProgramContextApi {
             : undefined,
         read: {
           module: 'velaros:system',
-          export: 'memory',
+          export: 'materials',
           operation: 'read',
           input: { ref: observation?.id },
         },
@@ -2381,7 +2391,7 @@ export class ProgramContext implements ProgramContextApi {
           previewed: previousPreview?.count ?? shown,
           read: {
             module: 'velaros:system',
-            export: 'memory',
+            export: 'materials',
             operation: 'read',
             input: { ref: batch.ref },
           },

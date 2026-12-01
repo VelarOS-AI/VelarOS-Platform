@@ -298,7 +298,7 @@ test('INV-23 同一已打开会话安装后下一次执行即用，宿主授权�
   assert.equal((await f.registry.list()).revision, 1)
 })
 
-test('INV-23 首帧获知当前 npm，安装升级回滚删除后的模型帧立即更新', async (t) => {
+test('INV-23 首帧默认提供 npm，宿主自备 Node 时安装升级回滚删除后的模型帧立即更新', async (t) => {
   const f = await fixture(t)
   const frames = []
   const changes = [
@@ -309,8 +309,8 @@ test('INV-23 首帧获知当前 npm，安装升级回滚删除后的模型帧立
   ]
   const runtime = await createRuntime({
     storage: await createTestStorage(f.dataDir),
-    packageEnvironment: f.registry,
     node: f.node,
+    prepareSession: async () => ({ node: f.node }),
 
     context: { maintenance: false },
     model: {

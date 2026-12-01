@@ -3,6 +3,7 @@ export type { StoreModuleApi, StoreSessionApi } from './contract/provides.js'
 export type { ProgramsModuleApi } from './contract/provides.js'
 export type { EnvironmentModuleApi, EnvironmentRegistryApi } from './contract/provides.js'
 export type { ExecutionsModuleApi } from './contract/provides.js'
+export type { MemoryChangeReceipt, MemoryScopeKind } from './types/memory.js'
 export type {
   ContextCandidateValidator,
   ContextMaintenanceHost,
@@ -14,6 +15,8 @@ export type {
   ProgramCatalogPort,
   ProgramsHost,
   ProgramsOperationContext,
+  SessionMemoryAccess,
+  SessionMemoryPort,
   SystemHost,
 } from './contract/requires.js'
 export type { StoreHost } from './contract/requires.js'
@@ -22,7 +25,6 @@ export type {
   ContextMaterialsPort,
   GoalLedger,
   GoalOperationContext,
-  MemoryOrganizerPort,
   ModuleCatalogPort,
   ModulesOperationContext,
   StoreOperationContext,

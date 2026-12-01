@@ -12,7 +12,7 @@ import { ProgramContext } from '../../../dist/act/runtime/impl/ProgramContext.js
 import { RecentContext } from '../../../dist/act/runtime/impl/RecentContext.js'
 
 import { baseText, done, marker, modelText, runtimeFrame } from './support/model-turn.mjs'
-import { createTestRuntime as createRuntime } from './support/runtime-fixture.mjs'
+import { createContextTestRuntime as createRuntime } from './support/runtime-fixture.mjs'
 
 const platformHasDefaultConfinement = process.platform === 'darwin' || process.platform === 'linux'
 
@@ -150,7 +150,7 @@ test('long user text is archived, summarized after intent extraction, and recove
           type: 'text',
           text: block(
             request,
-            `import {memory} from 'velaros:system';const {read}=memory;const tail=await read({ref:${JSON.stringify(goal.record.ref)},offset:${original.length - 100},limit:100});if(!tail.text.includes('只调查，不改文件'))throw new Error('tail');await memory.organize({focus:'压缩重复背景，保留图片和只调查约束'});`
+            `import * as contextFixture from 'test:context-fixture';import {materials} from 'velaros:system';const {read}=materials;const tail=await read({ref:${JSON.stringify(goal.record.ref)},offset:${original.length - 100},limit:100});if(!tail.text.includes('只调查，不改文件'))throw new Error('tail');await contextFixture.organize({focus:'压缩重复背景，保留图片和只调查约束'});`
           ),
         }
         yield { type: 'finish', reason: 'stop' }
@@ -898,7 +898,7 @@ test('INV-53 automatic folds preserve mechanical volumes without paid narration;
       }
       const organize =
         f.calls === 43
-          ? "import {memory} from 'velaros:system';await memory.organize({focus:'Narrate the sealed step outputs'});"
+          ? "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'Narrate the sealed step outputs'});"
           : ''
       yield {
         type: 'text',

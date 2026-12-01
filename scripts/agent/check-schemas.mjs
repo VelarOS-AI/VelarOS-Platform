@@ -42,8 +42,8 @@ try {
   }
   assert.deepEqual(runtime.describe('velaros:interaction').operations.ask.allowedModes, ['execute'])
   assert.match(
-    runtime.describe('velaros:system-memory-local').declarations,
-    /export function plan\(input: Partial<TaskCapsule>\)/u
+    runtime.describe('velaros:system-materials').declarations,
+    /export function read\(input: MemoryReadInput\)/u
   )
   console.log('Act schema gate: generated module surfaces, declarations and mode contract verified')
 } finally {

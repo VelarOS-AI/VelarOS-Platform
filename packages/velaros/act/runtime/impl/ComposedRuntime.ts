@@ -18,23 +18,22 @@ import type {
 } from '@velaros-ai/kernel'
 import { createOperationRuntime } from '@velaros-ai/kernel'
 import type { ModelDriver } from '@velaros-ai/model'
-import type { MemoryScopePort } from '@velaros-ai/velaros/memory'
 
-import { EvidenceModuleId } from '../../search/contract/constants.js'
+import { EvidenceModuleId, SearchModuleId } from '../../search/contract/constants.js'
 import type { AdvancedSearchApi } from '../../search/impl/AdvancedSearch.js'
 import { AdvancedSearch } from '../../search/impl/AdvancedSearch.js'
 import { ExecutionsModuleId } from '../../system/contract/constants.js'
 import {
   ContextMaterialsModuleId,
   GoalModuleId,
-  LocalMemoryModuleId,
+  MaterialsModuleId,
   MemoryModuleId,
   StoreModuleId,
   StoreReadModuleId,
   StoreWriteModuleId,
-  SystemMembers,
   SystemPackageSpecifier,
 } from '../../system/contract/constants.js'
+import type { SessionMemoryAccess } from '../../system/contract/requires.js'
 import type { StoreSessionApi } from '../../system/impl/StoreSession.js'
 import { StoreSession } from '../../system/impl/StoreSession.js'
 import { systemModules } from '../../system/impl/SystemModules.js'
@@ -48,6 +47,7 @@ import type { RuntimeSessionContext, VelarosRuntimeOptions } from '../contract/r
 import type { WorkflowBranch, WorkflowProvider } from '../types/inventory.js'
 import type { ActTracePage, ActTraceQuery } from '../types/trace.js'
 import { systemPackage } from '../utils/inventory.js'
+import { withPackageEnvironment } from '../utils/package-environment.js'
 import { prompt } from '../utils/prompts.generated.js'
 
 import { BudgetedModelDriver } from './BudgetedModelDriver.js'
@@ -111,7 +111,7 @@ class ComposedRuntime implements VelarosRuntime {
   private readonly diagnostics: RuntimeDiagnostics
   private readonly journal
   private readonly programAccess = new Map<string, RuntimeSessionAccess>()
-  private readonly memories = new Map<string, MemoryScopePort>()
+  private readonly memories = new Map<string, SessionMemoryAccess>()
   private readonly stores = new Map<string, StoreSessionApi>()
   private readonly openings = new Map<string, Promise<VelarosSession>>()
   private readonly lifetime = new AbortController()
@@ -130,6 +130,7 @@ class ComposedRuntime implements VelarosRuntime {
       },
     }
     const options = this.options
+    const searchUnavailable = () => options.runner.observationSupport?.().available === false
     if (
       options.modules.some(
         (module) =>
@@ -140,10 +141,7 @@ class ComposedRuntime implements VelarosRuntime {
     )
       throw new AppError('VALIDATION', '业务模块占用了系统保留身份')
     if (options.modules.some((module) => module.binding.moduleId === 'velaros:memory'))
-      throw new AppError(
-        'VALIDATION',
-        '长期记忆请通过 Runtime memory(sessionId) 装配到 velaros:system'
-      )
+      throw new AppError('VALIDATION', '请通过 prepareSession 返回 memory 来装配长期记忆')
     const journal = (this.journal = createContextInvocationJournal(options.storage))
     this.tools = new ModelToolRuntime({
       storage: options.storage,
@@ -332,6 +330,13 @@ class ComposedRuntime implements VelarosRuntime {
       beforeDispatch: async (invocation, descriptor, signal) => {
         if (!this.allows(invocation.sessionId, invocation.binding.moduleId))
           throw new AppError('CAPABILITY_DENIED', '当前会话没有此模块能力')
+        if (
+          this.search &&
+          invocation.binding.moduleId === SearchModuleId &&
+          invocation.operation === 'search' &&
+          searchUnavailable()
+        )
+          throw new AppError('UNAVAILABLE', '启动高级检索需要宿主的只读进程后端')
         await this.options.authorize?.(invocation, descriptor, signal)
         if (
           this.programAccess.get(invocation.sessionId)?.phase() === 'maintenance' &&
@@ -342,7 +347,8 @@ class ComposedRuntime implements VelarosRuntime {
         if (
           invocation.mode === 'observe' ||
           descriptor.effects !== 'write' ||
-          systemModules.owns(invocation.binding.moduleId)
+          (systemModules.owns(invocation.binding.moduleId) &&
+            invocation.binding.moduleId !== MemoryModuleId)
         )
           return
         const view = this.sessions.get(invocation.sessionId)?.view
@@ -380,16 +386,11 @@ class ComposedRuntime implements VelarosRuntime {
                 },
               }
             : undefined,
-          longTermMemory: options.memory
+          longTermMemory: options.prepareSession
             ? {
-                organize: Boolean(
-                  this.maintenance &&
-                  (options.model ||
-                    (options.context?.maintenance && options.context.maintenance.model))
-                ),
                 scope: (id) => {
                   const memory = this.memories.get(id)
-                  if (!memory) throw new AppError('UNAVAILABLE', '主会话长期记忆未装配')
+                  if (!memory) throw new AppError('UNAVAILABLE', '当前会话未装配长期记忆')
                   return memory
                 },
               }
@@ -398,6 +399,8 @@ class ComposedRuntime implements VelarosRuntime {
           agents: this.agents,
           widgets: options.widgets,
           allows: (id, module) => this.allows(id, module),
+          availableExports: (module) =>
+            module === SearchModuleId && searchUnavailable() ? ['profiles', 'read'] : undefined,
           search: this.search,
           journal,
           kernel: () => this.kernel,
@@ -428,16 +431,15 @@ class ComposedRuntime implements VelarosRuntime {
       offset = page.nextOffset
     }
     this.moduleIds = bindings.map((binding) => binding.moduleId)
-    this.binding = new SessionExecutionBinding(input.storage, input.binding, bindings)
+    this.binding = new SessionExecutionBinding(
+      input.storage,
+      input.binding,
+      bindings.filter(({ moduleId }) => !input.automaticModuleIds.includes(moduleId))
+    )
   }
 
   private allowedModuleIds(id: string): readonly string[] {
-    const scope = this.scopes.get(id)
-    if (!scope) return []
-    const memory = this.memoryModule(id, scope.kind)
-    return this.moduleIds.filter((module) =>
-      SystemMembers.memory.includes(module) ? module === memory : this.allows(id, module)
-    )
+    return this.moduleIds.filter((module) => this.allows(id, module))
   }
 
   public registerWorkflow(id: string, provider: WorkflowProvider): () => void {
@@ -482,8 +484,14 @@ class ComposedRuntime implements VelarosRuntime {
   private allows(id: string, module: string): boolean {
     const scope = this.scopes.get(id)
     if (!scope) return false
-    if (SystemMembers.memory.includes(module)) return module === this.memoryModule(id, scope.kind)
     if (this.options.moduleAccess?.(id, module) === false) return false
+    if (module === MemoryModuleId)
+      return (
+        (scope.kind === 'main' || scope.kind === 'agent') &&
+        this.memories.has(id) &&
+        this.programAccess.get(id)?.phase() !== 'maintenance'
+      )
+    if (module === MaterialsModuleId) return scope.kind !== 'context'
     if (module === ExecutionsModuleId) return true
     if (module === GoalModuleId) return scope.kind === 'main'
     if (module === ContextMaterialsModuleId)
@@ -515,24 +523,10 @@ class ComposedRuntime implements VelarosRuntime {
     return module !== 'velaros:evidence'
   }
 
-  private memoryModule(
-    id: string,
-    kind: 'main' | 'search' | 'agent' | 'context'
-  ): Optional<string> {
-    if (kind === 'context') return undefined
-    const canOrganize =
-      this.maintenance &&
-      (this.taskModels.has(id) ||
-        (this.options.context?.maintenance && this.options.context.maintenance.model)) &&
-      (kind === 'main' ||
-        (kind === 'agent' && (this.options.modelTools?.maxDepth ?? ModelToolLimits.maxDepth) >= 2))
-    return SystemMembers.memory.find(
-      (module) =>
-        (module === LocalMemoryModuleId ||
-          (module === MemoryModuleId ? canOrganize : kind === 'main' && this.memories.has(id))) &&
-        this.moduleIds.includes(module) &&
-        this.options.moduleAccess?.(id, module) !== false
-    )
+  private sessionNode(prepared: RuntimeSessionContext['node']): RuntimeSessionContext['node'] {
+    if (!prepared) return this.options.node
+    const registry = this.options.packageEnvironment
+    return registry ? withPackageEnvironment(prepared, registry) : prepared
   }
 
   private async openChild(job: AgentJob, input: Optional<AgentStart>, signal: AbortSignal) {
@@ -596,7 +590,8 @@ class ComposedRuntime implements VelarosRuntime {
         activity.signal
       )
       activity.signal.throwIfAborted()
-      const node = profile.node ? (prepared?.node ?? this.options.node) : undefined
+      if (prepared?.memory) this.memories.set(job.sessionId, prepared.memory)
+      const node = profile.node ? this.sessionNode(prepared?.node) : undefined
       materials = node ? new ChildTaskMaterials(this.options.storage, node.directory) : undefined
       parentTask = await materials?.open(job, activity.signal)
       session = new RuntimeSession(job.sessionId, {
@@ -615,9 +610,10 @@ class ComposedRuntime implements VelarosRuntime {
         ]
           .filter(Boolean)
           .join('\n'),
-        maintain: this.allows(job.sessionId, MemoryModuleId)
-          ? (input, signal) => this.maintenance!.maintain(job.sessionId, input, signal)
-          : undefined,
+        maintain:
+          this.maintenance && (this.options.modelTools?.maxDepth ?? ModelToolLimits.maxDepth) >= 2
+            ? (input, signal) => this.maintenance!.maintain(job.sessionId, input, signal)
+            : undefined,
         stores: this.stores.get(job.sessionId),
         packages: (modules) => [systemPackage(modules)],
         workflow: (signal) => this.workflow(job.sessionId, signal),
@@ -655,6 +651,7 @@ class ComposedRuntime implements VelarosRuntime {
       this.scopes.delete(job.sessionId)
       this.stores.delete(job.sessionId)
       this.taskModels.delete(job.sessionId)
+      this.memories.delete(job.sessionId)
       const failures = settled.flatMap((result) =>
         result.status === 'rejected' ? [result.reason] : []
       )
@@ -709,6 +706,7 @@ class ComposedRuntime implements VelarosRuntime {
       this.scopes.delete(job.sessionId)
       this.stores.delete(job.sessionId)
       this.taskModels.delete(job.sessionId)
+      this.memories.delete(job.sessionId)
       const failures = cleanup.flatMap((result) =>
         result.status === 'rejected' ? [result.reason] : []
       )
@@ -752,6 +750,7 @@ class ComposedRuntime implements VelarosRuntime {
         this.scopes.delete(job.sessionId)
         this.stores.delete(job.sessionId)
         this.taskModels.delete(job.sessionId)
+        this.memories.delete(job.sessionId)
         const failures = results.flatMap((result) =>
           result.status === 'rejected' ? [result.reason] : []
         )
@@ -900,15 +899,14 @@ class ComposedRuntime implements VelarosRuntime {
           if (this.closing) throw new AppError('CLOSED', '运行时已关闭')
           this.stores.set(id, stores)
         }
-        const memory = this.options.memory?.(id)
-        if (memory) this.memories.set(id, memory)
+        if (prepared?.memory) this.memories.set(id, prepared.memory)
         this.scopes.set(id, { kind: 'main' })
         this.tools.root(id)
         if (this.options.model) this.taskModels.set(id, this.options.model)
         session = new RuntimeSession(id, {
           promptLanguage: this.options.promptLanguage,
           readHistory: (read) => this.readHistory(id, read),
-          node: prepared?.node ?? this.options.node,
+          node: this.sessionNode(prepared?.node),
           instructions: prepared?.instructions ?? this.options.instructions,
           executionDepth: this.options.executionDepth,
           residentModules: this.options.residentModules,

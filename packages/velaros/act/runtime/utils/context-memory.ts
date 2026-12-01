@@ -727,7 +727,7 @@ function frameDisplay(body: string, promptLanguage?: 'en' | 'zh'): MemoryFrameDi
       stateDetails: {
         ref: state.ref,
         pointers: projection.details,
-        recall: { module: 'velaros:system', export: 'memory', operation: 'read' },
+        recall: { module: 'velaros:system', export: 'materials', operation: 'read' },
       },
     }
     frame.memoryStatus.decisionState = {

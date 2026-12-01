@@ -26,7 +26,7 @@ export function historyReference(record: ContextRecord): string {
     reason: 'lease-expired-or-released',
     read: {
       module: 'velaros:system',
-      export: 'memory',
+      export: 'materials',
       operation: 'read',
       input: { ref: record.ref },
     },

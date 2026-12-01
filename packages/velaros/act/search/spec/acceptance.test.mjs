@@ -225,7 +225,7 @@ test('INV-3 搜索模板保留局部报告、分页失败项和真实证据版�
   assert.equal(result.value.last.modelCalled, false)
   assert.deepEqual(
     result.calls.map(({ operation }) => operation),
-    ['profiles', 'search', 'read', 'read', 'read']
+    ['search', 'read', 'read', 'read']
   )
 })
 

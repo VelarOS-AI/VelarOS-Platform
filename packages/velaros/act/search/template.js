@@ -5,9 +5,7 @@ import { profiles, search, read } from 'velaros:search'
 async function availableProfiles() { return profiles() }
 // execute：新建或续查有界高级搜索；profile 可省略以使用宿主默认档位。
 async function investigate(query = '定位登录状态更新路径') {
- const available=await profiles()
- const profile=available.find(item=>item.default)?.name
- return searchSummary(await search({query,profile}))
+ return searchSummary(await search({query}))
 }
 async function continueSearch(ref) { return searchSummary(await search({resume:ref,query:'继续检查未覆盖的分支'})) }
 // 正文留在可召回的证据里；主线保留结论、缺口、覆盖范围、真实用量与续查身份，partial 不能只输出发现列表。

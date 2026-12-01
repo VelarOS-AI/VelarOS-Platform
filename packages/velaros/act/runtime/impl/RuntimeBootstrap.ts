@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import type { ActRunLimits } from '@velaros-ai/agent'
 import {
   isArray,
@@ -14,8 +16,10 @@ import type { OperationModuleDefinition } from '@velaros-ai/kernel'
 import type { CodeRunnerApi } from '@velaros-ai/script'
 import { createNodeCodeRunner } from '@velaros-ai/script'
 
-import { SystemCatalogLimits } from '../../system/contract/constants.js'
-import { VelarosRunLimits } from '../contract/constants.js'
+import { EvidenceModuleId, SearchModuleId } from '../../search/contract/constants.js'
+import { EnvironmentModuleId, SystemCatalogLimits } from '../../system/contract/constants.js'
+import { createEnvironmentRegistry } from '../../system/impl/EnvironmentRegistry.js'
+import { DefaultEvidenceSearch, VelarosRunLimits } from '../contract/constants.js'
 import type { VelarosRuntimeOptions } from '../contract/requires.js'
 import { withPackageEnvironment } from '../utils/package-environment.js'
 
@@ -33,25 +37,22 @@ export interface RuntimeBootstrapOptions extends Omit<
   readonly runner: CodeRunnerApi
   /** 实际挂载的业务模块。 */
   readonly modules: readonly OperationModuleDefinition[]
+  /** 由现有端口派生的内置能力，不改变宿主显式配置的会话绑定。 */
+  readonly automaticModuleIds: readonly string[]
   /** 完整主运行预算。 */
   readonly limits: ActRunLimits
 }
 
 class RuntimeBootstrap implements RuntimeBootstrapApi {
   public async prepare(options: VelarosRuntimeOptions): Promise<RuntimeBootstrapOptions> {
-    for (const retired of ['workspace', 'project', 'skills', 'dataDir'])
+    for (const retired of ['workspace', 'project', 'skills', 'dataDir', 'memory'])
       if (Object.hasOwn(options, retired))
         throw new AppError('VALIDATION', `已删除隐式装配配置 ${retired}，请显式注入能力与环境`)
     if (options.model && !isFunction(options.model.stream))
       throw new AppError('VALIDATION', '基础 Runtime 只接收已解析 ModelDriver')
-    for (const configuration of [
-      options.agents,
-      options.search,
-      options.memory,
-      options.packageEnvironment,
-    ])
+    for (const configuration of [options.agents, options.search, options.packageEnvironment])
       if (isBoolean(configuration))
-        throw new AppError('VALIDATION', '能力配置必须显式提供端口，省略即不装配')
+        throw new AppError('VALIDATION', '能力配置需要提供端口，不能使用布尔开关')
     if (
       options.resources &&
       (new Set(options.resources).size !== options.resources.length ||
@@ -123,10 +124,39 @@ class RuntimeBootstrap implements RuntimeBootstrapApi {
       throw new AppError('VALIDATION', '纯快照提供者身份不能重复')
     if (options.packageEnvironment && !options.node)
       throw new AppError('VALIDATION', '持久 npm 环境需要标准 Node 执行口')
+    const packageEnvironment =
+      options.packageEnvironment ??
+      (options.node?.npm
+        ? createEnvironmentRegistry({
+            directory: join(options.node.directory, 'environments', 'default'),
+            npm: options.node.npm,
+            reservedPackages: options.node.runtime?.packages.map(({ name }) => name),
+          })
+        : undefined)
     const node =
-      options.node && options.packageEnvironment
-        ? withPackageEnvironment(options.node, options.packageEnvironment)
+      options.node && packageEnvironment
+        ? withPackageEnvironment(options.node, packageEnvironment)
         : options.node
+    const model = options.model
+    const search =
+      options.search ??
+      (model && !isEmpty(sources)
+        ? {
+            model,
+            defaultProfile: 'standard',
+            profiles: {
+              standard: {
+                ...DefaultEvidenceSearch,
+                modelTokens: model.limits.contextTokens * DefaultEvidenceSearch.modelCalls,
+                finalizationTokens: model.limits.contextTokens,
+                outputTokens: Math.min(
+                  model.limits.outputTokens,
+                  DefaultEvidenceSearch.outputTokens
+                ),
+              },
+            },
+          }
+        : undefined)
     if (!node && Object.values(options.agents?.profiles ?? {}).some((profile) => profile.node))
       throw new AppError('VALIDATION', '子任务的标准 Node 范围需要宿主先给父任务提供 Node 环境')
     return {
@@ -134,7 +164,13 @@ class RuntimeBootstrap implements RuntimeBootstrapApi {
       binding: Object.freeze({ ...options.binding }),
       resources: options.resources ? [...options.resources] : undefined,
       modules,
+      automaticModuleIds: [
+        ...(packageEnvironment && !options.packageEnvironment ? [EnvironmentModuleId] : []),
+        ...(search && !options.search ? [SearchModuleId, EvidenceModuleId] : []),
+      ],
       node,
+      packageEnvironment,
+      search,
       runner: node
         ? createNodeCodeRunner({
             cwd: node.cwd,

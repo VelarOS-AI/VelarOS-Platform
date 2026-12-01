@@ -12,7 +12,7 @@ import { VelarContextMaterialsModule } from '../../../dist/act/system/contract/s
 import { ContextMaintenanceState } from '../../../dist/act/system/impl/ContextMaintenanceState.js'
 
 import { baseText, done } from './support/model-turn.mjs'
-import { createTestRuntime as createRuntime } from './support/runtime-fixture.mjs'
+import { createContextTestRuntime as createRuntime } from './support/runtime-fixture.mjs'
 
 const signal = new AbortController().signal
 const platformHasDefaultConfinement = process.platform === 'darwin' || process.platform === 'linux'
@@ -584,7 +584,7 @@ test(
     })
     const saved = await f.session.execute({
       source:
-        "import {memory} from 'velaros:system';await memory.update({key:'protected',baseRevision:0,body:'Keep the primary evidence'});await memory.organize({focus:'Preserve original evidence'});",
+        "import * as contextFixture from 'test:context-fixture';await contextFixture.update({key:'protected',baseRevision:0,body:'Keep the primary evidence'});await contextFixture.organize({focus:'Preserve original evidence'});",
     })
     assert.equal(saved.result.failed, undefined, JSON.stringify(saved))
     const primary = (await f.storage.load('root')).records.findLast(
@@ -689,7 +689,7 @@ for(const ref of [${JSON.stringify(audit.ref)},{sessionId:'unrelated',id:'secret
     await f.session.view.settle([])
     await f.session.view.end()
     await f.session.execute({
-      source: `import {memory} from 'velaros:system';await memory.organize({focus:${JSON.stringify('f'.repeat(900) + marker + 'g'.repeat(900))}});`,
+      source: `import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:${JSON.stringify('f'.repeat(900) + marker + 'g'.repeat(900))}});`,
     })
     await runTool(f)
     const state = await f.storage.load('root')
@@ -730,7 +730,7 @@ test(
       if (++mainCalls === 1) {
         yield execute(
           request,
-          "import {memory} from 'velaros:system'; await memory.organize({focus:'Keep verified progress'});"
+          "import * as contextFixture from 'test:context-fixture'; await contextFixture.organize({focus:'Keep verified progress'});"
         )
         yield finish
       } else yield* done(request)
@@ -978,7 +978,7 @@ test(
     )
     await f.session.execute({
       source:
-        "import {memory} from 'velaros:system'; await memory.organize({focus:'Review progress'});",
+        "import * as contextFixture from 'test:context-fixture'; await contextFixture.organize({focus:'Review progress'});",
     })
     await runTool(f)
     assert.equal(calls, 2)
@@ -1043,7 +1043,7 @@ test(
     await f.session.context.append({ kind: 'assistant', body: 'Verified records\n'.repeat(1500) })
     await f.session.execute({
       source:
-        "import {memory} from 'velaros:system'; await memory.organize({focus:'Review progress'});",
+        "import * as contextFixture from 'test:context-fixture'; await contextFixture.organize({focus:'Review progress'});",
     })
     await runTool(f)
     assert.equal(recovered, true)
@@ -1103,7 +1103,7 @@ test(
             code = `import {submit} from 'velaros:context-materials';console.log(await submit(${JSON.stringify(candidate)}));`
           } else if (++mainCalls === 1) {
             code =
-              "import {memory} from 'velaros:system';console.log('Observed source records; verification remains pending. '.repeat(1200));await memory.organize({focus:'Preserve the complete task'});"
+              "import * as contextFixture from 'test:context-fixture';console.log('Observed source records; verification remains pending. '.repeat(1200));await contextFixture.organize({focus:'Preserve the complete task'});"
           }
           const chunks = [
             { type: 'stream-start', warnings: [] },
@@ -1241,7 +1241,7 @@ test(
     const f = await setupTool(t, driver(done), maintenance)
     await f.session.execute({
       source:
-        "import {memory} from 'velaros:system';await memory.organize({focus:'Preserve original constraints'});",
+        "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'Preserve original constraints'});",
     })
     await runTool(f, original)
     const state = await f.storage.load('root')
@@ -1338,7 +1338,7 @@ test('native maintenance locally sizes its initial evidence using the standard p
   })
   await f.session.execute({
     source:
-      "import {memory} from 'velaros:system'; await memory.organize({focus:'Preserve verified progress'});",
+      "import * as contextFixture from 'test:context-fixture'; await contextFixture.organize({focus:'Preserve verified progress'});",
   })
   await runTool(f, original)
   const state = await f.storage.load('root')
@@ -1501,7 +1501,7 @@ test('fitting large notes permit successful business turns without paid pressure
   )
   await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';await memory.update({key:'large',baseRevision:0,body:'x'.repeat(2400)});",
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.update({key:'large',baseRevision:0,body:'x'.repeat(2400)});",
   })
   await runTool(f)
   assert.equal(mainCalls, 3)
@@ -1565,7 +1565,7 @@ test('data maintenance has only fixed-snapshot reads and cannot discover system 
   )
   const receipt = await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';await memory.organize({focus:'next investigate'});",
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'next investigate'});",
   })
   assert(receipt.checked)
   await runTool(f)
@@ -1648,7 +1648,7 @@ test('a changed parent snapshot ends maintenance before another model call and r
   )
   await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';await memory.organize({focus:'keep current progress'});",
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'keep current progress'});",
   })
   await runTool(f)
   assert.equal(toolCalls, 1)
@@ -1744,7 +1744,7 @@ test('failed maintenance falls back to reference projection and is not retried o
   )
   await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';await memory.organize({focus:'Review the available evidence'});",
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'Review the available evidence'});",
   })
   await runTool(f)
   assert.equal(mainCalls, 1)
@@ -1840,7 +1840,7 @@ test('organize persists semantic intent and automatically reports its request id
   )
   const first = await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';import {output} from 'velaros';output(await memory.organize({focus:'Fix login; keep constraints'}));",
+      "import * as contextFixture from 'test:context-fixture';import {output} from 'velaros';output(await contextFixture.organize({focus:'Fix login; keep constraints'}));",
   })
   assert.equal(first.result.value.default.status, 'scheduled')
   const id = first.result.value.default.requestId
@@ -1970,7 +1970,7 @@ test('organize plus done delivers the actual outcome in another main request bef
       if (++calls === 1) {
         yield {
           type: 'text',
-          text: `${execute(request, "import {memory} from 'velaros:system';await memory.organize({focus:'Verify next steps'});").text}\n${request.protocol.match(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/)[1]} done`,
+          text: `${execute(request, "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'Verify next steps'});").text}\n${request.protocol.match(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/)[1]} done`,
         }
         yield finish
       } else {
@@ -1998,7 +1998,7 @@ test('failed organize is reported automatically without discarding primary notes
       if (++calls === 1) {
         yield execute(
           request,
-          "import {memory} from 'velaros:system';await memory.update({key:'plan',baseRevision:0,body:'Run failing tests'});await memory.organize({focus:'Inspect failure'});"
+          "import * as contextFixture from 'test:context-fixture';await contextFixture.update({key:'plan',baseRevision:0,body:'Run failing tests'});await contextFixture.organize({focus:'Inspect failure'});"
         )
         yield finish
       } else {
@@ -2031,11 +2031,11 @@ test('organize validates preserve scope, coalesces a pending request and keeps e
   )
   const note = await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';import {output} from 'velaros';output(await memory.update({key:'critical',baseRevision:0,body:'Keep this constraint'}));",
+      "import * as contextFixture from 'test:context-fixture';import {output} from 'velaros';output(await contextFixture.update({key:'critical',baseRevision:0,body:'Keep this constraint'}));",
   })
   const ref = note.result.value.default.ref
   const result = await f.session.execute({
-    source: `import {memory} from 'velaros:system';import {output} from 'velaros';const first=await memory.organize({focus:'First',preserve:[${JSON.stringify(ref)}]});const second=await memory.organize({focus:'Next'});output({first,second});`,
+    source: `import * as contextFixture from 'test:context-fixture';import {output} from 'velaros';const first=await contextFixture.organize({focus:'First',preserve:[${JSON.stringify(ref)}]});const second=await contextFixture.organize({focus:'Next'});output({first,second});`,
   })
   assert(!result.result.failed)
   assert.equal(
@@ -2044,11 +2044,12 @@ test('organize validates preserve scope, coalesces a pending request and keeps e
   )
   const bad = await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';await memory.organize({preserve:[{sessionId:'elsewhere',id:'unknown'}]});",
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({preserve:[{sessionId:'elsewhere',id:'unknown'}]});",
   })
   assert(bad.result.failed)
   const unknownField = await f.session.execute({
-    source: "import {memory} from 'velaros:system';await memory.organize({targetChars:1});",
+    source:
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({targetChars:1});",
   })
   assert.match(unknownField.result.failed.message, /多了不认识的字段 targetChars/)
   await runTool(f)
@@ -2082,7 +2083,7 @@ test('a new logical task does not consume a previous pending organization reques
   )
   await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';await memory.organize({focus:'obsolete focus'});",
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'obsolete focus'});",
   })
   await runTool(f, { text: 'New independent task', task: 'new' })
   assert.equal(tools, 0)
@@ -2113,7 +2114,7 @@ test('automatic pressure and a fresh organize request do not inherit an already 
   )
   await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';await memory.organize({focus:'obsolete stage-specific action'});",
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'obsolete stage-specific action'});",
   })
   await runTool(f)
   assert.deepEqual(focuses, ['obsolete stage-specific action'])
@@ -2123,7 +2124,7 @@ test('automatic pressure and a fresh organize request do not inherit an already 
   assert.notEqual(focuses[1], 'obsolete stage-specific action')
   const result = await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';import {output} from 'velaros';output(await memory.organize({}));",
+      "import * as contextFixture from 'test:context-fixture';import {output} from 'velaros';output(await contextFixture.organize({}));",
   })
   assert(!result.result.failed)
   assert.equal(result.result.value.default.focus, '')
@@ -2218,7 +2219,8 @@ test('a maintenance patch error is corrected within the same leaf before publica
     maintenance
   )
   await f.session.execute({
-    source: "import {memory} from 'velaros:system';await memory.organize({focus:'keep the task'});",
+    source:
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'keep the task'});",
   })
   await runTool(f)
   assert.equal(calls, 2)
@@ -2254,7 +2256,7 @@ test('successful maintenance clears a recovered protocol error from its terminal
   )
   await f.session.execute({
     source:
-      "import {memory} from 'velaros:system'; await memory.organize({focus:'Preserve the goal'});",
+      "import * as contextFixture from 'test:context-fixture'; await contextFixture.organize({focus:'Preserve the goal'});",
   })
   await runTool(f)
   assert.equal(calls, 2)
@@ -2293,7 +2295,7 @@ test(
     )
     await f.session.execute({
       source:
-        "import {memory} from 'velaros:system';await memory.organize({focus:'preserve the task'});",
+        "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'preserve the task'});",
     })
     await runTool(f)
     assert.equal(calls, 2)
@@ -2525,7 +2527,7 @@ test('INV-34 maintenance receives parent goals directly and acknowledges their e
   )
   await f.session.execute({
     source:
-      "import {memory} from 'velaros:system';await memory.organize({focus:'keep host revision order'});",
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'keep host revision order'});",
   })
   await runTool(f, goal)
   assert.equal(calls, 1)
@@ -2566,7 +2568,7 @@ test(
     )
     await f.session.execute({
       source:
-        "import {memory} from 'velaros:system';await memory.organize({focus:'finish the candidate'});",
+        "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({focus:'finish the candidate'});",
     })
     await runTool(f)
     assert.equal(calls, 2)

@@ -2,16 +2,14 @@
 
 <!-- 由 scripts/script/act-catalog.mjs 从 surfaces.mjs 的登记与生成的模型面写出，不要手改。 -->
 
-当前共 18 种合同投影、102 个投影操作、60 项去重后的用法。系统包 `velaros:system` 有 7 个成员（modules、environment、programs、executions、goal、memory、store），每个成员按宿主装配与会话授权挂上其中一种投影；实际可用项由宿主配置、会话作用域和当前授权决定。
+当前共 16 种合同投影、76 个投影操作、56 项去重后的用法。系统包 `velaros:system` 有 8 个成员（modules、environment、programs、executions、goal、memory、materials、store），每个成员按宿主装配与会话授权挂上其中一种投影；实际可用项由宿主配置、会话作用域和当前授权决定。
 
 | 目录 | 模型操作 | 可用条件 | 使用模板 |
 | --- | --- | --- | --- |
 | [system/ — system-environment](system/README.md) | `list`、`search`、`describe`、`apply`、`rollback` | 宿主绑定持久 npm 环境，沿用会话权限 | [environment-template.js](system/environment-template.js) |
 | [system/ — system-goal](system/README.md) | `get`、`update` | 主会话 | [goal-template.js](system/goal-template.js) |
-| [system/ — system-memory-local](system/README.md) | `updateActive`、`list`、`read`、`update`、`retain`、`release` | 搜索或未启用整理的会话 | [memory-local-template.js](system/memory-local-template.js) |
-| [system/ — system-memory](system/README.md) | `updateActive`、`list`、`read`、`update`、`retain`、`release`、`organize` | 具备整理模型的主线或业务子任务 | [memory-template.js](system/memory-template.js) |
-| [system/ — system-memory-persistent-local](system/README.md) | `recall`、`save`、`remove`、`updateActive`、`list`、`read`、`update`、`retain`、`release` | 主线宿主配置 memory，没有整理模型 | [memory-local-template.js](system/memory-local-template.js) + [memory-long-term-template.js](system/memory-long-term-template.js) |
-| [system/ — system-memory-persistent](system/README.md) | `recall`、`save`、`remove`、`updateActive`、`list`、`read`、`update`、`retain`、`release`、`organize` | 主线宿主配置 memory，且具备整理模型 | [memory-template.js](system/memory-template.js) + [memory-long-term-template.js](system/memory-long-term-template.js) |
+| [system/ — system-materials](system/README.md) | `list`、`read`、`release` | 当前任务授权的材料和执行回执 | [materials-template.js](system/materials-template.js) |
+| [system/ — system-memory](system/README.md) | `recall`、`save`、`remove` | 宿主授权长期记忆的会话 | [memory-template.js](system/memory-template.js) |
 | [system/ — system-store](system/README.md) | `list`、`keys`、`get`、`events`、`read`、`subscribe`、`ack`、`watch`、`publish`、`share`、`set`、`remove`、`create` | 获配创建空间能力 | [store-template.js](system/store-template.js) |
 | [system/ — system-store-write](system/README.md) | `list`、`keys`、`get`、`events`、`read`、`subscribe`、`ack`、`watch`、`publish`、`share`、`set`、`remove` | 获配空间写入范围 | [store-write-template.js](system/store-write-template.js) |
 | [system/ — system-store-read](system/README.md) | `list`、`keys`、`get`、`events`、`read`、`subscribe`、`ack`、`watch` | 共享空间只读授权 | [store-read-template.js](system/store-read-template.js) |
@@ -47,18 +45,14 @@ output(usage.template, { type: 'code' }); // 按需读取模型用法；精确�
 | `system.environment.describe` | `observe`、`execute` | `none` | 查询包名、版本、Node 要求和依赖。package 最多 256 字符；最多返回 20 个版本，超出时缩小版本范围。 |
 | `system.environment.apply` | `execute` | `write` | 按 list 的 baseRevision 安装、升级、替换或卸载，install 和 remove 各最多 32 项，规格最多 256 字符，删除包名最多 214 字符。支持 registry 包、版本范围、标签与 npm alias。allowScripts 默认 false，需要构建时可显式开启，仍经宿主权限检查。发布完成后下一次执行自动使用新版本；失败保留原环境。 |
 | `system.environment.rollback` | `execute` | `write` | 将 list.history 中的 revision 发布成新版本，baseRevision 必须是当前版本。下一次执行生效。 |
-| `system.goal.get` | `observe`、`execute` | `none` | 读当前目标的完整正文与状态：从未建立过时是 null，用户删掉的目标以 removed 状态的墓碑返回。 工作帧里的 objectiveInRecord、reasonInRecord 是原文引用，不代表正文已读；可按其中的 ref、pointer 用 memory.read 分页读取。 |
+| `system.goal.get` | `observe`、`execute` | `none` | 读当前目标的完整正文与状态：从未建立过时是 null，用户删掉的目标以 removed 状态的墓碑返回。 工作帧里的 objectiveInRecord、reasonInRecord 是原文引用，不代表正文已读；可按其中的 ref、pointer 用 materials.read 分页读取。 |
 | `system.goal.update` | `execute` | `write` | 建立、暂停、恢复或结束目标；先 get 拿到 revision，版本变了就重新读取再改。 |
-| `system.memory.updateActive` | `execute` | `write` | 按当前版本和 ID 解决或取代旧 question；只接受真实用户原文或执行结果引文，不修改用户约束、不启动整理模型。回执给出提交版本及取代后的新 ID；不会把待核对用户输入标成已审阅。 |
-| `system.memory.list` | `observe`、`execute` | `none` | 按种类与标题分页查当前任务的材料：只有引用、位置、大小与笔记版本。 |
-| `system.memory.read` | `observe`、`execute` | `none` | 按引用分页读原文：输入、源码、结果、笔记与材料都用它。 |
-| `system.memory.update` | `execute` | `write` | 改自己的一份笔记，交回它的新版本。 |
-| `system.memory.retain` | `execute` | `write` | 保留一份笔记或执行结果的自动展示；不重跑脚本。 |
-| `system.memory.release` | `execute` | `write` | 释放一份笔记或执行结果的自动展示，原文仍可召回。 |
-| `system.memory.organize` | `execute` | `write` | 声明下一阶段的 focus 与必须保留的引用，安排在下一次模型请求之前整理上下文；只是排队，结果出现在下一帧的 memoryStatus.maintenance。 |
-| `system.memory.recall` | `observe`、`execute` | `none` | 分页召回长期记忆，含正文。 |
-| `system.memory.save` | `execute` | `write` | 写一条长期记忆：同一个 id 整条覆盖，tags 不给就沿用原来的。防止过期写时，把 recall/save 的 revision 作为 expectedRevision；null 表示只许新建，省略版本表示最后提交覆盖，冲突报 CONFLICT 后重读再决定。 从 recall 更新时先解构 const { revision, updatedAt, ...entry } = previous，再 save({ ...entry, content: 新正文, expectedRevision: revision })；revision 与 updatedAt 是读取结果字段，不直接放进写入输入。 |
-| `system.memory.remove` | `execute` | `write` | 删掉一条长期记忆的原文；与 release 只释放当前任务的展示不同。可把 recall/save 的 revision 作为 expectedRevision，只删除该版本；null 要求条目不存在，省略版本删除当前条目，冲突报 CONFLICT。 |
+| `system.materials.list` | `observe`、`execute` | `none` | 按种类和标题查原文目录。仅在需要找引用时使用。 |
+| `system.materials.read` | `observe`、`execute` | `none` | 按回执或材料引用分页读原文。读取不会重跑操作。 |
+| `system.materials.release` | `execute` | `write` | 结果已经替代且仍占用展示预算时，停止它的自动展示。原文仍可读取。 |
+| `system.memory.recall` | `observe`、`execute` | `none` | 本轮依赖以往偏好、约定或决定时，按主题召回。 |
+| `system.memory.save` | `execute` | `write` | 用户明确要求记住或更新时保存。以回执状态确认。 |
+| `system.memory.remove` | `execute` | `write` | 用户要求忘记时删除对应条目。 |
 | `system.store.list` | `observe`、`execute` | `none` | 分页列出能访问的空间。 |
 | `system.store.keys` | `observe`、`execute` | `none` | 分页列出一个空间里自己能读的对象元数据；正文用 get 读。 |
 | `system.store.get` | `observe`、`execute` | `none` | 读一个对象与它的版本：没建过是 null，删掉的是墓碑。 |

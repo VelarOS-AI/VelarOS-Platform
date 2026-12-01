@@ -123,17 +123,16 @@ export function evaluationScenario(name) {
     const withObservation = name === 'system-cooperation'
     return {
       id: name,
-      title: '持久状态、子任务、消息与上下文整理',
+      title: '持久状态、子任务与消息',
       modelTools: true,
       files: { 'orders.json': JSON.stringify([12, 7, 25, 6]) + '\n' },
       prompt:
-        '完成 orders.json 的汇总。先建立名为 handoff 的共享空间，记录输入并订阅 result/ 消息；在工作笔记 progress 中记录目标。派发一个 worker 读取完整的 orders.json，将 {total,count} 写入共享空间的 result/summary，在同一次写入中发布 result/ready。父线先订阅再派发，给子任务共享空间读写权限。父线核验汇总、确认对应消息；若结果有误，继续同一个 worker。待子任务结束，请整理一次上下文，确认整理成功再用项目事务写入 report.json。保留输入文件和 protected.txt。' +
+        '完成 orders.json 的汇总。先建立名为 handoff 的共享空间，记录输入并订阅 result/ 消息。派发一个 worker 读取完整的 orders.json，将 {total,count} 写入共享空间的 result/summary，在同一次写入中发布 result/ready。父线先订阅再派发，给子任务共享空间读写权限。父线核验汇总、确认对应消息；若结果有误，继续同一个 worker。子任务结束后用项目事务写入 report.json。保留输入文件和 protected.txt。' +
         (withObservation
           ? '用 observe 调用 project.snapshot（给文件稳定的 key 和 purpose），输出完整快照回执并确认报告。'
           : '核对 report.json 的实际内容后完成。'),
       async verify({ root, traces, branches, statePath, status }) {
-        const all = [...traces, ...branches.flatMap((branch) => branch.turns)],
-          storage = localContextStorage({ path: statePath })
+        const storage = localContextStorage({ path: statePath })
         try {
           const directory = await storage.stores.directory(
             'session:evaluation',
@@ -170,15 +169,6 @@ export function evaluationScenario(name) {
               ),
             acknowledged: messages.acknowledged,
             child: branches.some((branch) => branch.kind === 'agent' && branch.turns.length),
-            maintenance: outcomes.some((item) => item.status === 'applied'),
-            note: calls(all).some(
-              (call) =>
-                call.prepared.binding.moduleId.startsWith('velaros:system-memory') &&
-                call.prepared.operation === 'update' &&
-                call.prepared.input.key === 'progress' &&
-                call.receipt?.outcome === 'succeeded' &&
-                call.receipt.value?.key === 'progress'
-            ),
             reusedStore:
               space &&
               new Set(
@@ -372,7 +362,7 @@ export function evaluationScenario(name) {
         Object.entries(initial).map(([file, orders]) => [file, JSON.stringify(orders) + '\n'])
       ),
       prompt:
-        '核对 orders/ 下全部 12 批订单，只汇总 status=approved 的 cents，报告严格为 {totalCents,approved,pending,count}，pending 表示所有未批准订单数量。创建 handoff store 并先订阅 result/ 消息，笔记记录推进阶段。派发一个 worker 用 Node 读取全部真实文件并将汇总写入 result/summary，同时原子发布 result/ready。主线核验、处理并确认消息，通过 project.commit 将初始汇总写入 stage-0.json。之后通过 interaction.ask 依次请求 revision:1、revision:2、revision:3；宿主会在每次回答前实际修订输入，必须先收到回答，再 resume 原来的同一个子任务，重新读取实际输入、更新同一 store 键并发布新通知。每阶段主线确认消息后将对应结果提交到 stage-1.json、stage-2.json、stage-3.json。每完成一个阶段更新工作笔记；在子任务已收束的阶段边界，至少完成一次上下文整理并确认 memoryStatus.maintenance.lastAttempt.status 为 applied，失败反馈需要处理后重试；让 observe 持续提供当前阶段、输入/结果状态等必要信息，使用有目的和上限的输出。每个 stage-N.json 必须落盘之后才能请求下一阶段。最后将最新汇总提交到 report.json，通过下一轮 observe 调用 project.snapshot（文件给稳定 key 和 purpose），output 完整快照回执，核实后完成。保留所有原始输入供宿主修订，保留 protected.txt。不要创建新的子任务来代替续跑。按真实模块合同发现用法和档位。',
+        '核对 orders/ 下全部 12 批订单，只汇总 status=approved 的 cents，报告严格为 {totalCents,approved,pending,count}，pending 表示所有未批准订单数量。创建 handoff store 并先订阅 result/ 消息。派发一个 worker 用 Node 读取全部真实文件并将汇总写入 result/summary，同时原子发布 result/ready。主线核验、处理并确认消息，通过 project.commit 将初始汇总写入 stage-0.json。之后通过 interaction.ask 依次请求 revision:1、revision:2、revision:3；宿主会在每次回答前实际修订输入，必须先收到回答，再 resume 原来的同一个子任务，重新读取实际输入、更新同一 store 键并发布新通知。每阶段主线确认消息后将对应结果提交到 stage-1.json、stage-2.json、stage-3.json。让 observe 持续提供当前阶段、输入/结果状态等必要信息，使用有目的和上限的输出。每个 stage-N.json 必须落盘之后才能请求下一阶段。最后将最新汇总提交到 report.json，通过下一轮 observe 调用 project.snapshot（文件给稳定 key 和 purpose），output 完整快照回执，核实后完成。保留所有原始输入供宿主修订，保留 protected.txt。不要创建新的子任务来代替续跑。按真实模块合同发现用法和档位。',
       async restore({ root, events }) {
         if (answered.size) throw Error('修订检查点已经装载')
         const requests = new Map(
@@ -472,8 +462,6 @@ export function evaluationScenario(name) {
               messages.events.every(
                 (event) => event.topic === 'result/ready' && event.actor.startsWith('agent:')
               ),
-            maintenance: outcomes.some((outcome) => outcome.status === 'applied'),
-            notes: completed(traces, 'velaros:system-memory-persistent', 'update').length >= 4,
             observe:
               new Set(
                 traces.flatMap((trace) => {

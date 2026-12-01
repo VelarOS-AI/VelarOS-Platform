@@ -1,5 +1,5 @@
 // velaros:images 的代码模版：日常最常用的几种写法，一段一个函数。只是示例——按你的需要改写、只取其中几行都行，不必照着写。
-// 图不在返回值里：view 成功表示已归档；下一帧看 attached/deferred 状态，已展示的图由结果租约保留，按需释放。memory.read 不会重新展示像素，要再看可按原路径 view。
+// 图不在返回值里：view 成功表示已归档；下一帧看 attached/deferred 状态，已展示的图由结果租约保留，按需释放。materials.read 不会重新展示像素，要再看可按原路径 view。
 import { view } from 'velaros:images'
 
 // 从 runtime.materialStatus.userImages 的清单读取附件 ID。分批用 view({files: [{attachmentId}]}) 看预览；需要细节加 original: true 或 region。

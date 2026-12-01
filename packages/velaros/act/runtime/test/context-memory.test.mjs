@@ -523,7 +523,7 @@ test('generated material read hints satisfy the live memory contract and recall 
   }
 })
 
-test('selection units recover missing array items and both sides of text through memory.read', async (t) => {
+test('selection units recover missing array items and both sides of text through materials.read', async (t) => {
   const f = await fixture(t)
   const rows = Array.from({ length: 100 }, (_, id) => ({ id, text: `row ${id} 😀` }))
   const text = Array.from({ length: 100 }, (_, id) => `\tline ${id} 😀\r`).join('\n')
@@ -545,7 +545,7 @@ test('selection units recover missing array items and both sides of text through
     const read = async (pointer, offset, limit) =>
       execute(
         f,
-        `import {output} from 'velaros';import {memory} from 'velaros:system';output(await memory.read(${JSON.stringify({ ref: result.resultRef, pointer, offset, limit })}));`
+        `import {output} from 'velaros';import {materials} from 'velaros:system';output(await materials.read(${JSON.stringify({ ref: result.resultRef, pointer, offset, limit })}));`
       )
     if (Array.isArray(value)) {
       const { from, shown: count, total, unit } = shown.selection
@@ -603,8 +603,8 @@ test('archived result fields page original text directly through the actual memo
   const actual = await execute(
     f,
     `
-    import {output} from 'velaros';import {memory} from 'velaros:system';
-    output(await memory.read({ref:${JSON.stringify(result.resultRef)},pointer:${JSON.stringify(pointer)},offset:70005,limit:400}));
+    import {output} from 'velaros';import {materials} from 'velaros:system';
+    output(await materials.read({ref:${JSON.stringify(result.resultRef)},pointer:${JSON.stringify(pointer)},offset:70005,limit:400}));
   `
   )
   assert.deepEqual(actual, page)
@@ -729,7 +729,7 @@ test('INV-48 bounded goal frames recall full Unicode fields by immutable referen
     limit: 137,
   }
   const result = await f.session.execute({
-    source: `import {memory} from 'velaros:system';export default await memory.read(${JSON.stringify(input)});`,
+    source: `import {materials} from 'velaros:system';export default await materials.read(${JSON.stringify(input)});`,
   })
   assert(result.checked && !result.result.failed, JSON.stringify(result))
   const page = result.rawValue
@@ -2755,7 +2755,7 @@ test('INV-75 full recalled carriers beyond the logical entry cap reach actual ac
       const source = await archiveRequired(f, programs, [value], 512)
       const executed = await f.session.execute(
         {
-          source: `import {output} from 'velaros';import {memory} from 'velaros:system';output.configure({maxChars:30000});const page=await memory.read({ref:${JSON.stringify(source.id)},pointer:'/output/blocks/0/value',limit:30000});output(page,{key:'carrier',view:{mode:'full'}});`,
+          source: `import {output} from 'velaros';import {materials} from 'velaros:system';output.configure({maxChars:30000});const page=await materials.read({ref:${JSON.stringify(source.id)},pointer:'/output/blocks/0/value',limit:30000});output(page,{key:'carrier',view:{mode:'full'}});`,
         },
         'task'
       )
@@ -2922,7 +2922,7 @@ test('INV-69 required recall through a real script reaches the next model reques
       )
       const executed = await f.session.execute(
         {
-          source: `import {output} from 'velaros';import {memory} from 'velaros:system';output.configure({maxChars:${scenario === 'truncated' ? 512 : 12000}});const page=await memory.read({ref:${JSON.stringify(source.id)},pointer:'/output/blocks/0/value',limit:${scenario === 'partial' ? 100 : 12000}});output(page,{key:'recalled',view:{mode:'full'}});`,
+          source: `import {output} from 'velaros';import {materials} from 'velaros:system';output.configure({maxChars:${scenario === 'truncated' ? 512 : 12000}});const page=await materials.read({ref:${JSON.stringify(source.id)},pointer:'/output/blocks/0/value',limit:${scenario === 'partial' ? 100 : 12000}});output(page,{key:'recalled',view:{mode:'full'}});`,
         },
         'task'
       )

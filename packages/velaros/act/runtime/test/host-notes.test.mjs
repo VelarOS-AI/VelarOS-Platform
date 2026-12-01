@@ -8,6 +8,7 @@ import { baseNotes, baseText, done } from './support/model-turn.mjs'
 import {
   createTestRuntime as createRuntime,
   createTestStorage,
+  seedArchivedNote,
 } from './support/runtime-fixture.mjs'
 
 async function fixture(t) {
@@ -37,11 +38,7 @@ async function fixture(t) {
   return { runtime, session, options, frames }
 }
 async function write(session, key, body, baseRevision = 0) {
-  const receipt = await session.execute({
-    source: `import {memory} from 'velaros:system';await memory.update(${JSON.stringify({ key, body, baseRevision })});`,
-  })
-  assert.equal(receipt.checked, true, JSON.stringify(receipt))
-  assert(receipt.calls.every((call) => call.ok))
+  return seedArchivedNote(session, { key, body, baseRevision })
 }
 async function run(session) {
   for await (const event of session.submit('查看当前工作区')) assert.notEqual(event.type, 'error')

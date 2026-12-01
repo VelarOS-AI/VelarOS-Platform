@@ -196,8 +196,6 @@ export interface VelarosRuntimeOptions {
   readonly resources?: readonly RuntimeResource[]
   /** 固定主会话存储边界、创建权限和已授予空间；返回 undefined 关闭。 */
   stores?(sessionId: string): Optional<StoreConfiguration>
-  /** 为每个主会话固定长期记忆作用域；复用 createMemoryStore().scope()，搜索、整理和子任务不继承。 */
-  readonly memory?: (sessionId: string) => MemoryScopePort
   /** 主线、搜索和业务支线共享的树形调度上限。 */
   readonly modelTools?: ModelToolPolicy
   /** 同一 Act 工厂上的通用子任务；仅显式配置时挂载。 */
@@ -214,7 +212,7 @@ export interface VelarosRuntimeOptions {
   effectResources?(invocation: PreparedInvocation): readonly string[] | undefined
   /** 接收无正文的阶段计量；回调应快速返回，异常与异步拒绝不改变业务结果。宿主决定保留和聚合，不向模型授予能力。 */
   onMetric?(metric: RuntimeMetric): void | Promise<void>
-  /** 有界高级搜索的模型与预算；仅显式配置时挂载。 */
+  /** 覆盖高级检索的模型和预算；有主模型和证据来源时使用缺省配置。 */
   readonly search?: VelarosSearchOptions
   /** 本运行时固定的文本协议配置，与主循环共用同一解析器。 */
   readonly protocol?: ScriptProtocolOptions
@@ -228,7 +226,7 @@ export interface VelarosRuntimeOptions {
   readonly runner?: CodeRunnerApi
   /** Node 执行环境；内部观察和维护复用该环境的只读进程口。 */
   readonly node?: RuntimeNodeOptions
-  /** agent 的持久 npm 环境；宿主显式建立；省略时不提供包管理。 */
+  /** 覆盖持久 npm 环境；标准 Node 提供 npm 时在运行状态目录下建立。 */
   readonly packageEnvironment?: EnvironmentRegistryApi
   /** 宿主挂载的领域模块；标准模块由运行时提供。 */
   readonly modules?: readonly OperationModuleDefinition[]
@@ -375,6 +373,8 @@ export interface RuntimeSessionContext {
   readonly node?: RuntimeNodeOptions
   /** 当前会话每帧的资源环境信息。 */
   readonly environment?: () => Readonly<Record<string, string>>
+  /** 业务宿主为当前会话授权的长期记忆，可以用于主会话或已核验人员的子会话。 */
+  readonly memory?: SessionMemoryAccess
   /** 会话关闭或建立失败后释放本次返回的资源。 */
   close?(): Promise<void>
 }
@@ -423,7 +423,7 @@ export interface EventDeliveryOptions<Value, Receipt> {
   /** 将已持久化回执交给传输层；严格按 append 顺序调用，拒绝会封闭后续交付。 */
   deliver(receipt: Receipt): void | Promise<void>
 }
-import type { EnvironmentRegistryApi } from '@velaros-ai/velaros/act/system'
+import type { EnvironmentRegistryApi, SessionMemoryAccess } from '@velaros-ai/velaros/act/system'
 import type { NpmClientApi } from '@velaros-ai/velaros/execution'
 
 /** 完成任务的后台记忆整理；材料与记忆作用域沿用宿主现有端口。 */

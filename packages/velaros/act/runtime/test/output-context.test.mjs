@@ -344,7 +344,7 @@ test('INV-58 uncapped full demand keeps capacity and explicit caps authoritative
       assert.equal(archived.output.blocks[0].options.view.maxChars, view.maxChars)
       assert.equal(await f.storage.get('root', record.record.objectId), original)
       const recalled = await f.session.execute({
-        source: `import {memory} from 'velaros:system';import {output} from 'velaros';const page=await memory.read({ref:${JSON.stringify(receipt.resultRef)},pointer:'/output/blocks/0/value',offset:0,limit:20000});output(page);`,
+        source: `import {materials} from 'velaros:system';import {output} from 'velaros';const page=await materials.read({ref:${JSON.stringify(receipt.resultRef)},pointer:'/output/blocks/0/value',offset:0,limit:20000});output(page);`,
       })
       const recallRecord = await f.programs.read(recalled.resultRef, 0, 1)
       const recallArchive = JSON.parse(await f.storage.get('root', recallRecord.record.objectId))
@@ -1223,7 +1223,7 @@ test('INV-58 managed structured text reaches the next request without rereading 
   assert.equal(f.reads, 1)
   const offset = value.stdout.lastIndexOf(lines.at(-1))
   const recalled = await f.session.execute({
-    source: `import {output} from 'velaros';import {memory} from 'velaros:system';const page=await memory.read(${JSON.stringify({ ref: shown.stdout.rawRef, pointer: shown.stdout.pointer, offset, limit: 4000 })});output(page.text,{key:'tail',type:'code'});`,
+    source: `import {output} from 'velaros';import {materials} from 'velaros:system';const page=await materials.read(${JSON.stringify({ ref: shown.stdout.rawRef, pointer: shown.stdout.pointer, offset, limit: 4000 })});output(page.text,{key:'tail',type:'code'});`,
   })
   assert.equal(recalled.checked, true)
   assert.equal(recalled.result.failed, undefined)

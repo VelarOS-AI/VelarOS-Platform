@@ -1195,7 +1195,7 @@ export class ContextMemory implements ContextMemoryApi {
             }
           : displayed
       // 同一来源的本次编码表示已经逐字进入历史；表示的截断状态与原值缺口独立保留。
-      // 同一个 ref 仍可经 memory.read 读取完整原文。
+      // 同一个 ref 仍可经 materials.read 读取完整原文。
       return {
         ref: item.ref,
         remainingTurns: item.remainingTurns,
@@ -1402,7 +1402,7 @@ export class ContextMemory implements ContextMemoryApi {
         omitted: cards.omitted,
         recall: {
           module: 'velaros:system',
-          export: 'memory',
+          export: 'materials',
           operation: 'list',
           input: { kind: 'notes' },
         },
@@ -1775,7 +1775,7 @@ export class ContextMemory implements ContextMemoryApi {
           : {}),
         read: {
           module: 'velaros:system',
-          export: 'memory',
+          export: 'materials',
           operation: 'read',
           input: { ref: record.ref },
         },

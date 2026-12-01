@@ -2,7 +2,6 @@ import type { ContextRef } from '@velaros-ai/context'
 
 /**
  * 对稳定键的版本化修改；驻留只影响可见性，原文始终归档。
- * @AgentView
  * 改一份工作笔记：key 1 到 96 个字符，只用字母、数字与 _ . -，以字母或数字开头；baseRevision 是刚读到的 revision，新笔记为 0，而且必须给 body。
  * title 最多 200 个字符，body 最多 60000 个字符，sources 是它依据的原文引用（最多 64 条）；resident 为假时这份笔记不再自动展示，原文仍可召回。
  */

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
 import { AppError } from '@velaros-ai/core/error'
@@ -62,10 +63,12 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
           })
         : { available: false, reason: '宿主没有提供只读进程执行口' }
     const executable = options.executable ?? nodeExecutable.resolve()
+    const bundledNpm =
+      options.packageDirectory && join(options.packageDirectory, 'node_modules/npm/bin/npm-cli.js')
     if (executable)
       this.npm = createNpmClient({
         executable,
-        npmCli: options.npmCli,
+        npmCli: options.npmCli ?? (bundledNpm && existsSync(bundledNpm) ? bundledNpm : undefined),
         cacheDirectory: options.npmCacheDirectory ?? join(options.directory, 'npm-cache'),
         host: options.host,
         environment: options.environment,

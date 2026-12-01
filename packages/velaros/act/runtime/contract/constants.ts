@@ -4,6 +4,30 @@ export const DefaultScriptProtocolTransport = 'tools' as const
 /** 宿主未指定时使用标准工作流。 */
 export const DefaultWorkflowDepth = 'high' as const
 
+/** 自动装配的高级检索使用有限预算，调用额度包含最后一轮交付。 */
+export const DefaultEvidenceSearch = Object.freeze({
+  /** 模型调用次数，包含收尾。 */
+  modelCalls: 8,
+  /** 整次检索的时限，毫秒。 */
+  timeoutMs: 180_000,
+  /** 单次模型调用的时限，毫秒。 */
+  callTimeoutMs: 45_000,
+  /** 为结论交付预留的时间，毫秒。 */
+  finalizationMs: 30_000,
+  /** 单次模型回复的最大令牌数。 */
+  outputTokens: 4096,
+  /** 搜索状态投影的最大字符数。 */
+  projectionChars: 24_000,
+  /** 可执行的来源查询次数。 */
+  sourceQueries: 24,
+  /** 接收的候选总数。 */
+  candidates: 64,
+  /** 可执行的证据读取次数。 */
+  reads: 32,
+  /** 读取证据的字节总数。 */
+  readBytes: 512_000,
+})
+
 /** 工作树的阶段及展示顺序。 */
 export const WorkflowStages = Object.freeze([
   'orient',

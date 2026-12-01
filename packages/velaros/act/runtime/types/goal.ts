@@ -2,7 +2,7 @@ import type { ContextRef } from '@velaros-ai/context'
 
 import type { GoalState } from '../../system/types/goal.js'
 
-/** 目标正文所在的不可变记录；按 memory.read 的 ref、pointer 和 UTF-16 范围读取。 */
+/** 目标正文所在的不可变记录；按 materials.read 的 ref、pointer 和 UTF-16 范围读取。 */
 export interface GoalFieldReference {
   readonly ref: ContextRef
   readonly pointer: '/objective' | '/reason'

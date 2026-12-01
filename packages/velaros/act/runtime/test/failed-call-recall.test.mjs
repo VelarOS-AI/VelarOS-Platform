@@ -38,7 +38,7 @@ test('INV-70 failed script exposes a journal recall route in the actual next req
         assert.equal(JSON.stringify(request).includes(original), false)
         yield turn(request, {
           execute: {
-            source: `import {output} from 'velaros';import {memory} from 'velaros:system';const index=await memory.read(${JSON.stringify(recovery.index)});for(const call of JSON.parse(index.text)){const page=await memory.read({ref:index.record.ref,invocation:call.id,limit:60000});output(page,{view:{mode:'full'}});}`,
+            source: `import {output} from 'velaros';import {materials} from 'velaros:system';const index=await materials.read(${JSON.stringify(recovery.index)});for(const call of JSON.parse(index.text)){const page=await materials.read({ref:index.record.ref,invocation:call.id,limit:60000});output(page,{view:{mode:'full'}});}`,
           },
         })
         yield { type: 'finish', reason: 'stop' }
@@ -107,7 +107,7 @@ test('INV-70 failed script exposes a journal recall route in the actual next req
   const journal = await createContextInvocationJournal(storage).list(session.id)
   assert.equal(journal.filter((x) => x.prepared.binding.moduleId === 'test:recall').length, 1)
   assert.equal(
-    journal.filter((x) => x.prepared.binding.moduleId === 'velaros:system-memory').length,
+    journal.filter((x) => x.prepared.binding.moduleId === 'velaros:system-materials').length,
     2
   )
 })

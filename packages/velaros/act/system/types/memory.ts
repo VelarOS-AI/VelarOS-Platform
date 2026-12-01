@@ -1,8 +1,44 @@
 import type { ContextContent, ContextRecord, ContextRef } from '@velaros-ai/context'
-import type { MemoryEntry } from '@velaros-ai/velaros/memory'
 
 import type { ScriptRetention } from './results.js'
 import type { WorkspaceEntry } from './workspace.js'
+
+/** @AgentView 记忆的归属。user 是用户，project 是当前项目，person 是当前人员。 */
+export type MemoryScopeKind = 'user' | 'project' | 'person'
+
+/** @AgentView 按主题查相关记忆，query 最多 2000 个字符。 */
+export interface RecallMemoryInput {
+  readonly query: string
+}
+
+/** @AgentView 保存一条可跨会话复用的事实。text 最多 20000 个字符。更新时传召回得到的 id（最多 240 字符），维持原归属。只在用户指定不同归属时提供 scope。 */
+export interface SaveMemoryInput {
+  readonly text: string
+  readonly id?: string
+  readonly scope?: MemoryScopeKind
+}
+
+/** @AgentView 删除召回得到的条目。id 最多 240 个字符。 */
+export interface RemoveMemoryInput {
+  readonly id: string
+}
+
+/** @AgentView 供本轮参考的少量长期记忆。partial 表示部分归属暂时不可用，unavailable 表示均不可用。 */
+export interface RecalledMemories {
+  readonly status: 'completed' | 'partial' | 'unavailable'
+  readonly items: readonly {
+    readonly id: string
+    readonly text: string
+    readonly scope: MemoryScopeKind
+  }[]
+}
+
+/** @AgentView 记忆操作回执。completed 表示已落库，pending 表示已受理，unknown 表示结果待确认。removed 只用于删除。 */
+export interface MemoryChangeReceipt {
+  readonly status: 'completed' | 'pending' | 'failed' | 'unknown'
+  readonly id?: string
+  readonly removed?: boolean
+}
 
 /**
  * 当前任务归档的有界查询，正文由 read 显式读取。
@@ -17,7 +53,7 @@ export interface MemoryQuery {
   readonly through?: number
   readonly limit?: number
 }
-/** @AgentView 目录里的一份材料：原文元数据；是笔记时还带着 key、revision（改它时作为 baseRevision 交回）与 resident。 */
+/** @AgentView 目录里的一份材料：原文元数据；是笔记时还带着 key、revision与 resident。 */
 export interface MemoryListItem extends ContextRecord {
   readonly key?: string
   readonly revision?: number
@@ -56,11 +92,6 @@ export interface MemoryContent extends ContextContent {
   readonly invocation?: string
   readonly delivery?: { readonly receipt: ContextRef }
 }
-/** @AgentView 保留一份笔记或执行结果的自动展示：结果按 turns 续租（不给是 task），笔记一直驻留到主动 release。 */
-export interface MemoryRetainInput {
-  readonly ref: string | ContextRef
-  readonly turns?: ScriptRetention
-}
 /** @AgentView 释放一份笔记或执行结果的自动展示；原文仍然可以 read。 */
 export interface MemoryReleaseInput {
   readonly ref: string | ContextRef
@@ -81,14 +112,13 @@ export interface ResultReleased {
 export type MemoryRetention = WorkspaceEntry | ResultRetained | ResultReleased
 /**
  * 主模型声明工作意图，窗口预算由宿主决定。
- * @AgentView
  * 安排一次整理：focus 是接下来要推进的工作（1 到 3000 个字符），preserve 是这次整理必须保持可召回、不能释放的原文引用（最多 64 条）。
  */
 export interface MemoryOrganizeIntent {
   readonly focus?: string
   readonly preserve?: readonly ContextRef[]
 }
-/** @AgentView 整理已经排上队：在下一次模型请求之前进行，结果出现在下一帧的 memoryStatus.maintenance。 */
+/** 整理已经排上队：在下一次模型请求之前进行，结果出现在下一帧的 memoryStatus.maintenance。 */
 export interface MemoryOrganizeReceipt {
   readonly requestId: string
   readonly taskId: string
@@ -96,17 +126,4 @@ export interface MemoryOrganizeReceipt {
   readonly focus: string
   readonly preserve: readonly ContextRef[]
   readonly boundary: 'next-model-request'
-}
-/** @AgentView 召回长期记忆：id 精确取一条；query 按 id、标题、描述、标签与正文匹配关键词；按 offset 翻页，limit 默认 8、最多 32。 */
-export interface LongTermMemoryQuery {
-  readonly id?: string
-  readonly query?: string
-  readonly offset?: number
-  readonly limit?: number
-}
-/** @AgentView 召回到的长期记忆，含正文；total 是全部匹配的条数，nextOffset 不是 null 就接着翻。 */
-export interface LongTermMemoryPage {
-  readonly items: readonly MemoryEntry[]
-  readonly total: number
-  readonly nextOffset: Nullable<number>
 }

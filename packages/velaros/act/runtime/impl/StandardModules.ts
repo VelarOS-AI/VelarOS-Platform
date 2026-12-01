@@ -19,6 +19,7 @@ import type {
   ContextMaintenanceHost,
   ExecutionsHost,
   LongTermMemoryHost,
+  ModulesHost,
   ProgramsHost,
   StoreHost,
 } from '../../system/contract/requires.js'
@@ -32,7 +33,7 @@ import { checkScriptSubmission } from '../utils/script-submission.js'
 import type { RuntimeSessionAccess } from './RuntimeSession.js'
 
 /** 标准模块的受控依赖。 */
-export interface StandardModulesHost extends ProgramsHost, ExecutionsHost {
+export interface StandardModulesHost extends ProgramsHost, ExecutionsHost, ModulesHost {
   /** 与执行器共用的当前 agent npm 环境。 */
   readonly packageEnvironment?: EnvironmentRegistryApi
   /** 实际子任务配置目录。 */
@@ -47,8 +48,6 @@ export interface StandardModulesHost extends ProgramsHost, ExecutionsHost {
   readonly agents?: AgentSupervisorApi
   /** 宿主的小部件显示端口；给了才挂 velaros:widget。 */
   readonly widgets?: WidgetHost
-  /** 发现和执行使用相同能力范围。 */
-  allows(sessionId: string, moduleId: string): boolean
   /** 配置存在时装配高级搜索。 */
   readonly search?: AdvancedSearchApi
 

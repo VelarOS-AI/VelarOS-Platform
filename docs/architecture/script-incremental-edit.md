@@ -28,7 +28,7 @@ observe 省略 sourceRef 时绑定本轮展示的观察版本；没有当前版�
 
 `module` 是保存程序的 `modules` 精确键。新增或删除模块使用全文程序。增量提交保留未修改的模块、input 与 blobs，显式提供 input/blobs 时整体覆盖对应值。`source` 与 `edits` 互斥。
 
-需要完整底稿时，在脚本中调用 `velaros:system` 的 `memory.read({ref,offset,limit})`。返回的 JSON 包含 source、modules、input 和 blobs，分页读取不执行代码。
+需要完整底稿时，在脚本中调用 `velaros:system` 的 `materials.read({ref,offset,limit})`。返回的 JSON 包含 source、modules、input 和 blobs，分页读取不执行代码。
 
 ## 版本与原子发布
 

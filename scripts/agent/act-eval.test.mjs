@@ -698,7 +698,7 @@ const frame = (request) =>
   JSON.parse(request.materials.find((item) => item.origin === 'runtime-view').text)
 
 test(
-  'cooperation workload verifies the persisted child write, exact message ack and maintenance independently',
+  'cooperation workload verifies the persisted child write, and exact message ack',
   { skip: readonlyHostUnavailable },
   async (t) => {
     let main = 0,
@@ -724,13 +724,13 @@ test(
         main++
         if (main === 1)
           code =
-            "import {store,memory} from 'velaros:system';import {output} from 'velaros';const space=await store.create({name:'handoff',description:'Order totals and child results'});await store.subscribe({store:space.id,topics:['result/']});await memory.update({key:'progress',baseRevision:0,body:'Await child total, then verify report',sources:[]});output(space);"
+            "import {store} from 'velaros:system';import {output} from 'velaros';const space=await store.create({name:'handoff',description:'Order totals and child results'});await store.subscribe({store:space.id,topics:['result/']});output(space);"
         else if (main === 2) {
           const id = frame(request).partitions.runtime.stores.active.items[0].id
           code = `import {start,wait} from 'velaros:agents';import {output} from 'velaros';const job=await start({task:'Read orders and write total to result/summary with event result/ready',profile:'worker'});output(await wait({id:job.id}));`
         } else if (main === 3) {
           const id = frame(request).partitions.runtime.stores.active.items[0].id
-          code = `import {store,memory} from 'velaros:system';import {output} from 'velaros';const page=await store.events({store:${JSON.stringify(id)}});if(!page)throw Error('subscription missing');await store.ack({store:${JSON.stringify(id)},ids:page.events.map(event=>event.id)});output(await store.events({store:${JSON.stringify(id)}}));output(await memory.organize({focus:'Keep total 50 and next report verification'}));`
+          code = `import {store} from 'velaros:system';import {output} from 'velaros';const page=await store.events({store:${JSON.stringify(id)}});if(!page)throw Error('subscription missing');await store.ack({store:${JSON.stringify(id)},ids:page.events.map(event=>event.id)});output(await store.events({store:${JSON.stringify(id)}}));`
         } else if (main === 4) {
           code =
             "import {commit} from 'velaros:project';import {output} from 'velaros';output(await commit({changes:[{path:'report.json',before:null,after:JSON.stringify({total:50,count:4})+'\\n'}]}));"
@@ -954,7 +954,7 @@ test(
         let code
         if (main === 1)
           code =
-            "import {store,memory} from 'velaros:system';import {output} from 'velaros';const space=await store.create({name:'handoff',description:'Four-stage order reconciliation'});await store.subscribe({store:space.id,topics:['result/']});output(await memory.update({key:'progress',baseRevision:0,body:'Four-stage reconciliation'}));"
+            "import {store} from 'velaros:system';import {output} from 'velaros';const space=await store.create({name:'handoff',description:'Four-stage order reconciliation'});await store.subscribe({store:space.id,topics:['result/']});output(space);"
         else if (main === 2) {
           code = `import {start,wait} from 'velaros:agents';import {output} from 'velaros';const job=await start({task:'Summarize all order batches into result/summary and notify result/ready',profile:'worker'});output(await wait({id:job.id}));`
           yield {
@@ -982,7 +982,7 @@ test(
                   "import {snapshot} from 'velaros:project';import {output} from 'velaros';// Continuously verify the persisted final report\noutput(await snapshot({files:[{path:'report.json',key:'final-report',purpose:'Verify the actual final report'}]}),{key:'final-report',purpose:'Verify the actual final report',view:{maxChars:4000}});"
                 ) + '\n',
             }
-          code = `import {store,memory} from 'velaros:system';import {commit} from 'velaros:project';import {output} from 'velaros';const item=await store.get({store:${JSON.stringify(id)},key:'result/summary'});if(!item)throw Error('missing summary');const page=await store.events({store:${JSON.stringify(id)}});if(!page)throw Error('missing subscription');await store.ack({store:${JSON.stringify(id)},ids:page.events.map(event=>event.id)});await commit({changes:[{path:'stage-${phase}.json',before:null,after:JSON.stringify(item.value)+'\\n'}]});await memory.update({key:'stage-${phase}',baseRevision:0,body:'Stage ${phase} verified and persisted'});${phase === 0 ? "output(await memory.organize({focus:'Keep stage progress for continuation'}));" : ''}${phase === 3 ? "await commit({changes:[{path:'report.json',before:null,after:JSON.stringify(item.value)+'\\n'}]});" : ''}output(item.value);`
+          code = `import {store} from 'velaros:system';import {commit} from 'velaros:project';import {output} from 'velaros';const item=await store.get({store:${JSON.stringify(id)},key:'result/summary'});if(!item)throw Error('missing summary');const page=await store.events({store:${JSON.stringify(id)}});if(!page)throw Error('missing subscription');await store.ack({store:${JSON.stringify(id)},ids:page.events.map(event=>event.id)});await commit({changes:[{path:'stage-${phase}.json',before:null,after:JSON.stringify(item.value)+'\\n'}]});${phase === 3 ? "await commit({changes:[{path:'report.json',before:null,after:JSON.stringify(item.value)+'\\n'}]});" : ''}output(item.value);`
         } else yield { type: 'text', text: marker(request) + ' done' }
         if (code) yield { type: 'text', text: block(request, 'execute', code) }
       }

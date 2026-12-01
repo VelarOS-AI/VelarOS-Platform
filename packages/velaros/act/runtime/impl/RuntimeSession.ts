@@ -735,10 +735,15 @@ export class RuntimeSession implements VelarosSession {
                   )
                 )
             }
-            if (stage === 'investigate' && canDelegate && depth === 'max')
-              rules.push(prompt(this.promptLanguage, 'runtime.workflow.parallel-default'))
-            if (stage === 'execute' && canDelegate && depth !== 'max')
-              rules.push(prompt(this.promptLanguage, 'runtime.workflow.delegation-on-request'))
+            if (stage === 'execute' && canDelegate)
+              rules.push(
+                prompt(
+                  this.promptLanguage,
+                  depth === 'max'
+                    ? 'runtime.workflow.delegation-default'
+                    : 'runtime.workflow.delegation-on-request'
+                )
+              )
             return rules
           }),
         ].join('\n')}`,

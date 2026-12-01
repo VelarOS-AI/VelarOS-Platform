@@ -163,20 +163,17 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
   for (const frame of [parentFrames[0], childFrames[0]]) {
     assert.match(frame.instructions, /investigate：[^\n]+\n改动前先盘查现状/)
   }
-  const delegation = inventory(parentFrames[0]).workflow.investigate.branches.find(
-    ({ id }) => id === 'platform/parallel-investigation'
+  const delegation = inventory(parentFrames[0]).workflow.execute.branches.find(
+    ({ id }) => id === 'platform/delegate-subtask'
   )
   assert.deepEqual(delegation.use, { module: 'velaros:agents', operation: 'start' })
-  assert.match(parentFrames[0].compiledPrompt, /platform\/parallel-investigation/)
-  assert.match(delegation.guidance, /负责范围、所需证据/)
-  assert.match(
-    parentFrames[0].instructions,
-    /先并行派发只读子任务取证.*start\(\{task\}\).*wait\(\{id\}\)/
-  )
-  assert.doesNotMatch(childFrames[0].instructions, /先并行派发只读子任务取证/)
+  assert.match(parentFrames[0].compiledPrompt, /platform\/delegate-subtask/)
+  assert.match(delegation.guidance, /start\(\{task\}\).*wait\(\{id\}\)/)
+  assert.match(parentFrames[0].instructions, /最高档可并行分派独立交付物/)
+  assert.doesNotMatch(childFrames[0].instructions, /最高档可并行分派独立交付物/)
   assert.ok(
-    !inventory(childFrames[0]).workflow.investigate.branches.some(
-      ({ id }) => id === 'platform/parallel-investigation'
+    !inventory(childFrames[0]).workflow.execute.branches.some(
+      ({ id }) => id === 'platform/delegate-subtask'
     )
   )
   assert.match(childFrames[0].instructions, /子任务只处理分配范围/)
@@ -248,13 +245,14 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
     assert.ok(!frames[0].instructions.includes(f.runtime.describe(module).declarations))
   }
   assert.equal(
-    first.capabilities.some(
+    first.workflow.execute.capabilities.some(
       (item) => item.module === 'velaros:system' && item.member === 'environment'
     ),
     f.runtime.modules().items.some((item) => item.binding.moduleId === 'velaros:system-environment')
   )
   assert.ok(first.capabilities.every((item) => !item.module.startsWith('velaros:system-')))
-  assert.ok(!JSON.stringify(first).includes('velaros:search'))
+  assert.ok(first.capabilities.some((item) => item.module === 'velaros:search'))
+  assert.ok(first.workflow.execute.branches.some(({ id }) => id === 'platform/package-environment'))
   for (const pkg of nodeRuntimePackages.defaults())
     assert.deepEqual(
       first.packages.find((item) => item.name === pkg.name),
@@ -276,6 +274,16 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
     )
   )
   assert.deepEqual(frameOperations.toSorted(), listed.toSorted())
+  if (!frameOperations.includes('velaros:search/search')) {
+    const reportContract = await f.session.execute({
+      source: `import {modules} from 'velaros:system';
+        export default await modules.describe({module: 'velaros:search'});`,
+    })
+    const { declarations, template } = reportContract.result.value
+    assert.match(declarations, /function read\(/)
+    assert.doesNotMatch(declarations, /function search\(/)
+    assert.equal(template, '')
+  }
 })
 
 test('INV-57 首帧后备包版本与执行进程实际工作区解析身份分别表达', async (t) => {
@@ -637,9 +645,13 @@ test('the work tree exposes only available collaboration and search capabilities
         firstFrame.capabilities.some((item) => item.module === 'velaros:agents'),
         agents
       )
+      const searchCard = firstFrame.capabilities.find((item) => item.module === 'velaros:search')
+      assert.ok(searchCard?.operations.read)
       assert.equal(
-        firstFrame.capabilities.some((item) => item.module === 'velaros:search'),
-        search
+        firstFrame.workflow.investigate.branches.some(
+          ({ id }) => id === 'platform/advanced-search'
+        ),
+        Object.hasOwn(searchCard.operations, 'search')
       )
       assert(!instructions.includes('velaros:context-materials'))
       assert.doesNotMatch(instructions, /export function|AgentStartInput|SearchRequest/)
@@ -1486,7 +1498,7 @@ for (const [executionDepth, expected] of [
       investigate: /先盘查现状/,
       execute: /先确认能回退/,
       verify: /代价最高/,
-      finish: /汇总主线和子任务/,
+      finish: /汇总主线证据和子任务交付/,
     },
   ],
 ]) {
@@ -1528,11 +1540,11 @@ for (const [executionDepth, expected] of [
       assert.match(lines[line + 1], rule)
     }
     assert.ok(tree.investigate.capabilities.some(({ member }) => member === 'modules'))
-    assert.ok(!tree.investigate.branches.some(({ id }) => id === 'platform/parallel-investigation'))
-    assert.doesNotMatch(text, /先并行派发只读子任务取证/)
+    assert.ok(!tree.execute.branches.some(({ id }) => id === 'platform/delegate-subtask'))
+    assert.doesNotMatch(text, /最高档可并行分派独立交付物/)
     if (executionDepth !== 'max') {
       assert.ok(capabilities.some(({ module }) => module === 'velaros:agents'))
-      assert.match(text, /用户明确要求子 Agent 协作时再派发/)
+      assert.match(text, /用户明确要求子 Agent 协作时再派发独立子任务/)
     }
     if (executionDepth === 'low') {
       assert.doesNotMatch(text, /维护 task.plan/)

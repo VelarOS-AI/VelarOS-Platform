@@ -11,7 +11,7 @@ import { localContextStorage } from '@velaros-ai/context/node'
 import { createRuntime, openSessionControl } from '../../../dist/act/runtime/index.js'
 
 import { withProjectFixture } from './support/project-fixture.mjs'
-import { createTestRuntime, testBinding } from './support/runtime-fixture.mjs'
+import { createTestRuntime, seedArchivedNote, testBinding } from './support/runtime-fixture.mjs'
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'velaros-session-control-'))
@@ -76,12 +76,12 @@ test('storage-only control restores real Runtime notes and goals without executa
   await session.context.ingest({ text: 'Keep the notes and goal available while idle' })
   const body = 'revision-two-tail'
   const receipt = await session.execute({
-    source: `import {commit} from 'velaros:project'; import {memory} from 'velaros:system';
-      await commit({changes:[{path:'proof.txt',before:null,after:'stored-by-full-runtime'}]});
-      await memory.update({key:'a',body:'first revision',baseRevision:0});
-      await memory.update({key:'a',body:${JSON.stringify(body)},baseRevision:1});
-      await memory.update({key:'b',body:'second note',baseRevision:0});`,
+    source: `import {commit} from 'velaros:project';
+      await commit({changes:[{path:'proof.txt',before:null,after:'stored-by-full-runtime'}]});`,
   })
+  await seedArchivedNote(session, { key: 'a', body: 'first revision', baseRevision: 0 })
+  await seedArchivedNote(session, { key: 'a', body, baseRevision: 1 })
+  await seedArchivedNote(session, { key: 'b', body: 'second note', baseRevision: 0 })
   assert.equal(receipt.result.failed, undefined, JSON.stringify(receipt))
   assert(
     receipt.calls.every((call) => call.ok),

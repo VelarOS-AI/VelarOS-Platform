@@ -277,7 +277,7 @@ function renderBlock(
       if (text.length > cap) return reference('view-budget', selection)
     }
   }
-  // 字符偏移按存档原文计算，保留缩进和原始 CRLF 宽度；仅凭行号无法安全续读 memory.read。
+  // 字符偏移按存档原文计算，保留缩进和原始 CRLF 宽度；仅凭行号无法安全续读 materials.read。
   if (partial && isString(block.value) && (type === 'text' || type === 'code') && !view.paths)
     selection = {
       ...(selection as object),

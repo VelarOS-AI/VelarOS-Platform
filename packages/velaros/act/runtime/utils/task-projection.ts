@@ -15,7 +15,7 @@ function taskPendingProjection(refs: readonly ContextRef[]) {
     count: refs.length,
     groups,
     recall:
-      '按 groups 顺序将每个 id 与该组 sessionId 组成 ref，用 memory.read 召回；分组不表示已核对或已完成。',
+      '按 groups 顺序将每个 id 与该组 sessionId 组成 ref，用 materials.read 召回；分组不表示已核对或已完成。',
   }
   return refs.length > 32 && JSON.stringify(compact).length < JSON.stringify(refs).length
     ? compact

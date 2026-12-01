@@ -24,6 +24,8 @@ import type {
 } from '../types/maintenance.js'
 import type {
   MemoryContent,
+  MemoryChangeReceipt,
+  MemoryScopeKind,
   MemoryOrganizeIntent,
   MemoryOrganizeReceipt,
   MemoryPage,
@@ -59,10 +61,29 @@ export interface MemoryHost {
 }
 /** 长期记忆的作用域和主线整理能力，由装配层固定。 */
 export interface LongTermMemoryHost {
-  /** 返回宿主为已打开主会话固定的记忆端口；模型不能选择作用域。 */
-  scope(sessionId: string): MemoryScopePort
-  /** 主线是否具备整理模型，决定实际合同是否生成 organize。 */
-  readonly organize: boolean
+  /** 返回已授权会话的记忆来源和默认写入归属。 */
+  scope(sessionId: string): SessionMemoryAccess
+}
+
+/** 宿主为当前会话选定的后台记忆服务。人员身份和服务选择由产品决定。 */
+export interface SessionMemoryAccess {
+  /** 省略归属时写入的范围，必须包含在授权列表内。 */
+  readonly primary: MemoryScopeKind
+  /** 当前会话可访问的范围与对应实现。 */
+  readonly scopes: Readonly<Partial<Record<MemoryScopeKind, SessionMemoryPort | MemoryScopePort>>>
+}
+
+/** 一份获授权的长期记忆。后台回执保持实际完成状态。 */
+export interface SessionMemoryPort {
+  /** 按主题查当前归属中的相关条目。 */
+  recall(query: string, signal: AbortSignal): Promise<readonly { id: string; text: string }[]>
+  /** 新增或按原 ID 更新条目，requestId 标识本次调用。 */
+  save(
+    input: { text: string; id?: string; requestId: string },
+    signal: AbortSignal
+  ): Promise<MemoryChangeReceipt>
+  /** 删除当前归属下指定的条目。 */
+  remove(id: string, signal: AbortSignal): Promise<MemoryChangeReceipt>
 }
 /** 工作记忆的宿主端口。 */
 export interface MemorySession {
@@ -100,6 +121,8 @@ export interface MemoryStore {
 export interface ModulesHost {
   /** 当前会话是否具备模块。 */
   allows(sessionId: string, module: string): boolean
+  /** 运行环境仅支持部分导出时裁剪生成合同，缺省使用全部导出。 */
+  availableExports?(module: string): Optional<readonly string[]>
   /** 唯一 Kernel 目录。 */
   kernel(): Pick<OperationRuntimeApi, 'list' | 'describe'>
 }
@@ -243,24 +266,18 @@ export interface ModulesOperationContext {
   readonly abortSignal: AbortSignal
 }
 
-/** `velaros:system-memory*` 的会话笔记、原文，以及按装配给出的整理服务与长期记忆作用域。 */
+/** 材料读取和长期记忆共用当前授权的会话。 */
 export interface SystemMemoryOperationContext {
   /** 本会话的笔记与原文访问。 */
   readonly memory: MemoryStore
-  /** 本会话的整理服务；没有整理能力的装配不给。 */
-  readonly organizer?: MemoryOrganizerPort
-  /** 宿主为主会话固定的长期记忆作用域；没装配长期记忆时不给。 */
-  readonly longTerm?: MemoryScopePort
-  /** 当前执行身份，用于核对材料与笔记修改的所有权。 */
-  readonly executionId: string
+  /** 按本次调用的会话取长期记忆，材料操作不用解析。 */
+  readonly longTerm?: SessionMemoryAccess
+  /** 本次调用的唯一身份。 */
+  readonly invocationId: string
+  /** 记录写入是否实际完成。 */
+  recordEffect(effect: 'none' | 'committed' | 'unknown'): void
   /** 调用的取消信号。 */
   readonly abortSignal: AbortSignal
-}
-
-/** 一个会话的整理请求口。 */
-export interface MemoryOrganizerPort {
-  /** 安排下一请求边界整理，返回持久请求身份。 */
-  request(intent: MemoryOrganizeIntent, signal: AbortSignal): Promise<MemoryOrganizeReceipt>
 }
 
 /** `velaros:system-store*` 每次调用的宿主上下文：本会话的空间端口、Kernel 调用号（写入按它核对与幂等）与取消信号。 */

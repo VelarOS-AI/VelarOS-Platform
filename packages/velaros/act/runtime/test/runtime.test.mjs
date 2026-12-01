@@ -137,7 +137,7 @@ test('INV-2 runtime exposes one script-context contract and preserves paged sour
       'velaros:modules',
       'velaros:programs',
       'velaros:system-goal',
-      'velaros:system-memory-local',
+      'velaros:system-materials',
       'velaros:system-store',
       'velaros:system-store-read',
       'velaros:system-store-write',
@@ -149,7 +149,7 @@ test('INV-2 runtime exposes one script-context contract and preserves paged sour
     const source = `// source to recall\nimport {output} from 'velaros';output(1);`
     const saved = await s.observe({ source })
     const result = await s.execute({
-      source: `import {output} from 'velaros';import {memory as programs} from 'velaros:system';output((await programs.read({ref:${JSON.stringify(saved.sourceRef)},offset:0,limit:60000})).text);`,
+      source: `import {output} from 'velaros';import {materials as programs} from 'velaros:system';output((await programs.read({ref:${JSON.stringify(saved.sourceRef)},offset:0,limit:60000})).text);`,
     })
     assert.equal(result.result.failed, undefined)
     assert.match(JSON.stringify(result), /source to recall/)
@@ -384,7 +384,7 @@ test('打开会话失败后清除半初始化资源，可以用同一 ID 重试'
   let attempts = 0
   const runtime = await createRuntime({
     storage: localContextStorage({ path: ':memory:' }),
-    memory: () => {
+    prepareSession: async () => {
       if (++attempts === 1) throw Error('port unavailable')
       return {}
     },

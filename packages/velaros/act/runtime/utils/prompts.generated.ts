@@ -61,8 +61,8 @@ const messages = {
     "en": "failed {0} {1}"
   },
   "context.history.handoff": {
-    "zh": "每类仅选最近记录；更早材料用 memory.list 分页，条目 ref 用 memory.read；交接缺席不表示没有风险，历史 transition 不是当前未解项。",
-    "en": "Only recent entries of each kind are included. Page older items with memory.list and read ref with memory.read. A missing handoff does not establish absence of risk. Historic transitions are not current open items."
+    "zh": "每类仅选最近记录；更早材料用 materials.list 分页，条目 ref 用 materials.read；交接缺席不表示没有风险，历史 transition 不是当前未解项。",
+    "en": "Only recent entries of each kind are included. Page older items with materials.list and read ref with materials.read. A missing handoff does not establish absence of risk. Historic transitions are not current open items."
   },
   "context.history.input": {
     "zh": "Runtime 用户输入快照（origin=user）；按原始顺序交付，当前运行归属见本帧 task 分区。",
@@ -117,8 +117,8 @@ const messages = {
     "en": "These materials were references in the previous frame due to capacity and then were reread. Preserve frequently used findings in notes or reduce observation and result display. Folding adjusts the note share based on misses."
   },
   "context.notice.required-output": {
-    "zh": "必需输出补齐：用 missing[].read 作为 memory.read 输入，从 offset 0 开始；每页以 page.offset + page.text.length 续读，到该页返回的 page.totalChars 停止。每页原样 output(page, {key:唯一键,view:{mode:\"full\"}})。可在一次 execute 中逐页输出；只有本次模型历史实际完整保留的页连续覆盖该表示全文才满足。局部字段、裸 page.text、未展示完的页与初始摘录不计入覆盖；展示额度不足时分批读取，不自动 release。",
-    "en": "Fill required output gaps using missing[].read as memory.read input. Start at offset 0 and page with page.offset + page.text.length until page.totalChars. Output every page unchanged with output(page, {key:uniqueKey,view:{mode:\"full\"}}). You can output pages in order in one execute. Only full contiguous page coverage actually retained in this request's history meets the requirement. Partial fields, bare page.text, partially displayed pages, and initial excerpts do not count. Use batches if needed. There is no automatic release."
+    "zh": "必需输出补齐：用 missing[].read 作为 materials.read 输入，从 offset 0 开始；每页以 page.offset + page.text.length 续读，到该页返回的 page.totalChars 停止。每页原样 output(page, {key:唯一键,view:{mode:\"full\"}})。可在一次 execute 中逐页输出；只有本次模型历史实际完整保留的页连续覆盖该表示全文才满足。局部字段、裸 page.text、未展示完的页与初始摘录不计入覆盖；展示额度不足时分批读取，不自动 release。",
+    "en": "Fill required output gaps using missing[].read as materials.read input. Start at offset 0 and page with page.offset + page.text.length until page.totalChars. Output every page unchanged with output(page, {key:uniqueKey,view:{mode:\"full\"}}). You can output pages in order in one execute. Only full contiguous page coverage actually retained in this request's history meets the requirement. Partial fields, bare page.text, partially displayed pages, and initial excerpts do not count. Use batches if needed. There is no automatic release."
   },
   "context.observation.diagnostics-limit": {
     "zh": "观察诊断尚未完整交付；请缩小观察或按快照身份选择必要的局部历史。不能将此状态视为安全或已读。",
@@ -133,8 +133,8 @@ const messages = {
     "en": "Narrow sustained observation to state, summaries, diffs, or references. Use observe for a historical slice and exec for large ordinary material."
   },
   "context.program.deferred-images": {
-    "zh": "deferred 图片本帧没有交付，不能声称已看。先用 memory.release({ref: resultRef}) 释放旧结果（包括本批来源）的租约，再按原路径分批 images.view，每帧合计最多 20 张/20 MiB，单图最多 4 MiB；超大图先缩小。read 仅回读归档 JSON，不展示像素。持续观察的图像需修改 observe 减少数量或 clear 后分批查看；release 不会清除持续观察。用户图片占满时本轮没有剩余图像容量，需在新任务仅附必要图片；仅释放工具结果不能解决。不会自动补送。",
-    "en": "Deferred images were not delivered in this frame. Release old result leases with memory.release({ref: resultRef}), including the source of this batch, then use images.view in batches from the original paths. The per-frame limit is 20 images and 20 MiB. Resize oversized images first. read returns archived JSON only. For observation images, reduce or clear observe before reviewing in batches; release does not clear it. If user images fill the budget there is no room for other images; attach only necessary images in a new task. Deferred images are not delivered automatically."
+    "zh": "deferred 图片本帧没有交付，不能声称已看。先用 materials.release({ref: resultRef}) 释放旧结果（包括本批来源）的租约，再按原路径分批 images.view，每帧合计最多 20 张/20 MiB，单图最多 4 MiB；超大图先缩小。read 仅回读归档 JSON，不展示像素。持续观察的图像需修改 observe 减少数量或 clear 后分批查看；release 不会清除持续观察。用户图片占满时本轮没有剩余图像容量，需在新任务仅附必要图片；仅释放工具结果不能解决。不会自动补送。",
+    "en": "Deferred images were not delivered in this frame. Release old result leases with materials.release({ref: resultRef}), including the source of this batch, then use images.view in batches from the original paths. The per-frame limit is 20 images and 20 MiB. Resize oversized images first. read returns archived JSON only. For observation images, reduce or clear observe before reviewing in batches; release does not clear it. If user images fill the budget there is no room for other images; attach only necessary images in a new task. Deferred images are not delivered automatically."
   },
   "context.program.user-images": {
     "zh": "清单数组按上传顺序编号。本帧随请求交付前 previewsInRequest 张预览。分批调用 velaros:images 的 view({files:[{attachmentId:ref.id}]}) 看预览；需要细节时加 original:true 或 region。全量检查要逐批记录每张的结果及失败，先释放已完成批次的结果租约再读下一批；未附图不得当作已看。",
@@ -181,8 +181,8 @@ const messages = {
     "en": "Notes at the start of this segment. Use the last message's revision when it has newer notes:"
   },
   "context.segment.omitted-goals": {
-    "zh": "另有 {0} 条更早的目标没有列出，用 memory.list({kind:'inputs'}) 分页查看。",
-    "en": "{0} older goals are omitted. Page through them with memory.list({kind:'inputs'})."
+    "zh": "另有 {0} 条更早的目标没有列出，用 materials.list({kind:'inputs'}) 分页查看。",
+    "en": "{0} older goals are omitted. Page through them with materials.list({kind:'inputs'})."
   },
   "context.segment.omitted-ledger": {
     "zh": "；另有 {0} 条没有列出，出处 {1}",
@@ -193,8 +193,8 @@ const messages = {
     "en": "... {0} intermediate lines omitted; recall originals by reference ..."
   },
   "context.segment.omitted-notes": {
-    "zh": "另有 {0} 份驻留笔记没有列出，用 memory.list({kind:'notes'}) 分页查看。",
-    "en": "{0} resident notes are omitted. Page through them with memory.list({kind:'notes'})."
+    "zh": "另有 {0} 份驻留笔记没有列出，用 materials.list({kind:'notes'}) 分页查看。",
+    "en": "{0} resident notes are omitted. Page through them with materials.list({kind:'notes'})."
   },
   "context.segment.unresolved": {
     "zh": "未解问题（最新叙事里仍未解决的事项）",
@@ -577,12 +577,12 @@ const messages = {
     "en": "Check pagination and gaps. Filter, compute, and aggregate in the script, then output the necessary evidence. Each execute displays about {0} characters at most; use displayChars as reported. type 'code' and 'text' take strings; use JSON for objects. Give each result its own key and source. Include status and diagnostics. Display limits leave the archive intact. Output material you must review or judge; a script read alone does not deliver it to you."
   },
   "runtime.script.read-truncated": {
-    "zh": "截断后用 memory.read({ ref: rawRef, pointer, offset, limit }) 按展示给出的引用与 JSON Pointer 补读，将 page.text 输出。字符 offset/limit 只对应所选字段原文或其 JSON 序列化文本。只有 unit 为 utf16 的 selection.chars 或 selection 才是字符范围。仅补当前判断需要的片段：from > 0 时可读前方 [0, from) 内的片段；from + shown < total 时可读后方 [from + shown, total) 内的片段；offset 取所需片段起点，每页 limit 遵守 read 上限。unit 为 items 的 selection 是数组条目范围，用 pointer + \"/\" + 条目索引读取所需条目或其字段，offset 从 0 开始；read 中明确给出的 offset/limit 可直接使用。省略 pointer 时读取整份 JSON 归档。来源改变或需要核实当前状态时重新读取来源。",
-    "en": "After truncation, use memory.read({ ref: rawRef, pointer, offset, limit }) with the displayed reference and JSON Pointer, then output page.text. Character offset/limit apply to the selected field or its JSON serialization. Only a selection or selection.chars with unit utf16 gives character positions. Read gaps relevant to the decision: [0, from) if from > 0, or [from + shown, total) if there is a trailing gap. Start at the desired offset and respect each page limit. For unit items, append \"/\" and the array index to pointer and start at offset 0. Use explicitly reported read offsets and limits as given. Omit pointer for the entire JSON archive. Reread the source when it changes or current verification is needed."
+    "zh": "截断后用 materials.read({ ref: rawRef, pointer, offset, limit }) 按展示给出的引用与 JSON Pointer 补读，将 page.text 输出。字符 offset/limit 只对应所选字段原文或其 JSON 序列化文本。只有 unit 为 utf16 的 selection.chars 或 selection 才是字符范围。仅补当前判断需要的片段：from > 0 时可读前方 [0, from) 内的片段；from + shown < total 时可读后方 [from + shown, total) 内的片段；offset 取所需片段起点，每页 limit 遵守 read 上限。unit 为 items 的 selection 是数组条目范围，用 pointer + \"/\" + 条目索引读取所需条目或其字段，offset 从 0 开始；read 中明确给出的 offset/limit 可直接使用。省略 pointer 时读取整份 JSON 归档。来源改变或需要核实当前状态时重新读取来源。",
+    "en": "After truncation, use materials.read({ ref: rawRef, pointer, offset, limit }) with the displayed reference and JSON Pointer, then output page.text. Character offset/limit apply to the selected field or its JSON serialization. Only a selection or selection.chars with unit utf16 gives character positions. Read gaps relevant to the decision: [0, from) if from > 0, or [from + shown, total) if there is a trailing gap. Start at the desired offset and respect each page limit. For unit items, append \"/\" and the array index to pointer and start at offset 0. Use explicitly reported read offsets and limits as given. Omit pointer for the entire JSON archive. Reread the source when it changes or current verification is needed."
   },
   "runtime.script.required": {
-    "zh": "关键事实示例：output(value, { key: \"decision\", required: true }); // 仅少量必须完整可见的事实，整文件与大段探索材料按需分段展示。runtime.decision.missing 指出缺项；单块过大时按缺口补齐必要材料，输出能完整展示的关键事实后，用 memory.release({ ref }) 释放已替代的旧执行结果；总展示拥挤时缩小 observe 输出或释放过时 execute 结果。释放执行结果只停止帧尾展示，执行结果已进入对话历史的正文保留到封段；观察正文只在 dynamic。新结果不覆盖旧 key，读取原文不等于释放；必要材料与诊断仍须交付，缺项会阻止收尾。",
-    "en": "Example: output(value, { key: \"decision\", required: true }); // Reserve this for small facts that must be visible in full. Page through larger materials as needed. runtime.decision.missing lists gaps. Read required evidence by gap and release superseded results with memory.release({ ref }) once replacement facts are visible. If crowded, reduce observe output or release stale execute results. Release stops tail display; already-delivered execution text stays in history until segment folding. Observe text only appears in dynamic. New keys do not overwrite old results, and reading does not release them. Missing required materials or diagnostics block completion."
+    "zh": "关键事实示例：output(value, { key: \"decision\", required: true }); // 仅少量必须完整可见的事实，整文件与大段探索材料按需分段展示。runtime.decision.missing 指出缺项；单块过大时按缺口补齐必要材料，输出能完整展示的关键事实后，用 materials.release({ ref }) 释放已替代的旧执行结果；总展示拥挤时缩小 observe 输出或释放过时 execute 结果。释放执行结果只停止帧尾展示，执行结果已进入对话历史的正文保留到封段；观察正文只在 dynamic。新结果不覆盖旧 key，读取原文不等于释放；必要材料与诊断仍须交付，缺项会阻止收尾。",
+    "en": "Example: output(value, { key: \"decision\", required: true }); // Reserve this for small facts that must be visible in full. Page through larger materials as needed. runtime.decision.missing lists gaps. Read required evidence by gap and release superseded results with materials.release({ ref }) once replacement facts are visible. If crowded, reduce observe output or release stale execute results. Release stops tail display; already-delivered execution text stays in history until segment folding. Observe text only appears in dynamic. New keys do not overwrite old results, and reading does not release them. Missing required materials or diagnostics block completion."
   },
   "runtime.script.resident": {
     "zh": "常驻{0} 的声明：\n{1}{2}",
@@ -616,9 +616,13 @@ const messages = {
     "zh": "你负责本次派发指定的范围，父任务输入用于核对相关要求。环境中的 parentTask 是原始输入的文件索引；goals 按输入顺序列出原文和附件 path，摘录有缺口时用 Shell 或 node:fs 补读。",
     "en": "Work within the scope of this delegation. Parent-task inputs are available for checking relevant requirements. parentTask in the environment is a file index for the original inputs. goals lists them and attachment paths in input order. Fill excerpt gaps with Shell or node:fs."
   },
+  "runtime.workflow.delegation-default": {
+    "zh": "最高档可并行分派独立交付物，给定范围和验收条件。",
+    "en": "At max depth, delegate independent deliverables in parallel with a defined scope and acceptance criteria."
+  },
   "runtime.workflow.delegation-on-request": {
-    "zh": "本档自行完成，用户明确要求子 Agent 协作时再派发。",
-    "en": "Work directly at this depth. Delegate to subagents when the user explicitly asks for collaboration."
+    "zh": "用户明确要求子 Agent 协作时再派发独立子任务。",
+    "en": "Delegate standalone subtasks when the user explicitly asks for subagent collaboration."
   },
   "runtime.workflow.execute": {
     "zh": "execute：输入、规则和交付明确时把需要的操作合在同一程序。高风险或不可逆操作先查影响和授权。中间结果会改变方案时才单独开一轮。",
@@ -641,8 +645,8 @@ const messages = {
     "en": "finish: Deliver after acceptance and settlement, or report blockers and gaps."
   },
   "runtime.workflow.finish.depth.max": {
-    "zh": "汇总主线和子任务的证据，交代未核实的影响与恢复条件。",
-    "en": "Integrate evidence from the main and delegated work. State unresolved impacts and recovery conditions."
+    "zh": "汇总主线证据和子任务交付，交代未核实的影响与恢复条件。",
+    "en": "Integrate primary evidence and subtask deliverables. State unresolved impacts and recovery conditions."
   },
   "runtime.workflow.investigate": {
     "zh": "investigate：已知文件名或关键词时，在同一程序定位并读取命中内容。只调查会改变方案的未知，区分假设与已核实证据。按需加载相关 Feature 或 Skill。",
@@ -688,17 +692,21 @@ const messages = {
     "zh": "明确交付和直接影响，必要时拆步。",
     "en": "Identify the deliverable and its direct impact. Break the work into steps when needed."
   },
-  "runtime.workflow.parallel-default": {
-    "zh": "有两项独立调查且工作树有并行取证分支时，先并行派发只读子任务取证。直接 import {start,wait} from \"velaros:agents\"，先为各范围 start({task})，再 wait({id})。主线核对证据后再修改。",
-    "en": "When two investigations are independent and the work tree offers parallel evidence collection, delegate read-only work first. Import {start,wait} from \"velaros:agents\". Call start({task}) for each area before wait({id}). Reconcile findings before editing."
-  },
   "runtime.workflow.plan": {
     "zh": "复杂任务维护 task.plan。用执行选项 plan 替换整份 {title,status} 数组，最多 {0} 步，每项标题最多 {1} 字符。状态为 pending、in_progress、done、blocked。只更新计划时源码留空，空数组清除。",
     "en": "Maintain task.plan for complex work. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Leave code empty for a plan-only update. An empty array clears the plan."
   },
   "runtime.workflow.search-unavailable": {
-    "zh": "当前宿主缺少只读进程约束，高级搜索可读已有报告。新检索选择其他可用入口。",
-    "en": "This host lacks read-only process isolation. Advanced search can read saved reports. For new searches choose another available tool."
+    "zh": "宿主缺少只读进程后端。优先用树上现有的本地或领域检索收集新证据，用 read() 读已有报告。",
+    "en": "The host lacks a read-only process backend. Prefer the local or domain search tools listed in the workflow. Use read() for saved reports."
+  },
+  "runtime.workflow.tools.advanced-search.guidance": {
+    "zh": "import {search} from \"velaros:search\"。search({query}) 返回发现、证据引用和缺口。",
+    "en": "Import {search} from \"velaros:search\". Call search({query}) for findings, evidence references, and gaps."
+  },
+  "runtime.workflow.tools.advanced-search.when": {
+    "zh": "前期需要串联多个来源、核对调用链或寻找反例时，优先用高级检索做只读取证。",
+    "en": "For early investigation across sources, call paths, or counterexamples, prefer advanced search for read-only evidence."
   },
   "runtime.workflow.tools.blobs.guidance": {
     "zh": "执行选项 blobs 按名称绑定原文。",
@@ -708,6 +716,14 @@ const messages = {
     "zh": "向程序传入大段新原文。",
     "en": "Pass newly written long text to a program."
   },
+  "runtime.workflow.tools.delegate-subtask.guidance": {
+    "zh": "用 start({task}) 派发，wait({id}) 收结果。约定写入范围，主线集成交付。",
+    "en": "Assign with start({task}) and collect with wait({id}). Bound the write scope and integrate results on the main thread."
+  },
+  "runtime.workflow.tools.delegate-subtask.when": {
+    "zh": "复杂任务有可独立完成的交付物，适合让子 Agent 自行调查、修改和验证。",
+    "en": "A complex task has an independent deliverable a subagent can investigate, edit, and verify."
+  },
   "runtime.workflow.tools.execa.guidance": {
     "zh": "import {execa} from \"{0}\"。await execa(command,args,{stdin:\"ignore\",timeout:5000,reject:false})。检查 exitCode 和 timedOut。",
     "en": "import {execa} from \"{0}\". await execa(command,args,{stdin:\"ignore\",timeout:5000,reject:false}). Check exitCode and timedOut."
@@ -716,29 +732,21 @@ const messages = {
     "zh": "运行本机命令。",
     "en": "Run local commands."
   },
-  "runtime.workflow.tools.notes.guidance": {
-    "zh": "更新已有笔记时带 baseRevision。",
-    "en": "Pass baseRevision when updating an existing note."
+  "runtime.workflow.tools.forget.guidance": {
+    "zh": "需要时先召回，memory.remove({id}) 用命中 ID。",
+    "en": "Recall when needed, then call memory.remove({id}) with the matching id."
   },
-  "runtime.workflow.tools.notes.when": {
-    "zh": "保留本任务的进展。",
-    "en": "Keep progress notes for this task."
+  "runtime.workflow.tools.forget.when": {
+    "zh": "用户要求忘记某条记忆。",
+    "en": "The user asks to forget a memory."
   },
-  "runtime.workflow.tools.organize.guidance": {
-    "zh": "scheduled 只表示入队。下一帧看 memoryStatus.maintenance。",
-    "en": "scheduled means queued. Check memoryStatus.maintenance next frame."
+  "runtime.workflow.tools.package-environment.guidance": {
+    "zh": "从 velaros:system 导入 environment。把 list() 返回的 revision 作为 baseRevision，调用 apply({baseRevision,install:[包名]})。下一次执行生效。",
+    "en": "Import environment from velaros:system. Use the revision from list() as baseRevision in apply({baseRevision,install:[packageName]}). The next execution uses it."
   },
-  "runtime.workflow.tools.organize.when": {
-    "zh": "上下文拥挤或切换阶段。",
-    "en": "Context is crowded or the task changes phase."
-  },
-  "runtime.workflow.tools.parallel-investigation.guidance": {
-    "zh": "给每个子任务写明负责范围、所需证据和交付格式。",
-    "en": "Give each subtask its scope, evidence to collect, and deliverable format."
-  },
-  "runtime.workflow.tools.parallel-investigation.when": {
-    "zh": "复杂任务有两项及以上可独立调查的范围。",
-    "en": "A complex task has two or more areas that can be investigated independently."
+  "runtime.workflow.tools.package-environment.when": {
+    "zh": "完成任务缺少 npm 依赖时，安装到 Agent 的运行环境。",
+    "en": "Install missing task dependencies into the agent’s npm environment."
   },
   "runtime.workflow.tools.project.guidance": {
     "zh": "commit({changes})。唯一片段给 path/oldText/newText；全文给 path/before/after。before 用实际读取的内容，null 表示新建；after:null 表示删除。",
@@ -748,13 +756,21 @@ const messages = {
     "zh": "通过事务修改项目文件。",
     "en": "Edit project files in a transaction."
   },
+  "runtime.workflow.tools.recall.guidance": {
+    "zh": "memory.recall({query}) 用已知名称或主题。",
+    "en": "Call memory.recall({query}) with a known name or topic."
+  },
+  "runtime.workflow.tools.recall.when": {
+    "zh": "本轮依赖以往的偏好、约定或决定。",
+    "en": "The current request depends on a past preference, convention, or decision."
+  },
   "runtime.workflow.tools.remember.guidance": {
-    "zh": "临时进展留在工作笔记。",
-    "en": "Keep temporary progress in working notes."
+    "zh": "memory.save({text})。更新传条目的 id。completed 才表示已保存。",
+    "en": "Call memory.save({text}). Pass the item id to update. Only completed confirms a save."
   },
   "runtime.workflow.tools.remember.when": {
-    "zh": "保存用户要求记住的内容或已核实的长期事实。",
-    "en": "Save user-requested memories or verified durable facts."
+    "zh": "用户要求记住或更新一条跨会话信息。",
+    "en": "The user asks to remember or update information for future sessions."
   },
   "runtime.workflow.tools.ripgrep.guidance": {
     "zh": "正则用 String.raw 保留反斜线。import {rgPath} from \"{0}\"; import {execa} from \"{1}\"; await execa(rgPath,[\"-e\",String.raw`\\bTODO\\(`,\"--\",\".\"],{stdin:\"ignore\",timeout:5000,reject:false})",

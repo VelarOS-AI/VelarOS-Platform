@@ -325,7 +325,12 @@ export class SessionContext implements ContextRuntime {
             revision: entry!.revision,
             intent: JSON.parse(summary.text),
           },
-          read: { module: 'velaros:system', export: 'memory', operation: 'read', input: { ref } },
+          read: {
+            module: 'velaros:system',
+            export: 'materials',
+            operation: 'read',
+            input: { ref },
+          },
         }),
       }
     }
@@ -346,7 +351,7 @@ export class SessionContext implements ContextRuntime {
       bodyIncluded: !presentation && !isEmpty(raw.text),
       sentRanges: presentation ? [] : [{ offset: raw.offset, limit: raw.text.length }],
       omittedChars: presentation ? raw.totalChars : raw.totalChars - raw.text.length,
-      read: { module: 'velaros:system', export: 'memory', operation: 'read', input: { ref } },
+      read: { module: 'velaros:system', export: 'materials', operation: 'read', input: { ref } },
       ...(presentation
         ? { summaryRef: entry!.summary, intent: JSON.parse(presentation.text) }
         : { text: raw.text }),

@@ -85,7 +85,7 @@ export function projectMaterial(text: string, ref: ContextRef, limit: number) {
   const reference = (pointer: string, value: unknown) => {
     const read = {
       module: 'velaros:system',
-      export: 'memory',
+      export: 'materials',
       operation: 'read',
       ref: ref.id,
     }
@@ -339,7 +339,7 @@ export function materialHistoryDelta(
         selection: { from: covered, shown: text.length, total: raw.length, unit: 'utf16' },
         read: {
           module: 'velaros:system',
-          export: 'memory',
+          export: 'materials',
           operation: 'read',
           ref: ref.id,
           pointer,

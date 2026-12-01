@@ -35,7 +35,7 @@ declare module 'velaros:modules' {
   /**
    * 要读哪个模块的合同：module 是 import 用的名字。exports 选择 1 到 64 个导出名（函数或类型），共同规则和依赖类型只返回一次。
    * 指定导出时默认不附整模块模板，需要示例传 template: true；不指定导出时保留完整声明和模板。template: false 可只取声明。
-   * 读 velaros:system 时，exports 可用成员名（如 memory）或成员.导出名（如 memory.update）。只选成员内的导出时返回所需声明与类型；整成员模板用成员名和 template: true 请求。
+   * 读 velaros:system 时，exports 可用成员名（如 memory）或成员.导出名（如 memory.save）。只选成员内的导出时返回所需声明与类型；整成员模板用成员名和 template: true 请求。
    */
   interface SystemModuleDescribeInput {
     readonly module: string

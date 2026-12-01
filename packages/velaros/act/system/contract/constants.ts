@@ -8,19 +8,10 @@ export const StoreWriteModuleId = 'velaros:system-store-write' as const
 export const StoreModuleId = 'velaros:system-store' as const
 /** 对象只读、订阅可维护的同一状态成员投影。 */
 export const StoreReadModuleId = 'velaros:system-store-read' as const
-/** 主线可委托整理的工作记忆能力身份。 */
+/** 长期记忆能力身份。 */
 export const MemoryModuleId = 'velaros:system-memory' as const
-/** 单一职责工具的本地记忆能力身份，与主线共用实现。 */
-export const LocalMemoryModuleId = 'velaros:system-memory-local' as const
-/** 主线装配长期记忆时的合同身份，工作记忆仍使用同一实现。 */
-export const PersistentMemoryModuleId = 'velaros:system-memory-persistent' as const
-/** 装配了长期记忆、却没有整理模型时的合同身份：少了 organize。 */
-export const PersistentLocalMemoryModuleId = 'velaros:system-memory-persistent-local' as const
-/** 带长期记忆（recall/save/remove）的两种合同身份。 */
-export const LongTermMemoryModuleIds: readonly string[] = Object.freeze([
-  PersistentMemoryModuleId,
-  PersistentLocalMemoryModuleId,
-])
+/** 当前任务原文与回执的能力身份。 */
+export const MaterialsModuleId = 'velaros:system-materials' as const
 /** 能力发现身份。 */
 export const ModulesModuleId = 'velaros:modules' as const
 /** 可复用程序的发布与发现身份。 */
@@ -61,7 +52,7 @@ export const GoalLimits = Object.freeze({
   /** 状态变化的依据最多多少字符。 */
   reasonChars: 4000,
 })
-/** 安排整理的上限：memory.organize 声明里写的就是这些数（两边一致由验收核对）。 */
+/** 内部上下文整理请求的上限。 */
 export const OrganizeLimits = Object.freeze({
   /** focus 最多多少字符。 */
   focusChars: 3000,
@@ -105,7 +96,14 @@ export const SystemPackageSpecifier = 'velaros:system' as const
  */
 export const SystemMembers: Readonly<
   Record<
-    'modules' | 'goal' | 'memory' | 'store' | 'programs' | 'environment' | 'executions',
+    | 'modules'
+    | 'goal'
+    | 'memory'
+    | 'materials'
+    | 'store'
+    | 'programs'
+    | 'environment'
+    | 'executions',
     readonly string[]
   >
 > = Object.freeze({
@@ -114,12 +112,8 @@ export const SystemMembers: Readonly<
   programs: Object.freeze([ProgramsModuleId]),
   executions: Object.freeze([ExecutionsModuleId]),
   goal: Object.freeze([GoalModuleId]),
-  memory: Object.freeze([
-    PersistentMemoryModuleId,
-    PersistentLocalMemoryModuleId,
-    MemoryModuleId,
-    LocalMemoryModuleId,
-  ]),
+  memory: Object.freeze([MemoryModuleId]),
+  materials: Object.freeze([MaterialsModuleId]),
   store: Object.freeze([StoreModuleId, StoreWriteModuleId, StoreReadModuleId]),
 })
 /** 系统能力目录的分页约定。 */
@@ -148,10 +142,14 @@ export const ProgramCatalogLimits = Object.freeze({
 
 /** 长期记忆召回的返回条数，完整原文继续由原存储提供。 */
 export const MemoryRecallLimits = Object.freeze({
-  /** 默认一页条数。 */
+  /** 主题的最大字符数。 */
+  queryChars: 2000,
+  /** 记忆正文的最大字符数。 */
+  textChars: 20000,
+  /** 带归属的条目引用的最大字符数。 */
+  idChars: 240,
+  /** 每次召回最多返回的条数。 */
   page: 8,
-  /** 单页最多条数。 */
-  maxPage: 32,
 })
 
 /** 每帧只附带少量空间目录，完整目录由模型按需分页。 */

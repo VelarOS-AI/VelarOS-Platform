@@ -44,17 +44,15 @@ async function open(binding, id = sessionId) {
 
 try {
   await mkdir(cwd)
-  // 只用正式写口准备一次笔记与目标，不复跑已有模型/命令验收链。
+  // 构造升级前已归档的笔记，再走正式读取接口。
   runtime = await createNodeRuntime({cwd,stateDirectory,binding:requestedBinding,localHost:{processConfinement},execution:{executable:process.execPath},context:{maintenance:false}})
   const session = await runtime.openSession(sessionId)
   await session.context.ingest({ text: 'Prepare persistent facts for idle session controls.' })
   const body = 'durable-control-tail'
-  const seed = await session.execute({source:`import {memory} from 'velaros:system';
-    await memory.update({key:'a',baseRevision:0,body:'first revision'});
-    await memory.update({key:'a',baseRevision:1,body:${JSON.stringify(body)}});
-    await memory.update({key:'b',baseRevision:0,body:'second note'});`})
-  assert.equal(seed.result.failed, undefined, JSON.stringify(seed))
-  assert(seed.calls.every((call) => call.ok), JSON.stringify(seed.calls))
+  const archived = new AbortController().signal
+  await session.memory.update({ key: 'a', baseRevision: 0, body: 'first revision' }, archived)
+  await session.memory.update({ key: 'a', baseRevision: 1, body }, archived)
+  await session.memory.update({ key: 'b', baseRevision: 0, body: 'second note' }, archived)
   const seededGoal = await session.updateGoal({ baseRevision: 0, objective: 'Keep controls available after the Runtime closes.' })
   await runtime.close()
   runtime = undefined

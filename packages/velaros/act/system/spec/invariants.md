@@ -13,7 +13,7 @@
 | INV-9 | 未授权包成员不会进入运行器 | 测试 | spec/runtime.test.mjs |
 | INV-10 | 子任务拥有独立自管理状态 | 测试 | spec/runtime.test.mjs |
 | INV-11 | 系统脚本与笔记跨重启恢复 | 测试 | spec/runtime.test.mjs |
-| INV-12 | 主线长期记忆复用宿主作用域与 Markdown 库，受模式和权限保护；支线合同不继承，租约回收不删除长期原文 | 测试 | spec/long-term-memory.test.mjs |
+| INV-12 | 长期记忆只通过一个生成合同调用。宿主明确授权用户、项目和人员范围，可注入提供方，子任务独立绑定 | 测试 | spec/long-term-memory.test.mjs |
 | INV-13 | store 只暴露当前授权合同，JSON 持久化、版本冲突、观察只读与宿主授权共同保护提交 | 测试 | spec/store.test.mjs |
 | INV-14 | 状态变化进入真实模型帧、纳入预算并按接受帧确认，失败重启补收，思考期间新变化继续交付 | 测试 | spec/store.test.mjs |
 | INV-15 | 子任务继承父任务的共享空间与读写范围，不增加递归派发能力；外部改了读过的状态不挡写入、也不打回收尾，写入各自按 baseRevision 核对 | 测试 | spec/store.test.mjs |

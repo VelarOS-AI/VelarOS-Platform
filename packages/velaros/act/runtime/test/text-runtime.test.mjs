@@ -860,7 +860,7 @@ test('default text executions preserve earlier evidence across investigation and
         text: block(
           request,
           'execute',
-          `import {memory} from 'velaros:system';await memory.release({ref:${JSON.stringify(firstRef)}});`
+          `import {materials} from 'velaros:system';await materials.release({ref:${JSON.stringify(firstRef)}});`
         ),
       }
       yield finish

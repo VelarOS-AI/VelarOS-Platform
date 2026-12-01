@@ -1,101 +1,26 @@
 # Act 模型自管理空间
 
-正式入口为 `velaros:system`，按当前会话装配与授权导出 `modules`、`goal`、`memory`、`store`、`programs`、`environment` 和 `executions`。实际操作、声明和模板见 [Act 目录](../../packages/velaros/act/README.md)。
+正式入口为 `velaros:system`，按当前会话装配与授权导出 `modules`、`goal`、`memory`、`materials`、`store`、`programs`、`environment` 和 `executions`。实际操作、声明和模板见 [Act 目录](../../packages/velaros/act/README.md)。
 
 ## 职责与装配
 
-主模型维护 observe 代码、自己的笔记和计划，并声明下一阶段需要什么。整理模型读取固定父快照，提出派生展示补丁。Runtime 决定预算、调度、权限、版本检查和发布时机。宿主配置模型、资源档位、业务权限和生命周期。
+模型在执行协议的 `plan` 选项维护任务进度，通过 `goal` 读取目标。`materials` 按引用读取输入、源码、执行结果和回执。Runtime 按容量调度上下文整理。
 
-系统能力集中在 `packages/velaros/act/system/`。各 `*OperationsApi` 接口提供模型操作定义，生成声明、schema、效果和模板合同；`*Module` 类只绑定生成的模型面与实现。SystemModules 负责可信身份；SystemCatalog 返回当前会话的真实包投影。RuntimeSession、ContextMemory、ProgramContext、RecentContext 继续承担执行、存储和组帧机制。StoreSession 固定共享对象的访问范围，持久对象与变更记录通过同一 ContextStorage.stores 持久化；默认适配器使用 SQLite，替换约束见 [存储规范](storage.md)。
+宿主通过 `prepareSession` 返回 `memory`。`primary` 决定默认写入归属，`scopes` 给出实际允许访问的项目、用户或人员。每份归属可以使用现有 Markdown 作用域或宿主的 `SessionMemoryPort`。子任务独立绑定，搜索和整理不读取长期记忆。
 
-| 会话 | 系统面 | 可委托模型工具 |
-| --- | --- | --- |
-| 主线 | modules；工作记忆按配置增加 organize 和长期记忆；store 按授权装配 | 按宿主配置搜索、整理、业务子任务 |
-| 业务子任务 | modules；工作记忆按配置装配 organize；store 继承父任务此刻的空间（ADR 0018） | 按宿主配置搜索、整理 |
-| 搜索 | modules；工作记忆，不继承长期记忆端口 | 完成搜索职责 |
-| 整理 | context-materials.list/read/submit | 用 submit 交付展示补丁 |
-
-未启用整理时，工作记忆合同不包含 organize。没有获配的能力同时不进入发现、模板、类型声明和执行绑定。工作记忆与长期记忆的合同投影由同一个 MemoryModule 按配置绑定，完整操作清单以生成合同为准。
-
-## 模型 API
-
-| 操作 | 作用 |
-| --- | --- |
-| modules.list / search | 按 space 和关键词查询真实包目录，授权过滤后分页 |
-| modules.describe | 查看指定包或 system 成员的声明、模板与各操作说明 |
-| goal.get / update | 读当前目标；按 baseRevision 建立目标或改变状态，complete/blocked 要写依据 |
-| memory.list | 以 kind/query/after/through/limit 发现归档；kind 为 all、notes、inputs、programs、results、history、artifacts |
-| memory.read | 按 ref/offset/limit 读取原文；ref 支持当前会话短 ID 或完整 ContextRef |
-| memory.update | 以 key/baseRevision 更新自己的笔记 |
-| memory.updateActive | 按当前版本与原文证据解决或取代旧未解事项，不修改用户约束 |
-| memory.retain / release | 控制当前笔记或执行结果的自动展示；原文可召回 |
-| memory.recall | 主线按 id 或 query 召回长期记忆正文，offset/limit 分页；作用域由宿主固定 |
-| memory.save / remove | 主线显式保存或删除跨会话长期记忆；save 同 id 整条覆盖，tags 省略沿用 |
-| memory.organize | 声明 focus/preserve；返回持久 requestId 和 scheduled，实际结果在下一模型帧自动反馈 |
-| store.create / list | 创建独立空间，或分页发现获配空间和权限 |
-| store.keys / get | 按空间列出对象目录，或读取当前对象与版本 |
-| store.set / remove | 按 baseRevision 完整替换对象或写入删除墓碑 |
-| store.events / read | 按订阅读取消息目录，或读取获准的共享材料正文 |
-| store.subscribe / ack | 持久登记订阅，并按投递身份确认已处理消息 |
-| store.publish / share | 发布独立消息，或把会话材料保存为可共享引用 |
-| store.watch | 替换当前会话的持久关注集合；变化随下一模型帧交付 |
-
-list/read/recall 无写效果，可用于观察。update/updateActive/plan/retain/release/organize/save/remove 只在 execute 调用。结果 retain 的 turns 为 1–32 或 task；笔记保持驻留直到显式释放。驻留不等于全文必定装入窗口。
-
-所有材料读取保持当前会话、逻辑任务及搜索授权代次边界。用户输入通过已有分块 readInput 读取；任务 artifact 使用原 readArtifact 权限检查；源码、结果、笔记及诊断引用使用同一存储的有界读取。调用不重跑原脚本。
-
-## 原始调用与返回
-
-任务计划由模型在执行协议的 `plan` 选项维护。记忆负责笔记和材料，目标负责持久验收条件，计划记录当前任务的步骤及进度。
-
-模板统一通过模块目录按需读取；返回的声明和模板来自当前会话的实际授权模块：
-
-```js
-import {output} from 'velaros';
-import {modules} from 'velaros:system';
-const info = await modules.describe({module: 'velaros:system', exports: ['memory']});
-output(info.template);
+```ts
+prepareSession: async ({ parentSessionId }) => parentSessionId === null ? {
+  memory: { primary: "project", scopes: { project: store.scope(projectId) } },
+} : {}
 ```
 
-业务模块使用相同的 `modules.describe({module: 'velaros:files'})`。模板是示例源码，由模型按任务选用和修改，读取时只返回文本。
+## 模型操作
 
-脚本中的实际用法：
+`memory.recall({ query })` 按主题查已授权归属。用户明确要求记住时用 `memory.save({ text })`，给召回的 `id` 可修改原条目。用户要求忘记时用 `memory.remove({ id })`。保存和删除只在 execute 中调用。
 
-```js
-import {output} from 'velaros';
-import {memory} from 'velaros:system';
-const note = await memory.update({
-  key: 'progress', baseRevision: 0,
-  body: '已定位登录恢复入口，下一步运行失败测试。'
-});
-if (!note.ref) throw new Error('缺少笔记引用');
-output(await memory.organize({
-  focus: '运行登录测试，保留用户约束和当前调查结论',
-  preserve: [note.ref]
-}));
-```
+当前任务按提供的引用使用 `materials.read`。找不到引用时用 `materials.list`，已替代的执行结果用 `materials.release` 释放展示。源码和调用回执沿用原始任务授权。
 
-organize 的输入合同是 `{focus?:string,preserve?:ContextRef[]}`；窗口大小由 Runtime 从当前请求预算决定。preserve 保持引用可召回，并禁止整理释放指定结果租约或主动移出指定笔记；它不承诺绕过总窗口限制全文驻留。
-
-返回形状：
-
-```json
-{
-  "requestId": "<持久 UUID>",
-  "taskId": "<当前逻辑任务 ID>",
-  "status": "scheduled",
-  "focus": "运行登录测试，保留用户约束和当前调查结论",
-  "preserve": [{"sessionId":"<当前会话>","id":"<笔记版本 ID>"}],
-  "boundary": "next-model-request"
-}
-```
-
-这不是处理成功回执。同一边界多个请求通过 CAS 合并，使用同一 requestId，保留引用取并集，后一次明确 focus 更新意图。认领也使用 CAS，后台新请求不会被旧请求的认领覆盖。
-
-下一帧的 `memoryStatus.maintenance.lastAttempt` 包含 requestId、status、focus、changes、preserved、unresolved、error、report 和回执 ref；当前策略提供 summary、maxChars、active 等信息。详细报告仍通过 memory.read 召回。模型无需轮询状态。
-
-同一响应内 organize 后输出 done 时，完成检查先补投递新帧，等主模型看过真实整理结果后再处理完成声明。新逻辑任务不会消费旧任务的请求。
-
+操作、参数和示例均由当前会话的实际授权合同提供。用 `modules.describe({ module: "velaros:system", exports: ["memory"], template: true })` 查记忆合同和示例。
 ## 整理发布
 
 整理支线通过生成合同中的 context-materials.list/read/submit 读取固定父快照并提交 `ContextPatch`。支持原生工具的模型默认使用数据协议，完整响应及整批参数校验后执行材料操作，不接受源码或启动进程。显式选择 `maintenance.execution: 'script'` 时，才通过受限脚本调用这些操作并检查程序。notes 项只允许 `{ref,summary?,resident?}`。ref 绑定当前不可变笔记版本；派生摘要标注 model-interpretation，主模型改写原笔记后该摘要自动失效。
@@ -106,15 +31,15 @@ ContextMaintenanceState 在临时事务视图里组装完整候选五区及图�
 
 ## 包投影与真实调用链
 
-`SystemMembers` 登记 system 成员及可绑定的模块身份，SystemModules 装配对应模块，SystemCatalog 按当前会话授权返回实际包映射。memory 根据整理与长期记忆配置选择生成合同，由同一个 MemoryModule 实现；模型从 `velaros:system` 导入 memory。搜索、整理和业务子任务不继承宿主的长期记忆端口。store 根据创建、写入或只读授权选择合同投影；声明、模板、发现与执行绑定共用当前投影。
+`SystemMembers` 登记 system 成员及可绑定的模块身份，SystemModules 装配对应模块，SystemCatalog 按当前会话授权返回实际包映射。memory 使用唯一生成合同。模型发现和派发共用宿主为当前会话绑定的作用域。store 根据创建、写入或只读授权选择合同投影；声明、模板、发现与执行绑定共用当前投影。
 
-实际链路：ScriptAct 完整响应预检，KernelScriptSession 使用当前包投影检查脚本，宿主执行口调用 KernelInvocationPort，Kernel 校验 schema、模式、权限和绑定代次，MemoryModule 调用现有 ContextMemory、整理服务或长期 MemoryScopePort，调用回执持久化，下一请求由 Runtime 组帧。
+实际链路：ScriptAct 完整响应预检，KernelScriptSession 使用当前包投影检查脚本，宿主执行口调用 KernelInvocationPort，Kernel 校验 schema、模式、权限和绑定代次，材料操作调用 ContextMemory，记忆操作调用授权的长期记忆端口，调用回执持久化，下一请求由 Runtime 组帧。
 
 output 在 `velaros`，input/blobs 在 `velaros:program`。绑定释放、权限调整、完整运行诊断与恢复由宿主生命周期负责。
 
 ## 合同与验证
 
-各模型面的合同版本由生成的 `contract/surface.ts` 给出；模块挂载代际由各自 `contract/constants.ts` 维护，两者不混用。系统操作通过当前 `velaros:system` 成员访问，持久原文通过 memory.read 读取。
+各模型面的合同版本由生成的 `contract/surface.ts` 给出；模块挂载代际由各自 `contract/constants.ts` 维护，两者不混用。系统操作通过当前 `velaros:system` 成员访问，持久原文通过 materials.read 读取。
 
 源码、合同与验证入口见 [System 模块](../../packages/velaros/act/system/README.md) 和 [Act 目录](../../packages/velaros/act/README.md)。
 

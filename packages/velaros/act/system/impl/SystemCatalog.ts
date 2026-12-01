@@ -76,7 +76,7 @@ export class SystemCatalog implements SystemCatalogApi {
               exports: members.map(([name]) => name),
               contentRevision: this.systemRevision(members),
             }
-          : this.moduleIndex(this.host.kernel().describe(card.specifier))),
+          : this.moduleIndex(this.describeCapability(card.specifier))),
       })),
       nextOffset: offset + limit < cards.length ? offset + limit : null,
     }
@@ -98,7 +98,7 @@ export class SystemCatalog implements SystemCatalogApi {
     if (module !== SystemPackageSpecifier) {
       if (isSystemMember(module) || !this.host.allows(sessionId, module))
         throw new AppError('CAPABILITY_DENIED', '当前会话没有此能力')
-      const full = this.host.kernel().describe(module)
+      const full = this.describeCapability(module)
       const description = selectModuleExports(full, selectedNames)
       // 外部接入的模块（MCP）没有用法示例，交回空字符串，模型不必为它另写分支
       const template = description.template ?? ''
@@ -191,12 +191,28 @@ export class SystemCatalog implements SystemCatalogApi {
     return index
   }
 
+  private describeCapability(module: string): ModuleDescription {
+    const description = this.host.kernel().describe(module)
+    const exports = this.host.availableExports?.(module)
+    return exports
+      ? { ...selectModuleExports(description, exports), template: undefined }
+      : description
+  }
+
   private available(sessionId: string): ModuleCard[] {
     const items: ModuleCard[] = []
     let offset: Nullable<number> = 0
     while (!isNull(offset)) {
       const page = this.host.kernel().list({ offset })
-      items.push(...page.items.filter((item) => this.host.allows(sessionId, item.binding.moduleId)))
+      for (const item of page.items) {
+        if (!this.host.allows(sessionId, item.binding.moduleId)) continue
+        const exports = this.host.availableExports?.(item.binding.moduleId)
+        items.push(
+          exports
+            ? { ...item, operations: item.operations.filter((name) => exports.includes(name)) }
+            : item
+        )
+      }
       offset = page.nextOffset
     }
     return items
