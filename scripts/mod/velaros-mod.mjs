@@ -1,9 +1,12 @@
 #!/usr/bin/env bun
 // VelarOS Mod v1 开发工具：确定性打包、校验与检查 `.velarmod`。
-import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, relative, resolve, sep } from 'node:path'
+import { crc32, inflateRawSync } from 'node:zlib'
 
 import JSZip from 'jszip'
+import ZipDirectory from 'jszip/lib/zipEntries.js'
+import zipUtf8 from 'jszip/lib/utf8.js'
 
 import {
   parseVelarosModEnvelope,
@@ -16,6 +19,8 @@ const MaxArchiveBytes = 32 * 1024 * 1024
 const MaxFiles = 512
 const MaxExpandedBytes = 128 * 1024 * 1024
 const MaxCompressionRatio = 100
+const CompressionRatioMinBytes = 1024 * 1024
+const DeflateMethod = '\x08\x00'
 const ExcludedSourceDirectories = new Set(['.git', 'node_modules'])
 
 function fail(message) {
@@ -79,48 +84,116 @@ async function readDirectoryEntries(root) {
       else if (dirent.isFile()) {
         const path = assertSafePath(relative(root, absolute).split(sep).join('/'))
         addUniquePath(paths, path)
+        if (entries.length >= MaxFiles) fail(`Mod 文件数超过 ${MaxFiles}`)
+        if (expandedBytes + info.size > MaxExpandedBytes) fail('Mod 解压体积超过 128 MiB')
         const bytes = await readFile(absolute)
         expandedBytes += bytes.byteLength
         if (expandedBytes > MaxExpandedBytes) fail('Mod 解压体积超过 128 MiB')
         entries.push({ path, bytes })
-        if (entries.length > MaxFiles) fail(`Mod 文件数超过 ${MaxFiles}`)
       }
     }
   }
   await walk(root)
-  return entries.sort((left, right) => left.path.localeCompare(right.path))
+  return entries.sort(compareEntryPaths)
+}
+
+function compareEntryPaths(left, right) {
+  if (left.path === right.path) return 0
+  return left.path < right.path ? -1 : 1
+}
+
+function readZipDirectory(bytes) {
+  if (bytes.byteLength > MaxArchiveBytes) fail('Mod 压缩包超过 32 MiB')
+  // 复用 JSZip 的 ZIP 目录解析，保留同名、空文件和目录原始条目，先不解压或按名称合并。
+  const directory = new ZipDirectory({ decodeFileName: zipUtf8.utf8decode })
+  directory.load(bytes)
+  return directory.files
+}
+
+function hasExcessiveCompression({ uncompressedSize, compressedSize }) {
+  return (
+    uncompressedSize > CompressionRatioMinBytes &&
+    compressedSize > 0 &&
+    uncompressedSize / compressedSize > MaxCompressionRatio
+  )
+}
+
+function validateZipDirectory(files) {
+  const paths = new Set()
+  const records = []
+  let expandedBytes = 0
+  for (const file of files) {
+    const { fileNameStr, decompressed } = file
+    if (typeof file.unixPermissions === 'number' && (file.unixPermissions & 0o170000) === 0o120000)
+      fail(`Mod 包不能包含符号链接：${fileNameStr}`)
+    const path = file.dir ? fileNameStr : assertSafePath(fileNameStr)
+    if (!file.dir) {
+      addUniquePath(paths, path)
+      if (paths.size > MaxFiles) fail(`Mod 文件数超过 ${MaxFiles}`)
+    }
+    if (
+      !Number.isSafeInteger(decompressed.uncompressedSize) ||
+      decompressed.uncompressedSize < 0
+    )
+      fail(`Mod 包文件长度无效：${path}`)
+    expandedBytes += decompressed.uncompressedSize
+    if (expandedBytes > MaxExpandedBytes) fail('Mod 解压体积超过 128 MiB')
+    if (hasExcessiveCompression(decompressed)) fail(`Mod 包文件压缩比异常：${path}`)
+    records.push({ path, file })
+  }
+  return records
+}
+
+function readZipEntry({ fileNameStr, decompressed }) {
+  const { compressedContent, compression, uncompressedSize } = decompressed
+  // JSZip 的目录解析已拒绝不支持的方法。DEFLATE 按声明容量解压，STORE 直接使用现有字节。
+  const bytes =
+    compression.magic === DeflateMethod
+      ? inflateRawSync(compressedContent, { maxOutputLength: Math.max(1, uncompressedSize) })
+      : compressedContent
+  if (bytes.byteLength !== uncompressedSize)
+    fail(`Mod 包文件长度与目录记录不一致：${fileNameStr}`)
+  if (crc32(bytes) !== (decompressed.crc32 >>> 0)) fail(`Mod 包文件 CRC32 不匹配：${fileNameStr}`)
+  return bytes
 }
 
 async function readArchiveEntries(archivePath) {
-  const archiveBytes = await readFile(archivePath)
-  if (archiveBytes.byteLength > MaxArchiveBytes) fail('Mod 压缩包超过 32 MiB')
-  const zip = await JSZip.loadAsync(archiveBytes, { checkCRC32: true })
+  if ((await stat(archivePath)).size > MaxArchiveBytes) fail('Mod 压缩包超过 32 MiB')
+  const records = validateZipDirectory(readZipDirectory(await readFile(archivePath)))
   const entries = []
-  let expandedBytes = 0
-  const paths = new Set()
-  for (const file of Object.values(zip.files)) {
-    if (typeof file.unixPermissions === 'number' && (file.unixPermissions & 0o170000) === 0o120000)
-      fail(`Mod 包不能包含符号链接：${file.unsafeOriginalName ?? file.name}`)
-    if (file.dir) continue
-    const path = assertSafePath(file.unsafeOriginalName ?? file.name)
-    addUniquePath(paths, path)
-    const compressedSize = Number(file._data?.compressedSize ?? 0)
-    const declaredSize = Number(file._data?.uncompressedSize ?? 0)
-    if (expandedBytes + declaredSize > MaxExpandedBytes) fail('Mod 解压体积超过 128 MiB')
-    if (
-      declaredSize > 1024 * 1024 &&
-      compressedSize > 0 &&
-      declaredSize / compressedSize > MaxCompressionRatio
-    )
-      fail(`Mod 包文件压缩比异常：${path}`)
-    const bytes = await file.async('nodebuffer')
-    if (bytes.byteLength !== declaredSize) fail(`Mod 包文件长度与目录记录不一致：${path}`)
-    expandedBytes += bytes.byteLength
-    if (expandedBytes > MaxExpandedBytes) fail('Mod 解压体积超过 128 MiB')
-    entries.push({ path, bytes })
-    if (entries.length > MaxFiles) fail(`Mod 文件数超过 ${MaxFiles}`)
+  for (const { path, file } of records) {
+    const bytes = readZipEntry(file)
+    if (!file.dir) entries.push({ path, bytes })
   }
-  return entries.sort((left, right) => left.path.localeCompare(right.path))
+  return entries.sort(compareEntryPaths)
+}
+
+async function createArchive(entries) {
+  const options = {
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 9 },
+    platform: 'UNIX',
+  }
+  const fileOptions = { date: DeterministicDate, createFolders: false }
+  const zip = new JSZip()
+  for (const { path, bytes } of entries) zip.file(path, bytes, fileOptions)
+  const initial = await zip.generateAsync(options)
+  const needsStore = readZipDirectory(initial).filter((file) =>
+    hasExcessiveCompression(file.decompressed)
+  )
+  if (needsStore.length === 0) return initial
+  const storedBytes = needsStore.reduce((sum, file) => sum + file.decompressed.uncompressedSize, 0)
+  if (storedBytes > MaxArchiveBytes) fail('Mod 压缩包超过 32 MiB')
+
+  // 按验证器的压缩比策略重存超限条目。载入不解压，其他条目复用已有的 DEFLATE 字节。
+  const byPath = new Map(entries.map(({ path, bytes }) => [path, bytes]))
+  const adjusted = await JSZip.loadAsync(initial)
+  for (const { fileNameStr } of needsStore)
+    adjusted.file(fileNameStr, byPath.get(fileNameStr), { ...fileOptions, compression: 'STORE' })
+  const packed = await adjusted.generateAsync(options)
+  validateZipDirectory(readZipDirectory(packed))
+  return packed
 }
 
 function validateEntries(entries, origin, options) {
@@ -140,19 +213,7 @@ async function pack(sourceArg, outputArg, options) {
   if (extname(output).toLowerCase() !== ArchiveExtension)
     fail(`输出文件必须以 ${ArchiveExtension} 结尾`)
 
-  const zip = new JSZip()
-  for (const entry of entries)
-    zip.file(entry.path, entry.bytes, {
-      date: DeterministicDate,
-      createFolders: false,
-    })
-  const bytes = await zip.generateAsync({
-    type: 'nodebuffer',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 9 },
-    platform: 'UNIX',
-  })
-  if (bytes.byteLength > MaxArchiveBytes) fail('Mod 压缩包超过 32 MiB')
+  const bytes = await createArchive(entries)
   await mkdir(dirname(output), { recursive: true })
   await writeFile(output, bytes)
   console.log(`${parsed.envelope.module.id}@${parsed.envelope.module.version} -> ${output}`)
