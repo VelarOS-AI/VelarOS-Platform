@@ -1,4 +1,4 @@
-import { isFalse, isNull } from '@velaros-ai/core'
+import { isFalse, isNull, takeTail, textLineSpans } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { createKeyedSerialQueue } from '@velaros-ai/core/utils/KeyedSerialQueue'
 import { type TimerLease, TimerScope } from '@velaros-ai/core/utils/TimerScope'
@@ -47,11 +47,7 @@ import {
   permissionMissingDetail,
 } from '../utils/availability.js'
 import { spawnComputerHelperProcess } from '../utils/process.js'
-import {
-  decodeComputerResponse,
-  drainResponseLines,
-  encodeComputerRequest,
-} from '../utils/protocol.js'
+import { decodeComputerResponse, encodeComputerRequest } from '../utils/protocol.js'
 import { ComputerTuning } from '../utils/tuning.js'
 
 import { createComputerHelperLocator } from './ComputerHelperLocator.js'
@@ -206,7 +202,7 @@ export class ComputerSidecarManager implements ComputerRuntimeApi {
   private child: Nullable<ComputerSidecarProcess> = null
   private startPromise: Nullable<Promise<void>> = null
   private rejectStartup: Nullable<(error: Error) => void> = null
-  private stdoutBuffer = ''
+  private readonly stdoutParts: string[] = []
   private stderrBuffer = ''
   private stdoutDecoder = new TextDecoder('utf-8', { fatal: true })
   private stderrDecoder = new TextDecoder('utf-8', { fatal: true })
@@ -631,10 +627,10 @@ export class ComputerSidecarManager implements ComputerRuntimeApi {
               onDecodeFailure(error)
               return
             }
-            this.stderrBuffer += decoded
-            if (this.stderrBuffer.length > ComputerTuning.stderrTailChars) {
-              this.stderrBuffer = this.stderrBuffer.slice(-ComputerTuning.stderrTailChars)
-            }
+            this.stderrBuffer = takeTail(
+              this.stderrBuffer + decoded,
+              ComputerTuning.stderrTailChars
+            )
           })
           // 管道写错误（EPIPE）是异步事件，不接住就是宿主进程的未捕获异常。接住后按「写失败」
           // 清账：在飞的请求一次性拒绝、状态机回 idle，下一次调用重新拉起 helper。
@@ -669,7 +665,10 @@ export class ComputerSidecarManager implements ComputerRuntimeApi {
               return
             }
             this.handleStdout(stdoutTail, onReady)
-            this.stderrBuffer += stderrTail
+            this.stderrBuffer = takeTail(
+              this.stderrBuffer + stderrTail,
+              ComputerTuning.stderrTailChars
+            )
             this.log(`sidecar exited with code ${code ?? 'null'}`)
             // helper 自己打在 stderr 上的话（多半是 Python 报错）比任何转述都有用，优先原样带出。
             const reason =
@@ -706,11 +705,14 @@ export class ComputerSidecarManager implements ComputerRuntimeApi {
   }
 
   private handleStdout(chunk: string, onReady: () => void): void {
-    this.stdoutBuffer += chunk
-    const { lines, rest } = drainResponseLines(this.stdoutBuffer)
-    this.stdoutBuffer = rest
-
-    for (const line of lines) {
+    // 碰到换行才拼接完整帧，分块传输的大图不用反复扫描和复制此前收到的正文。
+    for (const [from, to, terminated] of textLineSpans(chunk)) {
+      const part = chunk.slice(from, to)
+      if (!terminated || this.stdoutParts.length > 0) this.stdoutParts.push(part)
+      if (!terminated) continue
+      const line = (this.stdoutParts.length > 0 ? this.stdoutParts.join('') : part).trim()
+      this.stdoutParts.length = 0
+      if (!line) continue
       let response
       try {
         response = decodeComputerResponse(line)
@@ -781,7 +783,7 @@ export class ComputerSidecarManager implements ComputerRuntimeApi {
     this.rejectStartup = null
     // 两个缓冲是**上一轮进程**的流状态，必须随状态机一起归零：helper 死在半行 JSON 上时，
     // 残片会粘到下一个 helper 的握手行前面，整行解析失败被当坏帧丢掉，新进程于是「永远没准备好」。
-    this.stdoutBuffer = ''
+    this.stdoutParts.length = 0
     this.stderrBuffer = ''
     this.stdoutDecoder = new TextDecoder('utf-8', { fatal: true })
     this.stderrDecoder = new TextDecoder('utf-8', { fatal: true })

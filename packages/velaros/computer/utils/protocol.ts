@@ -80,19 +80,3 @@ export function decodeComputerResponse<TResult = unknown>(
     '桌面控制 helper 的应答缺少布尔字段 ok，无法判断这一帧是成功还是失败。'
   )
 }
-
-/**
- * 把流式 stdout 缓冲切成完整行。
- *
- * 返回值里的 `rest` 是**尾部未完成片段**，必须由调用方带进下一次读取——丢了它就会把一帧 JSON
- * 从中间截断，表现为随机的解码失败。
- */
-export function drainResponseLines(buffer: string): {
-  lines: string[]
-  rest: string
-} {
-  const segments = buffer.split('\n')
-  const rest = segments.pop() ?? ''
-  const lines = segments.map((segment) => segment.trim()).filter(Boolean)
-  return { lines, rest }
-}

@@ -76,6 +76,42 @@ describe('computer sidecar 韧性', () => {
     }
   })
 
+  test('分块到达的大截图在同一帧中完整交回', async () => {
+    const script = String.raw`
+      const { createInterface } = require('node:readline')
+      process.stdout.write('{"id":0,"ok":true,"result":{"ready":true}}\n')
+      createInterface({ input: process.stdin }).once('line', (line) => {
+        const { id } = JSON.parse(line)
+        const result = { width: 1600, height: 900, base64: 'QUJD'.repeat(524288) }
+        const frame = Buffer.from(JSON.stringify({ id, ok: true, result }) + '\n')
+        let offset = 0
+        function send() {
+          if (offset >= frame.length) return
+          const end = offset + 8192
+          process.stdout.write(frame.subarray(offset, end), send)
+          offset = end
+        }
+        process.stdout.write('helper debug output\r\n', send)
+      })
+    `
+    const manager = createComputerRuntime({
+      resolveHelper: () => HelperSpec,
+      spawnProcess: () =>
+        spawn('node', ['-e', script], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+        }) as unknown as ComputerSidecarProcess,
+      startupTimeoutMs: 3_000,
+      requestTimeoutMs: 3_000,
+    })
+    try {
+      const screenshot = await manager.screenshot()
+      expect(screenshot.width).toBe(1600)
+      expect(screenshot.base64).toBe('QUJD'.repeat(524288))
+    } finally {
+      manager.dispose()
+    }
+  })
+
   posixTest('helper 关掉 stdin 后写请求不会变成宿主的未捕获异常', async () => {
     const uncaught: unknown[] = []
     const onUncaught = (error: unknown) => {
