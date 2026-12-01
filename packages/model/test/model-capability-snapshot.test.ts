@@ -156,7 +156,9 @@ describe('动态目录与运行时能力快照', () => {
         const body = new ReadableStream(
           {
             start(controller) {
-              signal.addEventListener('abort', () => controller.error(signal.reason), { once: true })
+              signal.addEventListener('abort', () => controller.error(signal.reason), {
+                once: true,
+              })
             },
             pull() {
               bodyStarted.resolve(signal)

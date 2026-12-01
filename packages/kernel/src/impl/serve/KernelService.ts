@@ -1,7 +1,7 @@
 import { isBlank, isNotUndefined, isUndefined, Log } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
-import { KernelCallErrorCodes, KernelErrorCodes } from '../../contract/constants'
+import { KernelCallErrorCodes } from '../../contract/constants'
 import type { KernelRegistration } from '../../contract/provides'
 import type { KernelEventHandler } from '../../contract/requires'
 import type { KernelClientAccessBroker } from '../../contract/requires'

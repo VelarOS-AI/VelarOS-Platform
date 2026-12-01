@@ -135,11 +135,17 @@ test('host note reads and directory pages only load their authorized note bodies
   })
 
   const first = await f.session.listNotes({ limit: 1 })
-  assert.deepEqual(first.items.map((item) => item.key), ['a'])
+  assert.deepEqual(
+    first.items.map((item) => item.key),
+    ['a']
+  )
   assert.equal(first.nextAfter, 'a')
   assert.deepEqual(reads.splice(0), [byKey.get('a')])
   const second = await f.session.listNotes({ after: 'a', limit: 1 })
-  assert.deepEqual(second.items.map((item) => item.key), ['b'])
+  assert.deepEqual(
+    second.items.map((item) => item.key),
+    ['b']
+  )
   assert.equal(second.nextAfter, 'b')
   assert.deepEqual(reads.splice(0), [byKey.get('b')])
   assert.equal((await f.session.readNote({ key: 'a', revision: 1 })).text, 'first')

@@ -81,7 +81,8 @@ class AgentSupervisor implements AgentSupervisorApi {
       ])
       const task = snapshot?.metadata.task
       const startedSequence = task?.startedSequence ?? 0
-      const count = snapshot?.records.filter((record) => record.sequence > startedSequence).length ?? 0
+      const count =
+        snapshot?.records.filter((record) => record.sequence > startedSequence).length ?? 0
       if (count >= this.options.maxChildren) throw new AppError('LIMIT', '父任务子会话额度耗尽')
       const id = (await createContextReference(this.options.storage, parent)).id
       const job: AgentJob = {

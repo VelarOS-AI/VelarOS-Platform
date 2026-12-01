@@ -313,7 +313,9 @@ export class AdvancedSearch implements AdvancedSearchApi {
       input.profile ?? previous?.state.profile ?? this.dependencies.options.defaultProfile
     const profile = this.dependencies.options.profiles[profileName]
     if (!profile) throw new AppError('SEARCH_PROFILE', '搜索档位当前不可用')
-    const availableSources = new Set(this.dependencies.evidence.sources().map((source) => source.id))
+    const availableSources = new Set(
+      this.dependencies.evidence.sources().map((source) => source.id)
+    )
     const sources = input.sources ?? previous?.state.sources ?? [...availableSources]
     if (sources.some((id) => !availableSources.has(id)))
       throw new AppError('DENIED', '搜索来源当前不可用')

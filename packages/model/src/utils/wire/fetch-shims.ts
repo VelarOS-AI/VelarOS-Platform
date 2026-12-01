@@ -101,7 +101,10 @@ export function readJsonRequestBody<TInit extends object>(
 }
 
 /** 读取用于结构化诊断的完整错误正文，超过限额时让调用方按空正文处理。 */
-export async function readProviderErrorBody(response: Response, signal?: AbortSignal): Promise<string> {
+export async function readProviderErrorBody(
+  response: Response,
+  signal?: AbortSignal
+): Promise<string> {
   if (!response.body) return ''
   try {
     const bytes = await readBoundedBytes(response.body, ModelTuning.errors.providerErrorBodyBytes, {

@@ -120,7 +120,9 @@ export class SessionNotes implements SessionNotesApi {
 
   public async readNote(input: RuntimeNoteRead, signal: AbortSignal): Promise<RuntimeNoteContent> {
     const { offset, limit } = noteReadRange(input)
-    const { records: [record] } = await this.catalog(signal, [
+    const {
+      records: [record],
+    } = await this.catalog(signal, [
       { title: `${SessionNotes.NoteTitlePrefix}${input.key}`, latest: true },
     ])
     if (!record) throw new AppError('MEMORY_NOT_FOUND', '工作笔记不存在')

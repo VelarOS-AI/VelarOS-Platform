@@ -249,7 +249,10 @@ test('默认估算与发送使用同一正文和附件顺序', async () => {
     { type: 'image', mediaType: 'image/png', attachment: 1 },
     { type: 'image', mediaType: 'image/jpeg', attachment: 2 },
   ])
-  assert.deepEqual(sent.images.map(({ data }) => data), ['AQID', 'BAUG'])
+  assert.deepEqual(
+    sent.images.map(({ data }) => data),
+    ['AQID', 'BAUG']
+  )
   assert.equal(estimate.tokens, Buffer.byteLength(sent.prompt) + 2 * ScriptActBridge.imageTokens)
 })
 

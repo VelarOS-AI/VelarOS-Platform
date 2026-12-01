@@ -431,7 +431,10 @@ describe('provider credential validation', () => {
     const request = { provider: 'openai' as const, apiKey: 'fixture', baseURL: '' }
 
     expect((await service.listProviderModels(request)).error).toBe('HTTP 502')
-    expect(await service.validateProviderRuntime(request)).toEqual({ ok: false, message: 'HTTP 502' })
+    expect(await service.validateProviderRuntime(request)).toEqual({
+      ok: false,
+      message: 'HTTP 502',
+    })
     expect(cancelled).toBe(2)
   })
 })

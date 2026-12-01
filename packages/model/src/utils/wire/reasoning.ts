@@ -58,7 +58,10 @@ export function isReasoningRejection(error: unknown): boolean {
 }
 
 /** 只在完整错误明确要求退档时接管原响应；其他响应仍交给调用方。 */
-export async function isReasoningRejected(response: Response, signal?: AbortSignal): Promise<boolean> {
+export async function isReasoningRejected(
+  response: Response,
+  signal?: AbortSignal
+): Promise<boolean> {
   if (![400, 422].includes(response.status)) return false
   try {
     const text = await readProviderErrorBody(response.clone(), signal)
