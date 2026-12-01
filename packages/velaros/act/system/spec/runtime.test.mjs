@@ -145,6 +145,17 @@ test('INV-3 目录集中展示系统包，成员合同和模板可直接检查�
   assert.match(selected.value.declarations, /export function read\(input: MemoryReadInput\)/)
   assert.doesNotMatch(selected.value.declarations, /export function organize\(/)
   assert.equal(selected.value.template, '')
+  const exposed = await execute(
+    f.session,
+    `${prelude}
+    import {readFile} from 'node:fs/promises';
+    import {join} from 'node:path';
+    const {capabilities}=JSON.parse(await readFile(join(process.env.VELAROS_HOST_DIR,'index.json'),'utf8'));
+    const privateName=['velaros','executions'].join(':');
+    const same=(await import(privateName))===system.executions;
+    output({same,raw:capabilities.some(item=>item.module===privateName),public:capabilities.some(item=>item.module==='velaros:system'&&item.member==='executions')});`
+  )
+  assert.deepEqual(exposed.value, { same: true, raw: false, public: true })
 })
 
 test('INV-3 业务模板统一通过 describe 按需读取，查询本身不运行业务操作', async (t) => {

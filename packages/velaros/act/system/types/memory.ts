@@ -26,11 +26,11 @@ export interface RemoveMemoryInput {
 /** @AgentView 供本轮参考的少量长期记忆。partial 表示部分归属暂时不可用，unavailable 表示均不可用。 */
 export interface RecalledMemories {
   readonly status: 'completed' | 'partial' | 'unavailable'
-  readonly items: readonly {
+  readonly items: ReadonlyArray<{
     readonly id: string
     readonly text: string
     readonly scope: MemoryScopeKind
-  }[]
+  }>
 }
 
 /** @AgentView 记忆操作回执。completed 表示已落库，pending 表示已受理，unknown 表示结果待确认。removed 只用于删除。 */

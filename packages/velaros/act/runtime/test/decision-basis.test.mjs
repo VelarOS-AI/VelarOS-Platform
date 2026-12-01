@@ -209,7 +209,7 @@ test('required leased results let writes through; completion waits until they ar
         assert.match(request.protocol, /CONTEXT_REQUIRED/)
         yield turn(request, {
           execute: {
-            source: `import {memory as results} from 'velaros:system';await results.release({ref:${JSON.stringify(result.resultRef)}});`,
+            source: `import {materials} from 'velaros:system';await materials.release({ref:${JSON.stringify(result.resultRef)}});`,
           },
         })
       } else {

@@ -130,6 +130,7 @@ test('native data maintenance recompiles its reserved delivery turn when ordinar
   }
   const f = await dataFixture(t, async function* () {}, {
     model: () => model,
+    promptLanguage: 'zh',
     options: {
       execution: 'data',
       profile: { modelTokens: 20000, finalizationTokens: 10000, outputTokens: 2000 },

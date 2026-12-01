@@ -131,7 +131,7 @@ export function checkViewIntent(value: unknown): asserts value is ViewIntentInpu
     checkList(value.anchors, 'anchors', 0, ViewIntentLimits.anchors, checkTarget)
 }
 
-/** 模型对任务计划的一次修改（只给要改的字段），按 `TaskCapsule` 与 `TaskCapsuleLimits` 逐项核对。 */
+/** 按 TaskCapsuleLimits 核对历史工作摘要的部分更新。 */
 export function checkTaskCapsule(value: unknown): asserts value is Partial<TaskCapsule> {
   const item = (entry: unknown, label: string) =>
     checkText(entry, label, 0, TaskCapsuleLimits.itemChars)

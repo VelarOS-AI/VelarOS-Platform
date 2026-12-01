@@ -12,7 +12,7 @@ import {
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { Database } from 'bun:sqlite'
 import { afterEach, expect, test } from 'bun:test'
@@ -929,8 +929,10 @@ test('INV-3 第三方合同支持可省略参数并拒绝通过类型导入读�
 })
 
 test('INV-1 说明、标准包和组合 Skill 经真实 Node 发现并调用独立服务', async () => {
-  const examples = resolve(import.meta.dir, '../../../../examples/skills')
   const dependency = dirname(createRequire(import.meta.url).resolve('semver/package.json'))
+  const dependencies = {
+    semver: JSON.parse(await readFile(join(dependency, 'package.json'), 'utf8')).version,
+  }
   const f = await fixture({
     install: async (directory) => {
       await cp(dependency, join(directory, 'node_modules/semver'), {
@@ -946,16 +948,39 @@ test('INV-1 说明、标准包和组合 Skill 经真实 Node 发现并调用独�
   })
   await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
   try {
-    await f.registry.install(
-      { directory: join(examples, 'guided-review') },
-      new AbortController().signal
+    const guide = join(f.root, 'guided-review')
+    await mkdir(guide)
+    await writeFile(
+      join(guide, 'SKILL.md'),
+      '---\nname: guided-review\ndescription: 按项目标准审查改动\n---\n\n先读取验收标准。'
     )
-    await f.registry.install(
-      { directory: join(examples, 'semver-tools') },
-      new AbortController().signal
+    const packages = await source(f.root, 'semver-tools', '1.0.0', { packages: ['semver'] })
+    const packageManifest = JSON.parse(await readFile(join(packages, 'package.json'), 'utf8'))
+    packageManifest.dependencies = dependencies
+    await writeFile(join(packages, 'package.json'), JSON.stringify(packageManifest))
+    const combined = await source(f.root, 'team-directory', '1.0.0', {
+      instructions: 'SKILL.md',
+      packages: ['semver'],
+      capabilities: [{ module: 'skill:team-directory', entry: 'index.mjs', contract: 'api.d.ts' }],
+    })
+    await writeFile(
+      join(combined, 'SKILL.md'),
+      '---\nname: team-directory\ndescription: 查询组织成员\n---\n\n按名称搜索。'
     )
-    const combined = join(f.root, 'combined')
-    await cp(join(examples, 'team-directory'), combined, { recursive: true })
+    await writeFile(
+      join(combined, 'api.d.ts'),
+      '/** @OperationEffect none @OperationModes execute */\nexport function search(input: {query: string}): Promise<Array<{name: string; email: string}>>;'
+    )
+    await writeFile(
+      join(combined, 'index.mjs'),
+      `import {readFile} from 'node:fs/promises';
+export async function search({query}) {
+  const {endpoint} = JSON.parse(await readFile(new URL('./service.json', import.meta.url), 'utf8'));
+  const url = new URL(endpoint);
+  url.searchParams.set('q', query);
+  return (await fetch(url)).json();
+}`
+    )
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('missing service address')
     await writeFile(
@@ -963,10 +988,11 @@ test('INV-1 说明、标准包和组合 Skill 经真实 Node 发现并调用独�
       JSON.stringify({ endpoint: `http://127.0.0.1:${address.port}/members` })
     )
     const manifest = JSON.parse(await readFile(join(combined, 'package.json'), 'utf8'))
-    manifest.dependencies = { semver: '7.8.5' }
-    manifest.agentSkill.packages = ['semver']
+    manifest.dependencies = dependencies
     await writeFile(join(combined, 'package.json'), JSON.stringify(manifest))
-    await f.registry.install({ directory: combined }, new AbortController().signal)
+    const signal = new AbortController().signal
+    for (const directory of [guide, packages, combined])
+      await f.registry.install({ directory }, signal)
     const lease = await f.registry.acquire(await selectAll(f.registry))
     const node = { ...(await nodeOptions(f.root)), runtime: lease.environment }
     const modules = await skillCapabilityModules.create({ registry: f.registry, lease, node })

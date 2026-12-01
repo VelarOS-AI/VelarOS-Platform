@@ -18,7 +18,10 @@ import {
 import { ContextMaintenanceState } from '../../../dist/act/system/impl/ContextMaintenanceState.js'
 
 import { baseText, done, historyEntries, marker, turn } from './support/model-turn.mjs'
-import { createTestRuntime as createRuntime } from './support/runtime-fixture.mjs'
+import {
+  createContextTestRuntime,
+  createTestRuntime as createRuntime,
+} from './support/runtime-fixture.mjs'
 
 const signal = new AbortController().signal
 const platformHasDefaultConfinement = process.platform === 'darwin' || process.platform === 'linux'
@@ -1544,7 +1547,7 @@ test(
       },
     }
     const storage = localContextStorage({ path: ':memory:' })
-    const runtime = await createRuntime({
+    const runtime = await createContextTestRuntime({
       storage,
       model: main,
       context: { sources: [], maintenance: { model: maintenance } },
@@ -1579,7 +1582,8 @@ test(
       source: `import {output} from 'velaros';import {read} from 'test:world';output(await read(),{key:'state',view:{maxChars:2000}});`,
     })
     const scheduled = await session.execute({
-      source: `import {memory as context} from 'velaros:system';await context.organize({focus:'next investigate'});`,
+      source:
+        "import {organize} from 'test:context-fixture';await organize({focus:'next investigate'});",
     })
     assert(!scheduled.result.failed)
     const events = []

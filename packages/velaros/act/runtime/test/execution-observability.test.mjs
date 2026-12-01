@@ -230,10 +230,7 @@ for (const transport of ['tools', 'text']) {
       assert(time.observedAt <= Date.now())
       assert.equal(time.runWindowRenewable, true)
       assert(time.runWindowDeadline > time.observedAt)
-      assert(
-        request.compiledPrompt.includes(JSON.stringify(time)),
-        'deadline omitted from rendered prompt'
-      )
+      assert.deepEqual(JSON.parse(request.dynamic.text).runtime.executionTime, time)
       if (f.requests.length === 1)
         return [{ code: "console.log('checkpoint');", options: { async: false } }]
     })
@@ -249,7 +246,7 @@ for (const transport of ['tools', 'text']) {
       assert.equal(time.deadline, null)
       assert.equal(time.remainingMs, null)
       assert.equal(time.runWindowRenewable, true)
-      assert(request.compiledPrompt.includes(JSON.stringify(time)))
+      assert.deepEqual(JSON.parse(request.dynamic.text).runtime.executionTime, time)
     })
     await f.collect()
     assert.equal(f.events.at(-1).status, 'completed')
@@ -267,7 +264,7 @@ for (const transport of ['tools', 'text']) {
         const time = runtimeFrame(request).executionTime
         assert.equal(time.deadline, deadline)
         assert.equal(time.runWindowRenewable, false)
-        assert(request.compiledPrompt.includes(JSON.stringify(time)))
+        assert.deepEqual(JSON.parse(request.dynamic.text).runtime.executionTime, time)
         childEntered = true
         await new Promise((resolve) => {
           signal.addEventListener('abort', resolve, { once: true })

@@ -19,7 +19,7 @@ module.exports = {
     enabledByDefault: true,
     defaultModel: 'text-model',
     models: [
-      { id: 'text-model', label: 'Text Model', inputModalities: ['text'] },
+      { id: 'text-model', label: 'Text Model', inputModalities: ['text'], contextWindow: 8192 },
       { id: 'vision-model', label: 'Vision Model', inputModalities: ['text', 'image'] },
       { id: 'unknown-model', label: 'Unknown Model' }
     ]
@@ -120,6 +120,7 @@ describe('model input modalities', () => {
     )
 
     expect(textRuntime.supportedInputModalities).toEqual(['text'])
+    expect(textRuntime.contextWindow).toBe(8192)
     expect(visionRuntime.supportedInputModalities).toEqual(['text', 'image'])
     expect(unknownRuntime.supportedInputModalities).toEqual(['text', 'image', 'audio'])
   })

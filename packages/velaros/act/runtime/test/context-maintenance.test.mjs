@@ -1396,7 +1396,7 @@ test(
       if (mainCalls === 1) {
         yield execute(
           request,
-          "import {output} from 'velaros';import {memory as context} from 'velaros:system';output(await context.organize({focus:'next investigate'}));"
+          "import {output} from 'velaros';import {organize} from 'test:context-fixture';output(await organize({focus:'next investigate'}));"
         )
         yield finish
       } else {
@@ -1614,7 +1614,7 @@ test('last maintenance call directly delivers a partial patch with gaps and no r
   )
   await f.session.execute({
     source:
-      "import {memory as context} from 'velaros:system';await context.organize({focus:'next investigate'});",
+      "import {organize} from 'test:context-fixture';await organize({focus:'next investigate'});",
   })
   await runTool(f)
   assert.equal(calls, 2)
@@ -1689,14 +1689,14 @@ test('new user input cancels the old maintenance patch and continues the same bu
   const entered = Promise.withResolvers()
   const release = Promise.withResolvers()
   let mainCalls = 0
-  const maintenance = driver(async function* (request) {
+  const maintenance = dataDriver(async function* (request) {
     entered.resolve()
     await release.promise
-    yield* deliverPatch(request, {
+    yield* deliverDataPatch(request, {
       notes: [{ key: 'stale', baseRevision: 0, body: 'must not publish' }],
     })
   })
-  const f = await setupTool(
+  const f = await setupDataTool(
     t,
     driver(async function* (request) {
       mainCalls++
@@ -1707,7 +1707,7 @@ test('new user input cancels the old maintenance patch and continues the same bu
   )
   await f.session.execute({
     source:
-      "import {memory as context} from 'velaros:system';await context.organize({focus:'next investigate'});",
+      "import {organize} from 'test:context-fixture';await organize({focus:'next investigate'});",
   })
   const events = []
   const running = (async () => {
@@ -1763,7 +1763,7 @@ test('business child can request maintenance; the tool cost reaches both parent 
     if (++childCalls === 1) {
       yield execute(
         request,
-        "import {memory as context} from 'velaros:system';await context.organize({focus:'next investigate'});"
+        "import {organize} from 'test:context-fixture';await organize({focus:'next investigate'});"
       )
       yield finish
     } else {
@@ -1790,7 +1790,7 @@ test('business child can request maintenance; the tool cost reaches both parent 
     agents: {
       concurrency: 1,
       maxChildren: 2,
-      profiles: { worker: { model: child, node: true, modules: [] } },
+      profiles: { worker: { model: child, node: true, modules: ['test:context-fixture'] } },
     },
   })
   await runTool(f)
@@ -2051,7 +2051,7 @@ test('organize validates preserve scope, coalesces a pending request and keeps e
     source:
       "import * as contextFixture from 'test:context-fixture';await contextFixture.organize({targetChars:1});",
   })
-  assert.match(unknownField.result.failed.message, /多了不认识的字段 targetChars/)
+  assert.equal(unknownField.result.failed.code, 'MEMORY_INPUT')
   await runTool(f)
   assert.equal(snapshot.intent.focus, 'Next')
   assert.deepEqual(snapshot.intent.preserve, [ref])

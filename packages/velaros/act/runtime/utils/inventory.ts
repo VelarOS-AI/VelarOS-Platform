@@ -19,25 +19,112 @@ import type {
 import { prompt } from './prompts.generated.js'
 import { ActRuntimeTuning } from './tuning.js'
 
-/** 工作帧按阶段展示能力和宿主资源，避免维护第二份目录。 */
+/** 操作说明与选路共用能力节点；没有模块操作的执行入口保留为独立分支。 */
 export function presentInventory(input: RuntimeInventory) {
   const { capabilities, branches, ...environment } = input
+  const operationKey = ({ module, member, operation }: WorkflowOperation) =>
+    JSON.stringify([module, member, operation])
+  const routes = new Map<string, Array<NonNullable<typeof branches>[number]>>()
+  for (const branch of branches ?? []) {
+    if (!branch.use) continue
+    const key = operationKey(branch.use)
+    const existing = routes.get(key)
+    if (existing) existing.push(branch)
+    else routes.set(key, [branch])
+  }
   return {
     ...environment,
     workflow: Object.fromEntries(
-      WorkflowStages.map((stage) => [
-        stage,
-        {
-          capabilities: capabilities
-            .filter((capability) => capability.stage === stage)
-            .map(({ stage: _stage, ...capability }) => capability),
-          branches: branches
-            ?.filter((branch) => branch.stage === stage)
-            .map(({ stage: _stage, ...branch }) => branch),
-        },
-      ])
+      WorkflowStages.map(
+        (stage) =>
+          [
+            stage,
+            {
+              capabilities: capabilities
+                .filter((capability) => capability.stage === stage)
+                .map(({ stage: _stage, operations, ...capability }) => ({
+                  ...capability,
+                  operations: Object.fromEntries(
+                    Object.entries(operations).map(
+                      ([operation, summary]) =>
+                        [
+                          operation,
+                          {
+                            summary: summary || undefined,
+                            routes: routes
+                              .get(operationKey({ ...capability, operation }))
+                              ?.map(({ use: _use, stage: routeStage, ...route }) => ({
+                                ...route,
+                                stage: routeStage === stage ? undefined : routeStage,
+                              })),
+                          },
+                        ] as const
+                    )
+                  ),
+                })),
+              branches: branches
+                ?.filter((branch) => !branch.use && branch.stage === stage)
+                .map(({ stage: _stage, ...branch }) => branch),
+            },
+          ] as const
+      )
     ),
   }
+}
+
+/** 同一棵工作树按交付位置投影，宿主当帧分支不进入保留历史。 */
+export function inventoryForFrame(
+  input: Optional<ReturnType<typeof presentInventory>>,
+  live: boolean
+) {
+  if (!input?.totals?.liveBranches) return live ? undefined : input
+  const { liveBranches, ...totals } = input.totals
+  const routesForFrame = <T extends { readonly live?: true }>(routes?: readonly T[]) =>
+    routes
+      ?.filter((route) => Boolean(route.live) === live)
+      .map(({ live: _live, ...route }) => route)
+  const workflow = Object.fromEntries(
+    WorkflowStages.flatMap((stage) => {
+      const { capabilities, branches } = input.workflow[stage]!
+      const selected = routesForFrame(branches)
+      const nodes = capabilities.flatMap(({ summary, operations, ...capability }) => {
+        const entries = Object.entries(operations).flatMap(([operation, node]) => {
+          const routes = routesForFrame(node.routes)
+          if (live && !routes?.length) return []
+          return [
+            [
+              operation,
+              {
+                summary: live ? undefined : node.summary,
+                routes: routes?.length ? routes : undefined,
+              },
+            ] as const,
+          ]
+        })
+        if (live && !entries.length) return []
+        return [
+          {
+            ...capability,
+            summary: live ? undefined : summary,
+            operations: Object.fromEntries(entries),
+          },
+        ]
+      })
+      if (live && !selected?.length && !nodes.length) return []
+      return [
+        [
+          stage,
+          {
+            capabilities: nodes.length || !live ? nodes : undefined,
+            branches: selected?.length || !live ? selected : undefined,
+          },
+        ] as const,
+      ]
+    })
+  )
+  return live
+    ? { totals: { branches: liveBranches }, workflow }
+    : { ...input, totals: { ...totals, branches: (totals.branches ?? 0) - liveBranches }, workflow }
 }
 
 /** 按公共入口归类。新领域能力默认落在执行，宿主可以附加更具体的使用分支。 */
@@ -91,7 +178,7 @@ export function visibleWorkflow(
 export function platformWorkflow(
   language: 'en' | 'zh',
   packages: RuntimeInventory['packages'],
-  execute: boolean,
+  { execute, observe }: { execute: boolean; observe: boolean },
   depth?: VelarosRuntimeOptions['executionDepth']
 ): WorkflowBranch[] {
   const branch = (
@@ -152,9 +239,9 @@ export function platformWorkflow(
           member: 'environment',
           operation: 'apply',
         }),
-        branch('blobs', 'execute'),
       ]
     : []
+  if (execute || observe) branches.push(branch('blobs', 'execute'))
   if (execute && depth === 'max')
     branches.push(
       branch('delegate-subtask', 'execute', {
@@ -169,7 +256,8 @@ export function platformWorkflow(
     const ripgrep = packages.find(
       ({ name, error }) => name === '@vscode/ripgrep' && !error
     )?.runtimeImport
-    if (ripgrep) branches.push(branch('ripgrep', 'investigate', undefined, ripgrep, execa))
+    if (ripgrep && (execute || observe))
+      branches.push(branch('ripgrep', 'investigate', undefined, ripgrep, execa))
   }
   return branches
 }
@@ -219,8 +307,51 @@ export function capabilityHints(
   })
 }
 
-/** 工作树优先保留所有能力和操作身份，其次保留用途和环境依赖。 */
+/** 按稳定清单和帧尾各自的预算收拢，宿主资源的变化不折叠稳定能力。 */
 export function boundedInventory(input: RuntimeInventory, maxChars: number): RuntimeInventory {
+  if (!input.totals.liveBranches) return fitInventory(input, maxChars)
+  const { liveBranches, ...totals } = input.totals
+  const stable = fitInventory(
+    {
+      ...input,
+      branches: input.branches?.filter((branch) => !branch.live),
+      totals: { ...totals, branches: (totals.branches ?? 0) - liveBranches },
+    },
+    maxChars
+  )
+  const live = fitInventory(
+    {
+      capabilities: [],
+      packages: [],
+      skills: [],
+      totals: input.totals,
+      branches: visibleWorkflow(
+        (input.branches ?? []).filter((branch) => branch.live),
+        stable.capabilities
+      ),
+    },
+    Math.floor(maxChars / 4),
+    (candidate) =>
+      JSON.stringify(
+        inventoryForFrame(
+          presentInventory({ ...stable, totals: input.totals, branches: candidate.branches }),
+          true
+        )
+      ).length
+  )
+  return {
+    ...stable,
+    totals: input.totals,
+    branches: [...(stable.branches ?? []), ...(live.branches ?? [])],
+  }
+}
+
+/** 每个投影优先保留能力与操作身份，再按预算收拢说明和可选资源。 */
+function fitInventory(
+  input: RuntimeInventory,
+  maxChars: number,
+  size = (inventory: RuntimeInventory) => JSON.stringify(presentInventory(inventory)).length
+): RuntimeInventory {
   const capabilityEntries = input.capabilities.map((item) => ({
     item,
     operations: Object.entries(item.operations),
@@ -261,7 +392,7 @@ export function boundedInventory(input: RuntimeInventory, maxChars: number): Run
       error: input.npm.error?.slice(0, ActRuntimeTuning.inventorySummaryChars),
     },
   }
-  const fits = () => JSON.stringify(presentInventory(result)).length <= maxChars
+  const fits = () => size(result) <= maxChars
   if (fits()) return result
 
   // 在同一预算中保留最大的前缀或摘要长度，避免逐条删除后重建全目录。

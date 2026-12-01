@@ -393,32 +393,24 @@ test('INV-10 renewal resets duration without producer replay; archived reads do 
   success(await submit(f))
   success(await submit(f))
   assert.equal((await f.state()).leases.length, 0)
-  ok(
-    await f.session.execute(
-      {
-        source: `import {output} from 'velaros';import {memory as results} from 'velaros:system';output(await results.retain({ref:${JSON.stringify(ref)},turns:2}));`,
-      },
-      1
-    )
-  )
+  const programs = new ProgramContext('s', f.session.context, f.storage)
+  assert.equal((await programs.retain(ref, 2)).executed, false)
   assert.equal(f.world.writes, 1)
   assert.equal(
     (await f.state()).leases.find((x) => x.ref === ref).expiresAfter -
       (await f.state()).completedTurns,
     2
   )
-  await f.session.observe({
-    source: `import {output} from 'velaros';import {memory as results} from 'velaros:system';output((await results.read({ref:${JSON.stringify(ref)}})).text);`,
+  const read = await f.session.execute({
+    source: `import {output} from 'velaros';import {materials} from 'velaros:system';output((await materials.read({ref:${JSON.stringify(ref)}})).text);`,
   })
+  ok(read)
+  assert.match(JSON.stringify(read.result), /written/)
   success(await submit(f))
   success(await submit(f))
   success(await submit(f))
   assert.equal(f.world.writes, 1)
   assert.equal((await f.state()).leases.length, 0)
-  assert.match(
-    f.frames.at(-1).observation.text,
-    platformHasDefaultConfinement ? /written/ : /SHELL_CONFINEMENT_UNAVAILABLE/
-  )
 })
 
 test('observation denies a write before prepare and gives the model a repairable error', async (t) => {
@@ -440,29 +432,33 @@ test('observation denies a write before prepare and gives the model a repairable
   if (!platformHasDefaultConfinement) assert.equal(f.world.reads, 0)
 })
 
-test('observation cannot renew leases or nest the system execution entry', async (t) => {
-  const f = await fixture(t)
-  ok(await f.session.execute({ source: write }))
-  const ref = (await f.state()).leases[0].ref
-  await f.session.observe({
-    source: `import {memory as results} from 'velaros:system';await results.retain({ref:${JSON.stringify(ref)},turns:32});`,
-  })
-  success(await submit(f))
-  assert.match(
-    f.frames[0].observation.text,
-    platformHasDefaultConfinement ? /不允许调用/ : /SHELL_CONFINEMENT_UNAVAILABLE/
-  )
-  assert.equal((await f.state()).leases[0].expiresAfter, 2)
-  await f.session.observe({
-    source: `import {execute} from 'velaros:script';await execute({source:${JSON.stringify(write)}});`,
-  })
-  success(await submit(f))
-  assert.match(
-    f.frames.at(-1).observation.text,
-    platformHasDefaultConfinement ? /velaros:script|PERMISSION/ : /SHELL_CONFINEMENT_UNAVAILABLE/
-  )
-  assert.equal(f.world.writes, 1)
-})
+test(
+  'observation cannot release leases or nest the system execution entry',
+  nativeObservation,
+  async (t) => {
+    const f = await fixture(t)
+    ok(await f.session.execute({ source: write }))
+    const ref = (await f.state()).leases[0].ref
+    await f.session.observe({
+      source: `import {materials} from 'velaros:system';await materials.release({ref:${JSON.stringify(ref)}});`,
+    })
+    success(await submit(f))
+    assert.match(
+      f.frames[0].observation.text,
+      platformHasDefaultConfinement ? /不允许调用/ : /SHELL_CONFINEMENT_UNAVAILABLE/
+    )
+    assert.equal((await f.state()).leases[0].expiresAfter, 2)
+    await f.session.observe({
+      source: `import {execute} from 'velaros:script';await execute({source:${JSON.stringify(write)}});`,
+    })
+    success(await submit(f))
+    assert.match(
+      f.frames.at(-1).observation.text,
+      platformHasDefaultConfinement ? /velaros:script|PERMISSION/ : /SHELL_CONFINEMENT_UNAVAILABLE/
+    )
+    assert.equal(f.world.writes, 1)
+  }
+)
 
 test('failed or truncated model transport neither consumes result lease nor dispatches returned calls', async (t) => {
   for (const reason of ['error', 'length']) {
@@ -508,7 +504,7 @@ test('observation and remaining leases survive a restart; foreign result refs ar
   const other = await f.runtime.openSession('other')
   await other.context.append({ kind: 'user', body: 'other task' })
   const result = await other.execute({
-    source: `import {memory as results} from 'velaros:system';await results.read({ref:${JSON.stringify(ref)}});`,
+    source: `import {materials} from 'velaros:system';await materials.read({ref:${JSON.stringify(ref)}});`,
   })
   assert(result.result.failed)
 })

@@ -28,11 +28,6 @@ const block = (request, head, source) =>
   `${marker(request)} ${head}\n${source}\n${marker(request)}\n`
 const finish = { type: 'finish', reason: 'stop' }
 const platformHasDefaultConfinement = process.platform === 'darwin' || process.platform === 'linux'
-const readOnlySearch = {
-  skip: platformHasDefaultConfinement
-    ? false
-    : 'This integration needs successful read-only search programs; unavailable-backend refusal, source IO and resumable failures are covered separately.',
-}
 const profile = {
   modelCalls: 4,
   modelTokens: 120000,
@@ -132,7 +127,7 @@ async function fixture(t, handler, options = {}) {
   await session.context.append({ kind: 'user', body: 'Investigate auth' })
   Object.assign(f, { runtime, session, config, model, source })
   t.after(async () => {
-    await runtime.close()
+    await f.runtime.close()
     await rm(root, { recursive: true, force: true })
   })
   return f
@@ -145,6 +140,100 @@ async function search(f, input = { query: 'Find logout' }) {
   assert(!result.result.failed, JSON.stringify(result))
   return result.result.value.default
 }
+
+test(
+  'an active search and its report use the existing child card on the parent execution',
+  { timeout: 12000 },
+  async (t) => {
+    const entered = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const query = 'Find logout'
+    let mainCalls = 0
+    const run = async (request, dispatch) => {
+      const call = (callId, namespace, operation, input) =>
+        dispatch({ callId, namespace, operation, input }, () => () => {})
+      if (request.source.includes("from 'velaros:search'")) {
+        const result = await call(1, 'velaros:search', 'search', { query })
+        return result.error
+          ? { ok: false, error: result.error, logs: [] }
+          : { ok: true, value: result.value, logs: [] }
+      }
+      assert.match(request.source, /from 'velaros:evidence'/)
+      const read = await call(1, 'velaros:evidence', 'read', { target })
+      assert.equal(read.error, undefined)
+      const report = await call(2, 'velaros:evidence', 'report', {
+        findings: [{ text: 'Verified logout behavior', evidenceIds: [read.value.id] }],
+        gaps: [],
+        nextSteps: [],
+      })
+      assert.equal(report.error, undefined)
+      return { ok: true, logs: [] }
+    }
+    const f = await fixture(
+      t,
+      async function* (request) {
+        entered.resolve()
+        await release.promise
+        yield {
+          type: 'text',
+          text: `${block(request, 'execute()', "import {read,report} from 'velaros:evidence';")}${marker(request)} done`,
+        }
+        yield finish
+      },
+      {
+        runner: { environment: 'node', observationSupport: () => ({ available: true }), run },
+        protocol: { transport: 'text' },
+        model: {
+          id: 'search-card-parent',
+          limits: { contextTokens: 150000, inputTokens: 140000, outputTokens: 4096 },
+          estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
+          async *stream(request) {
+            if (++mainCalls === 1) {
+              yield {
+                type: 'text',
+                text: block(request, 'execute()', "import {search} from 'velaros:search';"),
+              }
+              yield finish
+            } else {
+              assert.match(modelText(request), /Verified logout behavior/)
+              yield* done(request)
+            }
+          },
+        },
+      }
+    )
+    const pending = consume(f.session.submit(query))
+    let running
+    try {
+      await Promise.race([entered.promise, pending.then(() => assert.fail('search did not start'))])
+      const trace = await f.runtime.trace('main')
+      const turn = trace.turns[0]
+      running = turn.agents[0]
+      assert.equal(running.title, '高级检索')
+      assert.equal(running.task, query)
+      assert.equal(running.status, 'running')
+      assert.equal(running.executionId, turn.executions[0].executionId)
+      assert.ok(
+        trace.branches.some(
+          ({ sessionId, kind }) => kind === 'search' && sessionId === running.sessionId
+        )
+      )
+    } finally {
+      release.resolve()
+      await pending
+    }
+    assert.equal((await pending).at(-1).status, 'completed')
+    const trace = await f.runtime.trace('main')
+    const [finished] = trace.turns[0].agents
+    assert.equal(finished.id, running.id)
+    assert.equal(finished.sessionId, running.sessionId)
+    assert.equal(finished.status, 'completed')
+    assert.equal(finished.answer, 'Verified logout behavior')
+    const child = await f.runtime.trace('main', { sessionId: finished.sessionId })
+    assert.ok(child.turns[0].invocations.some((item) => item.summary.operation === 'report'))
+  }
+)
+
 function findEvidence(request) {
   for (const item of historyEntries(request).reverse()) {
     if (item.origin === 'runtime-execution' && item.text) {
@@ -176,269 +265,147 @@ async function* researcher(request) {
   }
 }
 
-test(
-  'typed history discovery recalls results through the same ScriptAct scope without replay',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, async function* (request, f) {
-      if (f.calls === 1) {
-        yield {
-          type: 'text',
-          text: block(request, 'execute()', "import {output} from 'velaros';output('recall-me');"),
-        }
-        yield finish
-      } else {
-        yield {
-          type: 'text',
-          text: `${block(request, 'execute()', "import {memory as memoryApi} from 'velaros:system';const {list,read}=memoryApi;import {output} from 'velaros';import {report} from 'velaros:evidence';const page=await list({kind:'history',limit:32});const result=page.items.find(item=>item.title.endsWith(':result'));if(!result)throw new Error('missing history');const original=await read({ref:result.ref});if(!original.text.includes('recall-me'))throw new Error('wrong history');await report({findings:[],gaps:[{code:'RECALLED',detail:String(result.sequence)}],nextSteps:[]});")}${marker(request)} done`,
-        }
-        yield finish
+test('typed history discovery recalls results through the same ScriptAct scope without replay', async (t) => {
+  const f = await fixture(t, async function* (request, f) {
+    if (f.calls === 1) {
+      yield {
+        type: 'text',
+        text: block(request, 'execute()', "import {output} from 'velaros';output('recall-me');"),
       }
-    })
-    const report = await search(f)
-    assert.equal(f.calls, 2)
-    assert(
-      report.gaps.some((gap) => gap.code === 'RECALLED'),
-      JSON.stringify(report)
-    )
-    assert.equal(f.reads, 0)
-    const parentHistory = await f.session.execute({
-      source:
-        "import {memory as memoryApi} from 'velaros:system';const {list}=memoryApi;await list({});",
-    })
-    assert(!parentHistory.result.failed)
-  }
-)
+      yield finish
+    } else {
+      yield {
+        type: 'text',
+        text: `${block(request, 'execute()', "import {materials as memoryApi} from 'velaros:system';const {list,read}=memoryApi;import {output} from 'velaros';import {report} from 'velaros:evidence';const page=await list({kind:'history',limit:32});const result=page.items.find(item=>item.title.endsWith(':result'));if(!result)throw new Error('missing history');const original=await read({ref:result.ref});if(!original.text.includes('recall-me'))throw new Error('wrong history');await report({findings:[],gaps:[{code:'RECALLED',detail:String(result.sequence)}],nextSteps:[]});")}${marker(request)} done`,
+      }
+      yield finish
+    }
+  })
+  const report = await search(f)
+  assert.equal(f.calls, 2)
+  assert(
+    report.gaps.some((gap) => gap.code === 'RECALLED'),
+    JSON.stringify(report)
+  )
+  assert.equal(f.reads, 0)
+  const parentHistory = await f.session.execute({
+    source:
+      "import {materials as memoryApi} from 'velaros:system';const {list}=memoryApi;await list({});",
+  })
+  assert(!parentHistory.result.failed)
+})
 
-test(
-  'INV-29 search reuses ScriptAct, ordered history, shared storage and parent model accounting',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, researcher)
-    const report = await search(f)
-    assert.equal(report.status, 'completed', JSON.stringify(report))
-    assert.equal(report.evidence.length, 1)
-    assert.equal(f.calls, 2)
-    assert.equal(f.reads, 1)
-    assert(f.frames[1].history.some((message) => message.role === 'assistant'))
-    assert.equal(f.frames[1].contextStatus.mode, 'partitioned')
-    const messages = modelRequestEncoder.messages(f.frames[1])
-    assert(messages.some((message) => message.role === 'assistant'))
-    assert.equal((await f.session.view.inspect()).usage.contextCalls, 2)
-    assert.equal(report.usage.tokens, null)
-    const delivery = report.delivery
-    assert.equal(delivery.schemaVersion, 1)
-    assert.equal(delivery.kind, 'search')
-    assert.deepEqual(delivery.payload, report.ref)
-    assert.equal(delivery.continuation.operation, 'search')
-    assert.deepEqual(delivery.continuation.input, { resume: report.ref })
-    const shared = delivery.artifacts.find((item) => item.kind === 'evidence')
-    assert(shared)
-    assert.equal(shared.ref.sessionId, 'main')
-    assert.match((await f.session.context.read(shared.ref)).text, /logout v1/)
-    const scripts = delivery.artifacts.filter((item) => item.kind === 'script')
-    assert(scripts.length)
-    assert(scripts.every((item) => item.ref.sessionId === 'main'))
-    const saved = (
-      await Promise.all(scripts.map(async (item) => (await f.session.context.read(item.ref)).text))
-    ).find((text) => text.includes('velaros:evidence'))
-    assert(saved)
-    assert(
-      (await f.storage.load('main')).records.some((record) => record.title === 'shared:provenance')
-    )
-    const manifest = JSON.parse((await f.session.context.read(delivery.ref)).text)
-    assert.deepEqual(manifest.artifacts, delivery.artifacts)
-    // 原始共享源码仍须显式提交，并受调用者的模块集合约束。
-    const denied = await f.session.execute({ source: JSON.parse(saved).source })
-    assert(denied.result.failed)
-    assert.match(denied.result.process.stderr, /velaros:evidence/)
-    assert.equal(f.reads, 1)
-  }
-)
+test('INV-29 search reuses ScriptAct, ordered history, shared storage and parent model accounting', async (t) => {
+  const f = await fixture(t, researcher)
+  const report = await search(f)
+  assert.equal(report.status, 'completed', JSON.stringify(report))
+  assert.equal(report.evidence.length, 1)
+  assert.equal(f.calls, 2)
+  assert.equal(f.reads, 1)
+  assert(f.frames[1].history.some((message) => message.role === 'assistant'))
+  assert.equal(f.frames[1].contextStatus.mode, 'partitioned')
+  const messages = modelRequestEncoder.messages(f.frames[1])
+  assert(messages.some((message) => message.role === 'assistant'))
+  assert.equal((await f.session.view.inspect()).usage.contextCalls, 2)
+  assert.equal(report.usage.tokens, null)
+  const delivery = report.delivery
+  assert.equal(delivery.schemaVersion, 1)
+  assert.equal(delivery.kind, 'search')
+  assert.deepEqual(delivery.payload, report.ref)
+  assert.equal(delivery.continuation.operation, 'search')
+  assert.deepEqual(delivery.continuation.input, { resume: report.ref })
+  const shared = delivery.artifacts.find((item) => item.kind === 'evidence')
+  assert(shared)
+  assert.equal(shared.ref.sessionId, 'main')
+  assert.match((await f.session.context.read(shared.ref)).text, /logout v1/)
+  const scripts = delivery.artifacts.filter((item) => item.kind === 'script')
+  assert(scripts.length)
+  assert(scripts.every((item) => item.ref.sessionId === 'main'))
+  const saved = (
+    await Promise.all(scripts.map(async (item) => (await f.session.context.read(item.ref)).text))
+  ).find((text) => text.includes('velaros:evidence'))
+  assert(saved)
+  assert(
+    (await f.storage.load('main')).records.some((record) => record.title === 'shared:provenance')
+  )
+  const manifest = JSON.parse((await f.session.context.read(delivery.ref)).text)
+  assert.deepEqual(manifest.artifacts, delivery.artifacts)
+  // 原始共享源码仍须显式提交，并受调用者的模块集合约束。
+  await assert.rejects(f.session.execute({ source: JSON.parse(saved).source }), {
+    code: 'SCRIPT_CHECK',
+  })
+  assert.equal(f.reads, 1)
+})
 
-test(
-  'advanced search uses native Node calls with evidence ownership and report validation intact',
-  readOnlySearch,
-  async (t) => {
+test('advanced search uses native Node calls with evidence ownership and report validation intact', async (t) => {
+  const f = await fixture(t, async function* (request, f) {
+    assert.equal(request.response.type, 'tools')
+    assert.deepEqual(
+      request.response.tools.map((tool) => tool.name),
+      ['blobs', 'exec', 'done']
+    )
+    if (f.calls === 1) {
+      yield {
+        type: 'tool-call',
+        value: {
+          id: 'read',
+          name: 'exec',
+          input: {
+            code: `import {read} from 'velaros:evidence'; import {output} from 'velaros'; output(await read({target:${JSON.stringify(target)}}));`,
+          },
+        },
+      }
+    } else if (f.calls === 2) {
+      const evidence = findEvidence(request)
+      assert(evidence)
+      yield {
+        type: 'tool-call',
+        value: {
+          id: 'report',
+          name: 'exec',
+          input: {
+            code: `import {report} from 'velaros:evidence'; await report(${JSON.stringify({ findings: [{ text: 'logout located', evidenceIds: [evidence.id] }], gaps: [], nextSteps: [] })});`,
+          },
+        },
+      }
+    } else assert.fail('A validated native report should complete without another model request')
+    yield finish
+  })
+  f.model.nativeTools = true
+  const report = await search(f)
+  assert.equal(report.status, 'completed', JSON.stringify(report))
+  assert.equal(f.calls, 2)
+  assert.equal(f.reads, 1)
+  assert.equal(report.evidence.length, 1)
+  assert.equal(report.findings[0].text, 'logout located')
+  assert(f.frames[1].history.some((message) => message.toolExchange?.calls[0]?.id === 'read'))
+})
+
+for (const valid of [true, false])
+  test(`native final search delivery requires a validated report: valid=${valid}`, async (t) => {
     const f = await fixture(t, async function* (request, f) {
-      assert.equal(request.response.type, 'tools')
-      assert.deepEqual(
-        request.response.tools.map((tool) => tool.name),
-        ['blobs', 'exec', 'done']
-      )
-      if (f.calls === 1) {
-        yield {
-          type: 'tool-call',
-          value: {
-            id: 'read',
-            name: 'exec',
-            input: {
-              code: `import {read} from 'velaros:evidence'; import {output} from 'velaros'; output(await read({target:${JSON.stringify(target)}}));`,
-            },
+      assert(f.calls <= 2)
+      if (f.calls === 2) assert.equal(request.contextStatus.phase, 'finalizing')
+      const evidence = JSON.parse(request.materials[0].text).partitions.runtime.modelTool.items[0]
+      if (f.calls === 2) assert(evidence?.id)
+      yield {
+        type: 'tool-call',
+        value: {
+          id: `step-${f.calls}`,
+          name: 'exec',
+          input: {
+            code:
+              f.calls === 1
+                ? `import {read} from 'velaros:evidence'; console.log(await read({target:${JSON.stringify(target)}}));`
+                : `import {report} from 'velaros:evidence'; await report(${JSON.stringify({ findings: [{ text: 'verified finding', evidenceIds: [valid ? evidence.id : 'unread-evidence'] }], gaps: [], nextSteps: [] })});`,
           },
-        }
-      } else if (f.calls === 2) {
-        const evidence = findEvidence(request)
-        assert(evidence)
-        yield {
-          type: 'tool-call',
-          value: {
-            id: 'report',
-            name: 'exec',
-            input: {
-              code: `import {report} from 'velaros:evidence'; await report(${JSON.stringify({ findings: [{ text: 'logout located', evidenceIds: [evidence.id] }], gaps: [], nextSteps: [] })});`,
-            },
-          },
-        }
-      } else assert.fail('A validated native report should complete without another model request')
+        },
+      }
       yield finish
     })
     f.model.nativeTools = true
-    const report = await search(f)
-    assert.equal(report.status, 'completed', JSON.stringify(report))
-    assert.equal(f.calls, 2)
-    assert.equal(f.reads, 1)
-    assert.equal(report.evidence.length, 1)
-    assert.equal(report.findings[0].text, 'logout located')
-    assert(f.frames[1].history.some((message) => message.toolExchange?.calls[0]?.id === 'read'))
-  }
-)
-
-for (const valid of [true, false])
-  test(
-    `native final search delivery requires a validated report: valid=${valid}`,
-    readOnlySearch,
-    async (t) => {
-      const f = await fixture(t, async function* (request, f) {
-        assert(f.calls <= 2)
-        if (f.calls === 2) assert.equal(request.contextStatus.phase, 'finalizing')
-        const evidence = JSON.parse(request.materials[0].text).partitions.runtime.modelTool.items[0]
-        if (f.calls === 2) assert(evidence?.id)
-        yield {
-          type: 'tool-call',
-          value: {
-            id: `step-${f.calls}`,
-            name: 'exec',
-            input: {
-              code:
-                f.calls === 1
-                  ? `import {read} from 'velaros:evidence'; console.log(await read({target:${JSON.stringify(target)}}));`
-                  : `import {report} from 'velaros:evidence'; await report(${JSON.stringify({ findings: [{ text: 'verified finding', evidenceIds: [valid ? evidence.id : 'unread-evidence'] }], gaps: [], nextSteps: [] })});`,
-            },
-          },
-        }
-        yield finish
-      })
-      f.model.nativeTools = true
-      await f.runtime.close()
-      f.runtime = await createRuntime({
-        ...f.config,
-        storage: localContextStorage({ path: f.path }),
-        search: {
-          model: f.model,
-          defaultProfile: 'standard',
-          profiles: { standard: { ...profile, modelCalls: 2 } },
-        },
-      })
-      f.session = await f.runtime.openSession('main')
-      const report = await search(f)
-      assert.equal(f.calls, 2)
-      assert.equal(report.status, valid ? 'completed' : 'partial', JSON.stringify(report))
-      assert.equal(report.findings.length, valid ? 1 : 0)
-      assert.equal(f.reads, 1)
-    }
-  )
-
-test('observe cannot start search through an alias and no model/source cost is incurred', async (t) => {
-  const f = await fixture(t, researcher)
-  const frames = []
-  const mainModel = {
-    ...f.model,
-    async *stream(request) {
-      frames.push(request)
-      yield* done(request)
-    },
-  }
-  await f.runtime.close()
-  const runtime = await createRuntime({
-    ...f.config,
-    storage: localContextStorage({ path: f.path }),
-    model: mainModel,
-  })
-  const session = await runtime.openSession('main')
-  try {
-    await session.observe({
-      source:
-        "import {search as lookup} from 'velaros:search';import {output} from 'velaros';output(await lookup({query:'auth'}));",
-    })
-    const events = []
-    for await (const event of session.submit('Observe')) events.push(event)
-    assert.equal(f.calls, 0)
-    assert.equal(f.reads, 0)
-    assert(
-      frames[0].materials[0].text.includes(
-        process.platform === 'darwin' || process.platform === 'linux'
-          ? 'OPERATION_MODE_DENIED'
-          : 'SHELL_CONFINEMENT_UNAVAILABLE'
-      )
-    )
-  } finally {
-    await runtime.close()
-  }
-})
-
-test(
-  'resume preserves history and leases, rejects stale checkpoints and current reads refresh without model calls',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, researcher)
-    const first = await search(f)
-    const second = await search(f, { resume: first.ref, query: 'Continue' })
-    assert.equal(second.searchId, first.searchId)
-    assert.notEqual(second.ref.id, first.ref.id)
-    assert(f.frames[2].history.some((message) => message.role === 'assistant'))
-    const calls = f.calls
-    f.version = 2
-    const current = await f.session.execute({
-      source: `import {read} from 'velaros:search';import {output} from 'velaros';output(await read({ref:${JSON.stringify(second.ref)},mode:'current'}));`,
-    })
-    assert.equal(current.result.value.default.items[0].stamp.revision, '2')
-    assert.equal(f.calls, calls)
-    const stale = await f.session.execute({
-      source: `import {search} from 'velaros:search';await search({resume:${JSON.stringify(first.ref)}});`,
-    })
-    assert(stale.result.failed)
-    assert.equal(f.calls, calls)
-  }
-)
-
-test(
-  'last reserved call closes softly and blocks fresh evidence reads',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(
-      t,
-      async function* (request, f) {
-        if (f.calls === 1) {
-          yield {
-            type: 'text',
-            text: block(request, 'execute()', "import {output} from 'velaros';output('work');"),
-          }
-          yield finish
-        } else {
-          assert.equal(request.contextStatus.phase, 'finalizing')
-          assert.match(request.protocol, /最后的报告交付机会/)
-          yield {
-            type: 'text',
-            text: `${block(request, 'execute()', `import {read,report} from 'velaros:evidence';import {output} from 'velaros';try{await read({target:${JSON.stringify(target)}})}catch{}await report({findings:[],gaps:[{code:'UNRESOLVED',detail:'budget ended'}],nextSteps:['continue']});`)}${marker(request)} done`,
-          }
-          yield finish
-        }
-      },
-      {}
-    )
     await f.runtime.close()
-    const runtime = await createRuntime({
+    f.runtime = await createRuntime({
       ...f.config,
       storage: localContextStorage({ path: f.path }),
       search: {
@@ -447,19 +414,105 @@ test(
         profiles: { standard: { ...profile, modelCalls: 2 } },
       },
     })
-    try {
-      f.runtime = runtime
-      f.session = await runtime.openSession('main')
-      const report = await search(f)
-      assert.equal(f.calls, 2)
-      assert.equal(f.reads, 0)
-      assert.equal(report.status, 'partial')
-      assert(report.gaps.some((gap) => gap.code === 'UNRESOLVED'))
-    } finally {
-      await runtime.close()
-    }
+    f.session = await f.runtime.openSession('main')
+    const report = await search(f)
+    assert.equal(f.calls, 2)
+    assert.equal(report.status, valid ? 'completed' : 'partial', JSON.stringify(report))
+    assert.equal(report.findings.length, valid ? 1 : 0)
+    assert.equal(f.reads, 1)
+  })
+
+test('observe cannot start search through an alias and no model/source cost is incurred', async (t) => {
+  const frames = []
+  const mainModel = {
+    id: 'observe-search-parent',
+    limits: { contextTokens: 150000, inputTokens: 140000, outputTokens: 4096 },
+    estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
+    async *stream(request) {
+      frames.push(request)
+      yield* done(request)
+    },
   }
-)
+  const f = await fixture(t, researcher, { model: mainModel })
+  const observe = f.session.observe({
+    source:
+      "import {search as lookup} from 'velaros:search';import {output} from 'velaros';output(await lookup({query:'auth'}));",
+  })
+  if (platformHasDefaultConfinement) {
+    await observe
+    const events = []
+    for await (const event of f.session.submit('Observe')) events.push(event)
+    assert.match(frames[0].materials[0].text, /OPERATION_MODE_DENIED/)
+  } else await assert.rejects(observe, { code: 'UNAVAILABLE' })
+  assert.equal(f.calls, 0)
+  assert.equal(f.reads, 0)
+})
+
+test('resume preserves history and leases, rejects stale checkpoints and current reads refresh without model calls', async (t) => {
+  const f = await fixture(t, researcher)
+  const first = await search(f)
+  const second = await search(f, { resume: first.ref, query: 'Continue' })
+  assert.equal(second.searchId, first.searchId)
+  assert.notEqual(second.ref.id, first.ref.id)
+  assert(f.frames[2].history.some((message) => message.role === 'assistant'))
+  const calls = f.calls
+  f.version = 2
+  const current = await f.session.execute({
+    source: `import {read} from 'velaros:search';import {output} from 'velaros';output(await read({ref:${JSON.stringify(second.ref)},mode:'current'}));`,
+  })
+  assert.equal(current.result.value.default.items[0].stamp.revision, '2')
+  assert.equal(f.calls, calls)
+  const stale = await f.session.execute({
+    source: `import {search} from 'velaros:search';await search({resume:${JSON.stringify(first.ref)}});`,
+  })
+  assert(stale.result.failed)
+  assert.equal(f.calls, calls)
+})
+
+test('last reserved call closes softly and blocks fresh evidence reads', async (t) => {
+  const f = await fixture(
+    t,
+    async function* (request, f) {
+      if (f.calls === 1) {
+        yield {
+          type: 'text',
+          text: block(request, 'execute()', "import {output} from 'velaros';output('work');"),
+        }
+        yield finish
+      } else {
+        assert.equal(request.contextStatus.phase, 'finalizing')
+        assert.match(request.protocol, /最后一轮/)
+        yield {
+          type: 'text',
+          text: `${block(request, 'execute()', `import {read,report} from 'velaros:evidence';import {output} from 'velaros';try{await read({target:${JSON.stringify(target)}})}catch{}await report({findings:[],gaps:[{code:'UNRESOLVED',detail:'budget ended'}],nextSteps:['continue']});`)}${marker(request)} done`,
+        }
+        yield finish
+      }
+    },
+    {}
+  )
+  await f.runtime.close()
+  const runtime = await createRuntime({
+    ...f.config,
+    storage: localContextStorage({ path: f.path }),
+    search: {
+      model: f.model,
+      defaultProfile: 'standard',
+      profiles: { standard: { ...profile, modelCalls: 2 } },
+    },
+  })
+  try {
+    f.runtime = runtime
+    f.session = await runtime.openSession('main')
+    const report = await search(f)
+    assert.equal(f.calls, 2)
+    assert.equal(f.reads, 0)
+    assert.equal(report.status, 'partial')
+    assert(report.gaps.some((gap) => gap.code === 'UNRESOLVED'))
+  } finally {
+    await runtime.close()
+  }
+})
 
 test('runtime rejects invented evidence citations and returns saved partial state', async (t) => {
   const f = await fixture(t, async function* (request) {
@@ -475,239 +528,229 @@ test('runtime rejects invented evidence citations and returns saved partial stat
   assert(f.calls <= profile.modelCalls)
 })
 
-test(
-  'a work request that would consume the final token reserve is recompiled as a delivery round',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, async function* (request, f) {
-      if (f.calls === 1) {
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute()',
-            `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(target)}}));`
-          ),
-        }
-        yield finish
-      } else {
-        assert.equal(request.contextStatus.phase, 'finalizing')
-        const frame = JSON.parse(
-          request.materials.find((item) => item.origin === 'runtime-view').text
-        )
-        const evidence = frame.partitions.runtime.modelTool.items[0]
-        yield {
-          type: 'text',
-          text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'verified logout', evidenceIds: [evidence.id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
-        }
-        yield finish
+test('a work request that would consume the final token reserve is recompiled as a delivery round', async (t) => {
+  const f = await fixture(t, async function* (request, f) {
+    if (f.calls === 1) {
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute()',
+          `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(target)}}));`
+        ),
       }
-    })
-    f.model.estimate = async (request) => ({
-      tokens: request.protocol?.includes('最后的报告交付机会') ? 1000 : 50000,
-      precision: 'exact',
-      basis: 'budget-boundary-fixture',
-    })
-    const result = await search(f)
+      yield finish
+    } else {
+      assert.equal(request.contextStatus.phase, 'finalizing')
+      const frame = JSON.parse(
+        request.materials.find((item) => item.origin === 'runtime-view').text
+      )
+      const evidence = frame.partitions.runtime.modelTool.items[0]
+      yield {
+        type: 'text',
+        text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'verified logout', evidenceIds: [evidence.id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
+      }
+      yield finish
+    }
+  })
+  f.model.estimate = async (request) => ({
+    tokens: request.protocol?.includes('最后一轮') ? 1000 : 50000,
+    precision: 'exact',
+    basis: 'budget-boundary-fixture',
+  })
+  const result = await search(f)
+  assert.equal(f.calls, 2)
+  assert.equal(f.reads, 1)
+  assert.equal(result.status, 'completed')
+  assert.equal(result.findings.length, 1)
+  assert.equal(result.usage.modelCalls, 2)
+  // 真正派发仅两次；预算重编译不消耗最后一次模型交付机会。
+  assert.equal(f.frames.length, 2)
+})
+
+test('final search delivery preserves verified evidence when a prior required preview cannot fit', async (t) => {
+  const f = await fixture(t, async function* (request, f) {
+    if (f.calls === 1) {
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute()',
+          `import {read} from 'velaros:evidence';import {output} from 'velaros';await read({target:${JSON.stringify(target)}});output('large'.repeat(1000),{key:'prior',required:true,view:{mode:'reference'}});`
+        ),
+      }
+      yield finish
+    } else {
+      assert.equal(request.contextStatus.phase, 'finalizing')
+      const frame = JSON.parse(
+        request.materials.find((item) => item.origin === 'runtime-view').text
+      )
+      assert(frame.partitions.runtime.decision.missing.length)
+      const evidence = frame.partitions.runtime.modelTool.items[0]
+      yield {
+        type: 'text',
+        text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'verified logout', evidenceIds: [evidence.id] }], gaps: [{ code: 'CONTEXT_PARTIAL', detail: 'prior preview unavailable' }], nextSteps: [] })});`)}${marker(request)} done`,
+      }
+      yield finish
+    }
+  })
+  await f.runtime.close()
+  const runtime = await createRuntime({
+    ...f.config,
+    storage: localContextStorage({ path: f.path }),
+    search: {
+      model: f.model,
+      defaultProfile: 'standard',
+      profiles: { standard: { ...profile, modelCalls: 2 } },
+    },
+  })
+  try {
+    f.runtime = runtime
+    f.session = await runtime.openSession('main')
+    const report = await search(f)
     assert.equal(f.calls, 2)
     assert.equal(f.reads, 1)
-    assert.equal(result.status, 'completed')
-    assert.equal(result.findings.length, 1)
-    assert.equal(result.usage.modelCalls, 2)
-    // 真正派发仅两次；预算重编译不消耗最后一次模型交付机会。
-    assert.equal(f.frames.length, 2)
+    assert.equal(report.status, 'partial')
+    assert.equal(report.stopReason, 'finished')
+    assert.equal(report.findings.length, 1)
+    assert.deepEqual(report.gaps, [
+      { code: 'CONTEXT_PARTIAL', detail: 'prior preview unavailable' },
+    ])
+  } finally {
+    await runtime.close()
   }
-)
+})
 
-test(
-  'final search delivery preserves verified evidence when a prior required preview cannot fit',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, async function* (request, f) {
-      if (f.calls === 1) {
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute()',
-            `import {read} from 'velaros:evidence';import {output} from 'velaros';await read({target:${JSON.stringify(target)}});output('large'.repeat(1000),{key:'prior',required:true,view:{mode:'reference'}});`
-          ),
-        }
-        yield finish
-      } else {
-        assert.equal(request.contextStatus.phase, 'finalizing')
-        const frame = JSON.parse(
-          request.materials.find((item) => item.origin === 'runtime-view').text
-        )
-        assert(frame.partitions.runtime.decision.missing.length)
-        const evidence = frame.partitions.runtime.modelTool.items[0]
-        yield {
-          type: 'text',
-          text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'verified logout', evidenceIds: [evidence.id] }], gaps: [{ code: 'CONTEXT_PARTIAL', detail: 'prior preview unavailable' }], nextSteps: [] })});`)}${marker(request)} done`,
-        }
-        yield finish
-      }
-    })
-    await f.runtime.close()
-    const runtime = await createRuntime({
-      ...f.config,
-      storage: localContextStorage({ path: f.path }),
-      search: {
-        model: f.model,
-        defaultProfile: 'standard',
-        profiles: { standard: { ...profile, modelCalls: 2 } },
-      },
-    })
-    try {
-      f.runtime = runtime
-      f.session = await runtime.openSession('main')
-      const report = await search(f)
-      assert.equal(f.calls, 2)
-      assert.equal(f.reads, 1)
-      assert.equal(report.status, 'partial')
-      assert.equal(report.stopReason, 'finished')
-      assert.equal(report.findings.length, 1)
-      assert.deepEqual(report.gaps, [
-        { code: 'CONTEXT_PARTIAL', detail: 'prior preview unavailable' },
-      ])
-    } finally {
-      await runtime.close()
-    }
-  }
-)
-
-test(
-  'INV-35 finalization compiles against its reserved window after a batch of real reads',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, async function* (request, f) {
-      if (f.calls === 1) {
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute()',
-            `import {read} from 'velaros:evidence';import {output} from 'velaros';for(let i=0;i<60;i++)await read({target:${JSON.stringify(target)}});output('batch complete');`
-          ),
-        }
-        yield finish
-      } else {
-        assert.equal(request.contextStatus.phase, 'finalizing')
-        assert.equal(request.contextStatus.inputLimit, 20000 - 2048 - 1024)
-        const frame = JSON.parse(request.materials[0].text)
-        const evidence = frame.partitions.runtime.modelTool.items[0]
-        assert.equal(
-          frame.partitions.runtime.mandatory.filter(
-            (item) => item.operation === 'velaros:evidence.read'
-          ).length,
-          60
-        )
-        assert.match(request.compiledPrompt, /grouped-receipts/)
-        const estimate = await f.model.estimate(request)
-        assert(estimate.tokens + request.outputTokens + 1024 <= 20000)
-        yield {
-          type: 'text',
-          text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'verified batch', evidenceIds: [evidence.id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
-        }
-        yield finish
-      }
-    })
-    f.model.estimate = async (request) => ({
-      tokens: modelRequestEncoder
-        .messages(request)
-        .reduce(
-          (sum, item) =>
-            sum +
-            (typeof item.content === 'string' ? item.content : JSON.stringify(item.content)).length,
-          0
+test('INV-35 finalization compiles against its reserved window after a batch of real reads', async (t) => {
+  const f = await fixture(t, async function* (request, f) {
+    if (f.calls === 1) {
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute()',
+          `import {read} from 'velaros:evidence';import {output} from 'velaros';for(let i=0;i<60;i++)await read({target:${JSON.stringify(target)}});output('batch complete');`
         ),
-      precision: 'estimate',
-      basis: 'actual-message-character-bound',
-    })
-    await f.runtime.close()
-    const runtime = await createRuntime({
-      ...f.config,
-      storage: localContextStorage({ path: f.path }),
-      search: {
-        model: f.model,
-        defaultProfile: 'standard',
-        profiles: { standard: { ...profile, modelCalls: 2, reads: 64, readBytes: 128000 } },
-      },
-    })
-    try {
-      f.runtime = runtime
-      f.session = await runtime.openSession('main')
-      const result = await f.session.execute({
-        source:
-          "import {search} from 'velaros:search';import {output} from 'velaros';const report=await search({query:'Find logout'});output({status:report.status,gaps:report.gaps,findings:report.findings.length});",
-      })
-      assert(result.checked && !result.result.failed, JSON.stringify(result))
-      const report = result.result.value.default
-      assert.equal(report.status, 'completed', JSON.stringify(report))
-      assert.equal(f.calls, 2)
-      assert.equal(f.reads, 60)
-    } finally {
-      await runtime.close()
+      }
+      yield finish
+    } else {
+      assert.equal(request.contextStatus.phase, 'finalizing')
+      assert.equal(request.contextStatus.inputLimit, 20000 - 2048 - 1024)
+      const frame = JSON.parse(request.materials[0].text)
+      const directory = frame.partitions.runtime.modelTool
+      const evidence = directory.items[0]
+      assert.equal(directory.total, 60)
+      assert.ok(directory.omitted > 0)
+      assert.equal(directory.items.length + directory.omitted, directory.total)
+      assert.equal(
+        frame.partitions.runtime.mandatory.filter(
+          (item) => item.operation === 'velaros:evidence.read'
+        ).length,
+        60
+      )
+      assert.match(request.compiledPrompt, /grouped-receipts/)
+      const estimate = await f.model.estimate(request)
+      assert(estimate.tokens + request.outputTokens + 1024 <= 20000)
+      yield {
+        type: 'text',
+        text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'verified batch', evidenceIds: [evidence.id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
+      }
+      yield finish
     }
+  })
+  f.model.estimate = async (request) => ({
+    tokens: modelRequestEncoder
+      .messages(request)
+      .reduce(
+        (sum, item) =>
+          sum +
+          (typeof item.content === 'string' ? item.content : JSON.stringify(item.content)).length,
+        0
+      ),
+    precision: 'estimate',
+    basis: 'actual-message-character-bound',
+  })
+  await f.runtime.close()
+  const runtime = await createRuntime({
+    ...f.config,
+    storage: localContextStorage({ path: f.path }),
+    search: {
+      model: f.model,
+      defaultProfile: 'standard',
+      profiles: { standard: { ...profile, modelCalls: 2, reads: 64, readBytes: 128000 } },
+    },
+  })
+  try {
+    f.runtime = runtime
+    f.session = await runtime.openSession('main')
+    const result = await f.session.execute({
+      source:
+        "import {search} from 'velaros:search';import {output} from 'velaros';const report=await search({query:'Find logout'});output({status:report.status,gaps:report.gaps,findings:report.findings.length,evidence:report.evidence.length});",
+    })
+    assert(result.checked && !result.result.failed, JSON.stringify(result))
+    const report = result.result.value.default
+    assert.equal(report.status, 'completed', JSON.stringify(report))
+    assert.equal(report.findings, 1)
+    assert.equal(report.evidence, 60)
+    assert.equal(f.calls, 2)
+    assert.equal(f.reads, 60)
+  } finally {
+    await runtime.close()
   }
-)
+})
 
-test(
-  'search cannot discover or execute unrelated world modules and cannot enable observe',
-  readOnlySearch,
-  async (t) => {
-    let writes = 0
-    const world = {
-      binding: { moduleId: 'test:world', instanceId: 'world', generation: 1, schemaRevision: '1' },
-      summary: 'world',
-      operations: {
-        write: {
-          summary: 'write',
-          effects: 'write',
-          input: { type: 'null' },
-          output: { type: 'null' },
-          run: () => {
-            writes++
-            return null
-          },
+test('search cannot discover or execute unrelated world modules and cannot enable observe', async (t) => {
+  let writes = 0
+  const world = {
+    binding: { moduleId: 'test:world', instanceId: 'world', generation: 1, schemaRevision: '1' },
+    summary: 'world',
+    operations: {
+      write: {
+        summary: 'write',
+        effects: 'write',
+        input: { type: 'null' },
+        output: { type: 'null' },
+        run: () => {
+          writes++
+          return null
         },
       },
-    }
-    const f = await fixture(
-      t,
-      async function* (request, f) {
-        if (f.calls === 1) {
-          yield {
-            type: 'text',
-            text: block(
-              request,
-              'observe()',
-              "import {output} from 'velaros';output('not allowed');"
-            ),
-          }
-          yield finish
-        } else if (f.calls === 2) {
-          yield {
-            type: 'text',
-            text: block(request, 'execute()', "import {write} from 'test:world';await write();"),
-          }
-          yield finish
-        } else {
-          yield {
-            type: 'text',
-            text: `${block(request, 'execute()', "import {output} from 'velaros';import {report} from 'velaros:evidence';import {modules} from 'velaros:system';const list=await modules.list({});if(list.items.some(item=>item.specifier==='test:world'))throw new Error('scope leaked');await report({findings:[],gaps:[{code:'DENIED',detail:'no world capability'}],nextSteps:[]});")}${marker(request)} done`,
-          }
-          yield finish
-        }
-      },
-      { modules: [world] }
-    )
-    const report = await search(f)
-    assert.equal(writes, 0)
-    assert.equal(report.status, 'partial')
-    assert(f.calls <= 4)
+    },
   }
-)
+  const f = await fixture(
+    t,
+    async function* (request, f) {
+      if (f.calls === 1) {
+        yield {
+          type: 'text',
+          text: block(
+            request,
+            'observe()',
+            "import {output} from 'velaros';output('not allowed');"
+          ),
+        }
+        yield finish
+      } else if (f.calls === 2) {
+        yield {
+          type: 'text',
+          text: block(request, 'execute()', "import {write} from 'test:world';await write();"),
+        }
+        yield finish
+      } else {
+        yield {
+          type: 'text',
+          text: `${block(request, 'execute()', "import {output} from 'velaros';import {report} from 'velaros:evidence';import {modules} from 'velaros:system';const list=await modules.list({});if(list.items.some(item=>item.specifier==='test:world'))throw new Error('scope leaked');await report({findings:[],gaps:[{code:'DENIED',detail:'no world capability'}],nextSteps:[]});")}${marker(request)} done`,
+        }
+        yield finish
+      }
+    },
+    { modules: [world] }
+  )
+  const report = await search(f)
+  assert.equal(writes, 0)
+  assert.equal(report.status, 'partial')
+  assert(f.calls <= 4)
+})
 
 test('parallel reads reserve source byte capacity before dispatch', async (t) => {
   const f = await activationFixture(t)
@@ -730,23 +773,19 @@ test('parallel reads reserve source byte capacity before dispatch', async (t) =>
   }
 })
 
-test(
-  'revoked sources are absent from resumed history and snapshots are denied',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, researcher)
-    const first = await search(f)
-    f.allowed = false
-    const denied = await f.session.execute({
-      source: `import {read} from 'velaros:search';await read({ref:${JSON.stringify(first.ref)}});`,
-    })
-    assert(denied.result.failed)
-    const oldCalls = f.calls
-    await search(f, { resume: first.ref, query: 'Check permissions' })
-    const resumed = f.frames[oldCalls]
-    assert(!JSON.stringify(resumed.history).includes('logout v1'))
-  }
-)
+test('revoked sources are absent from resumed history and snapshots are denied', async (t) => {
+  const f = await fixture(t, researcher)
+  const first = await search(f)
+  f.allowed = false
+  const denied = await f.session.execute({
+    source: `import {read} from 'velaros:search';await read({ref:${JSON.stringify(first.ref)}});`,
+  })
+  assert(denied.result.failed)
+  const oldCalls = f.calls
+  await search(f, { resume: first.ref, query: 'Check permissions' })
+  const resumed = f.frames[oldCalls]
+  assert(!JSON.stringify(resumed.history).includes('logout v1'))
+})
 
 test('two concurrent searches share the parent budget and independent finalization reservations', async (t) => {
   const f = await lifecycle(t)
@@ -809,121 +848,105 @@ test('a hung model is bounded at the request deadline and leaves a resumable fai
   }
 })
 
-test(
-  'a two-call profile allows one exploration response before the reserved final report',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, researcher)
-    await f.runtime.close()
-    const runtime = await createRuntime({
-      ...f.config,
-      storage: localContextStorage({ path: f.path }),
-      search: {
-        model: f.model,
-        defaultProfile: 'standard',
-        profiles: { standard: { ...profile, modelCalls: 2 } },
-      },
-    })
-    try {
-      f.runtime = runtime
-      f.session = await runtime.openSession('main')
-      const report = await search(f)
-      assert.equal(report.status, 'completed', JSON.stringify(report))
-      assert.equal(f.calls, 2)
-      assert.equal(f.reads, 1)
-      assert.equal(f.frames[1].contextStatus.phase, 'finalizing')
-    } finally {
-      await runtime.close()
-    }
-  }
-)
-
-test(
-  'the main model invokes typed search as a JS function and receives its report on the next runtime frame',
-  readOnlySearch,
-  async (t) => {
-    let calls = 0
-    const main = {
-      id: 'main-test',
-      limits: { contextTokens: 150000, inputTokens: 140000, outputTokens: 4096 },
-      estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
-      async *stream(request) {
-        calls++
-        assert.equal(request.contextStatus.mode, 'partitioned')
-        if (calls === 1) {
-          yield {
-            type: 'text',
-            text: block(
-              request,
-              'execute()',
-              "import {search,read} from 'velaros:search';import {output} from 'velaros';const report=await search({query:'logout'});output({status:report.status,ref:report.ref});"
-            ),
-          }
-          yield finish
-        } else {
-          assert.match(modelText(request), /completed/)
-          yield* done(request)
-        }
-      },
-    }
-    const f = await fixture(t, researcher, { model: main })
-    const events = []
-    for await (const event of f.session.submit('Find logout')) events.push(event)
-    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-    assert.equal(calls, 2)
-    assert.equal(f.calls, 2)
-    const usage = (await f.session.view.inspect()).usage
-    assert.equal(usage.mainCalls, 2)
-    assert.equal(usage.contextCalls, 2)
-  }
-)
-
-test(
-  'report evidence can be recalled through the parent scope without calling the model again',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, researcher)
+test('a two-call profile allows one exploration response before the reserved final report', async (t) => {
+  const f = await fixture(t, researcher)
+  await f.runtime.close()
+  const runtime = await createRuntime({
+    ...f.config,
+    storage: localContextStorage({ path: f.path }),
+    search: {
+      model: f.model,
+      defaultProfile: 'standard',
+      profiles: { standard: { ...profile, modelCalls: 2 } },
+    },
+  })
+  try {
+    f.runtime = runtime
+    f.session = await runtime.openSession('main')
     const report = await search(f)
-    const calls = f.calls
-    const result = await f.session.execute({
-      source: `import {read} from 'velaros:search';import {output} from 'velaros';output(await read({ref:${JSON.stringify(report.ref)},evidenceId:${JSON.stringify(report.evidence[0].id)},offset:0,limit:4}));`,
-    })
-    assert.equal(result.result.value.default.text, 'logo')
-    assert.equal(result.result.value.default.mode, 'snapshot')
-    assert.equal(f.calls, calls)
+    assert.equal(report.status, 'completed', JSON.stringify(report))
+    assert.equal(f.calls, 2)
+    assert.equal(f.reads, 1)
+    assert.equal(f.frames[1].contextStatus.phase, 'finalizing')
+  } finally {
+    await runtime.close()
   }
-)
+})
 
-test(
-  'search resumes from persisted history after reopening the runtime without replaying evidence scripts',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, researcher)
-    const first = await search(f)
-    const calls = f.calls
-    const reads = f.reads
-    await f.runtime.close()
-    const runtime = await createRuntime({
-      ...f.config,
-      storage: localContextStorage({ path: f.path }),
-    })
-    try {
-      f.runtime = runtime
-      f.session = await runtime.openSession('main')
-      const resumed = await search(f, {
-        resume: first.ref,
-        query: 'Continue from the saved evidence',
-      })
-      assert.equal(resumed.status, 'completed', JSON.stringify(resumed))
-      assert.equal(resumed.searchId, first.searchId)
-      assert.equal(f.reads, reads)
-      assert(f.frames[calls].history.some((message) => message.role === 'assistant'))
-      assert.deepEqual(resumed.evidence[0].ref, first.evidence[0].ref)
-    } finally {
-      await runtime.close()
-    }
+test('the main model invokes typed search as a JS function and receives its report on the next runtime frame', async (t) => {
+  let calls = 0
+  const main = {
+    id: 'main-test',
+    limits: { contextTokens: 150000, inputTokens: 140000, outputTokens: 4096 },
+    estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
+    async *stream(request) {
+      calls++
+      assert.equal(request.contextStatus.mode, 'partitioned')
+      if (calls === 1) {
+        yield {
+          type: 'text',
+          text: block(
+            request,
+            'execute()',
+            "import {search,read} from 'velaros:search';import {output} from 'velaros';const report=await search({query:'logout'});output({status:report.status,ref:report.ref});"
+          ),
+        }
+        yield finish
+      } else {
+        assert.match(modelText(request), /completed/)
+        yield* done(request)
+      }
+    },
   }
-)
+  const f = await fixture(t, researcher, { model: main })
+  const events = []
+  for await (const event of f.session.submit('Find logout')) events.push(event)
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+  assert.equal(calls, 2)
+  assert.equal(f.calls, 2)
+  const usage = (await f.session.view.inspect()).usage
+  assert.equal(usage.mainCalls, 2)
+  assert.equal(usage.contextCalls, 2)
+})
+
+test('report evidence can be recalled through the parent scope without calling the model again', async (t) => {
+  const f = await fixture(t, researcher)
+  const report = await search(f)
+  const calls = f.calls
+  const result = await f.session.execute({
+    source: `import {read} from 'velaros:search';import {output} from 'velaros';output(await read({ref:${JSON.stringify(report.ref)},evidenceId:${JSON.stringify(report.evidence[0].id)},offset:0,limit:4}));`,
+  })
+  assert.equal(result.result.value.default.text, 'logo')
+  assert.equal(result.result.value.default.mode, 'snapshot')
+  assert.equal(f.calls, calls)
+})
+
+test('search resumes from persisted history after reopening the runtime without replaying evidence scripts', async (t) => {
+  const f = await fixture(t, researcher)
+  const first = await search(f)
+  const calls = f.calls
+  const reads = f.reads
+  await f.runtime.close()
+  const runtime = await createRuntime({
+    ...f.config,
+    storage: localContextStorage({ path: f.path }),
+  })
+  try {
+    f.runtime = runtime
+    f.session = await runtime.openSession('main')
+    const resumed = await search(f, {
+      resume: first.ref,
+      query: 'Continue from the saved evidence',
+    })
+    assert.equal(resumed.status, 'completed', JSON.stringify(resumed))
+    assert.equal(resumed.searchId, first.searchId)
+    assert.equal(f.reads, reads)
+    assert(f.frames[calls].history.some((message) => message.role === 'assistant'))
+    assert.deepEqual(resumed.evidence[0].ref, first.evidence[0].ref)
+  } finally {
+    await runtime.close()
+  }
+})
 
 test('host search profiles reject omitted required budgets before starting a runtime', async (t) => {
   const f = await fixture(t, researcher)
@@ -1272,83 +1295,71 @@ test('candidate-only revocation resets live and resumed history without hiding a
   assert.equal(opens, 2)
 })
 
-test(
-  'an unavailable read-only search backend archives failure without source IO and resumes the same failed search',
-  {
-    skip: platformHasDefaultConfinement
-      ? 'This host provides the read-only backend exercised by the integration cases.'
-      : false,
-  },
-  async (t) => {
-    const f = await fixture(t, async function* (request, fixture) {
-      if (fixture.calls > 1) assert.match(modelText(request), /SHELL_CONFINEMENT_UNAVAILABLE/)
-      if (fixture.calls % 2 === 0) {
-        // 记录拒绝后结束本次尝试，为同一持久任务的续查保留真实剩余额度。
-        yield* done(request)
-        return
-      }
-      yield {
-        type: 'text',
-        text: block(
-          request,
-          'execute()',
-          `import {read} from 'velaros:evidence';await read({target:${JSON.stringify(target)}});`
-        ),
-      }
-      yield finish
-    })
-    const first = await search(f)
-    assert.equal(first.status, 'failed')
-    assert.equal(first.continuation, 'available')
-    assert.equal(first.evidence.length, 0)
-    assert(first.gaps.some((gap) => gap.code === 'REPORT_MISSING'))
-    const firstCalls = f.calls
-    assert.equal(firstCalls, 2)
-    assert.equal(first.usage.modelCalls, 2)
-    await f.runtime.close()
-    const traceStorage = localContextStorage({ path: f.path })
-    const runtime = await createRuntime({ ...f.config, storage: traceStorage })
-    try {
-      f.runtime = runtime
-      f.session = await runtime.openSession('main')
-      const resumed = await search(f, { resume: first.ref })
-      assert.equal(resumed.status, 'failed')
-      assert.equal(resumed.searchId, first.searchId)
-      assert.notDeepEqual(resumed.ref, first.ref)
-      assert.equal(f.calls, profile.modelCalls)
-      assert.equal(resumed.usage.modelCalls, profile.modelCalls - firstCalls)
-      const exhausted = await search(f, { resume: resumed.ref })
-      assert.equal(exhausted.status, 'failed')
-      assert.equal(exhausted.searchId, first.searchId)
-      assert.notDeepEqual(exhausted.ref, resumed.ref)
-      assert.equal(exhausted.usage.modelCalls, 0)
-      assert.equal(f.calls, profile.modelCalls, 'resume never resets the persisted model budget')
-      assert.equal(f.reads, 0)
-      assert.equal(f.queries, 0)
-      const id = `search:main:${first.searchId}`
-      const snapshot = await traceStorage.load(id)
-      const stateRecord = snapshot.records.findLast((record) => record.title === 'search:state')
-      const state = JSON.parse(await traceStorage.get(id, stateRecord.objectId))
-      assert.deepEqual(state.report, exhausted.ref)
-      assert.equal(state.activation, undefined)
-      const trace = await new RuntimeTrace(
-        id,
-        traceStorage,
-        createContextInvocationJournal(traceStorage)
-      ).page({ limit: 20 })
-      assert(
-        trace.turns.some((turn) =>
-          turn.executions.some(
-            (execution) => execution.failure?.code === 'SHELL_CONFINEMENT_UNAVAILABLE'
-          )
+test('search archives a failed script and resumes without resetting the model budget', async (t) => {
+  const f = await fixture(t, async function* (request, fixture) {
+    if (fixture.calls > 1) assert.match(modelText(request), /SEARCH_FIXTURE_FAILURE/)
+    if (fixture.calls % 2 === 0) {
+      // 记录拒绝后结束本次尝试，为同一持久任务的续查保留真实剩余额度。
+      yield* done(request)
+      return
+    }
+    yield {
+      type: 'text',
+      text: block(request, 'execute()', "throw new Error('SEARCH_FIXTURE_FAILURE');"),
+    }
+    yield finish
+  })
+  const first = await search(f)
+  assert.equal(first.status, 'failed')
+  assert.equal(first.continuation, 'available')
+  assert.equal(first.evidence.length, 0)
+  assert(first.gaps.some((gap) => gap.code === 'REPORT_MISSING'))
+  const firstCalls = f.calls
+  assert.equal(firstCalls, 2)
+  assert.equal(first.usage.modelCalls, 2)
+  await f.runtime.close()
+  const traceStorage = localContextStorage({ path: f.path })
+  const runtime = await createRuntime({ ...f.config, storage: traceStorage })
+  try {
+    f.runtime = runtime
+    f.session = await runtime.openSession('main')
+    const resumed = await search(f, { resume: first.ref })
+    assert.equal(resumed.status, 'failed')
+    assert.equal(resumed.searchId, first.searchId)
+    assert.notDeepEqual(resumed.ref, first.ref)
+    assert.equal(f.calls, profile.modelCalls)
+    assert.equal(resumed.usage.modelCalls, profile.modelCalls - firstCalls)
+    const exhausted = await search(f, { resume: resumed.ref })
+    assert.equal(exhausted.status, 'failed')
+    assert.equal(exhausted.searchId, first.searchId)
+    assert.notDeepEqual(exhausted.ref, resumed.ref)
+    assert.equal(exhausted.usage.modelCalls, 0)
+    assert.equal(f.calls, profile.modelCalls, 'resume never resets the persisted model budget')
+    assert.equal(f.reads, 0)
+    assert.equal(f.queries, 0)
+    const id = `search:main:${first.searchId}`
+    const snapshot = await traceStorage.load(id)
+    const stateRecord = snapshot.records.findLast((record) => record.title === 'search:state')
+    const state = JSON.parse(await traceStorage.get(id, stateRecord.objectId))
+    assert.deepEqual(state.report, exhausted.ref)
+    assert.equal(state.activation, undefined)
+    const trace = await new RuntimeTrace(
+      id,
+      traceStorage,
+      createContextInvocationJournal(traceStorage)
+    ).page({ limit: 20 })
+    assert(
+      trace.turns.some((turn) =>
+        turn.executions.some((execution) =>
+          execution.failure?.message.includes('SEARCH_FIXTURE_FAILURE')
         )
       )
-      assert.equal(runtime.getSession(id), undefined)
-    } finally {
-      await runtime.close()
-    }
+    )
+    assert.equal(runtime.getSession(id), undefined)
+  } finally {
+    await runtime.close()
   }
-)
+})
 
 test('search cleanup attempts every release and preserves primary, budget and close failures', async (t) => {
   const f = await lifecycle(t)
@@ -1473,54 +1484,50 @@ test('failed durable claim release is surfaced after close and the in-memory act
   }
 })
 
-test(
-  'replacing the source set with the same cardinality removes old candidates and free history',
-  readOnlySearch,
-  async (t) => {
-    const secret = 'private-source-a-preview'
-    const f = await fixture(t, async function* (request, f) {
-      if (f.calls === 1) {
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute()',
-            "import {query} from 'velaros:evidence';import {output} from 'velaros';output(await query({source:'project',query:'auth'}));"
-          ),
-        }
-        yield finish
-      } else {
-        if (f.calls > 2) assert(!JSON.stringify(request).includes(secret))
-        yield {
-          type: 'text',
-          text: `${block(request, 'execute()', "import {output} from 'velaros';import {report} from 'velaros:evidence';await report({findings:[],gaps:[{code:'UNRESOLVED',detail:'read more'}],nextSteps:[]});")}${marker(request)} done`,
-        }
-        yield finish
+test('replacing the source set with the same cardinality removes old candidates and free history', async (t) => {
+  const secret = 'private-source-a-preview'
+  const f = await fixture(t, async function* (request, f) {
+    if (f.calls === 1) {
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute()',
+          "import {query} from 'velaros:evidence';import {output} from 'velaros';output(await query({source:'project',query:'auth'}));"
+        ),
       }
-    })
-    await f.runtime.close()
-    f.source.search = async () => [{ target, preview: secret, forms: ['excerpt'] }]
-    const runtime = await createRuntime({
-      ...f.config,
-      storage: localContextStorage({ path: f.path }),
-      context: { sources: [f.source, { ...f.source, id: 'other' }] },
-    })
-    try {
-      f.runtime = runtime
-      f.session = await runtime.openSession('main')
-      const first = await search(f, { query: 'auth', sources: ['project'] })
-      assert(JSON.stringify(f.frames[1]).includes(secret))
-      const resumed = await search(f, { resume: first.ref, sources: ['other'] })
-      assert.equal(resumed.searchId, first.searchId)
-      assert.equal(f.calls, 3)
-      assert.equal(resumed.status, 'partial', JSON.stringify(resumed))
-      assert(resumed.gaps.some((gap) => gap.code === 'UNRESOLVED'))
-      assert(!JSON.stringify(f.frames[2]).includes(secret))
-    } finally {
-      await runtime.close()
+      yield finish
+    } else {
+      if (f.calls > 2) assert(!JSON.stringify(request).includes(secret))
+      yield {
+        type: 'text',
+        text: `${block(request, 'execute()', "import {output} from 'velaros';import {report} from 'velaros:evidence';await report({findings:[],gaps:[{code:'UNRESOLVED',detail:'read more'}],nextSteps:[]});")}${marker(request)} done`,
+      }
+      yield finish
     }
+  })
+  await f.runtime.close()
+  f.source.search = async () => [{ target, preview: secret, forms: ['excerpt'] }]
+  const runtime = await createRuntime({
+    ...f.config,
+    storage: localContextStorage({ path: f.path }),
+    context: { sources: [f.source, { ...f.source, id: 'other' }] },
+  })
+  try {
+    f.runtime = runtime
+    f.session = await runtime.openSession('main')
+    const first = await search(f, { query: 'auth', sources: ['project'] })
+    assert(JSON.stringify(f.frames[1]).includes(secret))
+    const resumed = await search(f, { resume: first.ref, sources: ['other'] })
+    assert.equal(resumed.searchId, first.searchId)
+    assert.equal(f.calls, 3)
+    assert.equal(resumed.status, 'partial', JSON.stringify(resumed))
+    assert(resumed.gaps.some((gap) => gap.code === 'UNRESOLVED'))
+    assert(!JSON.stringify(f.frames[2]).includes(secret))
+  } finally {
+    await runtime.close()
   }
-)
+})
 
 async function activationFixture(t) {
   const f = await fixture(t, researcher)
@@ -1761,12 +1768,7 @@ test('formal ScriptAct reports cleanup failure and retains the published report 
     assert.equal(state.activation, undefined)
     assert.equal(f.runtime.getSession(searchSessionId), undefined)
     const published = JSON.parse((await f.session.view.readArtifact(state.report)).text)
-    assert.equal(published.status, platformHasDefaultConfinement ? 'completed' : 'failed')
-    if (!platformHasDefaultConfinement) {
-      assert(published.gaps.some((gap) => gap.code === 'REPORT_MISSING'))
-      assert.equal(published.evidence.length, 0)
-      assert.equal(f.reads, 0)
-    }
+    assert.equal(published.status, 'completed')
   } finally {
     f.session.view.releaseModel = release
   }
@@ -1922,64 +1924,60 @@ test(
   }
 )
 
-test(
-  'INV-33 search keeps runtime evidence after execution output expires and finalizes from real IDs',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, async function* (request, f) {
-      if (f.calls === 1) {
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute({retain:1})',
-            `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(target)}}));`
-          ),
-        }
-        yield finish
-        return
-      }
-      if (f.calls === 2) {
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute()',
-            "import {output} from 'velaros';output('continue after one exposure');"
-          ),
-        }
-        yield finish
-        return
-      }
-      const material = JSON.parse(request.materials[0].text).partitions.runtime.modelTool
-      assert.equal(material.origin, 'search-evidence')
-      assert.equal(material.total, 1)
-      assert.equal(material.omitted, 0)
-      assert.equal(material.items[0].excerpt, 'logout v1')
-      assert.equal(material.items[0].stamp.revision, '1')
-      assert.equal(material.items[0].excerptTruncated, false)
-      // 结果租约已经退出帧尾展示（冻结的历史正文保留到容量不足时退卡）；可引用的证据来自 Runtime 事实目录
-      assert(
-        !JSON.parse(request.materials[0].text).partitions.recent.results.some((item) =>
-          JSON.stringify(item).includes('logout v1')
-        ),
-        '结果租约已经退出帧尾展示'
-      )
-      // 此前的帧留在对话里，未变化的事实目录不在本帧增量里重发
-      assert(modelText(request).includes(material.items[0].id), '原始模型请求包含同一事实目录')
+test('INV-33 search keeps runtime evidence after execution output expires and finalizes from real IDs', async (t) => {
+  const f = await fixture(t, async function* (request, f) {
+    if (f.calls === 1) {
       yield {
         type: 'text',
-        text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'logout located after output expiry', evidenceIds: [material.items[0].id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
+        text: block(
+          request,
+          'execute({retain:1})',
+          `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(target)}}));`
+        ),
       }
       yield finish
-    })
-    const result = await search(f)
-    assert.equal(result.status, 'completed', JSON.stringify(result))
-    assert.equal(f.reads, 1)
-    assert.equal(f.calls, 3)
-    assert.equal(result.findings.length, 1)
-  }
-)
+      return
+    }
+    if (f.calls === 2) {
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute()',
+          "import {output} from 'velaros';output('continue after one exposure');"
+        ),
+      }
+      yield finish
+      return
+    }
+    const material = JSON.parse(request.materials[0].text).partitions.runtime.modelTool
+    assert.equal(material.origin, 'search-evidence')
+    assert.equal(material.total, 1)
+    assert.equal(material.omitted, 0)
+    assert.equal(material.items[0].excerpt, 'logout v1')
+    assert.equal(material.items[0].stamp.revision, '1')
+    assert.equal(material.items[0].excerptTruncated, false)
+    // 结果租约已经退出帧尾展示（冻结的历史正文保留到容量不足时退卡）；可引用的证据来自 Runtime 事实目录
+    assert(
+      !JSON.parse(request.materials[0].text).partitions.recent.results.some((item) =>
+        JSON.stringify(item).includes('logout v1')
+      ),
+      '结果租约已经退出帧尾展示'
+    )
+    // 此前的帧留在对话里，未变化的事实目录不在本帧增量里重发
+    assert(modelText(request).includes(material.items[0].id), '原始模型请求包含同一事实目录')
+    yield {
+      type: 'text',
+      text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'logout located after output expiry', evidenceIds: [material.items[0].id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
+    }
+    yield finish
+  })
+  const result = await search(f)
+  assert.equal(result.status, 'completed', JSON.stringify(result))
+  assert.equal(f.reads, 1)
+  assert.equal(f.calls, 3)
+  assert.equal(result.findings.length, 1)
+})
 
 test('INV-33 search evidence directory respects capacity and drops changed evidence before projection', async (t) => {
   const f = await fixture(t, researcher)
@@ -2018,111 +2016,103 @@ test('INV-33 search evidence directory respects capacity and drops changed evide
   assert.equal(activation.material(900).total, 0)
 })
 
-test(
-  'INV-33 exhausted query allowance still permits reading previously found candidates before final report',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, async function* (request, f) {
-      if (f.calls === 1) {
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute()',
-            "import {query} from 'velaros:evidence';import {output} from 'velaros';output(await query({source:'project',query:'logout',limit:1}));"
-          ),
-        }
-        yield finish
-        return
-      }
-      const catalog = JSON.parse(request.materials[0].text).partitions.runtime.modelTool
-      if (f.calls === 2) {
-        assert.equal(request.contextStatus.phase, 'work')
-        assert.equal(catalog.items.length, 0)
-        assert.equal(catalog.candidates.length, 1)
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute()',
-            `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(catalog.candidates[0].target)}}));`
-          ),
-        }
-        yield finish
-        return
-      }
-      assert.equal(request.contextStatus.phase, 'finalizing')
-      assert.equal(catalog.candidates.length, 0)
-      assert.equal(catalog.items.length, 1)
+test('INV-33 exhausted query allowance still permits reading previously found candidates before final report', async (t) => {
+  const f = await fixture(t, async function* (request, f) {
+    if (f.calls === 1) {
       yield {
         type: 'text',
-        text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'Read after query limit', evidenceIds: [catalog.items[0].id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
+        text: block(
+          request,
+          'execute()',
+          "import {query} from 'velaros:evidence';import {output} from 'velaros';output(await query({source:'project',query:'logout',limit:1}));"
+        ),
       }
       yield finish
-    })
-    // 使用同一正式装配，仅收紧查询档位；其余额度仍可供后续读取。
-    await f.runtime.close()
-    const runtime = await createRuntime({
-      ...f.config,
-      storage: localContextStorage({ path: f.path }),
-      search: {
-        model: f.model,
-        defaultProfile: 'standard',
-        profiles: { standard: { ...profile, sourceQueries: 1 } },
-      },
-    })
-    try {
-      f.runtime = runtime
-      f.session = await runtime.openSession('main')
-      const report = await search(f)
-      assert.equal(report.status, 'completed', JSON.stringify(report))
-      assert.equal(f.queries, 1)
-      assert.equal(f.reads, 1)
-      assert.equal(f.calls, 3)
-    } finally {
-      await runtime.close()
+      return
     }
-  }
-)
-
-test(
-  'a malformed gap is rejected at the call naming the wrong field and can be corrected without another search',
-  readOnlySearch,
-  async (t) => {
-    const f = await fixture(t, async function* (request, f) {
-      if (f.calls === 1) {
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute()',
-            `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(target)}}));`
-          ),
-        }
-      } else {
-        const evidence = JSON.parse(
-          request.materials.find((item) => item.origin === 'runtime-view').text
-        ).partitions.runtime.modelTool.items[0]
-        assert(evidence)
-        // 写错形状的结论在调用时被入参校验拒绝，报错指出哪个字段错在哪
-        if (f.calls === 3) assert.match(modelText(request), /gaps\[0\] 应当是 object/)
-        const gaps =
-          f.calls === 2
-            ? ['Not all related paths have been verified']
-            : [{ code: 'UNRESOLVED', detail: 'Not all related paths have been verified' }]
-        yield {
-          type: 'text',
-          text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'Real logout evidence', evidenceIds: [evidence.id] }], gaps, nextSteps: [] })});`)}${marker(request)} done`,
-        }
+    const catalog = JSON.parse(request.materials[0].text).partitions.runtime.modelTool
+    if (f.calls === 2) {
+      assert.equal(request.contextStatus.phase, 'work')
+      assert.equal(catalog.items.length, 0)
+      assert.equal(catalog.candidates.length, 1)
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute()',
+          `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(catalog.candidates[0].target)}}));`
+        ),
       }
       yield finish
-    })
+      return
+    }
+    assert.equal(request.contextStatus.phase, 'finalizing')
+    assert.equal(catalog.candidates.length, 0)
+    assert.equal(catalog.items.length, 1)
+    yield {
+      type: 'text',
+      text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'Read after query limit', evidenceIds: [catalog.items[0].id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
+    }
+    yield finish
+  })
+  // 使用同一正式装配，仅收紧查询档位；其余额度仍可供后续读取。
+  await f.runtime.close()
+  const runtime = await createRuntime({
+    ...f.config,
+    storage: localContextStorage({ path: f.path }),
+    search: {
+      model: f.model,
+      defaultProfile: 'standard',
+      profiles: { standard: { ...profile, sourceQueries: 1 } },
+    },
+  })
+  try {
+    f.runtime = runtime
+    f.session = await runtime.openSession('main')
     const report = await search(f)
-    assert.equal(f.calls, 3)
+    assert.equal(report.status, 'completed', JSON.stringify(report))
+    assert.equal(f.queries, 1)
     assert.equal(f.reads, 1)
-    assert.equal(f.queries, 0)
-    assert.equal(report.findings.length, 1)
-    assert.equal(report.gaps[0].code, 'UNRESOLVED')
-    assert.equal(report.status, 'partial')
+    assert.equal(f.calls, 3)
+  } finally {
+    await runtime.close()
   }
-)
+})
+
+test('a malformed gap is rejected at the call naming the wrong field and can be corrected without another search', async (t) => {
+  const f = await fixture(t, async function* (request, f) {
+    if (f.calls === 1) {
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute()',
+          `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(target)}}));`
+        ),
+      }
+    } else {
+      const evidence = JSON.parse(
+        request.materials.find((item) => item.origin === 'runtime-view').text
+      ).partitions.runtime.modelTool.items[0]
+      assert(evidence)
+      // 写错形状的结论在调用时被入参校验拒绝，报错指出哪个字段错在哪
+      if (f.calls === 3) assert.match(modelText(request), /gaps\[0\] 应当是 object/)
+      const gaps =
+        f.calls === 2
+          ? ['Not all related paths have been verified']
+          : [{ code: 'UNRESOLVED', detail: 'Not all related paths have been verified' }]
+      yield {
+        type: 'text',
+        text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'Real logout evidence', evidenceIds: [evidence.id] }], gaps, nextSteps: [] })});`)}${marker(request)} done`,
+      }
+    }
+    yield finish
+  })
+  const report = await search(f)
+  assert.equal(f.calls, 3)
+  assert.equal(f.reads, 1)
+  assert.equal(f.queries, 0)
+  assert.equal(report.findings.length, 1)
+  assert.equal(report.gaps[0].code, 'UNRESOLVED')
+  assert.equal(report.status, 'partial')
+})

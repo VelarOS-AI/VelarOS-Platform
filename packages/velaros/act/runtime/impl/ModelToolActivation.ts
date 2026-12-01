@@ -31,6 +31,8 @@ export interface ModelToolActivationOptions {
 
 /** 搜索和上下文维护共用的软收尾、硬上限及计费控制。 */
 export interface ModelToolActivationApi extends ModelDriver {
+  /** 实际派发前调用宿主回调。 */
+  readonly dispatchAware: true
   /** 继承实际模型的原生工具传输能力。 */
   readonly nativeTools: boolean
   /** 真实模型身份。 */

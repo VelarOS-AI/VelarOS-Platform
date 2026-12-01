@@ -15,17 +15,21 @@ import { scriptInputCopy } from './program-context.js'
 import { prompt } from './prompts.generated.js'
 
 /** 生成可修复的协议错误，不包含整段业务原文。 */
-export function protocolFailure(message: string, line?: number): Error {
+export function protocolFailure(
+  message: string,
+  line?: number,
+  language: 'en' | 'zh' = 'zh'
+): Error {
   return AppError.withFields(
     'SCRIPT_PROTOCOL',
-    `${isUndefined(line) ? '' : `第 ${line} 行：`}${message}`,
+    isUndefined(line) ? message : prompt(language, 'protocol.validation.line', line, message),
     { line }
   )
 }
 
 /** 读取受限字面量 AST，不执行访问器、调用、变量或对象展开。 */
-export function literalValue(node: ts.Expression, depth = 0): unknown {
-  if (depth > 32) throw protocolFailure('控制参数嵌套过深')
+function literalValue(node: ts.Expression, language: 'en' | 'zh' | undefined, depth = 0): unknown {
+  if (depth > 32) throw protocolFailure(prompt(language, 'protocol.decision.argument-depth'))
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
   if (ts.isNumericLiteral(node)) {
     const value = Number(node.text)
@@ -41,7 +45,7 @@ export function literalValue(node: ts.Expression, depth = 0): unknown {
   )
     return -Number(node.operand.text)
   if (ts.isArrayLiteralExpression(node))
-    return node.elements.map((value) => literalValue(value, depth + 1))
+    return node.elements.map((value) => literalValue(value, language, depth + 1))
   if (ts.isObjectLiteralExpression(node)) {
     const result: Record<string, unknown> = Object.create(null)
     for (const property of node.properties) {
@@ -49,18 +53,19 @@ export function literalValue(node: ts.Expression, depth = 0): unknown {
         !ts.isPropertyAssignment(property) ||
         !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
       )
-        throw protocolFailure('参数只接受字面量对象属性')
+        throw protocolFailure(prompt(language, 'protocol.decision.literal-argument'))
       const key = property.name.text
-      if (Object.hasOwn(result, key)) throw protocolFailure(`控制参数重复：${key}`)
-      result[key] = literalValue(property.initializer, depth + 1)
+      if (Object.hasOwn(result, key))
+        throw protocolFailure(prompt(language, 'protocol.decision.duplicate-argument', key))
+      result[key] = literalValue(property.initializer, language, depth + 1)
     }
     return result
   }
-  throw protocolFailure('控制参数只能是字面量，不能执行表达式')
+  throw protocolFailure(prompt(language, 'protocol.decision.literal-argument'))
 }
 
 /** 把无参名称与调用形式统一为名称和字面量参数列表。 */
-export function parseDeclaration(text: string): ScriptDeclaration {
+export function parseDeclaration(text: string, language?: 'en' | 'zh'): ScriptDeclaration {
   const source = ts.createSourceFile(
     'scriptact-control.js',
     text,
@@ -74,9 +79,10 @@ export function parseDeclaration(text: string): ScriptDeclaration {
     ) ||
     source.statements.length !== 1
   )
-    throw protocolFailure('控制头必须是一个完整声明')
+    throw protocolFailure(prompt(language, 'protocol.decision.declaration'))
   const statement = source.statements[0]
-  if (!ts.isExpressionStatement(statement)) throw protocolFailure('控制头必须是声明名称或调用形式')
+  if (!ts.isExpressionStatement(statement))
+    throw protocolFailure(prompt(language, 'protocol.decision.declaration'))
   const expression = statement.expression
   if (ts.isIdentifier(expression)) return { name: expression.text, args: [] }
   if (
@@ -85,10 +91,10 @@ export function parseDeclaration(text: string): ScriptDeclaration {
     expression.questionDotToken ||
     expression.typeArguments
   )
-    throw protocolFailure('控制头必须是直接声明，不能调用对象方法')
+    throw protocolFailure(prompt(language, 'protocol.decision.declaration'))
   return {
     name: expression.expression.text,
-    args: expression.arguments.map((value) => literalValue(value)),
+    args: expression.arguments.map((value) => literalValue(value, language)),
   }
 }
 

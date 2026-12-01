@@ -544,10 +544,10 @@ test('INV-56 a workspace project can also mount velaros:code and velaros:images 
   ok(receipt)
   const { outline, definition, seen, graph } = receipt.result.value
   assert(JSON.stringify(outline).includes('greet'), JSON.stringify(outline))
-  // 找到声明的那一路也过得了返回值的 schema：覆盖范围照声明的形状给
+  // 无代码图谱时，本地候选位置没有版本绑定。
   assert.equal(definition.declaration.startLine, 1)
-  assert.equal(definition.coverage.versioned, true)
-  assert.equal(definition.coverage.revisions.length, 1)
+  assert.equal(definition.coverage.versioned, false)
+  assert.deepEqual(definition.coverage.revisions, [])
   assert.equal(seen.files[0].width, 1)
   // 看图钳在项目里：出了项目的那一张看不了
   assert.equal(seen.files[1].error.code, 'PERMISSION')
@@ -740,7 +740,7 @@ for (const scenario of [
             assert.equal(status.imageReferences.filter((item) => item.deferred).length, deferred)
             if (scenario.bytes) assert.equal(status.imageDelivery.base64Bytes, 20 * 1024 * 1024)
             if (deferred) {
-              assert.match(status.imageDelivery.advice, /memory\.release/)
+              assert.match(status.imageDelivery.advice, /materials\.release/)
               assert.match(status.imageDelivery.advice, /不会自动补送/)
             } else {
               assert.match(JSON.stringify(runtimeFrame(request).results), /只给了前 20 张/)

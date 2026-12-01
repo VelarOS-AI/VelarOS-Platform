@@ -23,14 +23,14 @@ import type {
   ContextPatchReceipt,
 } from '../types/maintenance.js'
 import type {
-  MemoryContent,
   MemoryChangeReceipt,
-  MemoryScopeKind,
+  MemoryContent,
   MemoryOrganizeIntent,
   MemoryOrganizeReceipt,
   MemoryPage,
   MemoryQuery,
   MemoryRetention,
+  MemoryScopeKind,
 } from '../types/memory.js'
 import type {
   SystemModuleDescribeInput,
@@ -76,7 +76,7 @@ export interface SessionMemoryAccess {
 /** 一份获授权的长期记忆。后台回执保持实际完成状态。 */
 export interface SessionMemoryPort {
   /** 按主题查当前归属中的相关条目。 */
-  recall(query: string, signal: AbortSignal): Promise<readonly { id: string; text: string }[]>
+  recall(query: string, signal: AbortSignal): Promise<ReadonlyArray<{ id: string; text: string }>>
   /** 新增或按原 ID 更新条目，requestId 标识本次调用。 */
   save(
     input: { text: string; id?: string; requestId: string },

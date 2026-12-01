@@ -18,8 +18,9 @@ import type {
 } from '@velaros-ai/kernel'
 import { createOperationRuntime } from '@velaros-ai/kernel'
 import type { ModelDriver } from '@velaros-ai/model'
+import { createNodeCodeRunner } from '@velaros-ai/script'
 
-import { EvidenceModuleId, SearchModuleId } from '../../search/contract/constants.js'
+import { EvidenceModuleId } from '../../search/contract/constants.js'
 import type { AdvancedSearchApi } from '../../search/impl/AdvancedSearch.js'
 import { AdvancedSearch } from '../../search/impl/AdvancedSearch.js'
 import { ExecutionsModuleId } from '../../system/contract/constants.js'
@@ -130,7 +131,6 @@ class ComposedRuntime implements VelarosRuntime {
       },
     }
     const options = this.options
-    const searchUnavailable = () => options.runner.observationSupport?.().available === false
     if (
       options.modules.some(
         (module) =>
@@ -300,7 +300,7 @@ class ComposedRuntime implements VelarosRuntime {
               limits: { modelCalls: profile.modelCalls, modelTokens: profile.modelTokens },
             },
             kernel: this.kernel,
-            runner: options.runner,
+            runner: options.node ? createNodeCodeRunner(options.node) : options.runner,
             storage: options.storage,
             model: this.tools.model(id, activation),
             limits: {
@@ -330,13 +330,6 @@ class ComposedRuntime implements VelarosRuntime {
       beforeDispatch: async (invocation, descriptor, signal) => {
         if (!this.allows(invocation.sessionId, invocation.binding.moduleId))
           throw new AppError('CAPABILITY_DENIED', '当前会话没有此模块能力')
-        if (
-          this.search &&
-          invocation.binding.moduleId === SearchModuleId &&
-          invocation.operation === 'search' &&
-          searchUnavailable()
-        )
-          throw new AppError('UNAVAILABLE', '启动高级检索需要宿主的只读进程后端')
         await this.options.authorize?.(invocation, descriptor, signal)
         if (
           this.programAccess.get(invocation.sessionId)?.phase() === 'maintenance' &&
@@ -399,8 +392,6 @@ class ComposedRuntime implements VelarosRuntime {
           agents: this.agents,
           widgets: options.widgets,
           allows: (id, module) => this.allows(id, module),
-          availableExports: (module) =>
-            module === SearchModuleId && searchUnavailable() ? ['profiles', 'read'] : undefined,
           search: this.search,
           journal,
           kernel: () => this.kernel,

@@ -382,6 +382,10 @@ describe('KernelModuleHost', () => {
   })
 
   test('serializes lifecycle and rejects modules registered after start begins', async () => {
+    let enterReady!: () => void
+    const readyEntered = new Promise<void>((resolve) => {
+      enterReady = resolve
+    })
     let finishReady!: () => void
     const readyGate = new Promise<void>((resolve) => {
       finishReady = resolve
@@ -397,7 +401,10 @@ describe('KernelModuleHost', () => {
           activationCount += 1
           context.registerService(ValueCapability, { read: () => 'ready' })
           return {
-            ready: () => readyGate,
+            ready: () => {
+              enterReady()
+              return readyGate
+            },
             dispose: () => {
               disposalCount += 1
             },
@@ -411,11 +418,12 @@ describe('KernelModuleHost', () => {
     expect(secondStart).toBe(firstStart)
     expect(() => host.registerModule(moduleDefinition({ id: 'module.late' }))).toThrow(KernelError)
 
+    await readyEntered
     const firstDispose = host.dispose()
     const secondDispose = host.dispose()
     expect(secondDispose).toBe(firstDispose)
     finishReady()
-    await Promise.all([firstStart, firstDispose])
+    await Promise.all([expect(firstStart).rejects.toThrow('ready 阶段失败'), firstDispose])
 
     expect(activationCount).toBe(1)
     expect(disposalCount).toBe(1)

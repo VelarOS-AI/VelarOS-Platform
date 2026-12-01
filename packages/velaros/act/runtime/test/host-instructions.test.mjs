@@ -4,11 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { modelRequestEncoder } from '@velaros-ai/kernel'
 import { nodeRuntimePackages } from '@velaros-ai/script'
 
 import { createCapabilityModule } from '../../../dist/act/runtime/index.js'
 import { frameEnvironment } from '../../../dist/act/runtime/utils/environment.js'
-import { boundedInventory, presentInventory } from '../../../dist/act/runtime/utils/inventory.js'
+import {
+  boundedInventory,
+  inventoryForFrame,
+  presentInventory,
+} from '../../../dist/act/runtime/utils/inventory.js'
 import { nodeRuntimeInstructions } from '../../../dist/act/runtime/utils/node-instructions.js'
 import { VelarBrowserModule } from '../../../dist/browser/contract/surface.js'
 import { VelarComputerModule } from '../../../dist/computer/contract/surface.js'
@@ -41,7 +46,7 @@ const InstructionReviewBudgets = {
   projectChars: 1100,
 }
 test('基础 Node 提示不因挂载领域模块而自动注入工作区任务规则', () => {
-  const ordinary = nodeRuntimeInstructions('/workspace', 'zh')
+  const ordinary = nodeRuntimeInstructions('zh')
   assert.match(ordinary, /Node.js ESM/)
   assert.doesNotMatch(ordinary, /fs-extra|lodash-es|date-fns|csv-parse|cheerio/)
   assert.match(ordinary, /operationPaths\[操作名\]/)
@@ -72,6 +77,14 @@ function inventory(request) {
   ).partitions.runtime
   const capabilities = Object.values(inventory.workflow).flatMap((stage) => stage.capabilities)
   return { ...inventory, capabilities }
+}
+
+function routes(stage, module, operation, member) {
+  return (
+    stage.capabilities.find(
+      (capability) => capability.module === module && capability.member === member
+    )?.operations[operation]?.routes ?? []
+  )
 }
 
 test('宿主能力目录保留单行、多行与 CRLF 模块说明，缺失说明仍回退模块名', () => {
@@ -163,16 +176,18 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
   for (const frame of [parentFrames[0], childFrames[0]]) {
     assert.match(frame.instructions, /investigate：[^\n]+\n改动前先盘查现状/)
   }
-  const delegation = inventory(parentFrames[0]).workflow.execute.branches.find(
-    ({ id }) => id === 'platform/delegate-subtask'
-  )
-  assert.deepEqual(delegation.use, { module: 'velaros:agents', operation: 'start' })
+  const delegation = routes(
+    inventory(parentFrames[0]).workflow.execute,
+    'velaros:agents',
+    'start'
+  ).find(({ id }) => id === 'platform/delegate-subtask')
+  assert.equal(delegation.use, undefined)
   assert.match(parentFrames[0].compiledPrompt, /platform\/delegate-subtask/)
   assert.match(delegation.guidance, /start\(\{task\}\).*wait\(\{id\}\)/)
   assert.match(parentFrames[0].instructions, /最高档可并行分派独立交付物/)
   assert.doesNotMatch(childFrames[0].instructions, /最高档可并行分派独立交付物/)
   assert.ok(
-    !inventory(childFrames[0]).workflow.execute.branches.some(
+    !routes(inventory(childFrames[0]).workflow.execute, 'velaros:agents', 'start').some(
       ({ id }) => id === 'platform/delegate-subtask'
     )
   )
@@ -238,7 +253,7 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
     const description = f.runtime.describe(module)
     assert.ok(card.summary && description.summary.startsWith(card.summary))
     assert.deepEqual(Object.keys(card.operations), Object.keys(description.operations))
-    for (const [name, summary] of Object.entries(card.operations))
+    for (const [name, { summary }] of Object.entries(card.operations))
       assert.ok(summary && description.operations[name].summary.startsWith(summary))
     assert.ok(frames[0].compiledPrompt.includes(module))
     assert.ok(frames[0].compiledPrompt.includes(card.summary))
@@ -252,7 +267,11 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
   )
   assert.ok(first.capabilities.every((item) => !item.module.startsWith('velaros:system-')))
   assert.ok(first.capabilities.some((item) => item.module === 'velaros:search'))
-  assert.ok(first.workflow.execute.branches.some(({ id }) => id === 'platform/package-environment'))
+  assert.ok(
+    routes(first.workflow.execute, 'velaros:system', 'apply', 'environment').some(
+      ({ id }) => id === 'platform/package-environment'
+    )
+  )
   for (const pkg of nodeRuntimePackages.defaults())
     assert.deepEqual(
       first.packages.find((item) => item.name === pkg.name),
@@ -503,6 +522,53 @@ test('INV-57 折叠长指引时保留分支、默认资源和可导入包', () =
   assert.equal(inventory.branches[0].guidance, guide)
 })
 
+test('INV-57 changing live resources does not reduce the stable capability index', () => {
+  const maxChars = 3600
+  const use = { module: 'host:features', operation: 'load' }
+  const base = {
+    capabilities: [
+      {
+        module: use.module,
+        stage: 'investigate',
+        summary: 'Find resources',
+        operations: { load: 'Load one resource' },
+      },
+    ],
+    packages: [{ name: 'execa', fallbackVersion: '1.0.0' }],
+    skills: [],
+    branches: [{ id: 'platform/tool', stage: 'execute', when: 'Run a program' }],
+    totals: { capabilities: 1, packages: 1, skills: 0, branches: 1 },
+  }
+  const withLive = {
+    ...base,
+    branches: [
+      ...base.branches,
+      {
+        id: 'host/feature',
+        live: true,
+        stage: 'investigate',
+        use,
+        when: 'Find a matching resource',
+        resources: Array.from({ length: 40 }, (_, index) => ({
+          id: `asset-${index}`,
+          summary: 'A long live description '.repeat(20),
+          ...(index === 39 ? { default: true } : {}),
+        })),
+      },
+    ],
+    totals: { ...base.totals, branches: 2, liveBranches: 1 },
+  }
+  const baseline = presentInventory(boundedInventory(base, maxChars))
+  const projected = presentInventory(boundedInventory(withLive, maxChars))
+  assert.deepEqual(inventoryForFrame(projected, false), baseline)
+  const live = inventoryForFrame(projected, true)
+  assert.ok(JSON.stringify(live).length <= maxChars / 4)
+  const [route] = routes(live.workflow.investigate, use.module, use.operation)
+  assert.ok(route.resources.some((item) => item.id === 'asset-39'))
+  assert.ok(route.resources.length < 40)
+  assert.equal(route.resourcesTotal, 40)
+})
+
 test('base instructions stay small while authorized packages are discoverable on demand', async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), 'runtime-domain-guidance-'))
   t.after(() => rm(workspace, { recursive: true, force: true }))
@@ -648,7 +714,7 @@ test('the work tree exposes only available collaboration and search capabilities
       const searchCard = firstFrame.capabilities.find((item) => item.module === 'velaros:search')
       assert.ok(searchCard?.operations.read)
       assert.equal(
-        firstFrame.workflow.investigate.branches.some(
+        routes(firstFrame.workflow.investigate, 'velaros:search', 'search').some(
           ({ id }) => id === 'platform/advanced-search'
         ),
         Object.hasOwn(searchCard.operations, 'search')
@@ -1170,10 +1236,13 @@ test('every frame carries the local clock and host environment entries in runtim
     assert.notEqual(event.type, 'error')
   const environment = JSON.parse(frames[0].materials[0].text).partitions.runtime.environment
   assert.equal(environment.os, 'macOS 26.3.1 (arm64)')
+  assert.equal(environment.arch, process.arch)
   assert.match(environment.time, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/)
   assert(Math.abs(Date.parse(environment.time) - Date.now()) < 60_000)
   assert.match(environment.localTime, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [A-Z][a-z]+day$/)
   assert.equal(environment.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone)
+  assert.deepEqual(JSON.parse(frames[0].dynamic.text).runtime.environment, environment)
+  assert.doesNotMatch(frames[0].compiledPrompt, /macOS 26\.3\.1|"executionTime"/)
   assert.match(frames[0].instructions, /Node.js/)
 })
 
@@ -1192,7 +1261,10 @@ test('a failing host environment drops only its own entries and the run goes on'
   for await (const event of f.session.submit('answer')) events.push(event)
   assert.equal(events.at(-1).status, 'completed')
   const environment = JSON.parse(frames[0].materials[0].text).partitions.runtime.environment
-  assert.deepEqual(Object.keys(environment).sort(), ['localTime', 'time', 'timezone'])
+  const { arch, os, localTime, time, timezone } = environment
+  assert.equal(arch, process.arch)
+  assert.equal(os, process.platform)
+  assert.ok(localTime && time && timezone)
 })
 
 test('environment must be a function returning host entries', async () => {
@@ -1220,7 +1292,13 @@ test('the frame clock writes the zone offset and weekday of the host time zone',
       process.env.TZ = tz
       // ICU 可能给出同一时区的规范别名（Asia/Kolkata → Asia/Calcutta），时区名以它为准
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-      assert.deepEqual(frameEnvironment(undefined, instant), { time, localTime, timezone })
+      assert.deepEqual(frameEnvironment(undefined, instant), {
+        os: process.platform,
+        arch: process.arch,
+        time,
+        localTime,
+        timezone,
+      })
     }
   } finally {
     if (typeof zone === 'string') process.env.TZ = zone
@@ -1273,10 +1351,18 @@ test('workflow shows registered resources on the first request and removes them 
   for await (const event of f.session.submit('Start the project'))
     assert.notEqual(event.type, 'error')
   const first = inventory(frames[0])
-  const featureBranch = first.workflow.investigate.branches.find(
+  const featureBranch = routes(first.workflow.investigate, 'velaros:features', 'load').find(
     ({ id }) => id === 'product/feature'
   )
   assert.equal(featureBranch?.resources[0].id, 'asset-review')
+  const live = JSON.parse(frames[0].dynamic.text).runtime.inventory
+  assert.equal(
+    routes(live.workflow.investigate, 'velaros:features', 'load')[0].id,
+    'product/feature'
+  )
+  assert.equal(live.workflow.investigate.capabilities[0].operations.load.summary, undefined)
+  assert.ok(!first.workflow.investigate.branches.some(({ id }) => id === 'product/feature'))
+  assert.doesNotMatch(frames[0].compiledPrompt, /asset-review|product\/feature/)
   assert.ok(
     Object.hasOwn(
       first.workflow.investigate.capabilities.find((item) => item.module === 'velaros:features')
@@ -1289,6 +1375,7 @@ test('workflow shows registered resources on the first request and removes them 
   for await (const event of f.session.submit('Use current grants'))
     assert.notEqual(event.type, 'error')
   assert.doesNotMatch(JSON.stringify(inventory(frames.at(-1))), /velaros:features|asset-review/)
+  assert.equal(JSON.parse(frames.at(-1).dynamic.text).runtime.inventory, undefined)
   allowFeature = true
   unregister()
   for await (const event of f.session.submit('Continue the project'))
@@ -1466,7 +1553,7 @@ test('trace binds instruction manifests to requests across preparation failure a
 })
 
 test('基础 Node 说明与工作区无关，工具用法位于工作树', () => {
-  const text = nodeRuntimeInstructions('/workspace', 'zh')
+  const text = nodeRuntimeInstructions('zh')
   assert.doesNotMatch(text, /实际产物和执行回执确认结果/)
   assert.doesNotMatch(text, /临时必失败断言|验证用户及打包入口|收尾核要求、差异、回执/)
   assert.doesNotMatch(text, /execa\(|rgPath/)
@@ -1540,7 +1627,11 @@ for (const [executionDepth, expected] of [
       assert.match(lines[line + 1], rule)
     }
     assert.ok(tree.investigate.capabilities.some(({ member }) => member === 'modules'))
-    assert.ok(!tree.execute.branches.some(({ id }) => id === 'platform/delegate-subtask'))
+    assert.ok(
+      !routes(tree.execute, 'velaros:agents', 'start').some(
+        ({ id }) => id === 'platform/delegate-subtask'
+      )
+    )
     assert.doesNotMatch(text, /最高档可并行分派独立交付物/)
     if (executionDepth !== 'max') {
       assert.ok(capabilities.some(({ module }) => module === 'velaros:agents'))
@@ -1571,7 +1662,7 @@ test('Platform prompt language reaches English and Chinese requests and expires 
       model: driver(async function* (request) {
         frames.push(request)
         if (frames.length === 1) {
-          yield { type: 'text', text: ' ' }
+          yield { type: 'text', text: `${marker(request)} execute({input: variable})\n` }
           yield { type: 'finish', reason: 'stop' }
         } else if (frames.length === 2) {
           yield turn(request, {
@@ -1592,20 +1683,31 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.equal(f.session.instructionManifest().language, zh ? 'zh' : 'en')
     const [initial, repaired, next] = frames
     const repairText = zh ? /本帧上次响应未通过校验/ : /The previous response failed validation/
-    assert.match(initial.instructions, zh ? /独立进程/ : /Each process is independent/)
+    assert.match(initial.instructions, zh ? /工作目录见当前/ : /for the working directory/)
     assert.match(initial.instructions, /宿主原文 \/ host source/)
     assert.match(initial.compiledPrompt, zh ? /当前运行状态/ : /Current runtime state/)
     assert.match(initial.protocol, zh ? /当前帧标记/ : /Current frame marker/)
+    const { messages, retainablePrefixLength } = modelRequestEncoder.layout(initial)
+    const status = zh ? /运行时状态（ContextStatus）/ : /Runtime ContextStatus/
+    assert.match(messages.at(-1).content, status)
+    assert.doesNotMatch(JSON.stringify(messages.slice(0, retainablePrefixLength)), status)
     const { investigate, execute } = inventory(initial).workflow
     const rg = investigate.branches.find(({ id }) => id === 'platform/ripgrep')
     assert.match(rg.when, zh ? /检索本地文件/ : /Search local files/)
     assert.match(rg.guidance, /velaros:npm\/@vscode\/ripgrep.*String\.raw`\\bTODO\\\(`/)
     const execa = execute.branches.find(({ id }) => id === 'platform/execa')
     assert.match(execa.guidance, /velaros:npm\/execa.*stdin:"ignore".*exitCode/)
+    assert.doesNotMatch(
+      initial.protocol.split('\n').find((line) => line.includes(marker(initial))),
+      /\bblobs\b/
+    )
     assert.ok(execute.branches.some(({ id }) => id === 'platform/blobs'))
     assert.match(modelText(next), /实际结果 \/ actual output/)
-    assert.ok(execute.branches.some(({ id }) => id === 'platform/notes'))
     assert.match(repaired.protocol, repairText)
+    assert.match(
+      repaired.protocol,
+      zh ? /第 1 行：控制参数只接受字面量/ : /Line 1: Control arguments must be literals/
+    )
     assert.doesNotMatch(initial.protocol, repairText)
     assert.doesNotMatch(next.protocol, repairText)
     assert.doesNotMatch(JSON.stringify(next.history), repairText)
@@ -1623,7 +1725,7 @@ test('Platform prompt language reaches English and Chinese requests and expires 
   }
 })
 
-test('Platform prompt language also applies to native tool descriptions', async (t) => {
+test('Platform prompt language also applies to native tool descriptions and repairs', async (t) => {
   for (const promptLanguage of ['en', 'zh']) {
     const requests = []
     const f = await fixture(t, {
@@ -1632,18 +1734,34 @@ test('Platform prompt language also applies to native tool descriptions', async 
       model: {
         ...driver(async function* (request) {
           requests.push(request)
-          yield { type: 'text', text: 'No execution needed.' }
+          if (requests.length === 1)
+            yield {
+              type: 'tool-call',
+              value: {
+                id: 'invalid-options',
+                name: 'exec',
+                input: { code: 'console.log("not executed")', options: '[' },
+              },
+            }
+          else yield { type: 'text', text: 'No execution needed.' }
           yield { type: 'finish', reason: 'stop' }
         }),
         nativeTools: true,
       },
     })
-    for await (const event of f.session.submit('Brief reply')) assert.notEqual(event.type, 'error')
-    assert.equal(requests.length, 1)
-    const request = requests[0]
+    const events = []
+    for await (const event of f.session.submit('Brief reply')) events.push(event)
+    assert.equal(events.at(-1)?.status, 'completed', JSON.stringify(events))
+    assert.equal(events.filter((event) => event.type === 'rejected').length, 1)
+    assert.equal(requests.length, 2)
+    const [request, repaired] = requests
     const zh = promptLanguage === 'zh'
     assert.match(request.protocol, zh ? /本轮执行要求/ : /Current-turn execution requirements/)
     const execute = request.response.tools.find((tool) => tool.name === 'exec')
     assert.match(execute.description, zh ? /^执行一次程序/ : /^Run a program once/)
+    assert.match(
+      repaired.protocol,
+      zh ? /options 必须是 JSON 对象/ : /options must be a JSON object/
+    )
   }
 })

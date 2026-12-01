@@ -101,6 +101,15 @@ export interface SearchResult extends SearchDraft {
   }
 }
 
+/** 一次搜索实际打开支线后写入父会话的展示身份。 */
+export interface SearchActivityStart {
+  readonly id: string
+  readonly sessionId: string
+  readonly profile: string
+  readonly title: string
+  readonly task: string
+}
+
 /** 同一对象存储中的搜索状态，引用跨重启可恢复。 */
 export interface SearchState {
   readonly id: string

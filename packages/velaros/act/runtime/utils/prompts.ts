@@ -10,8 +10,8 @@ export const prompts = {
         placement: 'system',
         messages: {
           tree: {
-            zh: '从 runtime.inventory.workflow 选用分支和示例。已有调用所需字段时直接执行；要补字段，用 modules.describe 的 exports 指定方法，系统方法写「成员.方法」。示例传 template:true。目录折叠时才查 modules.list。',
-            en: 'Use the branches and examples in runtime.inventory.workflow. Act when the example supplies the required fields. For missing details, select exports in modules.describe, using member.method for system operations. Use template:true for examples and modules.list when the catalog is folded.',
+            zh: '从 runtime.inventory.workflow 选操作。routes 给出场景，帧尾资源的 input 可直接传给该操作。用 modules.describe 的 exports 查字段（系统方法写「成员.方法」）。取模板传 template:true，系统模板按成员名选。目录折叠时查 modules.list。',
+            en: 'Choose operations in runtime.inventory.workflow. Routes show when to act. Pass matching frame-tail resource input directly to the operation. Use modules.describe with exports for fields (member.method for system operations). Request templates with template:true, selecting system templates by member name. Use modules.list when the catalog is folded.',
           },
         },
       },
@@ -121,17 +121,10 @@ export const prompts = {
               en: 'For early investigation across sources, call paths, or counterexamples, prefer advanced search for read-only evidence.',
             },
             guidance: {
-              zh: 'import {search} from "velaros:search"。search({query}) 返回发现、证据引用和缺口。',
-              en: 'Import {search} from "velaros:search". Call search({query}) for findings, evidence references, and gaps.',
+              zh: 'import {search} from "velaros:search"。从 search({query}) 直接开始，默认档位由宿主选。保留结果的 ref、status 和 gaps，缺口影响交付且 continuation 为 available 时用 search({resume:ref})。',
+              en: 'Import {search} from "velaros:search". Start with search({query}); the host selects the default profile. Keep ref, status, and gaps. Use search({resume:ref}) when a gap affects the deliverable and continuation is available.',
             },
           },
-        },
-        searchUnavailable: {
-          id: 'runtime.workflow.search-unavailable',
-          target: 'runtime',
-          placement: 'frame:runtime.inventory.workflow.investigate',
-          zh: '宿主缺少只读进程后端。优先用树上现有的本地或领域检索收集新证据，用 read() 读已有报告。',
-          en: 'The host lacks a read-only process backend. Prefer the local or domain search tools listed in the workflow. Use read() for saved reports.',
         },
         ripgrep: {
           id: 'runtime.workflow.tools.ripgrep',
@@ -386,9 +379,9 @@ export const prompts = {
             zh: 'Node.js ESM，支持顶层 await。',
             en: 'Node.js ESM with top-level await.',
           },
-          cwd: {
-            zh: 'cwd:{0}；独立进程，跨轮状态存文件或 store。',
-            en: 'cwd:{0}. Each process is independent; use files or store for state across turns.',
+          'process-state': {
+            zh: '工作目录见当前 runtime.environment.cwd。跨轮状态存文件或 store。',
+            en: 'See the current runtime.environment.cwd for the working directory. Use files or store for state across processes.',
           },
           timeout: {
             zh: '默认 {0}ms。options.timeoutMs 取 1..{1}。I/O 和子进程计时，宿主等待停表；父期限与取消优先。',
@@ -414,8 +407,8 @@ export const prompts = {
             en: 'Use Promise.allSettled for independent reads and inspect every result. On a failed prerequisite, stop dependent steps and output the diagnostic.',
           },
           'context-guide': {
-            zh: '上下文：task 是当前请求（earlier 是上文）；workspace 是工作笔记与计划；observation / recent 是观察和执行结果；runtime.environment 是当前操作系统、路径、时间与时区；runtime.inventory 是当前能力用途、npm 包版本与 Skill 引子，totals 大于展示数量时从目录补读。memoryStatus 给出占用和整理结果；引用与摘要不代表已读原文。',
-            en: 'task is the current request (earlier marks prior input); workspace contains notes and plans; observation and recent hold observations and execution results. runtime.environment gives the OS, paths, time, and time zone. runtime.inventory gives capability purposes, npm versions, and skill introductions. Consult the catalog when totals exceed the visible entries. memoryStatus shows usage and maintenance results. Seeing a summary or reference does not mean you read the original.',
+            zh: 'task 是当前请求（earlier 是上文），recent 是执行结果。帧尾的 runtime.environment 给出当前环境与时间。',
+            en: 'task is the current request (earlier marks prior input). recent holds execution results. The frame-tail runtime.environment gives the current environment and time.',
           },
           output: {
             zh: "读取时核对分页和缺口，在脚本里筛选、计算、聚合，再 output 必要事实；每次 execute 最多展示约 {0} 字符，以 displayChars 为准。type: 'code' 和 'text' 接收字符串，对象用 JSON。多份结果分别用独立 key 并标明来源，状态与诊断保持交付。展示缩减不影响原文归档；脚本读取不等于你已看到，需你审查、总结和判断的材料必须先输出供你阅读。",
@@ -793,6 +786,29 @@ export const prompts = {
       },
     },
     recovery: {
+      validation: {
+        id: 'protocol.validation',
+        target: 'runtime',
+        placement: 'protocol',
+        messages: {
+          line: {
+            zh: '第 {0} 行：{1}',
+            en: 'Line {0}: {1}',
+          },
+          'response-budget': {
+            zh: '响应超过协议字符预算。',
+            en: 'The response exceeds the protocol character limit.',
+          },
+          'after-done': {
+            zh: '完成声明之后不能再提交控制操作。',
+            en: 'Control operations cannot follow a completion declaration.',
+          },
+          'operation-budget': {
+            zh: '控制操作数量超过本帧上限。',
+            en: 'The response exceeds the per-turn control operation limit.',
+          },
+        },
+      },
       textValidation: {
         id: 'protocol.decision',
         target: 'runtime',
@@ -845,6 +861,85 @@ export const prompts = {
           nested: {
             zh: '上一 {0} 控制段尚未闭合，不能嵌套。闭合行必须逐字为：\n{1}\n下一控制头不能代替闭合行。请先闭合原段，再另起下一控制头，并重新输出完整响应；不能只补闭合行。',
             en: 'The preceding {0} block is unclosed. Blocks cannot be nested. The closing line must be exactly:\n{1}\nThe next control header cannot close a block. Close the existing block before the next header and resubmit the complete response.',
+          },
+          'stale-marker': {
+            zh: '控制头使用过期帧标记。请用当前标记 {0} 重新提交完整响应。',
+            en: 'The control header uses an expired frame marker. Resubmit the complete response with the current marker {0}.',
+          },
+          'header-budget': {
+            zh: '控制头超过字符预算。',
+            en: 'The control header exceeds the character limit.',
+          },
+          'unmatched-close': {
+            zh: '闭合标记没有对应的控制段。',
+            en: 'The closing marker has no matching control block.',
+          },
+          declaration: {
+            zh: '控制头必须是一个完整的声明名称或直接调用。',
+            en: 'The control header must contain one complete declaration name or direct call.',
+          },
+          'literal-argument': {
+            zh: '控制参数只接受字面量。',
+            en: 'Control arguments must be literals.',
+          },
+          'argument-depth': {
+            zh: '控制参数嵌套过深。',
+            en: 'Control arguments are nested too deeply.',
+          },
+          'duplicate-argument': {
+            zh: '控制参数重复：{0}。',
+            en: 'Duplicate control argument: {0}.',
+          },
+          'unknown-declaration': {
+            zh: '未知控制声明：{0}。',
+            en: 'Unknown control declaration: {0}.',
+          },
+          'unavailable-declaration': {
+            zh: '本帧未开放 {0}。',
+            en: '{0} is unavailable in this frame.',
+          },
+          'completion-evidence': {
+            zh: '{0} 可带一个长度为 1 到 {1} 字符的完成依据字符串。',
+            en: '{0} accepts an optional completion evidence string of 1 to {1} characters.',
+          },
+        },
+      },
+      nativeValidation: {
+        id: 'protocol.native-validation',
+        target: 'runtime',
+        placement: 'protocol',
+        messages: {
+          'tool-call': {
+            zh: '原生工具名称未开放，或调用 ID 无效或重复。',
+            en: 'The native tool is unavailable, or its call ID is invalid or duplicated.',
+          },
+          arguments: {
+            zh: '{0} 的参数不符合工具声明：{1}',
+            en: 'Arguments for {0} do not match its tool schema: {1}',
+          },
+          'options-object': {
+            zh: 'options 必须是 JSON 对象。',
+            en: 'options must be a JSON object.',
+          },
+          'options-budget': {
+            zh: '程序 options 超过字符预算。',
+            en: 'Program options exceed the character limit.',
+          },
+          'completion-evidence': {
+            zh: 'completion 必须为 1 到 {0} 字符。',
+            en: 'completion must be 1 to {0} characters.',
+          },
+          'plain-or-tool': {
+            zh: '请直接答复，或调用 {0}。',
+            en: 'Reply directly or call {0}.',
+          },
+          'tool-required': {
+            zh: '请调用 {0} 提交结果。',
+            en: 'Call {0} to submit the result.',
+          },
+          'unused-blob': {
+            zh: '原文尚未接纳。请把原文放入程序的 options.blobs，或与消费它的程序一起提交。',
+            en: 'The raw text was not accepted. Pass it in the program’s options.blobs or submit it with the program that uses it.',
           },
         },
       },
@@ -987,8 +1082,8 @@ export const prompts = {
         target: 'agent',
         placement: 'protocol',
         history: '位于非保留协议尾部',
-        zh: '\n反思轮：本次运行已连续 {0} 步没有进展。根据回执换一种办法，在下一次执行的 plan 选项记录新的步骤，把确认无效的做法留在工作笔记。',
-        en: '\nReflection turn: this run has made no progress for {0} consecutive steps. Choose a different approach using the receipts. Record the new steps in the next execution’s plan option and keep confirmed dead ends in a work note.',
+        zh: '\n已连续 {0} 步没有进展。按回执换一种做法。',
+        en: '\nNo progress for {0} consecutive steps. Use the receipts to choose a different approach.',
       },
       capacity: {
         id: 'context.status',
@@ -1218,6 +1313,13 @@ export const prompts = {
         zh: '宿主按容量自动封存历史，已归档正文可按引用召回。',
         en: 'The host automatically seals history according to capacity. Archived originals can be recalled by reference.',
       },
+      runtimeStatus: {
+        id: 'kernel.material.status',
+        target: 'kernel',
+        placement: 'protocol',
+        zh: '运行时状态（ContextStatus）：',
+        en: 'Runtime ContextStatus:',
+      },
       resultLease: {
         id: 'context.history.result-lease',
         target: 'runtime',
@@ -1249,8 +1351,8 @@ export const prompts = {
         id: 'runtime.auxiliary.evidence-contract',
         target: 'runtime',
         placement: 'system',
-        zh: '本会话证据合同：\n{0}',
-        en: 'Evidence contract for this session:\n{0}',
+        zh: '只通过 velaros:evidence 取证。脚本用于处理返回的数据，不修改文件、外部状态或权限。\n{0}',
+        en: 'Gather evidence through velaros:evidence. Use scripts to process returned data. Do not modify files, external state, or permissions.\n{0}',
       },
       scope: {
         id: 'search.phase.scope',

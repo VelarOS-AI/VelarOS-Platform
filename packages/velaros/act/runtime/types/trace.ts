@@ -138,13 +138,13 @@ export interface ActObservationSummary {
 }
 
 /**
- * 本回合执行里的一次派发或续跑；同一个子任务续跑时每一段各一份，状态、回答与耗时都只取这一段的持久记录。
+ * 本回合执行里的一次子任务派发或高级检索。每次启动或续跑有独立的状态、回答与耗时。
  * 宿主据此展示子任务，不必解析内部记录。
  */
 export interface ActAgentSummary {
   /** 本次派发或续跑阶段的原始开始时刻（毫秒）；没有持久事实时省略。 */
   readonly startedAt?: number
-  /** 子任务身份，即 job.id。 */
+  /** 子任务的 job.id 或高级检索的 searchId。 */
   readonly id: string
   /** 子任务自己的会话，按它读支线的追踪。 */
   readonly sessionId: string

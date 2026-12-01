@@ -59,10 +59,10 @@ import {
   memoryCommittedGroups,
   memoryDeliveredOutputs,
   memoryFeedbackKey,
+  memoryFrameTail,
   memoryMaterialKind,
   memoryMaterialReference,
   memoryMessageKey,
-  memoryObservation,
   memoryOutput,
   memoryOutputRefs,
   memoryPolicy,
@@ -1109,6 +1109,9 @@ export class ContextMemory implements ContextMemoryApi {
       material.results.map((item: { ref: string; text?: string }) => [item.ref, item.text ?? ''])
     )
     const rawDeltas = new Map<string, string>()
+    const outputMarkers = (['en', 'zh'] as const).map(
+      (language) => `\n${prompt(language, 'context.history.output')}\n`
+    )
     for (const item of material.results) {
       if (item.structuredOutput || !item.materialCoverage || !item.text) continue
       const index = history.items.findIndex(
@@ -1118,16 +1121,15 @@ export class ContextMemory implements ContextMemoryApi {
       const content = history.messages[index]?.content
       const record = records.get(item.ref)
       if (!entry?.outputFingerprint || !isString(content) || !record) continue
-      const marker = '\n当次输出：\n'
-      const boundary = content.lastIndexOf(marker)
-      if (boundary < 0) continue
-      const previous = content.slice(boundary + marker.length)
       const identity = [this.id, item.ref, toNullable(item.sourceRef)]
-      if (
-        entry.outputFingerprint !== scriptOutputs.hash([...identity, previous]) ||
-        entry.outputFingerprint === scriptOutputs.hash([...identity, item.text])
-      )
-        continue
+      if (entry.outputFingerprint === scriptOutputs.hash([...identity, item.text])) continue
+      const previous = outputMarkers
+        .flatMap((marker) => {
+          const boundary = content.lastIndexOf(marker)
+          return boundary < 0 ? [] : [content.slice(boundary + marker.length)]
+        })
+        .find((body) => entry.outputFingerprint === scriptOutputs.hash([...identity, body]))
+      if (isUndefined(previous)) continue
       const archived = await this.storage.get(this.id, record.objectId)
       if (!archived) continue
       const original = executionMaterial(JSON.parse(archived))
@@ -1599,7 +1601,7 @@ export class ContextMemory implements ContextMemoryApi {
         ? memoryTaskHistory(goals, history, base, this.promptLanguage)
         : [{ role: 'user' as const, content: base, cacheBreakpoint: true }, ...history.messages],
       prompt: memoryPrompt(body, undefined, this.promptLanguage),
-      dynamic: memoryObservation(body, this.promptLanguage).dynamic,
+      dynamic: memoryFrameTail(body, this.promptLanguage).dynamic,
       segment: status,
     }
   }
@@ -1992,7 +1994,7 @@ export class ContextMemory implements ContextMemoryApi {
       return {
         body,
         prompt: memoryPrompt(body, previous, this.promptLanguage),
-        dynamic: memoryObservation(body, this.promptLanguage).dynamic,
+        dynamic: memoryFrameTail(body, this.promptLanguage).dynamic,
       }
     const delivered = selected?.records.findLast((item) => item.title === 'context:delivered')
     const accepted = delivered
@@ -2065,7 +2067,7 @@ export class ContextMemory implements ContextMemoryApi {
       }
     )
     projected.memoryStatus.footprint.runtime = JSON.stringify(projected.partitions.runtime).length
-    const observation = memoryObservation(JSON.stringify(projected), this.promptLanguage)
+    const observation = memoryFrameTail(JSON.stringify(projected), this.promptLanguage)
     saved.observation = {
       ...saved.observation,
       snapshotId: projected.partitions.observation.snapshotId,

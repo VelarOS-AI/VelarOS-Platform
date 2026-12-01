@@ -94,6 +94,7 @@ async function resolveProviderOptions(
   const composition = createModelRuntimeComposition({
     environment: {},
     providerScripts: { configPaths: [] },
+    providerCatalog: { fetch: async () => Response.json({ data: [] }) },
   })
   const resolved = await composition.agentModelRuntime.resolveRoleRuntime(
     { provider, model, apiKey: 'sk-test', baseURL: '', reasoningLevel },

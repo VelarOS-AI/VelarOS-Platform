@@ -1,7 +1,40 @@
 // 示例函数按需选用；定义函数不会执行。放入对应入口并显式调用，将需要的返回值交给 output。
 import { show } from 'velaros:widget'
-// 只能在 execute 里调用；显示后立即返回，用户在对话里看到它。样式与 CSS 变量由小部件代码自行定义。
-// 预计同一轮会修正或补全的图表，首次展示就给 key。之后用同一 key 提交修正版；要同时保留两张图时换一个 key。
-async function chart() { return show({key:'weekly-visits',title:'本周访问量',height:260,code:'<svg viewBox="0 0 320 160" width="100%"><polyline fill="none" stroke="#2563eb" stroke-width="3" points="10,140 60,110 110,120 160,70 210,80 260,40 310,30"/></svg>'}) }
-// 可交互的小工具：按钮里调 sendPrompt，把用户的选择当作一句话发回来。
-async function picker() { return show({title:'选一个方案',code:'<style>:root{--choice-radius:8px}button{margin:4px;padding:6px 12px;border-radius:var(--choice-radius)}</style><button onclick="sendPrompt(\'用方案 A\')">方案 A</button><button onclick="sendPrompt(\'用方案 B\')">方案 B</button>'}) }
+// velarosWidget.state 是这张卡保存的 JSON 对象，初次为 null；setState 替换快照。主题随 prefers-color-scheme。
+async function chart() {
+  return show({title:'两周访问量',key:'weekly-visits',height:220,code:`
+<style>
+  :root { color-scheme: light dark; color: CanvasText; font: 15px system-ui; }
+  label, #bars { display: grid; gap: 8px; }
+  #bars { margin: 14px 0 0; }
+  #bars > div { display: grid; grid-template-columns: 5em 1fr 4ch; gap: 8px; align-items: center; }
+  meter { width: 100%; }
+</style>
+<label>统计周期<select id="week"><option value="current">本周</option><option value="previous">上周</option></select></label>
+<div id="bars">
+  <div><span>产品页</span><meter aria-label="产品页" min="0" max="100"></meter><output></output></div>
+  <div><span>帮助页</span><meter aria-label="帮助页" min="0" max="100"></meter><output></output></div>
+</div>
+<script>
+  const visits = { current: [76, 57], previous: [62, 48] };
+  const week = document.querySelector('#week');
+  const savedWeek = window.velarosWidget.state?.week;
+  if (savedWeek === 'previous') week.value = savedWeek;
+  function draw() {
+    document.querySelectorAll('#bars > div').forEach((row, index) => {
+      const value = visits[week.value][index];
+      row.querySelector('meter').value = value;
+      row.querySelector('output').textContent = value;
+    });
+  }
+  week.addEventListener('change', () => {
+    draw();
+    window.velarosWidget.setState({ week: week.value });
+  });
+  draw();
+</script>`})
+}
+
+async function followUp() {
+  return show({title:'访问量',code:'<button onclick="sendPrompt(\'请分析访问量变化的原因\')">分析变化原因</button>'})
+}

@@ -635,7 +635,8 @@ export class ContextMaintenance implements ContextMaintenanceApi {
       parentId,
       this.dependencies.storage,
       this.dependencies.preview(parentId),
-      'current'
+      'current',
+      this.dependencies.promptLanguage
     )
     const targetChars = input.targetChars
     const base = await state.snapshot(targetChars, signal)

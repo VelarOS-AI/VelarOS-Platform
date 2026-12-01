@@ -89,7 +89,7 @@ test('native text does not legitimize an orphan blob call', () => {
   const decoder = new NativeTurnDecoder()
   decoder.push('Here is the output')
   decoder.acceptTool({ id: 'orphan', name: 'blobs', input: { name: 'content', text: 'data' } })
-  assert.throws(() => decoder.finish(), { code: 'SCRIPT_PROTOCOL' })
+  assert.throws(() => decoder.finish(), { code: 'SCRIPT_PROTOCOL', message: /options\.blobs/ })
 })
 
 test('internal model tools require a delivery even when the response contains ordinary text', () => {
@@ -105,7 +105,7 @@ test('internal model tools require a delivery even when the response contains or
 test('an old executable frame marker cannot become an implicit completed reply', () => {
   const decoder = new ScriptTurnDecoder('@@s87654321', {}, {}, () => true)
   decoder.push('@@s12345678 execute()\nconsole.log("stale");\n@@s12345678\n')
-  assert.throws(() => decoder.finish(), /过期帧标记/)
+  assert.throws(() => decoder.finish(), /expired frame marker.*@@s87654321/)
 })
 const source = `import {input,blobs} from 'velaros:program'; console.log(input,blobs);\n// ${raw}`
 const valid = [
@@ -617,12 +617,12 @@ test('native program tools unwrap quoted options once and still validate the dec
   for (const options of ['{', 'null', '[]', 'true', JSON.stringify('{"timeoutMs":60000}')])
     assert.throws(
       () => decode('tools', [{ kind: 'execute', code: source, options }]),
-      /options 请直接传 JSON 对象/
+      /options must be a JSON object/
     )
   for (const options of ['{"timeoutMs":"60000"}', '{"unexpected":true}', '{"blobs":[]}'])
     assert.throws(
       () => decode('tools', [{ kind: 'execute', code: source, options }]),
-      /工具入参不符合声明合同/
+      /Arguments for exec do not match its tool schema/
     )
   assert.throws(() =>
     decode('tools', [
@@ -655,7 +655,7 @@ test('a standalone blob rejection tells the model how to resubmit the full input
     (error) => {
       assert.equal(error.code, 'SCRIPT_PROTOCOL')
       assert.match(error.message, /options\.blobs/)
-      assert.match(error.message, /同一响应/)
+      assert.match(error.message, /submit it with the program that uses it/)
       assert.match(error.message, /run/)
       return true
     }

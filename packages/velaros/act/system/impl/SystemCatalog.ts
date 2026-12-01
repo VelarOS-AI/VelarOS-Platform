@@ -34,12 +34,10 @@ export class SystemCatalog implements SystemCatalogApi {
     const available = this.available(sessionId)
     const byId = new Map(available.map((item) => [item.binding.moduleId, item]))
     const members = query.space === 'capability' ? [] : systemMembers((id) => byId.has(id))
-    const memory = members.find(([name]) => name === 'memory')
-    const organize = memory && byId.get(memory[1])!.operations.includes('organize')
     const system = {
       specifier: SystemPackageSpecifier,
       space: 'system' as const,
-      summary: `发现能力，维护记忆、共享状态与材料引用${organize ? '、上下文整理' : ''}`,
+      summary: `系统能力：${members.map(([, id]) => byId.get(id)!.summary.split('\n', 1)[0]).join(' / ')}`,
       operations: members.flatMap(([name, id]) =>
         byId.get(id)!.operations.map((operation) => `${name}.${operation}`)
       ),

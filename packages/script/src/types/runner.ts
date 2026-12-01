@@ -11,7 +11,15 @@ export interface CodeRunRequest {
     readonly sessionId: string
     readonly executionId: string
     readonly modules: Readonly<
-      Record<string, { readonly summary: string; readonly declarations: string }>
+      Record<
+        string,
+        {
+          readonly summary: string
+          readonly declarations: string
+          /** 本模式可查询的操作。省略时沿用调用桥的清单。 */
+          readonly operations?: readonly string[]
+        }
+      >
     >
   }
   /** 只引用实际授权操作的虚拟包成员。 */

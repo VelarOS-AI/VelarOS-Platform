@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { AppError } from '@velaros-ai/core/error'
@@ -702,15 +701,7 @@ test('concurrent steps keep their own identities and cannot finish each other', 
   assert.equal((await f.view.complete()).completed, true)
 })
 
-test('INV-13 TaskCapsule 写给模型的上限与 TaskCapsuleLimits 一致，核对恰好在这些边界上放行与拒绝', () => {
-  const source = readFileSync(new URL('../src/types/context.ts', import.meta.url), 'utf8')
-  const end = source.indexOf('export interface TaskCapsule {')
-  const doc = source.slice(source.lastIndexOf('/**', end), end)
-  for (const fragment of [
-    `nextObjective 是下一步目标（最多 ${TaskCapsuleLimits.objectiveChars} 个字符）`,
-    `各最多 ${TaskCapsuleLimits.items} 条、每条最多 ${TaskCapsuleLimits.itemChars} 个字符`,
-  ])
-    assert.ok(doc.includes(fragment), `TaskCapsule 的文档里没有「${fragment}」`)
+test('INV-13 历史工作摘要在 TaskCapsuleLimits 的边界上放行，越界拒绝', () => {
   const boundary = (at, over) => {
     assert.doesNotThrow(() => checkTaskCapsule(at))
     assert.throws(() => checkTaskCapsule(over))

@@ -521,14 +521,19 @@ describe('view 的边角', () => {
     }
   )
 
-  test('入参只留 path 与 region 的四个数；region 给 null 当没给', () => {
+  test('保留图片来源、original 与四个裁剪字段；region 为 null 视为缺省', () => {
     expect(
       viewItems({
         files: [
           { path: 'a.png', region: null, note: '多余' },
           { path: 'b.png', region: { x: 1, y: 2, width: 3, height: 4, z: 9 } },
+          { attachmentId: 'attachment-b', original: true, note: '多余' },
         ],
       })
-    ).toEqual([{ path: 'a.png' }, { path: 'b.png', region: { x: 1, y: 2, width: 3, height: 4 } }])
+    ).toEqual([
+      { path: 'a.png', original: false },
+      { path: 'b.png', original: false, region: { x: 1, y: 2, width: 3, height: 4 } },
+      { attachmentId: 'attachment-b', original: true },
+    ])
   })
 })

@@ -1,9 +1,7 @@
 import { isPlainObject, isString, Log } from '@velaros-ai/core'
 
 /**
- * 本帧的环境：宿主条目加上运行时自己读的当地时钟。time 是带时区偏移的 ISO 时间，
- * localTime 是带星期的当地时间；这三项由运行时填写，宿主同名条目不生效。
- * 宿主条目读取失败或形状不对时只给时钟，不让一次环境读取挡住模型请求。
+ * 本帧的环境：系统和架构缺省取运行时宿主，时钟始终由运行时填写。
  */
 export function frameEnvironment(
   host: Optional<() => Readonly<Record<string, string>>>,
@@ -15,6 +13,8 @@ export function frameEnvironment(
   const minutes = String(Math.abs(offset) % 60).padStart(2, '0')
   const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(now)
   return {
+    os: process.platform,
+    arch: process.arch,
     ...hostEntries(host),
     time: `${local}${offset < 0 ? '-' : '+'}${hours}:${minutes}`,
     localTime: `${local.replace('T', ' ')} ${weekday}`,
@@ -30,9 +30,9 @@ function hostEntries(
   try {
     const entries = host()
     if (isPlainObject(entries) && Object.values(entries).every(isString)) return entries
-    Log.tag('ActRuntime').warn('宿主环境条目需要是文本键值，本帧只给时钟')
+    Log.tag('ActRuntime').warn('宿主环境条目需要是文本键值，本帧只给运行时环境')
   } catch (error) {
-    Log.tag('ActRuntime').warn('读取宿主环境条目失败，本帧只给时钟', error)
+    Log.tag('ActRuntime').warn('读取宿主环境条目失败，本帧只给运行时环境', error)
   }
   return {}
 }

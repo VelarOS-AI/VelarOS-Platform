@@ -190,10 +190,10 @@ export function driverModelLayout(request: ModelTurnRequest): ModelRequestLayout
   validateModelImages(allImages)
   const separated = !isUndefined(request.dynamic) || !isUndefined(request.protocol)
   const status = request.contextStatus
-    ? `\nRuntime ContextStatus:\n${JSON.stringify(contextStatusView(request.contextStatus, request.promptLanguage))}`
+    ? `\n${prompt(request.promptLanguage, 'kernel.material.status')}\n${JSON.stringify(contextStatusView(request.contextStatus, request.promptLanguage))}`
     : ''
-  const prompt = driverModelPrompt(request) + (separated ? '' : status)
-  const content: Exclude<ModelUserMessage['content'], string> = [{ type: 'text', text: prompt }]
+  const body = driverModelPrompt(request) + (separated ? '' : status)
+  const content: Exclude<ModelUserMessage['content'], string> = [{ type: 'text', text: body }]
   for (const image of images)
     content.push(
       {
@@ -211,7 +211,7 @@ export function driverModelLayout(request: ModelTurnRequest): ModelRequestLayout
     )
   const messages: ModelHistoryMessage[] = [
     ...history,
-    { role: 'user', content: images.length ? content : prompt },
+    { role: 'user', content: images.length ? content : body },
   ]
   const retainablePrefixLength = messages.length
   const dynamic = request.dynamic

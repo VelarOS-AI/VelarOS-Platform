@@ -139,7 +139,10 @@ describe('模型面', () => {
     ] as const) {
       expect(surface.specifier).toBe(`velaros:${surface.namespace}`)
       expect(surface.declarations).toBe(
-        await readFile(join(Baselines, `${surface.namespace}.d.ts`), 'utf8')
+        (await readFile(join(Baselines, `${surface.namespace}.d.ts`), 'utf8')).replace(
+          /\r\n/g,
+          '\n'
+        )
       )
       expect(surface.methods.every((name) => name in table)).toBe(true)
     }

@@ -61,7 +61,7 @@ export interface ContextViewApi {
     signal?: AbortSignal,
     executionId?: string
   ): Promise<RegisteredViewIntent>
-  /** 模型只更新非事实性任务胶囊。 */
+  /** 更新用于历史解释与整理的工作摘要。 */
   updateCapsule(
     capsule: Partial<TaskCapsule>,
     signal?: AbortSignal,

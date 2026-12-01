@@ -576,7 +576,7 @@ test('shared material is copied with provenance and caller cannot forge another 
       const file = JSON.parse(frame.goals[0].text).files[0]
       yield task(
         request,
-        `import {memory} from 'velaros:system';const {read}=memory;import {output} from 'velaros';output(await read({ref:${JSON.stringify(file.ref)}}));`
+        `import {materials} from 'velaros:system';import {output} from 'velaros';output(await materials.read({ref:${JSON.stringify(file.ref)}}));`
       )
       yield { type: 'finish', reason: 'stop' }
     } else {
@@ -833,7 +833,10 @@ test('MCP annotations alone cannot grant observation or bypass write approval', 
   })
   const f = await setup(t, { modules: [module] })
   await f.session.context.append({ kind: 'user', body: 'mcp' })
-  await f.session.observe({ source: "import {doWork} from 'probe:mcp';await doWork({});" })
+  const observe = () =>
+    f.session.observe({ source: "import {doWork} from 'probe:mcp';await doWork({});" })
+  if (f.session.executionRunner.observationSupport().available) await observe()
+  else await assert.rejects(observe(), { code: 'UNAVAILABLE' })
   const observed = await f.session.execute({
     source: "import {doWork} from 'probe:mcp';await doWork({});",
   })
@@ -851,7 +854,7 @@ test('an incremental child uses history through the same runtime without configu
       const ref = runtimeFrame(request).goals[0].record.ref
       yield task(
         request,
-        `import {memory as memoryApi} from 'velaros:system';const {read}=memoryApi;import {output} from 'velaros';output(await read({ref:${JSON.stringify(ref)}}));`
+        `import {materials} from 'velaros:system';import {output} from 'velaros';output(await materials.read({ref:${JSON.stringify(ref)}}));`
       )
       yield { type: 'finish', reason: 'stop' }
     } else {

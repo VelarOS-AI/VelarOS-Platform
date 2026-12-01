@@ -136,6 +136,7 @@ test('INV-2 runtime exposes one script-context contract and preserves paged sour
       'velaros:interaction',
       'velaros:modules',
       'velaros:programs',
+      'velaros:system-environment',
       'velaros:system-goal',
       'velaros:system-materials',
       'velaros:system-store',
@@ -147,7 +148,8 @@ test('INV-2 runtime exposes one script-context contract and preserves paged sour
     assert.equal('run' in s, false)
     await s.context.append({ kind: 'user', body: 'Read the saved script' })
     const source = `// source to recall\nimport {output} from 'velaros';output(1);`
-    const saved = await s.observe({ source })
+    const saved = await s.execute({ source })
+    assert(saved.checked && !saved.result.failed, JSON.stringify(saved))
     const result = await s.execute({
       source: `import {output} from 'velaros';import {materials as programs} from 'velaros:system';output((await programs.read({ref:${JSON.stringify(saved.sourceRef)},offset:0,limit:60000})).text);`,
     })

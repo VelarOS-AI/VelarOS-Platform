@@ -161,12 +161,33 @@ class KernelScriptSession implements KernelScriptSessionApi {
         for (const target of Object.values(pkg.exports)) imported.add(target)
     const port = new KernelInvocationPort(this.options, imported)
     if (this.options.runner.environment === 'node') {
+      const mode = this.options.mode ?? 'execute'
       const modules = Object.fromEntries(
-        Object.keys(port.listOperations()).map((namespace) => {
+        Object.entries(port.listOperations()).map(([namespace, available]) => {
           const description = this.options.runtime.describe(namespace)
+          const operations = available.filter((name) => {
+            const operation = description.operations[name]!
+            return (
+              (operation.allowedModes?.includes(mode) ?? true) &&
+              (mode === 'execute' || operation.effects === 'none')
+            )
+          })
           return [
             namespace,
-            { summary: description.summary, declarations: description.declarations },
+            {
+              summary: description.summary,
+              operations,
+              declarations:
+                operations.length === Object.keys(description.operations).length
+                  ? description.declarations
+                  : operations.length
+                    ? (scriptPackageCompiler.sliceExports(
+                        description.declarations,
+                        namespace,
+                        operations
+                      ).declarations ?? '')
+                    : '',
+            },
           ]
         })
       )

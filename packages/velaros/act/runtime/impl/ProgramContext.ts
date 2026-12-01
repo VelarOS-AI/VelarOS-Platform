@@ -2148,18 +2148,17 @@ export class ProgramContext implements ProgramContextApi {
         to: block.representation,
         reason: 'presentation-policy-or-budget',
       }))
-    const observationEligible = (_index: number) => false
-    const observationAttached = (_index: number) => false
     const safety = current
       ? (JSON.parse((await this.storage.get(this.sessionId, current.record.objectId))!)
           .observationFeedback ?? [])
       : []
     if (current) {
+      // 观察只交付图片引用，原生图片来自本次执行或用户输入。
       for (const [index, ref] of (original.attachments ?? []).entries())
         imageReferences.push({
           ref,
-          attached: observationAttached(index),
-          deferred: observationEligible(index) && !observationAttached(index),
+          attached: false,
+          deferred: false,
           label: observationImages[index]?.label,
           resultRef: observation?.id,
           read: {
@@ -2179,20 +2178,9 @@ export class ProgramContext implements ProgramContextApi {
         .map((item) => [item.key!, item])
     )
     const missingRequired = [...required.keys()]
-      .filter((key) => {
-        const displayed = presentation?.blocks.find((block) => block.key === key)
-        return (
-          !displayed ||
-          !(
-            displayed.representation === 'full' ||
-            (displayed.type === 'image' &&
-              original?.outputAttachments?.some(
-                (entry: { key: string; index: number }) =>
-                  entry.key === key && observationAttached(entry.index)
-              ))
-          )
-        )
-      })
+      .filter(
+        (key) => presentation?.blocks.find((block) => block.key === key)?.representation !== 'full'
+      )
       .map((key) => ({
         key,
         ref: toNullable(observation?.id),
@@ -2269,8 +2257,7 @@ export class ProgramContext implements ProgramContextApi {
           Boolean(source && source.text.length < source.totalChars),
         resultRef: toNullable(observation?.id),
         bodyIncluded: presentation
-          ? presentation.blocks.some((block) => block.bodyIncluded) ||
-            observationImages.some((_image, index) => observationAttached(index))
+          ? presentation.blocks.some((block) => block.bodyIncluded)
           : Boolean(resultText),
         resultSourceRef: toNullable(current?.record.sources[0]?.id),
         observedAt: current?.record.createdAt,
@@ -2312,7 +2299,7 @@ export class ProgramContext implements ProgramContextApi {
               nativeImages: (original?.outputAttachments ?? []).map(
                 (entry: { key: string; index: number }) => ({
                   key: entry.key,
-                  attached: observationAttached(entry.index),
+                  attached: false,
                   ref: original.attachments?.[entry.index],
                 })
               ),
@@ -2325,13 +2312,7 @@ export class ProgramContext implements ProgramContextApi {
               },
               blocks: presentation.blocks.map(({ text: _text, ...metadata }) => ({
                 ...metadata,
-                attached:
-                  metadata.type === 'image'
-                    ? !!original?.outputAttachments?.some(
-                        (entry: { key: string; index: number }) =>
-                          entry.key === metadata.key && observationAttached(entry.index)
-                      )
-                    : undefined,
+                attached: metadata.type === 'image' ? false : undefined,
               })),
               outputRules: manifest,
             }

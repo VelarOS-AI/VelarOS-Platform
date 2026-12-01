@@ -55,7 +55,7 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
     inputs: Readonly<Record<string, unknown>> = {},
     private readonly canFinishText: () => boolean = () => false,
     private readonly allowPlainReply = true,
-    private readonly promptLanguage?: 'en' | 'zh'
+    private readonly promptLanguage: 'en' | 'zh' = 'en'
   ) {
     this.config = protocolConfig(options)
     if (
@@ -88,7 +88,8 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
     if (this.ended) throw protocolFailure('完整响应之后不能追加内容')
     this.events = []
     this.chars += text.length
-    if (this.chars > this.config.maxChars) throw protocolFailure('响应超过协议字符预算')
+    if (this.chars > this.config.maxChars)
+      throw protocolFailure(prompt(this.promptLanguage, 'protocol.validation.response-budget'))
     for (let index = 0; index < text.length; index++) {
       const char = text[index]
       if (this.lineStart) {
@@ -100,7 +101,7 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
           [' ', '\r', '\n'].includes(prefix[this.marker.length])
         ) {
           if (prefix.length > this.config.maxHeaderChars)
-            throw protocolFailure('控制头超过预算', this.line)
+            throw this.headerFailure(prompt(this.promptLanguage, 'protocol.decision.header-budget'))
           if (char === '\n') {
             this.header(prefix.slice(0, -1).replace(/\r$/u, ''))
             this.candidate = ''
@@ -131,7 +132,8 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
     if (this.active)
       throw protocolFailure(
         prompt(this.promptLanguage, 'protocol.decision.unclosed', this.marker),
-        this.active.line
+        this.active.line,
+        this.promptLanguage
       )
     this.ended = true
     const submission: ScriptProtocolSubmission = compileScriptRecords(
@@ -152,7 +154,7 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
           Object.values(this.config.names).includes(header[2])
         )
           throw protocolFailure(
-            `控制头使用过期帧标记；请使用当前标记 ${this.marker} 重新提交完整响应。`
+            prompt(this.promptLanguage, 'protocol.decision.stale-marker', this.marker)
           )
       }
     if (
@@ -194,7 +196,8 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
   private header(line: string): void {
     this.idleWhitespaceChars = 0
     if (line.replace(/ +$/u, '') === this.marker) {
-      if (!this.active) throw protocolFailure('闭合标记没有对应的控制段', this.line)
+      if (!this.active)
+        throw this.headerFailure(prompt(this.promptLanguage, 'protocol.decision.unmatched-close'))
       this.emit({
         type: 'program',
         index: this.records.length,
@@ -208,40 +211,54 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
       return
     }
     if (this.active)
-      throw protocolFailure(
+      throw this.headerFailure(
         prompt(
           this.promptLanguage,
           'protocol.decision.nested',
           this.config.names[this.active.kind],
           this.marker
-        ),
-        this.line
+        )
       )
-    if (this.done) throw protocolFailure('完成声明之后不能再声明控制操作', this.line)
+    if (this.done)
+      throw this.headerFailure(prompt(this.promptLanguage, 'protocol.validation.after-done'))
     let declaration
     try {
-      declaration = parseDeclaration(line.slice(this.marker.length + 1))
+      declaration = parseDeclaration(line.slice(this.marker.length + 1), this.promptLanguage)
     } catch (error) {
-      throw protocolFailure(error instanceof Error ? error.message : String(error), this.line)
+      throw this.headerFailure(error instanceof Error ? error.message : String(error))
     }
     const kind = (Object.keys(this.config.names) as Array<keyof typeof this.config.names>).find(
       (key) => this.config.names[key] === declaration.name
     )
     if (kind && !this.config.allowed.includes(kind))
-      throw protocolFailure(`当前运行模式禁止 ${kind}`, this.line)
-    if (!kind) throw protocolFailure(`未知控制声明：${declaration.name}`, this.line)
+      throw this.headerFailure(
+        prompt(this.promptLanguage, 'protocol.decision.unavailable-declaration', declaration.name)
+      )
+    if (!kind)
+      throw this.headerFailure(
+        prompt(this.promptLanguage, 'protocol.decision.unknown-declaration', declaration.name)
+      )
     if (kind === 'done') {
       const [claim, ...rest] = declaration.args
-      if (!isEmpty(rest) || (!isUndefined(claim) && (!isString(claim) || !claim.trim())))
-        throw protocolFailure('done 至多带一个非空的完成依据字符串', this.line)
-      if (isString(claim) && claim.trim().length > GoalLimits.reasonChars)
-        throw protocolFailure(`完成依据最多 ${GoalLimits.reasonChars} 个字符`, this.line)
+      if (
+        !isEmpty(rest) ||
+        (!isUndefined(claim) &&
+          (!isString(claim) || !claim.trim() || claim.trim().length > GoalLimits.reasonChars))
+      )
+        throw this.headerFailure(
+          prompt(
+            this.promptLanguage,
+            'protocol.decision.completion-evidence',
+            declaration.name,
+            GoalLimits.reasonChars
+          )
+        )
       this.done = true
       if (isString(claim)) this.completion = claim.trim()
       return
     }
     if (this.records.length >= this.config.maxBlocks)
-      throw protocolFailure('控制段数量超过预算', this.line)
+      throw this.headerFailure(prompt(this.promptLanguage, 'protocol.validation.operation-budget'))
     this.active = { kind, args: declaration.args, body: '', line: this.line }
     this.tail = ''
     const identity: { blobName?: string } = {}
@@ -254,6 +271,10 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
       phase: 'start',
       text: '',
     })
+  }
+
+  private headerFailure(message: string): Error {
+    return protocolFailure(message, this.line, this.promptLanguage)
   }
 
   private route(text: string): void {

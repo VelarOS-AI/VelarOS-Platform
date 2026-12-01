@@ -17,7 +17,7 @@ export function nativeToolName(
 }
 
 /** 部分工具传输会把 options 对象编码成字符串。解开一层后仍按原合同检查。 */
-export function nativeProgramToolInput(input: unknown): unknown {
+export function nativeProgramToolInput(input: unknown, language?: 'en' | 'zh'): unknown {
   if (!isPlainObject(input) || !isString(input.options)) return input
   try {
     const options: unknown = JSON.parse(input.options)
@@ -25,7 +25,7 @@ export function nativeProgramToolInput(input: unknown): unknown {
   } catch {
     // 解析失败和解析后不是对象都提示模型提交对象。
   }
-  throw protocolFailure('options 请直接传 JSON 对象，外层使用花括号。')
+  throw protocolFailure(prompt(language, 'protocol.native-validation.options-object'))
 }
 
 /** 原生传输的固定用法：按工具名称与 JSON 参数描述，示例随当前许可裁剪。 */

@@ -1658,8 +1658,9 @@ test('INV-48 visual turns preserve an accepted text prefix without accumulating 
     expect(events.filter((event) => event.type === 'error')).toEqual([])
     expect(events.at(-1)).toMatchObject({ type: 'state', status: 'completed' })
     expect(requests).toHaveLength(4)
-    const prefix = modelRequestEncoder
-      .messages(requests[0]!)
+    const first = modelRequestEncoder.layout(requests[0]!)
+    const prefix = first.messages
+      .slice(0, first.retainablePrefixLength)
       .map(({ role, content }) => ({ role, content }))
     for (const request of requests.slice(1)) {
       const messages = modelRequestEncoder.messages(request)
@@ -1749,15 +1750,14 @@ test.each(
       if (reason === 'rewrite' && turn === 4) logical[0] = { role: 'user', content: 'revised task' }
     }
     const service = createActRunService(f.options)
-    const unmark = (request: ModelTurnRequest) =>
-      modelRequestEncoder.messages(request).map(({ cacheBreakpoint: _mark, ...message }) => message)
     try {
       const events = []
       for await (const event of service.submit('work')) events.push(event)
       expect(events.filter((event) => event.type === 'error')).toEqual([])
       expect(requests).toHaveLength(frames.length)
       for (const [index, request] of requests.entries()) {
-        const messages = unmark(request)
+        const { messages: wire, retainablePrefixLength } = modelRequestEncoder.layout(request)
+        const messages = wire.map(({ cacheBreakpoint: _mark, ...message }) => message)
         const imageParts = messages
           .flatMap((message) => (typeof message.content === 'string' ? [] : message.content))
           .filter((part) => part.type === 'image')
@@ -1769,16 +1769,19 @@ test.each(
           )
           .map((part) => (part.type === 'text' ? JSON.parse(part.text).label : ''))
         expect(labels).toEqual(frames[index]!.map((image) => image.label))
-        if ([1, 2, 3, 5].includes(index)) {
-          const previous = unmark(requests[index - 1]!)
-          expect(messages.slice(0, previous.length)).toEqual(previous)
-          expect(JSON.stringify(messages.at(-1)!.content)).toContain(
-            `delta ${index - 1} -> ${index}`
-          )
-        }
-        if ([4, 6].includes(index)) {
-          const previous = unmark(requests[index - 1]!)
-          expect(messages.slice(0, previous.length)).not.toEqual(previous)
+        if (index > 0) {
+          const previous = modelRequestEncoder.layout(requests[index - 1]!)
+          const prefix = previous.messages
+            .slice(0, previous.retainablePrefixLength)
+            .map(({ cacheBreakpoint: _mark, ...message }) => message)
+          if (index === 4 || index === 6)
+            expect(messages.slice(0, prefix.length)).not.toEqual(prefix)
+          else {
+            expect(messages.slice(0, prefix.length)).toEqual(prefix)
+            expect(JSON.stringify(messages[retainablePrefixLength - 1]!.content)).toContain(
+              `delta ${index - 1} -> ${index}`
+            )
+          }
         }
       }
       expect(requests[3]!.images).toHaveLength(0)
@@ -4218,7 +4221,7 @@ test('INV-48 each request continues the previous accepted one: sent frames stay 
       { role: 'user', content: 'task', cacheBreakpoint: true },
     ]
   let turn = 0
-  const requests: Array<ReturnType<typeof modelRequestEncoder.messages>> = []
+  const requests: ModelTurnRequest[] = []
   const deltas: Array<{ body: string; previous: string }> = []
   f.options.limits = { ...f.options.limits, turns: 8 }
   Object.assign(f.frame, {
@@ -4258,7 +4261,7 @@ test('INV-48 each request continues the previous accepted one: sent frames stay 
     }),
   }
   f.options.model.stream = async function* (request) {
-    requests.push(modelRequestEncoder.messages(request))
+    requests.push(request)
     yield { type: 'text', text: `response ${turn}` }
     yield { type: 'finish', reason: 'stop' }
   }
@@ -4271,27 +4274,36 @@ test('INV-48 each request continues the previous accepted one: sent frames stay 
   }
   const service = createActRunService(f.options)
   for await (const event of service.submit('work')) expect(typeof event.type).toBe('string')
-  const text = (message: (typeof requests)[number][number]) =>
-    typeof message.content === 'string' ? message.content : JSON.stringify(message.content)
-  const extends_ = (next: (typeof requests)[number], previous: (typeof requests)[number]) =>
-    previous.every((message, index) => text(next[index]!) === text(message))
+  const prefixes = requests.map((request) => {
+    const { messages, retainablePrefixLength } = modelRequestEncoder.layout(request)
+    const stable = messages.slice(0, retainablePrefixLength)
+    expect(JSON.stringify(stable)).not.toContain('Runtime ContextStatus')
+    expect(JSON.stringify(messages.slice(retainablePrefixLength))).toContain(
+      'Runtime ContextStatus'
+    )
+    return stable.map(({ role, content }) => ({ role, content }))
+  })
   expect(requests).toHaveLength(6)
-  // 第 1 帧完整；第 2、3 帧把上一请求整段原样留在前面，只追加新条目和增量帧
-  expect(text(requests[0]!.at(-1)!)).toContain('full frame 0')
+  // 第 1 帧完整；第 2、3 帧复用稳定前缀，追加新条目和增量帧。
+  expect(prefixes[0]!.at(-1)?.content).toContain('full frame 0')
   for (const index of [1, 2]) {
-    expect(extends_(requests[index]!, requests[index - 1]!)).toBe(true)
-    expect(text(requests[index]!.at(-1)!)).toContain(`delta frame ${index}`)
+    const previous = prefixes[index - 1]!
+    expect(prefixes[index]!.slice(0, previous.length)).toEqual(previous)
+    expect(prefixes[index]!.at(-1)?.content).toContain(`delta frame ${index}`)
   }
   // 历史被改写后不再沿用，完整重发；之后又从这一次重新开始只往后加
-  expect(extends_(requests[3]!, requests[2]!)).toBe(false)
-  expect(text(requests[3]!.at(-1)!)).toContain('full frame 3')
+  expect(prefixes[3]!.slice(0, prefixes[2]!.length)).not.toEqual(prefixes[2]!)
+  expect(prefixes[3]!.at(-1)?.content).toContain('full frame 3')
   for (const index of [4, 5]) {
-    expect(extends_(requests[index]!, requests[index - 1]!)).toBe(true)
-    expect(text(requests[index]!.at(-1)!)).toContain(`delta frame ${index}`)
+    const previous = prefixes[index - 1]!
+    expect(prefixes[index]!.slice(0, previous.length)).toEqual(previous)
+    expect(prefixes[index]!.at(-1)?.content).toContain(`delta frame ${index}`)
   }
   expect(deltas.map((item) => JSON.parse(item.previous).turn)).toEqual([0, 1, 3, 4])
   // 断点只沿用逻辑历史里的标记，另加上一请求的末尾，不随轮数累积
-  const marks = requests.at(-1)!.filter((message) => message.cacheBreakpoint)
+  const marks = modelRequestEncoder
+    .messages(requests.at(-1)!)
+    .filter((message) => message.cacheBreakpoint)
   expect(marks.length).toBeLessThanOrEqual(4)
   await service.close()
 })
@@ -4371,27 +4383,34 @@ test.each(['available', 'forecast', 'capacity'] as const)(
       }
       expect(requests).toHaveLength(3)
       expect(reclaimed).toBe(0)
-      const contents = (request: ModelTurnRequest) =>
-        modelRequestEncoder.messages(request).map(({ role, content }) => ({ role, content }))
-      const first = contents(requests[0]!)
-      const second = contents(requests[1]!)
+      const prefixes = requests.map((request) => {
+        const { messages, retainablePrefixLength } = modelRequestEncoder.layout(request)
+        return messages
+          .slice(0, retainablePrefixLength)
+          .map(({ role, content }) => ({ role, content }))
+      })
+      const first = prefixes[0]!
+      const second = prefixes[1]!
       if (mode !== 'capacity') {
         expect(second.slice(0, first.length)).toEqual(first)
         expect(requests[1]!.compiledPrompt).not.toContain(evidence)
         if (mode === 'forecast') {
           expect(requests[1]!.contextStatus?.runway?.turns).toBe(1)
           expect(requests[1]!.contextStatus?.automaticHistory).toBe(true)
-          expect(JSON.stringify(second)).not.toContain('remainingTokens')
-          expect(JSON.stringify(second)).not.toContain('growthPerTurn')
+          const wire = JSON.stringify(modelRequestEncoder.messages(requests[1]!))
+          expect(wire).not.toContain('remainingTokens')
+          expect(wire).not.toContain('growthPerTurn')
         }
       } else {
         expect(second.slice(0, first.length)).not.toEqual(first)
         expect(requests[1]!.compiledPrompt).toContain(evidence)
       }
-      expect(contents(requests[2]!).slice(0, second.length)).toEqual(second)
+      expect(prefixes[2]!.slice(0, second.length)).toEqual(second)
       for (const request of requests) {
         expect(
-          JSON.stringify(contents(request)).split(JSON.stringify(evidence).slice(1, -1))
+          JSON.stringify(modelRequestEncoder.messages(request)).split(
+            JSON.stringify(evidence).slice(1, -1)
+          )
         ).toHaveLength(2)
         expect((await f.options.model.estimate(request)).tokens).toBeLessThanOrEqual(9000)
       }

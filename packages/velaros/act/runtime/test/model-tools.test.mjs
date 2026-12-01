@@ -7,7 +7,7 @@ import { localContextStorage } from '@velaros-ai/context/node'
 import { BudgetedModelDriver } from '../../../dist/act/runtime/impl/BudgetedModelDriver.js'
 import { ModelToolRuntime } from '../../../dist/act/runtime/impl/ModelToolRuntime.js'
 
-import { done, marker, runtimeFrame, turn } from './support/model-turn.mjs'
+import { done, marker, modelText, runtimeFrame, turn } from './support/model-turn.mjs'
 import { createTestRuntime as createRuntime } from './support/runtime-fixture.mjs'
 
 const model = (stream) => ({
@@ -18,10 +18,6 @@ const model = (stream) => ({
 })
 const execute = (request, source) => turn(request, { execute: { source } })
 const finish = { type: 'finish', reason: 'stop' }
-const readonlyHostUnavailable =
-  process.platform === 'win32'
-    ? 'Windows has no default read-only process confinement backend; rejection is covered separately'
-    : false
 const delegate =
   "import {start,wait} from 'velaros:agents';import {output} from 'velaros';const child=await start({task:'investigate',profile:'read'});output(await wait({id:child.id}));"
 
@@ -66,78 +62,74 @@ async function* report(request) {
   yield finish
 }
 
-test(
-  'main, business child and search progress with one model slot and charge every ancestor exactly once',
-  { skip: readonlyHostUnavailable },
-  async (t) => {
-    let main = 0
-    let childCalls = 0
-    let searchCalls = 0
-    const child = model(async function* (request) {
-      if (++childCalls === 1) {
-        yield execute(request, lookup)
+test('main, business child and search progress with one model slot and charge every ancestor exactly once', async (t) => {
+  let main = 0
+  let childCalls = 0
+  let searchCalls = 0
+  const child = model(async function* (request) {
+    if (++childCalls === 1) {
+      yield execute(request, lookup)
+      yield finish
+    } else {
+      yield { type: 'usage', inputTokens: 13, outputTokens: 7 }
+      yield* done(request, 'branch result')
+    }
+  })
+  const f = await fixture(t, {
+    modelTools: { concurrency: 1 },
+    search: searchOptions(async function* (request) {
+      searchCalls++
+      yield { type: 'usage', inputTokens: 5, outputTokens: 3 }
+      yield* report(request)
+    }),
+    agents: {
+      concurrency: 1,
+      maxChildren: 3,
+      profiles: { read: { model: child, modules: ['velaros:search'], node: true } },
+    },
+    model: model(async function* (request) {
+      if (++main === 1) {
+        yield execute(request, delegate)
         yield finish
-      } else {
-        yield { type: 'usage', inputTokens: 13, outputTokens: 7 }
-        yield* done(request, 'branch result')
-      }
-    })
-    const f = await fixture(t, {
-      modelTools: { concurrency: 1 },
-      search: searchOptions(async function* (request) {
-        searchCalls++
-        yield { type: 'usage', inputTokens: 5, outputTokens: 3 }
-        yield* report(request)
-      }),
-      agents: {
-        concurrency: 1,
-        maxChildren: 3,
-        profiles: { read: { model: child, modules: ['velaros:search'], node: true } },
-      },
-      model: model(async function* (request) {
-        if (++main === 1) {
-          yield execute(request, delegate)
-          yield finish
-        } else yield* done(request)
-      }),
-    })
-    const events = []
-    for await (const event of f.session.submit('delegated investigation')) events.push(event)
-    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-    assert.equal(main, 2)
-    assert.equal(childCalls, 2)
-    assert.equal(searchCalls, 1)
-    const root = await f.session.view.inspect()
-    assert.equal(root.usage.contextCalls, 3)
-    assert.equal(root.usage.inputTokens, 18)
-    assert.equal(root.usage.outputTokens, 10)
-    const snapshot = await f.storage.load('root')
-    const bindings = [
-      ...new Map(
-        snapshot.records
-          .filter((record) => record.title.startsWith('model-tool:node:'))
-          .map((record) => [record.title, record])
-      ).values(),
-    ]
-    const values = await Promise.all(
-      bindings.map(async (record) => JSON.parse(await f.storage.get('root', record.objectId)))
-    )
-    assert.deepEqual(values.map((value) => value.depth).sort(), [1, 2])
-    assert(values.every((value) => value.status === 'closed'))
-    const deliveries = await Promise.all(
+      } else yield* done(request)
+    }),
+  })
+  const events = []
+  for await (const event of f.session.submit('delegated investigation')) events.push(event)
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+  assert.equal(main, 2)
+  assert.equal(childCalls, 2)
+  assert.equal(searchCalls, 1)
+  const root = await f.session.view.inspect()
+  assert.equal(root.usage.contextCalls, 3)
+  assert.equal(root.usage.inputTokens, 18)
+  assert.equal(root.usage.outputTokens, 10)
+  const snapshot = await f.storage.load('root')
+  const bindings = [
+    ...new Map(
       snapshot.records
-        .filter((record) => record.title === 'model-tool:delivery')
-        .map(async (record) => JSON.parse(await f.storage.get('root', record.objectId)))
-    )
-    const delivery = deliveries.find((item) => item.kind === 'agent')
-    assert(delivery)
-    assert.equal(delivery.parentTaskId, root.id)
-    assert.equal(delivery.continuation.operation, 'agents.resume')
-    assert.equal(delivery.status, 'completed')
-    assert(delivery.artifacts.some((item) => item.kind === 'script'))
-    assert(delivery.artifacts.every((item) => item.ref.sessionId === 'root'))
-  }
-)
+        .filter((record) => record.title.startsWith('model-tool:node:'))
+        .map((record) => [record.title, record])
+    ).values(),
+  ]
+  const values = await Promise.all(
+    bindings.map(async (record) => JSON.parse(await f.storage.get('root', record.objectId)))
+  )
+  assert.deepEqual(values.map((value) => value.depth).sort(), [1, 2])
+  assert(values.every((value) => value.status === 'closed'))
+  const deliveries = await Promise.all(
+    snapshot.records
+      .filter((record) => record.title === 'model-tool:delivery')
+      .map(async (record) => JSON.parse(await f.storage.get('root', record.objectId)))
+  )
+  const delivery = deliveries.find((item) => item.kind === 'agent')
+  assert(delivery)
+  assert.equal(delivery.parentTaskId, root.id)
+  assert.equal(delivery.continuation.operation, 'agents.resume')
+  assert.equal(delivery.status, 'completed')
+  assert(delivery.artifacts.some((item) => item.kind === 'script'))
+  assert(delivery.artifacts.every((item) => item.ref.sessionId === 'root'))
+})
 
 test('search inside a business child cannot escape the root ledger', async (t) => {
   let main = 0
@@ -485,58 +477,55 @@ test('main defaults have no local quota while explicit host budgets remain autho
   assert.equal(limited.session.view.limits.modelTokens, 10000)
 })
 
-test(
-  'search only discovers its evidence and local system members, including in the aggregate template',
-  { skip: readonlyHostUnavailable },
-  async (t) => {
-    let main = 0
-    let calls = 0
-    let checked = false
-    const search = searchOptions(async function* (request) {
-      calls++
-      if (calls === 1) {
-        yield execute(
-          request,
-          "import {modules} from 'velaros:system';import {output} from 'velaros';output({catalog:await modules.list({limit:64}),system:await modules.describe({module:'velaros:system'})});"
-        )
+test('search only discovers its evidence and local system members, including in the aggregate template', async (t) => {
+  let main = 0
+  let calls = 0
+  let checked = false
+  const search = searchOptions(async function* (request) {
+    calls++
+    if (calls === 1) {
+      yield execute(
+        request,
+        "import {modules} from 'velaros:system';import {output} from 'velaros';output({catalog:await modules.list({limit:64}),system:await modules.describe({module:'velaros:system'})});"
+      )
+      yield finish
+    } else {
+      const text = JSON.stringify(request)
+      assert(!text.includes('memory.organize'))
+      assert(!text.includes('context.request'))
+      assert(!text.includes('velaros:agents'))
+      assert(!text.includes('velaros:context-materials'))
+      assert(!text.includes('velaros:search'))
+      assert(text.includes('velaros:evidence'))
+      checked = true
+      yield* report(request)
+    }
+  })
+  const f = await fixture(t, {
+    search,
+    model: model(async function* (request) {
+      if (++main === 1) {
+        yield execute(request, lookup)
         yield finish
-      } else {
-        const text = JSON.stringify(request)
-        assert(!text.includes('memory.organize'))
-        assert(!text.includes('context.request'))
-        assert(!text.includes('velaros:agents'))
-        assert(!text.includes('velaros:context-materials'))
-        assert(!text.includes('velaros:search'))
-        assert(text.includes('velaros:evidence'))
-        checked = true
-        yield* report(request)
-      }
-    })
-    const f = await fixture(t, {
-      search,
-      model: model(async function* (request) {
-        if (++main === 1) {
-          yield execute(request, lookup)
-          yield finish
-        } else yield* done(request)
-      }),
-    })
-    const events = []
-    for await (const event of f.session.submit('find evidence')) events.push(event)
-    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-    assert.equal(calls, 2)
-    assert(checked)
-  }
-)
+      } else yield* done(request)
+    }),
+  })
+  const events = []
+  for await (const event of f.session.submit('find evidence')) events.push(event)
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+  assert.equal(calls, 2)
+  assert(checked)
+})
 
 test(
-  'Windows search rejects unavailable read-only execution instead of borrowing parent Node permissions',
+  'Windows discovers and runs search without an observation backend',
   { skip: process.platform !== 'win32' },
   async (t) => {
     let main = 0
     let calls = 0
     const search = searchOptions(async function* (request) {
       calls++
+      assert.match(request.instructions, /只通过 velaros:evidence 取证/)
       yield* report(request)
     })
     search.profiles.standard = { ...searchProfile, modelCalls: 2 }
@@ -547,39 +536,53 @@ test(
         if (++main === 1) {
           const tree = runtimeFrame(request).inventory.workflow.investigate
           const capability = tree.capabilities.find(({ module }) => module === 'velaros:search')
-          assert.deepEqual(Object.keys(capability.operations).sort(), ['profiles', 'read'])
-          assert(tree.branches.some(({ id }) => id === 'platform/search-unavailable'))
-          yield execute(request, lookup)
+          assert.deepEqual(Object.keys(capability.operations).sort(), [
+            'profiles',
+            'read',
+            'search',
+          ])
+          assert(
+            capability.operations.search.routes.some(({ id }) => id === 'platform/advanced-search')
+          )
+          yield execute(
+            request,
+            `
+            import {readFile} from 'node:fs/promises';
+            import {join} from 'node:path';
+            import {modules} from 'velaros:system';
+            import {output} from 'velaros';
+            const id='velaros:search';
+            const {capabilities}=JSON.parse(await readFile(join(process.env.VELAROS_HOST_DIR,'index.json'),'utf8'));
+            const node=capabilities.find(item=>item.module===id);
+            const catalog=(await modules.list({query:id})).items.find(item=>item.specifier===id);
+            const description=await modules.describe({module:id});
+            const api=await import(id);
+            const exported=Object.keys(api);
+            for(const names of [node.operations,Object.keys(node.operationPaths),catalog.operations,Object.keys(description.operations),exported]){
+              if(names.toSorted().join(',')!=='profiles,read,search')throw Error('inconsistent search operations');
+            }
+            const declaration=await readFile(node.documentationPath,'utf8');
+            if(!declaration.includes('function search('))throw Error('search missing from declaration');
+            const result=await api.search({query:'Find evidence'});
+            if(result.status!=='completed')throw Error(JSON.stringify(result));
+            output('catalogs-agree-and-search-completed');
+          `
+          )
           yield finish
-        } else yield* done(request)
+        } else {
+          assert.match(modelText(request), /catalogs-agree-and-search-completed/)
+          yield* done(request)
+        }
       }),
     })
     const events = []
-    for await (const event of f.session.submit('Attempt a read-only search report'))
-      events.push(event)
+    for await (const event of f.session.submit('Run an advanced search')) events.push(event)
     assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-    assert(calls > 0 && calls <= 2)
+    assert.equal(calls, 1)
     const directory = await f.runtime.trace('root')
     const branch = directory.branches.find((item) => item.kind === 'search')
-    assert(branch, 'the attempted search must retain its actual child identity')
-    const page = await f.runtime.trace('root', { sessionId: branch.sessionId, fullContent: true })
-    const failures = page.turns
-      .flatMap((turn) => turn.executions.map((execution) => execution.failure))
-      .filter(Boolean)
-    assert(
-      failures.some((failure) => failure.code === 'SHELL_CONFINEMENT_UNAVAILABLE'),
-      JSON.stringify(failures)
-    )
-    assert.equal(
-      page.turns
-        .flatMap((turn) => turn.invocations)
-        .filter(
-          (call) =>
-            call.summary.moduleId === 'velaros:evidence' && call.summary.operation === 'report'
-        ).length,
-      0,
-      'the rejected process must not dispatch the report through the parent permission scope'
-    )
+    const card = directory.turns[0].agents.find((item) => item.sessionId === branch?.sessionId)
+    assert.equal(card?.status, 'completed')
   }
 )
 

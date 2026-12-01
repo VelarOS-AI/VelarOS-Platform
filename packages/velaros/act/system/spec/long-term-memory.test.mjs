@@ -220,7 +220,7 @@ test('INV-12 anonymous children get no implicit scope and an explicitly prepared
           assert.match(mixed, /memory\.recall/)
           yield turn(request, {
             execute: {
-              source: prelude + "output(await memory.recall({query:'Participant token'}));",
+              source: `${prelude}output(await memory.recall({query:'Participant token'}));`,
             },
           })
         } else {

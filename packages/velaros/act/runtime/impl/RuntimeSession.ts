@@ -60,7 +60,6 @@ import {
 } from '@velaros-ai/script'
 
 import { AgentsModuleId } from '../../agents/contract/constants.js'
-import { SearchModuleId } from '../../search/contract/constants.js'
 import {
   ExecutionsModuleId,
   ExecutionWaitLimits,
@@ -133,7 +132,7 @@ import type {
   ScriptSubmissionReceipt,
 } from '../types/session.js'
 import type { ActTurnTrace } from '../types/trace.js'
-import { memoryObservation, memoryPrompt } from '../utils/context-memory.js'
+import { memoryFrameTail, memoryPrompt } from '../utils/context-memory.js'
 import { frameEnvironment } from '../utils/environment.js'
 import { executionOutcome, isCompletedProcessFailure } from '../utils/execution-outcome.js'
 import { readExecutionOutput } from '../utils/execution-output.js'
@@ -692,10 +691,7 @@ export class RuntimeSession implements VelarosSession {
         condition: `environment=${this.executionRunner.environment}; modules=${modules.join(',')}`,
         text: `${
           this.executionRunner.environment === 'node'
-            ? nodeRuntimeInstructions(
-                this.executionRunner.cwd ?? dependencies.node?.cwd ?? process.cwd(),
-                this.promptLanguage
-              )
+            ? nodeRuntimeInstructions(this.promptLanguage)
             : runtimeInstructions({
                 modules,
                 promptLanguage: this.promptLanguage,
@@ -845,7 +841,9 @@ export class RuntimeSession implements VelarosSession {
               totalChars: body.length,
             },
           ],
-          compiledPrompt: `${memoryPrompt(body, undefined, this.promptLanguage)}\n\n${decoder.instructions}`,
+          compiledPrompt: memoryPrompt(body, undefined, this.promptLanguage),
+          dynamic: memoryFrameTail(body, this.promptLanguage).dynamic,
+          protocol: decoder.instructions,
           history: frame.history,
           images: frame.images,
           response: 'response' in decoder ? decoder.response : { type: 'text' },
@@ -1169,32 +1167,21 @@ export class RuntimeSession implements VelarosSession {
     const execute = this.config.allowed.includes('execute')
     const observe =
       this.config.allowed.includes('observe') && !isFalse(this.config.observationPrograms)
-    const searchUnavailable =
-      allowedModules.includes(SearchModuleId) &&
-      this.dependencies.runner.observationSupport?.().available === false
     const modes: Array<'execute' | 'observe'> = []
     if (execute) modes.push('execute')
     if (observe) modes.push('observe')
     const capabilities = capabilityHints(
-      allowedModules.map((module) => {
-        const description = this.dependencies.kernel.describe(module)
-        if (module !== SearchModuleId || !searchUnavailable) return description
-        const { search: _search, ...operations } = description.operations
-        return { ...description, operations }
-      }),
+      allowedModules.map((module) => this.dependencies.kernel.describe(module)),
       this.dependencies.packages(allowedModules),
       modes
     )
     const depth = this.dependencies.tool ? undefined : this.dependencies.executionDepth
-    const builtins =
-      execute || observe ? platformWorkflow(this.promptLanguage, packages, execute, depth) : []
-    if (execute && searchUnavailable)
-      builtins.push({
-        id: 'platform/search-unavailable',
-        stage: 'investigate',
-        when: prompt(this.promptLanguage, 'runtime.workflow.search-unavailable'),
-      })
-    const branches = visibleWorkflow([...builtins, ...(registered ?? [])], capabilities)
+    const builtins = platformWorkflow(this.promptLanguage, packages, { execute, observe }, depth)
+    const liveBranches = visibleWorkflow(registered ?? [], capabilities)
+    const branches = [
+      ...visibleWorkflow(builtins, capabilities),
+      ...liveBranches.map((branch) => ({ ...branch, live: true as const })),
+    ]
     return {
       capabilities,
       packages,
@@ -1206,6 +1193,7 @@ export class RuntimeSession implements VelarosSession {
         packages: packages.length,
         skills: skills.length,
         branches: branches.length,
+        liveBranches: liveBranches.length || undefined,
       },
     }
   }
@@ -1415,9 +1403,6 @@ export class RuntimeSession implements VelarosSession {
       Math.min(StoreProjectionLimits.activeChars, Math.floor(maxChars / 4))
     )
     signal.throwIfAborted()
-    const tool = this.dependencies.tool?.material?.(
-      Math.min(ActRuntimeTuning.modelToolContextChars, Math.floor(maxChars / 2))
-    )
     if (!this.dependencies.tool && this.goalSeed) await this.seedGoal(this.goalSeed, signal)
     const currentGoal = this.dependencies.tool
       ? null
@@ -1433,6 +1418,8 @@ export class RuntimeSession implements VelarosSession {
     const environment = {
       ...frameEnvironment(this.dependencies.environment),
     }
+    const cwd = this.executionRunner.cwd
+    if (this.executionRunner.environment === 'node' && !isUndefined(cwd)) environment.cwd = cwd
     if (this.dependencies.parentTask) environment.parentTask = this.dependencies.parentTask
     let environmentVersion: string | undefined
     const inventory = await this.inventory(signal, (value) => {
@@ -1440,7 +1427,6 @@ export class RuntimeSession implements VelarosSession {
     })
     return {
       stores,
-      tool,
       goal,
       goalControl,
       environment,
@@ -1545,7 +1531,10 @@ export class RuntimeSession implements VelarosSession {
     memory: Awaited<ReturnType<ContextMemoryApi['beginFrame']>>,
     maxImages?: number
   ) {
-    const { stores, tool, goal, goalControl, environment } = stable
+    const { stores, goal, goalControl, environment } = stable
+    const tool = this.dependencies.tool?.material?.(
+      Math.min(ActRuntimeTuning.modelToolContextChars, Math.floor(maxChars / 2))
+    )
     const inventory = presentInventory(
       boundedInventory(
         stable.inventory,
@@ -1609,7 +1598,7 @@ export class RuntimeSession implements VelarosSession {
     if (tool) frame.partitions.runtime.modelTool = tool
     frame.memoryStatus.footprint.runtime = JSON.stringify(frame.partitions.runtime).length
     const body = JSON.stringify(frame)
-    return { ...projected, body, dynamic: memoryObservation(body, this.promptLanguage).dynamic }
+    return { ...projected, body, dynamic: memoryFrameTail(body, this.promptLanguage).dynamic }
   }
 
   private async waitExecution(signal: AbortSignal): Promise<void> {

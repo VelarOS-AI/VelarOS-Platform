@@ -239,7 +239,16 @@ test('deferred required native image blocks completion and reprojection stays tr
   const older = await f.context.append({
     kind: 'audit',
     title: `script:${crypto.randomUUID()}:result`,
-    body: JSON.stringify({ attachments: images.slice(0, 20) }),
+    body: JSON.stringify({
+      attachments: images.slice(0, 20),
+      output: {
+        config: {},
+        issues: [],
+        blocks: [
+          { key: 'note', value: 'older result', chars: 14, options: { key: 'note', type: 'text' } },
+        ],
+      },
+    }),
   })
   await f.programs.add(older.ref, source.ref, 'older', 'task')
   const required = await f.context.append({
@@ -299,19 +308,20 @@ test('deferred required native image blocks completion and reprojection stays tr
     signal(),
     100000
   )
-  assert.equal(observing.images.length, 20)
-  assert.equal(
-    observing.images[0].label,
-    '20',
-    'new execution evidence precedes persistent observation images'
+  assert.deepEqual(
+    observing.images.map((item) => item.label),
+    ['20']
   )
   const observed = JSON.parse(observing.body)
-  assert.equal(observed.materialStatus.imageDelivery.deferred, 1)
-  assert.match(observed.materialStatus.imageDelivery.advice, /release 不会清除持续观察/)
+  const references = observed.materialStatus.imageReferences.filter(
+    (item) => item.resultRef === older.ref.id
+  )
+  assert.equal(references.length, 20)
+  assert(references.every((item) => !item.attached && !item.deferred))
   assert.equal(
     (await f.programs.project(view, undefined, [], signal(), 100000)).images.length,
     1,
-    'clearing observation removes its image demand'
+    'clearing observation leaves execution images available'
   )
 })
 
@@ -765,7 +775,7 @@ test(`indexed: volumes seal rule skeletons, leave the last responses to the next
   assert.equal(sealed.volume.results, 3)
   assert.match(sealed.volume.skeleton, /step 0 explanation/)
   assert.doesNotMatch(sealed.volume.skeleton, /@@sX/)
-  assert.match(sealed.volume.skeleton, /输出 k2/)
+  assert.match(sealed.volume.skeleton, /outputs k2/)
   await assert.rejects(recent.seal(through, through, signal()), { code: 'VALIDATION' })
   const narrative = {
     summary: 'three steps done',

@@ -52,7 +52,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     inputs: Readonly<Record<string, unknown>> = {},
     private readonly canFinishText: () => boolean = () => true,
     private readonly allowPlainReply = true,
-    promptLanguage?: 'en' | 'zh'
+    private readonly promptLanguage?: 'en' | 'zh'
   ) {
     this.config = protocolConfig(options)
     this.observationSchema = isFalse(this.config.observationPrograms)
@@ -106,7 +106,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
             'protocol.native-tools.inputs',
             Object.keys(this.inputs)
               .map((key) => `host:${key}`)
-              .join('、')
+              .join(', ')
           )
         : '',
     ]
@@ -135,10 +135,11 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     this.consume(JSON.stringify(call).length)
     const kind = this.config.allowed.find((kind) => nativeToolName(kind, this.config) === call.name)
     if (!kind || !call.id || call.id.length > 256 || this.calls.some((item) => item.id === call.id))
-      throw protocolFailure('原生执行入口或调用身份无效')
-    if (this.done) throw protocolFailure('完成声明之后不能再声明控制操作')
+      throw protocolFailure(prompt(this.promptLanguage, 'protocol.native-validation.tool-call'))
+    if (this.done)
+      throw protocolFailure(prompt(this.promptLanguage, 'protocol.validation.after-done'))
     if (kind !== 'done' && this.records.length >= this.config.maxBlocks)
-      throw protocolFailure('程序与原文调用数量超过预算')
+      throw protocolFailure(prompt(this.promptLanguage, 'protocol.validation.operation-budget'))
     const schema =
       kind === 'done'
         ? NativeDoneSchema
@@ -149,7 +150,9 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
             : NativeExecutionSchema
     let input: NativeExecutionInput | NativeObservationInput | NativeBlobInput | NativeDoneInput
     const toolInput =
-      kind === 'execute' || kind === 'observe' ? nativeProgramToolInput(call.input) : call.input
+      kind === 'execute' || kind === 'observe'
+        ? nativeProgramToolInput(call.input, this.promptLanguage)
+        : call.input
     try {
       input = modelRequestEncoder.output(
         { type: 'json', name: call.name, description: '控制声明', schema },
@@ -157,7 +160,12 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
       ) as typeof input
     } catch (error) {
       throw protocolFailure(
-        `工具入参不符合声明合同：${error instanceof Error ? error.message : String(error)}`
+        prompt(
+          this.promptLanguage,
+          'protocol.native-validation.arguments',
+          call.name,
+          error instanceof Error ? error.message : String(error)
+        )
       )
     }
     this.calls.push({ ...call, input })
@@ -167,7 +175,13 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
         !isUndefined(completion) &&
         (!completion.trim() || completion.trim().length > GoalLimits.reasonChars)
       )
-        throw protocolFailure(`完成依据需要 1 到 ${GoalLimits.reasonChars} 个字符`)
+        throw protocolFailure(
+          prompt(
+            this.promptLanguage,
+            'protocol.native-validation.completion-evidence',
+            GoalLimits.reasonChars
+          )
+        )
       this.done = true
       this.completion = completion?.trim()
       if (message) {
@@ -185,7 +199,9 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     } else {
       const { code, options = {} } = input as NativeExecutionInput | NativeObservationInput
       if (JSON.stringify(options).length > this.config.maxHeaderChars)
-        throw protocolFailure('JSON 程序选项超过协议字符预算')
+        throw protocolFailure(
+          prompt(this.promptLanguage, 'protocol.native-validation.options-budget')
+        )
       record = { kind, args: [options], body: code }
       // 内嵌原文只补展示事件，不新增声明或改变程序绑定作用域。
       for (const [blobName, text] of Object.entries(options.blobs ?? {})) {
@@ -224,7 +240,12 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
       this.records.some((record) => record.kind === 'execute')
     )
       throw protocolFailure(
-        '原生 observe 与 exec 必须分开响应提交；请保留一种操作后重新提交整份响应'
+        prompt(
+          this.promptLanguage,
+          'protocol.native.observe-separate',
+          nativeToolName('observe', this.config),
+          nativeToolName('execute', this.config)
+        )
       )
     const submission = compileScriptRecords(
       this.records,
@@ -242,17 +263,24 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
       isUndefined(submission.observe) &&
       isEmpty(submission.executions) &&
       isUndefined(submission.plan)
-    )
-      throw protocolFailure(
-        `响应缺少有效交付：${this.allowPlainReply && this.config.allowed.includes('done') ? '请给出普通文本答复，或按需调用' : '请按交付合同调用'} ${this.config.allowed
-          .filter((kind) => kind !== 'blobs')
-          .map((kind) => nativeToolName(kind, this.config))
-          .join(' / ')}。${
-          this.records.some((record) => record.kind === 'blobs')
-            ? '本响应的原文尚未接纳。请把原文放进程序调用的 options.blobs，并在 code 中通过 import {blobs} from "velaros:program" 读取；或在同一响应同时提交原文与使用它的程序。'
-            : ''
-        }`
+    ) {
+      const tools = this.config.allowed
+        .filter((kind) => kind !== 'blobs')
+        .map((kind) => nativeToolName(kind, this.config))
+        .join(' / ')
+      const guidance = prompt(
+        this.promptLanguage,
+        this.allowPlainReply && this.config.allowed.includes('done')
+          ? 'protocol.native-validation.plain-or-tool'
+          : 'protocol.native-validation.tool-required',
+        tools
       )
+      throw protocolFailure(
+        this.records.some((record) => record.kind === 'blobs')
+          ? `${guidance}\n${prompt(this.promptLanguage, 'protocol.native-validation.unused-blob')}`
+          : guidance
+      )
+    }
     return {
       message: this.text,
       // 无工具的普通答复也走既有完成校验；等待中的工作和活动目标不会因此绕过验收。
@@ -273,6 +301,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
   private consume(chars: number): void {
     if (this.ended) throw protocolFailure('完整响应只能接收一次')
     this.chars += chars
-    if (this.chars > this.config.maxChars) throw protocolFailure('响应超过协议字符预算')
+    if (this.chars > this.config.maxChars)
+      throw protocolFailure(prompt(this.promptLanguage, 'protocol.validation.response-budget'))
   }
 }

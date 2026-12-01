@@ -16,8 +16,8 @@ import { SessionGoal } from '../../../dist/act/runtime/impl/SessionGoal.js'
 import { createNodeExecutionEnvironment } from '../../../dist/act/runtime/node.js'
 import {
   memoryCommittedGroups,
+  memoryFrameTail,
   memoryMessageKey,
-  memoryObservation,
   memoryOutput,
   memoryPrompt as renderMemoryPrompt,
   memoryTaskHistory,
@@ -28,8 +28,6 @@ import {
   projectMaterial,
   readMaterialField,
 } from '../../../dist/act/runtime/utils/materials.js'
-import { VelarSystemMemoryModule } from '../../../dist/act/system/contract/surface.js'
-import { SystemMemoryOperations } from '../../../dist/act/system/impl/SystemMemoryOperations.js'
 import { createLocalShellHost } from '../../../dist/execution/local.js'
 
 import { baseNotes, baseText, done, historyEntries, turn } from './support/model-turn.mjs'
@@ -126,7 +124,7 @@ test('INV-58 new and legacy output representations share actual prompt bounds an
         prompt.length <=
           memoryPrompt(JSON.stringify(empty)).length + 2 * cap + '当次输出：\n'.length + 1
       )
-      const observation = memoryObservation(original, 'zh').dynamic
+      const observation = memoryFrameTail(original, 'zh').dynamic
       const current = JSON.parse(observation.text).current
       assert.match(current.failure, /CAPTURE_FAILURE/)
       assert(observation.text.length <= ObservationLimits.defaultChars)
@@ -499,27 +497,18 @@ test('generated material read hints satisfy the live memory contract and recall 
   for (const hint of hints) {
     const { module, export: member, operation, ...input } = hint
     assert.equal(module, 'velaros:system')
-    assert.equal(member, 'memory')
+    assert.equal(member, 'materials')
     assert.equal(operation, 'read')
-    const validated = modelRequestEncoder.output(
-      {
-        type: 'json',
-        name: 'memory_read',
-        description: '',
-        schema: VelarSystemMemoryModule.operations.read.input,
-      },
-      input
-    )
-    const recalled = await new SystemMemoryOperations().read(validated, {
-      memory: f.memory,
-      abortSignal: signal,
+    const recalled = await f.session.execute({
+      source: `import {${member}} from '${module}';export default await ${member}.${operation}(${JSON.stringify(input)});`,
     })
+    assert(recalled.checked && !recalled.result.failed, JSON.stringify(recalled))
     const full = input.pointer ? text : original
     assert.equal(
-      recalled.text,
+      recalled.rawValue.text,
       full.slice(input.offset ?? 0, (input.offset ?? 0) + (input.limit ?? 60000))
     )
-    assert.equal(recalled.totalChars, full.length)
+    assert.equal(recalled.rawValue.totalChars, full.length)
   }
 })
 
@@ -1718,10 +1707,13 @@ test('INV-36 the latest script diagnostic survives body omission and clears afte
 test('INV-18 one partitioned frame carries current observation, persistent notes, recent results and runtime status', async (t) => {
   const f = await fixture(t, async function* (request, call) {
     if (call === 1) {
+      await f.memory.update(
+        { key: 'auth', baseRevision: 0, body: 'Cache restoration remains unverified' },
+        signal
+      )
       yield turn(request, {
         execute: {
-          source:
-            "import {memory as memoryApi} from 'velaros:system';const {update}=memoryApi;const note=await update({key:'auth',baseRevision:0,body:'Cache restoration remains unverified'});if(note.revision!==1)throw new Error('revision');",
+          source: "import {output} from 'velaros';output('Verified result');",
         },
       })
       yield { type: 'finish', reason: 'stop' }
@@ -1787,7 +1779,7 @@ test('INV-19 workspace revisions survive reopening, compare-and-swap conflicts n
     const session = await runtime.openSession('s')
     const result = await session.execute({
       source:
-        "import {memory as memoryApi} from 'velaros:system';const {list}=memoryApi;import {output} from 'velaros';output(await list({kind:'notes'}));",
+        "import {materials} from 'velaros:system';import {output} from 'velaros';output(await materials.list({kind:'notes'}));",
     })
     assert(!result.result.failed, JSON.stringify(result))
     assert.equal(result.result.value.default.items[0].revision, 2)
@@ -1798,15 +1790,9 @@ test('INV-19 workspace revisions survive reopening, compare-and-swap conflicts n
 
 test('eviction removes only residency, remount preserves exact archived note and frame changes track it', async (t) => {
   const f = await fixture(t)
-  await execute(
-    f,
-    "import {memory as memoryApi} from 'velaros:system';const {update}=memoryApi;await update({key:'plan',baseRevision:0,body:'next read cache'});"
-  )
+  await f.memory.update({ key: 'plan', baseRevision: 0, body: 'next read cache' }, signal)
   await run(f)
-  await execute(
-    f,
-    "import {memory as memoryApi} from 'velaros:system';const {update}=memoryApi;await update({key:'plan',baseRevision:1,resident:false});"
-  )
+  await f.memory.update({ key: 'plan', baseRevision: 1, resident: false }, signal)
   await run(f)
   const frame = JSON.parse(f.requests[1].materials[0].text)
   assert.equal(frame.partitions.workspace.notes.length, 0)
@@ -1818,10 +1804,7 @@ test('eviction removes only residency, remount preserves exact archived note and
     JSON.parse((await f.memory.read(item.ref, 0, 60000, signal)).text).body,
     'next read cache'
   )
-  await execute(
-    f,
-    "import {memory as memoryApi} from 'velaros:system';const {update}=memoryApi;await update({key:'plan',baseRevision:2,resident:true});"
-  )
+  await f.memory.update({ key: 'plan', baseRevision: 2, resident: true }, signal)
   await run(f)
   assert.equal(
     JSON.parse(f.requests[2].materials[0].text).partitions.workspace.notes[0].text,
@@ -1829,7 +1812,7 @@ test('eviction removes only residency, remount preserves exact archived note and
   )
 })
 
-test('observation cannot mutate a workspace through aliases or wrappers', async (t) => {
+test('observation cannot use the retired workspace write method', async (t) => {
   const f = await fixture(t)
   const support = f.session.executionRunner.observationSupport()
   const observe = () =>
@@ -1837,12 +1820,11 @@ test('observation cannot mutate a workspace through aliases or wrappers', async 
       source:
         "import {memory as memoryApi} from 'velaros:system';const {update:edit}=memoryApi;await edit({key:'bad',baseRevision:0,body:'repeat'});",
     })
-  if (support.available) await observe()
+  if (support.available) await assert.rejects(observe(), { code: 'SCRIPT_CHECK' })
   else await assert.rejects(observe(), { code: 'UNAVAILABLE' })
   await run(f)
   assert.equal((await f.memory.list({}, signal)).items.length, 0)
-  if (support.available) assert.match(f.requests[0].materials[0].text, /OPERATION_MODE_DENIED/)
-  else {
+  if (!support.available) {
     assert.equal(JSON.parse(f.requests[0].dynamic.text).current.availability.available, false)
     assert.equal(
       (await archivedProgramResults(f)).filter((result) => result.mode === 'observe').length,
@@ -2122,7 +2104,7 @@ test('INV-74 actual requests retain maintenance narrative provenance through con
   assert(reused > 0, 'at least one real accepted prefix must exercise narrative reuse')
 })
 
-test('business children always own a scoped workspace even without world capabilities', async (t) => {
+test('business children see their local results even without world capabilities', async (t) => {
   let children = 0
   const child = {
     id: 'child',
@@ -2133,16 +2115,12 @@ test('business children always own a scoped workspace even without world capabil
       if (children === 1) {
         yield turn(request, {
           execute: {
-            source:
-              "import {memory as memoryApi} from 'velaros:system';const {update}=memoryApi;await update({key:'child-plan',baseRevision:0,body:'local progress'});",
+            source: "import {output} from 'velaros';output('local progress');",
           },
         })
         yield { type: 'finish', reason: 'stop' }
       } else {
-        assert.equal(
-          JSON.parse(request.materials[0].text).partitions.workspace.notes[0].text,
-          'local progress'
-        )
+        assert(historyEntries(request).some((item) => item.text.includes('local progress')))
         yield* done(request)
       }
     },
@@ -3929,7 +3907,7 @@ test('small dynamic observations retain safety and changes while ordinary prompt
     missingRequired: ['expected'],
   }
   const body = frameBody({ 'partitions.observation': observation })
-  const small = memoryObservation(body)
+  const small = memoryFrameTail(body)
   assert.equal(small.limited, false)
   assert(small.dynamic.text.length <= ObservationLimits.defaultChars)
   const current = JSON.parse(small.dynamic.text).current
@@ -3948,7 +3926,7 @@ test('small dynamic observations retain safety and changes while ordinary prompt
   assert.equal(current.requiredMissing, true)
   assert.doesNotMatch(memoryPrompt(body), /CURRENT_SMALL_STATE|SAFETY_DETAIL|READ_UNCONFIRMED/)
 
-  const bodyLimited = memoryObservation(
+  const bodyLimited = memoryFrameTail(
     frameBody({
       'partitions.observation': {
         ...observation,
@@ -3965,7 +3943,7 @@ test('small dynamic observations retain safety and changes while ordinary prompt
   assert.deepEqual(limited.safety, observation.safety)
   assert(bodyLimited.dynamic.text.length <= ObservationLimits.maxChars)
 
-  const metadataLimited = memoryObservation(
+  const metadataLimited = memoryFrameTail(
     frameBody({
       'partitions.observation': {
         ...observation,
@@ -4262,17 +4240,18 @@ test('INV-74 ordinary results remain in history while observation bodies stay se
   assert(!prompt.includes('readCurrent()'))
   assert(!prompt.includes('readFile()'))
   assert.match(prompt, /"remainingTurns":2/)
-  assert.deepEqual(section(prompt, 'runtime').environment, {
+  assert.equal(runtime.environment, undefined)
+  assert(!prompt.includes('分区 observation：'))
+  const dynamic = memoryFrameTail(current).dynamic
+  assert.deepEqual(JSON.parse(dynamic.text).runtime.environment, {
     os: 'linux x64',
     shell: 'posix',
     time: 'T1',
   })
-  assert(!prompt.includes('分区 observation：'))
-  const dynamic = memoryObservation(current).dynamic
   assert.match(dynamic.text, /OBSERVED-BODY/)
   assert(!dynamic.text.includes('outputInEarlierFrame'))
   assert(!dynamic.text.includes('readCurrent()'))
-  assert.deepEqual(dynamic, memoryObservation(before).dynamic)
+  assert.deepEqual(dynamic, memoryFrameTail(before).dynamic)
   assert.match(memoryPrompt(current), /DIAGNOSTIC/)
   assert.match(memoryPrompt(current), /LARGE-RESULT/)
   assert.doesNotMatch(memoryPrompt(current), /OBSERVED-BODY/)
@@ -4282,7 +4261,7 @@ test('INV-74 ordinary results remain in history while observation bodies stay se
   changed.partitions.runtime.mandatory[0].detail = 'CHANGED-DIAGNOSTIC'
   const updated = memoryPrompt(JSON.stringify(changed), current)
   assert.doesNotMatch(updated, /CHANGED-OBSERVATION/)
-  assert.match(memoryObservation(JSON.stringify(changed)).dynamic.text, /CHANGED-OBSERVATION/)
+  assert.match(memoryFrameTail(JSON.stringify(changed)).dynamic.text, /CHANGED-OBSERVATION/)
   assert.match(updated, /CHANGED-RESULT/)
   assert.match(updated, /CHANGED-DIAGNOSTIC/)
 })
@@ -4484,7 +4463,7 @@ test('INV-74 reference-only materials never claim delivery and source delivery i
   assert.equal(output.bodyInEarlierFrame, true)
   assert.equal(output.sourceInEarlierFrame, false)
   assert(!prompt.includes('分区 observation：'))
-  assert.equal(memoryObservation(frame).dynamic, undefined)
+  assert.equal(JSON.parse(memoryFrameTail(frame).dynamic.text).current, undefined)
   assert.deepEqual(section(prompt, 'runtime').gaps, [
     { ref: 'reference-result', reason: 'required-body-missing' },
   ])
@@ -4538,7 +4517,7 @@ test('INV-74 actual structured reference presentations distinguish metadata from
       })
       const prompt = memoryPrompt(frame, frame)
       assert(!prompt.includes('分区 observation：'))
-      const observation = JSON.parse(memoryObservation(frame).dynamic.text).current
+      const observation = JSON.parse(memoryFrameTail(frame).dynamic.text).current
       assert.equal(observation.text, projection.prompt)
       assert.equal(observation.bodyIncluded, bodyIncluded)
       assert(!Object.hasOwn(observation, 'outputInEarlierFrame'))
@@ -4573,8 +4552,8 @@ test('INV-74 newly included bodies cannot inherit delivery from identical prior 
     })
   const prompt = memoryPrompt(make(true), make(false))
   assert(!prompt.includes('分区 observation：'))
-  const dynamic = JSON.parse(memoryObservation(make(true)).dynamic.text).current
-  const previousDynamic = JSON.parse(memoryObservation(make(false)).dynamic.text).current
+  const dynamic = JSON.parse(memoryFrameTail(make(true)).dynamic.text).current
+  const previousDynamic = JSON.parse(memoryFrameTail(make(false)).dynamic.text).current
   assert.equal(dynamic.bodyIncluded, true)
   assert.equal(previousDynamic.bodyIncluded, false)
   assert.equal(dynamic.text, 'IMAGE-METADATA')
@@ -4617,8 +4596,11 @@ test('INV-74 latest lists independently preserve removal, reorder, duplicate ide
     })
   )
   delete current.partitions.runtime.jobs
-  const prompt = memoryPrompt(JSON.stringify(current), before)
-  assert.deepEqual(section(prompt, 'runtime').environment, { host: 'linux' })
+  const body = JSON.stringify(current)
+  const prompt = memoryPrompt(body, before)
+  assert.deepEqual(JSON.parse(memoryFrameTail(body).dynamic.text).runtime.environment, {
+    host: 'linux',
+  })
   assert.deepEqual(section(prompt, 'runtime').scope, { version: 2 })
   assert(!Object.hasOwn(section(prompt, 'runtime'), 'jobs'))
   assert(!Object.hasOwn(JSON.parse(prompt.split('内存状态：\n')[1]), 'temporary'))

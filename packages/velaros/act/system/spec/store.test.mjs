@@ -543,11 +543,12 @@ test('INV-13 提交成功而调用回执丢失时，Kernel 从持久提交证据
 })
 test('INV-15 显式关闭时 store 同时退出发现、声明与执行', async (t) => {
   const f = await fixture(t, { stores: () => undefined })
-  const denied = await f.session.execute({
-    source: "import {store} from 'velaros:system';await store.get({store:currentStore,key:'x'});",
-  })
-  assert(denied.result.failed)
-  assert.match(denied.result.process.stderr, /does not provide an export named 'store'/)
+  await assert.rejects(
+    f.session.execute({
+      source: "import {store} from 'velaros:system';await store.get({store:'missing',key:'x'});",
+    }),
+    { code: 'SCRIPT_CHECK' }
+  )
   const listing = await f.session.execute({
     source:
       "import {output} from 'velaros';import {modules} from 'velaros:system';output(await modules.list({space:'system'}));",

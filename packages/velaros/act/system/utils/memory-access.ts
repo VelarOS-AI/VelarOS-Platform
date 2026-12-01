@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+
 import { AppError } from '@velaros-ai/core/error'
 import type { MemoryScopePort } from '@velaros-ai/velaros/memory'
 

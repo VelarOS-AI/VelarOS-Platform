@@ -379,10 +379,12 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
             .filter(([, target]) => target === namespace)
             .map(([member]) => ({ module: pkg.specifier, member, namespace }))
         )
+        const metadata = request.host?.modules[namespace]
+        const visibleOperations = metadata?.operations ?? operations
         const { declarations, operationDocs } = nodeCapabilityDocumentation(
-          request.host?.modules[namespace]?.declarations ?? '',
+          metadata?.declarations ?? '',
           namespace,
-          operations,
+          visibleOperations,
           aliases[0]
         )
         controller.signal.throwIfAborted()
@@ -410,7 +412,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         })
         const entry = {
           module: namespace,
-          summary: request.host?.modules[namespace]?.summary ?? namespace,
+          summary: metadata?.summary ?? namespace,
           client,
           documentation,
           documentationPath: join(catalog, documentation),
@@ -420,15 +422,17 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               join(catalog, operationDirectory, `${encodeURIComponent(operation)}.d.ts`),
             ])
           ),
-          operations,
+          operations: visibleOperations,
           operationDirectory: optionalWhen(
             !isEmpty(Object.keys(operationDocs)),
             operationDirectory
           ),
         }
-        index.push(entry)
-        // 组合包的公开导入和底层模块共享同一份声明，发现面与实际 exports 保持一致。
-        for (const alias of aliases) index.push({ ...entry, ...alias })
+        // 组合成员按公开入口发现，实际导入仍共用同一模块绑定。
+        if (!isEmpty(visibleOperations)) {
+          if (isEmpty(aliases)) index.push(entry)
+          else for (const alias of aliases) index.push({ ...entry, ...alias })
+        }
       }
       controller.signal.throwIfAborted()
       await writeFile(

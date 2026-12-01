@@ -3,7 +3,6 @@ export type { StoreModuleApi, StoreSessionApi } from './contract/provides.js'
 export type { ProgramsModuleApi } from './contract/provides.js'
 export type { EnvironmentModuleApi, EnvironmentRegistryApi } from './contract/provides.js'
 export type { ExecutionsModuleApi } from './contract/provides.js'
-export type { MemoryChangeReceipt, MemoryScopeKind } from './types/memory.js'
 export type {
   ContextCandidateValidator,
   ContextMaintenanceHost,
@@ -78,6 +77,7 @@ export type {
   ContextPatch,
   ContextPatchReceipt,
 } from './types/maintenance.js'
+export type { MemoryChangeReceipt, MemoryScopeKind } from './types/memory.js'
 export type {
   MemoryContent,
   MemoryListItem,

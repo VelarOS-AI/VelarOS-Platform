@@ -152,11 +152,7 @@ describe('KernelService', () => {
     })
   })
 
-  test('keeps service state disposed when shutdown races an in-flight start', async () => {
-    let finishReady!: () => void
-    const readyGate = new Promise<void>((resolve) => {
-      finishReady = resolve
-    })
+  test('keeps service disposed when shutdown preempts scheduled activation', async () => {
     let disposalCount = 0
     const host = new KernelModuleHost({ apiVersion: 1 })
     host.registerModule(
@@ -164,7 +160,6 @@ describe('KernelService', () => {
         id: 'module.concurrent-service',
         token: CallableToken,
         service: kernelModules.callable({}),
-        ready: () => readyGate,
         dispose: () => {
           disposalCount += 1
         },
@@ -176,11 +171,10 @@ describe('KernelService', () => {
     expect(service.start()).toBe(firstStart)
     const firstDispose = service.dispose()
     expect(service.dispose()).toBe(firstDispose)
-    finishReady()
-    await Promise.all([firstStart, firstDispose])
+    await Promise.all([expect(firstStart).rejects.toThrow('内核模块宿主已回收'), firstDispose])
 
     expect(service.getStatus()).toBe('disposed')
-    expect(disposalCount).toBe(1)
+    expect(disposalCount).toBe(0)
     await expect(service.start()).rejects.toThrow('已回收的 Kernel service 不能再启动')
   })
 

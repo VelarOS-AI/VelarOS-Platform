@@ -19,9 +19,10 @@ import type {
 } from '../../runtime/impl/ModelToolRuntime.js'
 import { ActRuntimeTuning } from '../../runtime/utils/tuning.js'
 import { systemModules } from '../../system/impl/SystemModules.js'
-import { EvidenceModuleId, SearchLimits } from '../contract/constants.js'
+import { EvidenceModuleId, SearchActivityTitlePrefix, SearchLimits } from '../contract/constants.js'
 import type { VelarosSearchOptions } from '../contract/requires.js'
 import type {
+  SearchActivityStart,
   SearchProfile,
   SearchProfileInfo,
   SearchReadInput,
@@ -453,6 +454,24 @@ export class AdvancedSearch implements AdvancedSearchApi {
       })
       this.active.set(sessionId, activation)
       const session = await this.dependencies.open(sessionId, activation, profile)
+      const started: SearchActivityStart = {
+        id: searchId,
+        sessionId,
+        profile: profileName,
+        title: this.dependencies.promptLanguage === 'zh' ? '高级检索' : 'Advanced search',
+        task: input.query?.trim() || state.query,
+      }
+      await createContextRuntime({
+        sessionId: call.invocation.sessionId,
+        storage: this.dependencies.storage,
+      }).append(
+        {
+          kind: 'audit',
+          title: `${SearchActivityTitlePrefix}${activationId}`,
+          body: JSON.stringify(started),
+        },
+        call.signal
+      )
       if (narrowed)
         await context.append({
           kind: 'audit',

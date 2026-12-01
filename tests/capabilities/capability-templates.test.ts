@@ -21,8 +21,9 @@ import {
   codeProgramChecker,
   createCapabilityPort,
   createCodeSurfaceSession,
-  nodeSubprocessCodeRunner,
+  createNodeCodeRunner,
 } from '../../packages/script/src/index'
+import { createNodeExecutionEnvironment } from '../../packages/velaros/act/runtime/node'
 import { createLocalShellHost } from '../../packages/velaros/execution/local'
 import { solidPng } from '../../packages/velaros/images/spec/support'
 import type { ProjectHostPort } from '../../packages/velaros/project/index'
@@ -59,7 +60,7 @@ interface Space {
   timeline: { directory: string; workspace?: string }
 }
 
-/** 每个模版使用正式 Script 检查器与隔离执行器；结果保持原始导出和图片附件。 */
+/** 每个模版经正式 Script 检查器和真实 Node 进程执行。 */
 async function runProgram(
   space: Space,
   _sessionId: string,
@@ -68,23 +69,39 @@ async function runProgram(
   values: Record<string, any>
   reply: CodeSurfaceOutcome & { images: readonly unknown[] }
 }> {
-  const session = createCodeSurfaceSession({
-    checker: codeProgramChecker,
-    runner: nodeSubprocessCodeRunner,
-    capabilities: space.port,
+  const cwd = space.timeline.workspace ?? space.timeline.directory
+  const host = createLocalShellHost({
+    cwd,
+    processConfinement: { mode: 'danger-full-access', workspaceRoot: cwd },
   })
-  const outcome = await session.submit({
-    program: { source },
-    granted: space.modules.map(({ surface }) => ({
-      namespace: surface.namespace,
-      declarations: surface.declarations,
-    })),
-    timeoutMs: 120000,
-  })
-  if (!outcome.checked || outcome.result.failed) throw Error(JSON.stringify(outcome))
-  return {
-    values: outcome.result.value as Record<string, any>,
-    reply: { ...outcome, images: outcome.attachments ?? [] },
+  try {
+    const runner = createNodeCodeRunner(
+      createNodeExecutionEnvironment({
+        cwd,
+        directory: join(space.timeline.directory, 'runs'),
+        host,
+      })
+    )
+    const session = createCodeSurfaceSession({
+      checker: codeProgramChecker,
+      runner,
+      capabilities: space.port,
+    })
+    const outcome = await session.submit({
+      program: { source },
+      granted: space.modules.map(({ surface }) => ({
+        namespace: surface.namespace,
+        declarations: surface.declarations,
+      })),
+      timeoutMs: 120000,
+    })
+    if (!outcome.checked || outcome.result.failed) throw Error(JSON.stringify(outcome))
+    return {
+      values: outcome.result.value as Record<string, any>,
+      reply: { ...outcome, images: outcome.attachments ?? [] },
+    }
+  } finally {
+    await host.dispose()
   }
 }
 
@@ -104,16 +121,18 @@ async function writeTree(root: string, files: Record<string, string | Buffer>): 
   }
 }
 
-/** 建一个有一次提交、一处未提交改动的 git 仓库。 */
+/** 创建带初始快照的临时仓库，直接把 HEAD 指向提交。 */
 function gitRepo(root: string): void {
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], {
       cwd: root,
-      stdio: 'ignore',
+      encoding: 'utf8',
     })
-  git('init', '-q', '-b', 'main')
+  git('init', '-q')
   git('add', '-A')
-  git('commit', '-q', '-m', 'init')
+  const tree = git('write-tree').trim()
+  const commit = git('commit-tree', tree, '-m', 'init').trim()
+  git('update-ref', '--no-deref', 'HEAD', commit)
 }
 
 /** 跑测试、构建、开发服务器这几条命令要的脚本：两个空间里都放一份。 */
@@ -368,6 +387,7 @@ export const cycles = await dependencyCycles()
         }
       })
     )
+    const beforeMove = await readFile(join(root, 'src/old-name.ts'), 'utf8')
     const { values } = await runProgram(
       space,
       'project',
@@ -378,10 +398,17 @@ let failure
 try { await replaceOnce('src/config.ts', 'const retries = 3', 'const retries = 7') }
 catch (error) { failure = { code: error.code, message: error.message } }
 export const missed = failure
-export const written = await safelyWriteFile('src/extra.ts', null, 'export const extra = 1\\n')
-export const added = await addModule('src/index.ts', 'src/cache.ts', "import { UserService } from './user.js'")
-export const moved = await renameFile('src/old-name.ts', 'src/new-name.ts', 'OldName', 'NewName')
-export const reviewed = await review(edited.changeRef)
+export const written = await commitFiles([{ path: 'src/extra.ts', before: null, after: 'export const extra = 1\\n' }])
+const site = "import { UserService } from './user.js'"
+export const added = await commitFiles([
+  { path: 'src/index.ts', oldText: site, newText: site + "\\nimport { cache } from './cache.js'" },
+  { path: 'src/cache.ts', before: null, after: 'export const cache = new Map()\\n' }
+])
+export const moved = await commitFiles([
+  { from: 'src/old-name.ts', to: 'src/new-name.ts', before: ${JSON.stringify(beforeMove)} }
+])
+export const latest = await inspectLatest()
+export const reviewed = await inspect({ changeRef: edited.changeRef })
 export const reverted = await revert(edited.changeRef)
 `
     )
@@ -400,7 +427,8 @@ export const reverted = await revert(edited.changeRef)
       "import { UserService } from './user.js'\nimport { cache } from './cache.js'\n"
     )
     expect(existsSync(join(root, 'src/old-name.ts'))).toBe(false)
-    expect(await readFile(join(root, 'src/new-name.ts'), 'utf8')).toBe('export class NewName {}\n')
+    expect(await readFile(join(root, 'src/new-name.ts'), 'utf8')).toBe('export class OldName {}\n')
+    expect(values.latest.changeRef).toBe(values.moved.changeRef)
     expect(values.reviewed.status).toBe('applied')
     expect(values.reviewed.diff).toContain('newCall(1)')
     expect(values.reviewed.diff).toContain('readSettings()')

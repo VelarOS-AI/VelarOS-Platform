@@ -89,13 +89,15 @@ export interface RuntimeInventory {
   /** 当前 Node 环境选择的 Skill。 */
   readonly skills: readonly RuntimeSkillHint[]
   /** 已匹配当前协议、依赖和授权的内置与宿主分支。 */
-  readonly branches?: readonly WorkflowBranch[]
+  readonly branches?: ReadonlyArray<WorkflowBranch & { readonly live?: true }>
   /** 各目录完整数量，超过展示数量时按需读取完整目录。 */
   readonly totals: {
     readonly capabilities: number
     readonly packages: number
     readonly skills: number
     readonly branches?: number
+    /** 由宿主本帧注入的分支数量，包含预算折叠项。 */
+    readonly liveBranches?: number
   }
   /** 当前 npm 快照身份与读取失败的诊断。 */
   readonly npm?: { readonly environment?: string; readonly error?: string }

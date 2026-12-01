@@ -18,6 +18,8 @@ import { isEmpty } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
+import { SearchActivityTitlePrefix, SearchModuleId } from '../../search/contract/constants.js'
+import type { SearchActivityStart, SearchResult } from '../../search/types.js'
 import type { ModelToolBinding } from '../types/model-tools.js'
 import type { ProgramLeaseState, ScriptControlReceipt } from '../types/runtime.js'
 import type { ScriptExecutionReceipt, ScriptSubmissionReceipt } from '../types/session.js'
@@ -633,13 +635,26 @@ export class RuntimeTrace implements RuntimeTraceApi {
       journal.set(executionId, await this.journal.list(this.sessionId, executionId))
     let remaining = maxChars
     const agentTasks = new Map<object, string>()
+    const searches = new Map<string, ContextRecord>()
+    for (const record of records)
+      if (record.title.startsWith(SearchActivityTitlePrefix))
+        searches.set(record.title.slice(SearchActivityTitlePrefix.length), record)
+    const searchStarts = new Map<object, { record: ContextRecord; start: SearchActivityStart }>()
     // 子任务的说明先占正文预算；大请求和日志不能把线程的身份说明挤成空字符串。
     for (const entries of journal.values())
       for (const invocation of entries) {
         const { binding, operation, input } = invocation.prepared
-        if (binding.moduleId !== 'velaros:agents' || !['start', 'resume'].includes(operation))
-          continue
-        const task = isPlainObject(input) ? (operation === 'start' ? input.task : input.input) : ''
+        const startRecord = searches.get(invocation.prepared.id)
+        let task: unknown
+        if (startRecord && binding.moduleId === SearchModuleId && operation === 'search') {
+          const body = await raw(startRecord)
+          if (isNull(body)) continue
+          const start: SearchActivityStart = JSON.parse(body)
+          searchStarts.set(invocation, { record: startRecord, start })
+          task = start.task
+        } else if (binding.moduleId === 'velaros:agents' && ['start', 'resume'].includes(operation))
+          task = isPlainObject(input) ? (operation === 'start' ? input.task : input.input) : ''
+        else continue
         const text = (isString(task) ? task : '').slice(
           0,
           Math.max(
@@ -822,6 +837,50 @@ export class RuntimeTrace implements RuntimeTraceApi {
     for (const item of dispatched) {
       if (!item.executionId) continue
       for (const invocation of journal.get(item.executionId) ?? []) {
+        const search = searchStarts.get(invocation)
+        if (search) {
+          const receipt = invocation.receipt
+          const report =
+            receipt?.outcome === 'succeeded' ? (receipt.value as SearchResult) : undefined
+          const execution = summaries.find(({ executionId }) => executionId === item.executionId)
+          const status =
+            receipt?.outcome === 'cancelled'
+              ? 'cancelled'
+              : receipt?.outcome === 'failed' || report?.status === 'failed'
+                ? 'failed'
+                : receipt?.outcome === 'succeeded'
+                  ? 'completed'
+                  : execution?.status === 'running' &&
+                      (snapshot?.task?.lease?.expiresAt ?? 0) > Date.now()
+                    ? 'running'
+                    : 'interrupted'
+          const answer = report
+            ? [
+                report.status === 'completed' ? '' : `${report.status}: ${report.stopReason}`,
+                ...report.findings.map(({ text }) => text),
+                ...report.gaps.map(({ detail }) => detail),
+              ]
+                .filter(Boolean)
+                .join('\n')
+            : ''
+          const answerText = answer.slice(0, Math.max(0, remaining))
+          remaining -= answerText.length
+          const startedAt = Date.parse(search.record.createdAt)
+          const settledAt = Date.parse(receipt?.lifecycle?.settledAt ?? '')
+          agents.push({
+            ...search.start,
+            startedAt,
+            executionId: item.executionId,
+            task: agentTasks.get(invocation) ?? '',
+            status,
+            error:
+              receipt?.error?.message ?? (report?.status === 'failed' ? report.stopReason : null),
+            answer: answerText,
+            answerTruncated: answerText.length < answer.length,
+            durationMs: Number.isFinite(settledAt) ? Math.max(0, settledAt - startedAt) : null,
+          })
+          continue
+        }
         const { binding, input, operation } = invocation.prepared
         const job: unknown = invocation.receipt?.value
         if (

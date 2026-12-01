@@ -186,8 +186,8 @@ export interface VelarosRuntimeOptions {
     readonly template?: boolean
   }>
   /**
-   * 宿主环境条目（如操作系统），每帧和运行时读的当地时间、时区一起放进 runtime.environment；
-   * 在帧尾，不影响前缀缓存。读取失败的那一帧只给时间。
+   * 宿主环境条目，每帧放进尾部的 runtime.environment。os 和 arch 缺省取运行时宿主。
+   * 时钟和已知的 Node 工作目录由运行时填写；宿主读取失败时仍提供这些默认项。
    */
   readonly environment?: () => Readonly<Record<string, string>>
   /** 恢复时固定的执行身份和授权范围；由宿主从已授权资源派生，不能取模型输入。 */
@@ -371,7 +371,7 @@ export interface RuntimeSessionContext {
   readonly instructions?: string
   /** 当前会话的独立 Node 工作环境。 */
   readonly node?: RuntimeNodeOptions
-  /** 当前会话每帧的资源环境信息。 */
+  /** 当前会话每帧的资源环境信息，替换宿主默认回调。 */
   readonly environment?: () => Readonly<Record<string, string>>
   /** 业务宿主为当前会话授权的长期记忆，可以用于主会话或已核验人员的子会话。 */
   readonly memory?: SessionMemoryAccess

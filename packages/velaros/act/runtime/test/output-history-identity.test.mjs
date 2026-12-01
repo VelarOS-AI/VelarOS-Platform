@@ -14,7 +14,7 @@ import { createTestRuntime as createRuntime } from './support/runtime-fixture.mj
 
 const signal = new AbortController().signal
 
-async function fixture(t) {
+async function fixture(t, promptLanguage = 'en') {
   const storage = localContextStorage({ path: ':memory:' })
   const requests = []
   const runtime = await createRuntime({
@@ -34,8 +34,18 @@ async function fixture(t) {
   const session = await runtime.openSession('s')
   await session.context.append({ kind: 'user', body: 'Inspect synthetic material.' })
   const programs = new ProgramContext('s', session.context, storage)
-  const recent = new RecentContext('s', session.context, storage)
-  const memory = new ContextMemory('s', session.context, storage, session.view, programs, recent)
+  const recent = new RecentContext('s', session.context, storage, promptLanguage)
+  const memory = new ContextMemory(
+    's',
+    session.context,
+    storage,
+    session.view,
+    programs,
+    recent,
+    undefined,
+    undefined,
+    promptLanguage
+  )
   const view = {
     id: 'output-history-identity',
     scope: { sessionId: 's', revision: 0 },
@@ -473,28 +483,30 @@ test('INV-69 body deduplication preserves collection diagnostics and reference m
   assertNoInternalProof(second)
 })
 
-test('INV-69 ordinary string partial history contributes its exact prefix without repeating it in a wider frame', async (t) => {
-  const f = await fixture(t)
-  const stdout = Array.from({ length: 450 }, (_, i) => `line-${i}: ${'x'.repeat(55)}\n`).join('')
-  const ref = await archiveRaw(f, stdout, true, 'text')
-  const first = await project(f, 20000, true)
-  const frozen = retained(first, ref)
-  const prior = JSON.parse(frozen.text.split('当次输出：\n').at(-1)).result.process.text
-  assert(prior.selection.shown > 1000 && prior.selection.shown < stdout.length)
-  const second = await project(f, 100000)
-  assert.equal(retained(second, ref).text, frozen.text, 'frozen history remains byte-identical')
-  const shown = current(second, ref)
-  const next = JSON.parse(shown.text).result.process.text
-  assert.equal(next.history?.shown, prior.selection.shown)
-  assert.equal(next.selection.from, prior.selection.shown)
-  assert.equal(
-    next.text,
-    stdout.slice(next.selection.from, next.selection.from + next.selection.shown)
-  )
-  assert(!shown.text.includes('line-0:'), 'already retained raw text must not be echoed')
-  assert.equal(shown.bodyInHistory, undefined, 'partial history is not proof of the entire value')
-  assert(shown.truncated)
-})
+for (const promptLanguage of ['en', 'zh']) {
+  test(`INV-69 ordinary string partial history contributes its exact prefix without repeating it (${promptLanguage})`, async (t) => {
+    const f = await fixture(t, promptLanguage)
+    const stdout = Array.from({ length: 450 }, (_, i) => `line-${i}: ${'x'.repeat(55)}\n`).join('')
+    const ref = await archiveRaw(f, stdout, true, 'text')
+    const first = await project(f, 20000, true)
+    const frozen = retained(first, ref)
+    const prior = JSON.parse(frozen.text).result.process.text
+    assert(prior.selection.shown > 1000 && prior.selection.shown < stdout.length)
+    const second = await project(f, 100000)
+    assert.equal(retained(second, ref).text, frozen.text, 'frozen history remains byte-identical')
+    const shown = current(second, ref)
+    const next = JSON.parse(shown.text).result.process.text
+    assert.equal(next.history?.shown, prior.selection.shown)
+    assert.equal(next.selection.from, prior.selection.shown)
+    assert.equal(
+      next.text,
+      stdout.slice(next.selection.from, next.selection.from + next.selection.shown)
+    )
+    assert(!shown.text.includes('line-0:'), 'already retained raw text must not be echoed')
+    assert.equal(shown.bodyInHistory, undefined, 'partial history is not proof of the entire value')
+    assert(shown.truncated)
+  })
+}
 
 for (const field of ['stdout', 'stderr']) {
   test(`INV-69 raw ${field} head-tail history preserves exact ranges and unread middle in wider frames`, async (t) => {

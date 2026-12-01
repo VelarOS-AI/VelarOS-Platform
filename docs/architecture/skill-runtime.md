@@ -85,6 +85,4 @@ flowchart TD
 
 ## 示例与验证
 
-`examples/skills/guided-review` 是纯说明目录；`semver-tools` 只安装标准 npm 包；`team-directory` 组合说明、资源和外部能力。后者的 service.json 由包作者填写实际组织目录端点，服务按 `q` 查询并返回 `[{"name":"…","email":"…"}]`。
-
-平台验收位于 `packages/velaros/skills/spec/acceptance.test.ts`。Desktop 另有真实受限宿主的 npm 安装测试、后台任务租约测试、可信 IPC 与取消测试，以及空 PATH 的运行资源和 ASAR 执行测试。
+平台验收见 [Skill 安装和调用测试](../../packages/velaros/skills/spec/acceptance.test.ts)，覆盖纯说明、标准 npm 包和外部目录能力三种安装方式。Desktop 还验收受限宿主的 npm 安装、后台租约、可信 IPC、取消、空 PATH 与 ASAR 执行。

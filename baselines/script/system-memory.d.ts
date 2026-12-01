@@ -20,11 +20,11 @@ declare module 'velaros:system-memory' {
   /** 供本轮参考的少量长期记忆。partial 表示部分归属暂时不可用，unavailable 表示均不可用。 */
   interface RecalledMemories {
     readonly status: 'completed' | 'partial' | 'unavailable'
-    readonly items: readonly {
+    readonly items: ReadonlyArray<{
       readonly id: string
       readonly text: string
       readonly scope: MemoryScopeKind
-    }[]
+    }>
   }
 
   /** 保存一条可跨会话复用的事实。text 最多 20000 个字符。更新时传召回得到的 id（最多 240 字符），维持原归属。只在用户指定不同归属时提供 scope。 */

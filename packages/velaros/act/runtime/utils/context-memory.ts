@@ -19,6 +19,7 @@ import type { ContextMemoryPolicy, MemoryFrameDisplay, MemoryFrameResult } from 
 import type { SegmentFeedback, SegmentHistory, SegmentOutputProof } from '../types/segment.js'
 
 import { decisionStateProjection } from './decision-state.js'
+import { inventoryForFrame } from './inventory.js'
 import { nodeFrameState, nodeGoalState } from './node-context.js'
 import { prompt } from './prompts.generated.js'
 import { ActRuntimeTuning } from './tuning.js'
@@ -497,13 +498,19 @@ function maintenanceDisplay(current: unknown, previous: unknown): unknown {
   return display
 }
 
-/** 当前观察和显式历史片段独立交付；超限只给真实缺口，不引用上轮动态正文冒充本轮送达。 */
-export function memoryObservation(
+/** 实时环境、宿主分支和观察每帧重新交付。观察超限时仍保留实时运行状态。 */
+export function memoryFrameTail(
   body: string,
   promptLanguage?: 'en' | 'zh'
 ): { dynamic?: ModelDynamicInput; limited: boolean } {
   const frame = JSON.parse(body)
   const observation = frame.partitions.observation
+  const { environment, executionTime, inventory } = frame.partitions.runtime ?? {}
+  const liveInventory = inventoryForFrame(inventory, true)
+  const runtime =
+    environment || executionTime || liveInventory
+      ? { environment, executionTime, inventory: liveInventory }
+      : undefined
   if (
     !observation?.sourceRef &&
     !observation?.resultRef &&
@@ -511,7 +518,13 @@ export function memoryObservation(
     !observation?.availability &&
     !observation?.dynamicExchanges?.length
   )
-    return { limited: false }
+    return {
+      dynamic: runtime && {
+        id: frame.frameId,
+        text: JSON.stringify({ origin: 'runtime-state', runtime }),
+      },
+      limited: false,
+    }
   const current: Record<string, unknown> = {
     sourceRef: observation.sourceRef,
     resultRef: observation.resultRef,
@@ -543,7 +556,7 @@ export function memoryObservation(
         ).slice(0, 256)
       : undefined,
   }
-  const payload: Record<string, unknown> = {
+  let payload: Record<string, unknown> = {
     origin: 'runtime-observation',
     current,
     history: observation.history,
@@ -574,7 +587,7 @@ export function memoryObservation(
   }
   if (text.length > ObservationLimits.maxChars) {
     limited = true
-    text = JSON.stringify({
+    payload = {
       origin: 'runtime-observation',
       current: {
         sourceRef: observation.sourceRef,
@@ -586,8 +599,9 @@ export function memoryObservation(
         omitted: ['safety', 'changes', 'body'],
         advice: prompt(promptLanguage, 'context.observation.diagnostics-limit'),
       },
-    })
+    }
   }
+  text = JSON.stringify(runtime ? { ...payload, runtime } : payload)
   return { dynamic: { id: frame.frameId, text, exchanges: observation.dynamicExchanges }, limited }
 }
 
@@ -679,7 +693,16 @@ export function memoryProofCarriers(
 /** 一帧按展示口径整理好的当前状态与正文身份。 */
 function frameDisplay(body: string, promptLanguage?: 'en' | 'zh'): MemoryFrameDisplay {
   const frame = JSON.parse(body)
-  const { task, workspace, observation, recent, runtime } = frame.partitions
+  const { task, workspace, observation, recent } = frame.partitions
+  const {
+    environment: _environment,
+    executionTime: _executionTime,
+    inventory,
+    ...runtime
+  } = frame.partitions.runtime
+  runtime.inventory = inventoryForFrame(inventory, false)
+  if (isPlainObject(frame.memoryStatus.footprint))
+    frame.memoryStatus.footprint.runtime = JSON.stringify(runtime).length
   const { source, text, blocks: _blocks, ...observed } = observation
   const { notes, ...workspaceState } = workspace
   const taskDisplay = {

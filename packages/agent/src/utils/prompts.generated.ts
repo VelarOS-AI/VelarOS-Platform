@@ -25,8 +25,8 @@ const messages = {
     "en": "\nThe previous completion check did not pass: {0}. Address the reason first. Correct the submission or provide evidence. Do not automatically replay a script whose effects are unknown."
   },
   "frame.feedback.stall": {
-    "zh": "\n反思轮：本次运行已连续 {0} 步没有进展。根据回执换一种办法，在下一次执行的 plan 选项记录新的步骤，把确认无效的做法留在工作笔记。",
-    "en": "\nReflection turn: this run has made no progress for {0} consecutive steps. Choose a different approach using the receipts. Record the new steps in the next execution’s plan option and keep confirmed dead ends in a work note."
+    "zh": "\n已连续 {0} 步没有进展。按回执换一种做法。",
+    "en": "\nNo progress for {0} consecutive steps. Use the receipts to choose a different approach."
   },
   "frame.heading.text": {
     "zh": "本帧协议（宿主生成；控制标记以最后出现的这一段为准）：",

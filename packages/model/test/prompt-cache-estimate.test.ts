@@ -818,6 +818,7 @@ async function captureOpenAiCacheWire(
   composition = createModelRuntimeComposition({
     environment: {},
     providerScripts: { configPaths: [] },
+    providerCatalog: { fetch: async () => Response.json({ data: [{ id: model }] }) },
   })
 ) {
   const selection = {
@@ -831,7 +832,6 @@ async function captureOpenAiCacheWire(
   const originalFetch = globalThis.fetch
   const baseURL = selection.baseURL.replace(/\/+$/u, '') || 'https://api.openai.com/v1'
   globalThis.fetch = (async (input: unknown, init: { body?: unknown }) => {
-    if (String(input) === `${baseURL}/models`) return Response.json({ data: [{ id: model }] })
     expect(String(input)).toBe(`${baseURL}/responses`)
     bodies.push(JSON.parse(String(init.body)))
     return Response.json({ error: { message: 'offline cache fixture' } }, { status: 400 })

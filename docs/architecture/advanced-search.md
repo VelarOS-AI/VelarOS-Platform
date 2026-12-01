@@ -1,11 +1,11 @@
 # 高级搜索：正式运行链路
 
-搜索是普通脚本能力。主模型在 execute 中调用 `velaros:search.search`；搜索模型使用同一个 ScriptAct 文本协议、Agent Loop、脚本执行器与存储，使用统一五分区上下文，缺省配置较大的近期历史窗口。Runtime 校验真实来源、控制预算和发布报告。完整上下文设计见 [长程上下文：段内只追加，按剩余轮数封段](long-running-context.md)。
+主模型在 execute 中调用 `velaros:search.search`，搜索子任务复用 ScriptAct 的 Agent Loop、执行器和上下文存储。Runtime 核验来源、计量并发布报告。完整上下文设计见 [长程上下文](long-running-context.md)。
 
 ## 调用和返回
 
 ```js
-import {search, read} from 'velaros:search';
+import {search} from 'velaros:search';
 import {output} from 'velaros';
 const report = await search({query:'寻找登录状态恢复路径', profile:'standard'});
 output(report);
@@ -21,7 +21,9 @@ search 是 execute-only，由 Kernel 的 allowedModes 校验真实入口，别�
 
 ## 搜索内部
 
-搜索只获得 `velaros:evidence` 与 `velaros:system` 的 modules、memory（本地投影，没有 organize）。模块发现和真实派发按同一允许范围检查。它通过 `evidence.query({source,query,limit?})` 获取候选，通过 `evidence.read({target,maxBytes?})` 获得证据 ID、原文引用与版本。Sources 复用 ContextSourcePort，EvidenceAccess 统一 authorize/read/hash/version 规则。
+高级检索沿用宿主的脚本执行策略，提示要求通过 `velaros:evidence` 只读取证。文件和进程权限取决于宿主配置，证据访问和报告交付由 Runtime 校验。
+
+搜索子任务通过 `velaros:evidence` 获取候选和原文，`velaros:system` 提供当前授权的运行工具，例如用 `materials` 读取本会话归档。工作树、模块发现和派发按同一会话授权过滤，跨会话的长期记忆仅在业务会话装配。证据读取返回 ID、原文引用和版本，由 EvidenceAccess 核验。
 
 搜索以 blobs/execute/done 维护和运行脚本，默认 retain:'task'。每次接受的响应和真实结果进入同一对象存储中的有序历史。交付用 `velaros:evidence` 的 `report`：入参类型就是报告合同，交付前先过 typecheck，引用没读过的证据 ID 当场拒绝，最后一轮收尾时它仍然可用：
 
@@ -40,7 +42,7 @@ await report({
 
 宿主装配 `search:{model,defaultProfile,profiles,contextPolicy?}`。档位名称自由配置；每个 SearchProfile 明确 modelCalls、modelTokens、finalizationTokens、timeoutMs、callTimeoutMs、finalizationMs、outputTokens、projectionChars、sourceQueries、candidates、reads、readBytes，可配置 noProgressRounds 和 publicationMs；publicationMs 为最后来源核验与本地发布预留时间，缺省 1000ms。
 
-至少预留最后一次调用和 finalizationTokens。预留先进入父任务共享账本，其他并发搜索不能占用；提前完成释放未使用的收尾预留。探索前检查调用、token、时间和来源额度，最后机会在请求中明确提示交付现有证据、未解点和后续建议，能力门关闭新增探索。每个 Provider 尝试、修复和维护均计费。
+至少预留最后一次调用和 finalizationTokens，提前交付时释放未使用的预留。收尾关闭新探索；请求缩窗时，证据目录按本次投影预算重算，回执和已读证据都留在归档。每个 Provider 尝试、修复和维护均计入共享账本。
 
 单次 Provider 调用有独立取消截止，忽略取消的驱动也不能让 Agent 无限等待。搜索绝对期限取自身档位与已知父期限的较小值；父取消随时生效。预算不足或模型异常时从已有状态形成 partial/failed，不用额外模型补写结论。缺失的 Provider 用量标为 null。
 
@@ -58,11 +60,8 @@ await report({
 
 ## 接入文件与验收
 
-ComposedRuntime 装配 AdvancedSearch；AdvancedSearch 建立共享 RuntimeSession；SearchActivation 管理档位、来源预算与报告；ContextMemory 组装五分区，RecentContext 管理近期历史，memory 维护 workspace 中的搜索笔记。所有模型调用仍通过 ActLoop 和 ProviderRequestCompiler。SearchModule/EvidenceModule 定义模型操作，StandardModules 汇总装配。
+ComposedRuntime 装配 AdvancedSearch，后者使用 RuntimeSession 建立搜索子任务。SearchActivation 管理来源预算和报告，ContextMemory 与 RecentContext 提供上下文和历史。调用经过 ActLoop 和 ProviderRequestCompiler。
 
 机制验收位于 `packages/velaros/act/runtime/test/advanced-search.test.mjs` 与 `context-management.test.mjs`，包含正式能力调用、存储、执行、续查、范围拒绝、最后一轮、并发预算、模型挂起、输入归档、材料引用、检查点和多模态编码。真实模型质量评估需要宿主提供模型配置。
-
-异常收尾和预算派发边界见 [高级搜索：正式运行链路](advanced-search.md)。
-
 
 `profiles()` 返回 `{name, default, limits}`，档位预算由宿主决定。`read({ref,mode:"snapshot"})` 返回保存正文的 `text/offset/totalChars`；`mode:"current"` 返回 `items`，每项用 `ok` 区分真实正文与缺口，`complete` 说明选择范围是否完整。两种读取都不会发起模型调用。

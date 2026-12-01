@@ -80,7 +80,8 @@ export class ContextMaintenanceState implements ContextMaintenanceStateApi {
     private readonly id: string,
     private readonly storage: ContextStorage,
     private readonly preview?: ContextCandidateValidator,
-    private readonly scope: 'current' | 'volume' = 'current'
+    private readonly scope: 'current' | 'volume' = 'current',
+    private readonly promptLanguage?: 'en' | 'zh'
   ) {}
 
   private async version(state: ContextState): Promise<string> {
@@ -209,7 +210,7 @@ export class ContextMaintenanceState implements ContextMaintenanceStateApi {
         })),
       }
     }
-    const recent = new RecentContext(this.id, context, this.storage)
+    const recent = new RecentContext(this.id, context, this.storage, this.promptLanguage)
     const latest = (await recent.volumes(signal)).at(-1)
     const ledgers = await recent.ledgers(signal)
     const baseRevision = await this.version(state)
@@ -618,10 +619,20 @@ export class ContextMaintenanceState implements ContextMaintenanceStateApi {
       const state = await this.current(snapshot, signal, true)
       const staged = new ContextPatchStore(this.id, this.storage, state)
       const context = createContextRuntime({ sessionId: this.id, storage: staged })
-      const programs = new ProgramContext(this.id, context, staged)
-      const recent = new RecentContext(this.id, context, staged)
+      const programs = new ProgramContext(this.id, context, staged, undefined, this.promptLanguage)
+      const recent = new RecentContext(this.id, context, staged, this.promptLanguage)
       const view = createContextView({ sessionId: this.id, storage: staged, context, sources: [] })
-      const memory = new ContextMemory(this.id, context, staged, view, programs, recent)
+      const memory = new ContextMemory(
+        this.id,
+        context,
+        staged,
+        view,
+        programs,
+        recent,
+        undefined,
+        undefined,
+        this.promptLanguage
+      )
       try {
         if (patch.active) {
           const visible: ContextRef[] = []

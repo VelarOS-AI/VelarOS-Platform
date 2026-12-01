@@ -419,13 +419,14 @@ test('INV-63 a new header before closure names the active declaration and exact 
       }
     )
   }
-  assert(chineseDecoder(marker).instructions.includes('blobs 原文结束后也必须'))
+  assert.match(chineseDecoder(marker).instructions.split('\n')[0], /允许：blobs,/)
   assert.match(
-    chineseDecoder(marker, { names: { blobs: 'raw', execute: 'run' } }).instructions,
-    /先用 raw\("名称"\) 声明，再提交读取它的程序/
+    chineseDecoder(marker, { names: { blobs: 'raw', execute: 'run' } }).instructions.split('\n')[0],
+    /允许：raw,.*run/
   )
-  assert(
-    !chineseDecoder(marker, { allowed: ['execute'] }).instructions.includes('原文结束后也必须')
+  assert.doesNotMatch(
+    chineseDecoder(marker, { allowed: ['execute'] }).instructions.split('\n')[0],
+    /\bblobs\b/
   )
 })
 
@@ -437,7 +438,8 @@ test('normal work instructions begin with an allowed control and honor custom na
     const decoder = chineseDecoder(marker, { allowed, names })
     assert.equal(decoder.instructions.split(`\n${marker} ${expected}()\n`).length - 1, 1)
     assert.doesNotMatch(decoder.instructions, /output\(1\)/)
-    assert.match(decoder.instructions, /省略执行前的进度说明/)
+    assert.match(decoder.instructions.split('\n')[0], /允许/)
+    assert.equal(decoder.instructions.split('\n')[1], `${marker} ${expected}()`)
   }
   assert.doesNotMatch(chineseDecoder(marker, { allowed: ['done'] }).instructions, /继续工作时/)
 })

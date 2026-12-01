@@ -14,6 +14,8 @@ import { reservedModelStream } from '../utils/model-budget.js'
 
 /** 与 Kernel 驱动一致，附加父任务预算的内部驱动。 */
 export interface BudgetedModelDriverApi extends ModelDriver {
+  /** 实际派发前调用宿主回调。 */
+  readonly dispatchAware: true
   /** 继承实际模型的原生工具传输能力。 */
   readonly nativeTools: boolean
   /** 取消迟到派发，等待已开始的父预算结算。 */

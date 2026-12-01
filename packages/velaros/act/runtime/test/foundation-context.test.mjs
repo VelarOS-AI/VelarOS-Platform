@@ -963,15 +963,17 @@ test('handoff: mechanical recovery keeps current questions and original evidence
   await f.task.begin(goal.ref)
   await f.task.startStep('handoff-plan', signal())
   await f.task.updateCapsule({ nextObjective: 'Verify the serializer', decisions: ['Keep API'] })
-  await f.context.append({
-    kind: 'checkpoint',
-    title: 'context:volume-narrative',
-    body: JSON.stringify({
-      volume: goal.ref,
+  const volume = await f.recent.seal(0, goal.sequence, signal())
+  await f.recent.narrate(
+    volume,
+    {
+      summary: 'Investigate the serializer failures',
+      evidence: [],
       unresolved: ['First failure', 'Second failure'],
       negativeAttempts: [],
-    }),
-  })
+    },
+    signal()
+  )
   const active = new ActiveContext('s', f.context, f.storage)
   const before = await active.read(signal())
   const result = await f.context.append({

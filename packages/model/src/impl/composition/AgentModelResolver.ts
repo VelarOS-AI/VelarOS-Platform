@@ -195,14 +195,15 @@ class AgentModelResolver implements AgentModelResolverApi {
         )
       : undefined
     input.signal?.throwIfAborted()
-    const catalogInputModalities = this.providers
-      .requireCatalog(input.providerId)
-      .models.find((candidate) => candidate.id === resolvedModel.model)?.inputModalities
+    const declaredModels =
+      this.providers.requireOperationalManifest(input.providerId).providerScript?.models ??
+      this.providers.requireCatalog(input.providerId).models
+    const declaredModel = declaredModels.find((candidate) => candidate.id === resolvedModel.model)
     const catalogContextWindow = resolveProviderScriptContextWindow({
       providerId: input.providerId,
       runtimeModel,
       metadata: providerScriptMetadata,
-      catalogContextWindow: discoveredModel?.contextWindow,
+      catalogContextWindow: discoveredModel?.contextWindow ?? declaredModel?.contextWindow,
     })
     const contextWindow =
       input.providerId === OllamaProviderId
@@ -251,7 +252,7 @@ class AgentModelResolver implements AgentModelResolverApi {
       supportedInputModalities:
         providerScriptMetadata?.inputModalities ??
         discoveredModel?.inputModalities ??
-        catalogInputModalities ??
+        declaredModel?.inputModalities ??
         UnknownModelInputModalities,
       mediaGenerator: mediaKind
         ? new MediaGeneration(

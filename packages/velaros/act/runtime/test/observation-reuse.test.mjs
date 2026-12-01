@@ -149,7 +149,7 @@ async function fixture(t, stream, options = {}) {
     observation,
     programs: new ProgramContext('s', session.context, storage),
   })
-  await session.observe({ source })
+  if (session.executionRunner.observationSupport().available) await session.observe({ source })
   f.reopen = async (generation) => {
     await f.runtime.close()
     if (generation) module.binding = { ...module.binding, generation }
@@ -185,7 +185,7 @@ const completed = (events) =>
   assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
 
 test(
-  'a host without default read-only confinement archives failed observations without executing or reusing them',
+  'a host without default read-only confinement rejects observation before registration',
   {
     skip: platformHasDefaultConfinement
       ? 'This host has a default read-only backend; real collection is covered below.'
@@ -214,16 +214,15 @@ test(
     const program = { source: rejectedSource, input }
     f.register(program)
     f.image = true
-    await f.session.observe(program)
+    await assert.rejects(f.session.observe(program), { code: 'UNAVAILABLE' })
     assert.equal((await collect(f, 'Read safely', controller.signal)).at(-1).status, 'cancelled')
     assert.equal(f.frames.length, 2)
-    assert.notEqual(f.frames[0].observation.resultRef, f.frames[1].observation.resultRef)
     await f.reopen()
     completed(await collect(f, 'Continue after restart'))
     assert.equal(f.reads, 0)
     assert.equal(connections, 0)
     await assert.rejects(readFile(input.file), { code: 'ENOENT' })
-    assert(f.frames.every((frame) => frame.observation.freshness.status !== 'reused'))
+    assert.equal(f.probes.length, 0)
     const traces = (await f.runtime.trace('s', { fullContent: true, limit: 8 })).turns
     assert.equal(traces.length, 3)
     for (const trace of traces) {
@@ -232,25 +231,14 @@ test(
       const frameRecord = trace.records.find((record) => record.ref.id === request.frameRef.id)
       const frame = JSON.parse(frameRecord.body)
       assert.equal(frameRecord.title, `context:frame:${frame.frameId}`)
-      const sourceRecord = trace.records.find(
-        (record) => record.ref.id === frame.observation.sourceRef
-      )
-      const saved = JSON.parse(sourceRecord.body)
-      assert.equal(saved.source, rejectedSource)
-      assert.deepEqual(saved.input, input)
-      const resultRecord = trace.records.find(
-        (record) => record.ref.id === frame.observation.resultRef
-      )
-      const result = JSON.parse(resultRecord.body)
-      assert.equal(result.result.failed.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
-      assert.equal(result.result.process, undefined)
-      assert.equal(result.attachments, undefined)
-      assert.equal(trace.observation.run.status, 'failed')
-      assert.equal(trace.observation.run.source, rejectedSource)
-      assert.equal(trace.observation.run.failure.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
-      assert.equal(trace.invocations.length, 0)
+      assert.equal(trace.observation.registration, null)
+      assert.equal(trace.observation.run, null)
     }
     for (const request of f.requests) {
+      const { observation } = runtimeFrame(request)
+      assert.equal(observation.sourceRef, null)
+      assert.equal(observation.resultRef, null)
+      assert.equal(observation.availability.available, false)
       assert.equal(request.images?.length ?? 0, 0)
       for (const message of modelRequestEncoder.messages(request))
         if (Array.isArray(message.content))
@@ -473,6 +461,7 @@ test(
       {
         runner: {
           environment: 'node',
+          observationSupport: () => ({ available: true }),
           async run() {
             runs++
             throw new AppError('INVARIANT', 'The cancelled probe must not start a program')

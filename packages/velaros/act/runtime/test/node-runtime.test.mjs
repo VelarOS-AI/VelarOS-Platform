@@ -26,7 +26,7 @@ import {
   createNodeExecutionEnvironment,
   createNodeRuntime,
 } from '../../../dist/act/runtime/node.js'
-import { memoryObservation, memoryPrompt } from '../../../dist/act/runtime/utils/context-memory.js'
+import { memoryFrameTail, memoryPrompt } from '../../../dist/act/runtime/utils/context-memory.js'
 import { platformWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
 import { createEnvironmentRegistry } from '../../../dist/act/system/index.js'
 import { createLocalShellHost } from '../../../dist/execution/local.js'
@@ -39,6 +39,7 @@ import {
   skillComposition,
 } from '../../../dist/skills/index.js'
 
+import { historyEntries } from './support/model-turn.mjs'
 import { withProjectFixture } from './support/project-fixture.mjs'
 import {
   createTestRuntime as createRuntime,
@@ -279,6 +280,10 @@ for (const explicit of [false, true])
     assert.equal(events.at(-1).status, 'completed')
     assert.equal(requests.length, 10)
     assert.equal(await readFile(join(f.cwd, 'calls.txt'), 'utf8'), '1,2,3,4,5,6,7,8,9,')
+    const firstResult = historyEntries(requests[1]).find(
+      (item) => item.origin === 'runtime-execution'
+    )
+    assert(firstResult?.ref)
     let retained = 0
     let rebuilt = 0
     const content = (request) => {
@@ -301,25 +306,32 @@ for (const explicit of [false, true])
       const frame = JSON.parse(request.materials.find((m) => m.origin === 'runtime-view').text)
       assert.equal(frame.partitions.runtime.decision.missing?.length ?? 0, 0)
       if (index) {
+        const sealed = frame.partitions.recent.historyState.from >= firstResult.sequence
         const delivered = [
           request.compiledPrompt,
           ...request.history.map((m) =>
             typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
           ),
         ].join('\n')
-        assert(
-          delivered.includes(evidence.replaceAll('\n', '\\n')) || delivered.includes(evidence),
-          `source body at request ${index + 1}`
-        )
+        if (!sealed)
+          assert(
+            delivered.includes(evidence.replaceAll('\n', '\\n')) || delivered.includes(evidence),
+            `source body at request ${index + 1}`
+          )
         assert.equal(
           request.history.filter((m) => m.toolExchange?.calls.some((c) => c.id === 'step-1'))
             .length,
-          1
+          sealed ? 0 : 1
         )
       }
     }
     assert(retained > 0, 'Accepted wire prefixes remain inside each state window')
     assert(rebuilt > 0, 'Independent state budget rebuilds before total capacity is exhausted')
+    const recalled = await session.execute({
+      source: `import {materials} from 'velaros:system';export default await materials.read({ref:${JSON.stringify(firstResult.ref)}});`,
+    })
+    assert(recalled.checked && !recalled.result.failed, JSON.stringify(recalled))
+    assert(recalled.rawValue.text.includes(evidence.replaceAll('\n', '\\n')))
   })
 
 for (const explicit of [true, false])
@@ -390,6 +402,11 @@ for (const explicit of [true, false])
       environment: () => ({ changingState: `revision-${++revision}` }),
     })
     owned.runtime = runtime
+    runtime.registerWorkflow('wire-test', () =>
+      bodies.length < 2
+        ? [{ id: 'review', stage: 'verify', when: `Review resource-${revision}` }]
+        : []
+    )
     const session = await runtime.openSession('prompt-cache')
     const events = []
     for await (const event of session.submit('Print the requested result and finish.'))
@@ -406,19 +423,29 @@ for (const explicit of [true, false])
       JSON.parse(
         JSON.stringify(value, (key, item) => (key === 'prompt_cache_breakpoint' ? undefined : item))
       )
-    assert.deepEqual(
-      withoutMarks(second.input.slice(0, first.input.length)),
-      withoutMarks(first.input)
-    )
-    for (let index = 1; index < bodies.length; index++) {
-      const previous = bodies[index - 1]
+    let previousPrefix
+    for (let index = 0; index < bodies.length; index++) {
       const current = bodies[index]
       assert.equal(current.prompt_cache_key, first.prompt_cache_key)
       assert.deepEqual(current.tools, first.tools)
-      assert.deepEqual(
-        withoutMarks(current.input.slice(0, previous.input.length)),
-        withoutMarks(previous.input)
+      const liveIndex = current.input.findIndex((item) =>
+        JSON.stringify(item).includes('changingState')
       )
+      assert.ok(liveIndex > 0)
+      const liveState = JSON.stringify(current.input[liveIndex])
+      assert.match(liveState, new RegExp(`revision-${index + 1}`))
+      assert.match(liveState, /executionTime|runWindowDeadline/)
+      assert.match(liveState, /localTime/)
+      if (index < 2) assert.match(liveState, new RegExp(`resource-${index + 1}`))
+      else assert.doesNotMatch(liveState, /wire-test\/review|resource-/)
+      assert.equal(
+        current.input.filter((item) => /changingState|wire-test\/review/.test(JSON.stringify(item)))
+          .length,
+        1
+      )
+      const prefix = withoutMarks(current.input.slice(0, liveIndex))
+      if (previousPrefix) assert.deepEqual(prefix.slice(0, previousPrefix.length), previousPrefix)
+      previousPrefix = prefix
     }
     const system = JSON.stringify(
       first.input.filter((item) => ['system', 'developer'].includes(item.role))
@@ -433,7 +460,6 @@ for (const explicit of [true, false])
     assert(!system.includes('revision-'))
     assert(!system.includes('apply_patch'))
     assert(!system.includes('declare module'))
-    assert(JSON.stringify(bodies.at(-1).input.at(-1)).includes(`revision-${revision}`))
     const result = second.input.find((item) => item.type === 'function_call_output')
     assert(JSON.stringify(result.output).includes('observed-native-output'))
     assert.equal(JSON.stringify(result.output).includes('prompt_cache_breakpoint'), explicit)
@@ -686,15 +712,18 @@ test('native decoder rejects ungranted Shell and honors configured response budg
   const decoder = new NativeTurnDecoder({ allowed: ['execute', 'done'], maxBlocks: 1 })
   assert.throws(
     () => decoder.acceptTool({ id: 'shell', name: 'shell', input: { code: 'true' } }),
-    /原生执行入口/
+    /native tool is unavailable/
   )
   decoder.reset()
   decoder.acceptTool({ id: 'one', name: 'exec', input: { code: 'console.log(1)' } })
   assert.throws(
     () => decoder.acceptTool({ id: 'two', name: 'exec', input: { code: 'console.log(2)' } }),
-    { code: 'SCRIPT_PROTOCOL', message: /调用数量超过预算/ }
+    { code: 'SCRIPT_PROTOCOL', message: /control operation limit/ }
   )
-  assert.throws(() => new NativeTurnDecoder({ maxChars: 8 }).push('ninechars'), /超过协议字符预算/)
+  assert.throws(
+    () => new NativeTurnDecoder({ maxChars: 8 }).push('ninechars'),
+    /protocol character limit/
+  )
 })
 
 test('INV-10 native executions honor the common segment, task and finite retention policy', () => {
@@ -777,16 +806,17 @@ test('INV-10 native result leases survive their configured scope without re-exec
           finalResults.find((result) => result.ref === firstRef).remainingTurns,
           duration ?? 'segment'
         )
-      const wires = requests.map((request) =>
-        modelRequestEncoder
-          .messages(request)
+      const wires = requests.map((request) => {
+        const { messages, retainablePrefixLength } = modelRequestEncoder.layout(request)
+        return messages
+          .slice(0, retainablePrefixLength)
           .map(({ role, content, toolExchange, toolResult }) => ({
             role,
             content,
             toolExchange,
             toolResult,
           }))
-      )
+      })
       const exchange = wires[1].find((message) =>
         message.toolExchange?.calls.some((call) => call.id === 'step-1')
       ).toolExchange
@@ -1466,10 +1496,8 @@ test('runtime delivers native output to the next model turn with a small standar
     .instructionManifest()
     .blocks.find(({ id }) => id === 'platform.runtime.workflow').text
   assert.equal(requests[0].instructions.split(workflow).length, 2)
-  // 临时工作目录由测试宿主决定，测量常驻说明时统一路径长度。
-  const cwdEntry = `cwd:${JSON.stringify(f.cwd)}`
-  assert.ok(requests[0].instructions.includes(cwdEntry))
-  const baseInstructions = requests[0].instructions.replace(cwdEntry, 'cwd:"<workspace>"')
+  assert.ok(!requests[0].instructions.includes(JSON.stringify(f.cwd)))
+  const baseInstructions = requests[0].instructions
   assert.ok(
     baseInstructions.length <=
       instructionReview.maxChars + instructionReview.nativeToolExampleChars,
@@ -1481,12 +1509,10 @@ test('runtime delivers native output to the next model turn with a small standar
   assert.equal(originalFrame.presentation, 'node')
   assert.ok(originalFrame.partitions.observation.read)
   const support = f.node.observationSupport()
-  if (support.available) assert.equal(requests[0].dynamic, undefined)
-  else {
-    assert.ok(requests[0].dynamic)
-    assert.deepEqual(JSON.parse(requests[0].dynamic.text).current.availability, support)
-    assert.ok(requests[0].dynamic.text.length <= ObservationLimits.defaultChars)
-  }
+  const live = JSON.parse(requests[0].dynamic.text)
+  assert.equal(live.runtime.environment.cwd, f.node.cwd)
+  if (support.available) assert.equal(live.current, undefined)
+  else assert.deepEqual(live.current.availability, support)
   const ordinaryFrame = structuredClone(originalFrame)
   delete ordinaryFrame.presentation
   const compact = memoryPrompt(JSON.stringify(originalFrame))
@@ -1567,7 +1593,7 @@ test('runtime delivers native output to the next model turn with a small standar
     assert.ok(recovered.includes(important), important)
   assert.ok(!recovered.includes('observation-protection-missing'))
   assert.ok(!recovered.includes('observation-failure-detail-'))
-  const projectedObservation = memoryObservation(JSON.stringify(recovery))
+  const projectedObservation = memoryFrameTail(JSON.stringify(recovery))
   assert.ok(projectedObservation.dynamic)
   assert.equal(projectedObservation.dynamic.id, recovery.frameId)
   assert.ok(projectedObservation.dynamic.text.length <= ObservationLimits.defaultChars)
@@ -1689,8 +1715,8 @@ test('host filenames remain stable across catalog order and declarations are ord
     const files=await readdir(root);
     const docs=await readFile(join(root,files.find(name=>name.includes('example')&&name.endsWith('.d.ts'))),'utf8');
     const index=JSON.parse(await readFile(join(root,'index.json'),'utf8')).capabilities;
-    const client=await readFile(join(root,index.find(item=>item.module==='example:host').client),'utf8');
     const publicEntry=index.find(item=>item.module==='example:public'&&item.member==='shared');
+    const client=await readFile(join(root,publicEntry.client),'utf8');
     const directDocs=await readFile(publicEntry.documentationPath,'utf8');
     const directOperation=await readFile(publicEntry.operationPaths.read,'utf8');
     console.log(JSON.stringify({index,docs,client,directDocs,directOperation}));
@@ -1733,13 +1759,11 @@ test('host filenames remain stable across catalog order and declarations are ord
     const publicEntry = data.index.find(
       (item) => item.module === 'example:public' && item.member === 'shared'
     )
-    const internalEntry = data.index.find((item) => item.module === 'example:host')
     assert.equal(publicEntry.namespace, 'example:host')
-    assert.equal(publicEntry.documentation, internalEntry.documentation)
-    assert.equal(publicEntry.operationDirectory, internalEntry.operationDirectory)
+    assert.ok(!data.index.some((item) => item.module === 'example:host'))
     assert.deepEqual(publicEntry.operations, ['read'])
     assert(!data.index.some((item) => item.member === 'denied'))
-    catalogs.push(data.index.find((item) => item.module === 'example:host').client)
+    catalogs.push(publicEntry.client)
   }
   assert.equal(catalogs[0], catalogs[1])
 })
@@ -2071,6 +2095,11 @@ test('runtime observation uses real Node and retains structured input and output
   const source =
     "import {input} from 'velaros:program';import {output} from 'velaros';import {writeFile} from 'node:fs/promises';let writeDenied=false;try{await writeFile('observation-write.txt','bad')}catch{writeDenied=true}output({node:typeof process.versions.node,value:input.value,writeDenied})"
   const input = { value: 42 }
+  if (!platformHasDefaultConfinement) {
+    await assert.rejects(session.observe({ source, input }), { code: 'UNAVAILABLE' })
+    await assert.rejects(readFile(join(f.cwd, 'observation-write.txt')), { code: 'ENOENT' })
+    return
+  }
   const published = await session.observe({ source, input })
   assert.equal(published.status, 'updated', JSON.stringify(published))
   for await (const event of session.submit('Verify the observation')) void event
@@ -2082,30 +2111,23 @@ test('runtime observation uses real Node and retains structured input and output
   const frameRecord = trace.records.find((record) => record.ref.id === request.frameRef.id)
   const frame = JSON.parse(frameRecord.body)
   assert.equal(frameRecord.title, `context:frame:${frame.frameId}`)
-  const sourceRecord = trace.records.find((record) => record.ref.id === frame.observation.sourceRef)
-  const resultRecord = trace.records.find((record) => record.ref.id === frame.observation.resultRef)
+  const observation = frame.partitions.observation
+  const sourceRecord = trace.records.find((record) => record.ref.id === observation.sourceRef)
+  const resultRecord = trace.records.find((record) => record.ref.id === observation.resultRef)
   const saved = JSON.parse(sourceRecord.body)
   assert.equal(saved.source, source)
   assert.deepEqual(saved.input, input)
   assert.equal(trace.observation.run.source, source)
   const result = JSON.parse(resultRecord.body)
   assert.equal(result.mode, 'observe')
-  if (platformHasDefaultConfinement) {
-    assert.match(observed, /42/)
-    assert.match(observed, /string/)
-    assert.equal(trace.observation.run.status, 'succeeded')
-    assert.deepEqual(result.output.blocks[0].value, {
-      node: 'string',
-      value: 42,
-      writeDenied: true,
-    })
-  } else {
-    assert.match(observed, /SHELL_CONFINEMENT_UNAVAILABLE/)
-    assert.equal(trace.observation.run.status, 'failed')
-    assert.equal(trace.observation.run.failure.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
-    assert.equal(result.result.failed.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
-    assert.equal(result.result.process, undefined)
-  }
+  assert.match(observed, /42/)
+  assert.match(observed, /string/)
+  assert.equal(trace.observation.run.status, 'succeeded')
+  assert.deepEqual(result.output.blocks[0].value, {
+    node: 'string',
+    value: 42,
+    writeDenied: true,
+  })
   await assert.rejects(readFile(join(f.cwd, 'observation-write.txt')), { code: 'ENOENT' })
 })
 
@@ -2194,7 +2216,9 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     runtimeImport: pkg.runtimeImport,
     error: pkg.error?.message,
   }))
-  const example = platformWorkflow('en', packages, true).find(({ id }) => id === 'platform/ripgrep')
+  const example = platformWorkflow('en', packages, { execute: true, observe: false }).find(
+    ({ id }) => id === 'platform/ripgrep'
+  )
   const rgCall = example.guidance.match(/await execa\(rgPath,.*\)/u)?.[0]
   assert.ok(rgCall)
   const source = `
@@ -2703,10 +2727,10 @@ test('only explicit Project modules receive project transaction capabilities', a
 
 test('host project bindings compose independently with selected Skills', async (t) => {
   for (const { names, project } of [
-    { names: [] },
+    { names: [], project: false },
     { names: [], project: true },
-    { names: [BuiltinSkillNames.browser] },
-    { names: [BuiltinSkillNames.jsts] },
+    { names: [BuiltinSkillNames.browser], project: false },
+    { names: [BuiltinSkillNames.jsts], project: false },
     { names: [BuiltinSkillNames.jsts], project: true },
     { names: [BuiltinSkillNames.jsts, BuiltinSkillNames.browser], project: true },
   ]) {
