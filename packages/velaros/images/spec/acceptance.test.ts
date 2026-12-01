@@ -20,6 +20,7 @@ import type {
   ImageAttachment,
   ImageOperationContext,
   ImageResizeRequest,
+  ImageResizeResult,
   ImageSpacePort,
 } from '../index'
 import { ImageLimits, imageOperations } from '../index'
@@ -661,7 +662,7 @@ describe('入参与格式', () => {
     ).toEqual({ code: 'ABORTED', message: '用户没等它开始就停了' })
     expect(idle.located).toHaveLength(0)
 
-    // 看第一张的时候用户停了：第一张照常收尾，后面两张不再碰
+    // 看第一张的时候用户停了：定位完成后停止，本张和后面的图都不交出。
     const midway = new AbortController()
     const space = imageSpace({ root, abortSignal: midway.signal })
     const locate = space.port.locate
@@ -678,7 +679,7 @@ describe('入参与格式', () => {
     )
     expect(failure).toEqual({ code: 'ABORTED', message: '用户中途停了' })
     expect(space.located).toEqual(['a.png'])
-    expect(space.attached.every((image) => image.label.includes('a.png'))).toBe(true)
+    expect(space.attached).toHaveLength(0)
 
     // 最后一张取消并失败时，前面的成功不能把整批取消变成部分成功。
     const last = new AbortController()
@@ -701,6 +702,32 @@ describe('入参与格式', () => {
     ).rejects.toBe(reason)
     expect(lastSpace.located).toEqual(['a.png', 'b.png', 'c.png'])
     expect(lastSpace.attached).toHaveLength(2)
+  })
+
+  test('INV-10 取消后不等待宿主缩图，也不交出它随后完成的图片', async () => {
+    await writeFile(join(root, 'wide.png'), pngImage(4_000, 3_000))
+    const entered = Promise.withResolvers<void>()
+    const resize = Promise.withResolvers<ImageResizeResult>()
+    const controller = new AbortController()
+    const reason = new AppError('CANCELLED', '停止缩图')
+    const space = imageSpace({
+      root,
+      abortSignal: controller.signal,
+      resize: () => {
+        entered.resolve()
+        return resize.promise
+      },
+    })
+    const pending = imageOperations.view({ files: [{ path: 'wide.png' }] }, space.context)
+    try {
+      await entered.promise
+      controller.abort(reason)
+      await expect(pending).rejects.toBe(reason)
+    } finally {
+      resize.resolve({ data: pngImage(10, 10), mediaType: 'image/png', width: 10, height: 10 })
+    }
+    expect(space.resized).toHaveLength(1)
+    expect(space.attached).toHaveLength(0)
   })
 })
 

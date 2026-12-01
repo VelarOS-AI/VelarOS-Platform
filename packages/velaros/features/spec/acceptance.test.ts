@@ -52,6 +52,56 @@ test('INV-2 取消后不加载资源', async () => {
   ).rejects.toThrow()
 })
 
+test('INV-2 宿主读取尚未结束时取消仍立即结束本次等待', async () => {
+  const controller = new AbortController()
+  const loading = Promise.withResolvers<never>()
+  const reason = new AppError('CANCELLED', '停止加载')
+  const context = {
+    abortSignal: controller.signal,
+    features: { load: () => loading.promise },
+  } as FeaturesOperationContext
+  const pending = featuresOperations.load({ id: 'sample' }, context)
+  controller.abort(reason)
+  try {
+    await expect(pending).rejects.toBe(reason)
+  } finally {
+    loading.reject(new AppError('UNAVAILABLE', '宿主稍后结束了读取'))
+  }
+})
+
+test('INV-1 取消待授权的卸载不会发布写入，取消后也不会再次申请授权', async () => {
+  const controller = new AbortController()
+  const approval = Promise.withResolvers<void>()
+  const reason = new AppError('CANCELLED', '停止卸载')
+  let authorizations = 0
+  let removals = 0
+  const effects: string[] = []
+  const context = {
+    abortSignal: controller.signal,
+    authorize: () => {
+      authorizations += 1
+      return approval.promise
+    },
+    recordEffect: (effect: string) => effects.push(effect),
+    features: {
+      remove: async () => {
+        removals += 1
+      },
+    },
+  } as FeaturesOperationContext
+  const pending = featuresOperations.remove({ id: 'sample' }, context)
+  controller.abort(reason)
+  try {
+    await expect(pending).rejects.toBe(reason)
+    await expect(featuresOperations.remove({ id: 'sample' }, context)).rejects.toBe(reason)
+  } finally {
+    approval.resolve()
+  }
+  expect(authorizations).toBe(1)
+  expect(removals).toBe(0)
+  expect(effects).toEqual(['none', 'none'])
+})
+
 test('INV-3 默认引用不筛选目录，也不阻止加载未引用能力', async () => {
   const selected: FeatureSummary = {
     schemaVersion: 1,

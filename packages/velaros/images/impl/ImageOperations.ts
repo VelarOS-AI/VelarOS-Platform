@@ -3,7 +3,7 @@
  * 一份实现挂在每个空间上，空间之间的差别全由调用上下文里的端口 `ImageSpacePort` 给：路径能到哪儿、许不许看、由谁来裁图缩图。
  */
 
-import { isPresent, Log } from '@velaros-ai/core'
+import { isPresent, Log, waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { PlatformCompatibilityApi } from '@velaros-ai/core/platform'
 import { currentPlatform } from '@velaros-ai/core/platform'
@@ -53,6 +53,7 @@ export class ImageOperations implements ImageOperationsApi {
       ctx.abortSignal.throwIfAborted()
       try {
         const viewed = await this.viewOne(item, ctx)
+        ctx.abortSignal.throwIfAborted()
         const where = viewed.region
           ? `，区域 ${viewed.region.x},${viewed.region.y} ${viewed.region.width}×${viewed.region.height}`
           : ''
@@ -63,6 +64,7 @@ export class ImageOperations implements ImageOperationsApi {
         })
         files.push(viewed.entry)
       } catch (error) {
+        ctx.abortSignal.throwIfAborted()
         const failure = AppError.from(error)
         log.debug('one image in a view batch failed', { code: failure.code })
         firstFailure ??= failure
@@ -82,21 +84,30 @@ export class ImageOperations implements ImageOperationsApi {
    * 大多数图不用动——压分辨率只是给超限的图兜底，裁一块只在模型自己要放大看时才发生。
    */
   private async viewOne(item: ImageViewItem, ctx: ImageOperationContext): Promise<ImageViewed> {
+    const signal = ctx.abortSignal
     let shown: string
     let buffer: Buffer
     if (item.attachmentId) {
       if (!ctx.readAttachment) throw new AppError('UNAVAILABLE', '这个宿主没有上传图片读取端口')
-      const upload = await ctx.readAttachment(
-        item.attachmentId,
-        item.original === true || isPresent(item.region)
+      const upload = await waitWithSignal(
+        ctx.readAttachment(item.attachmentId, item.original === true || isPresent(item.region)),
+        signal
       )
       shown = upload.label
       buffer = Buffer.from(upload.data, 'base64')
     } else {
-      const target = await ctx.images.locate(this.platform.normalizeUserPathInput(item.path!))
+      const target = await waitWithSignal(
+        ctx.images.locate(this.platform.normalizeUserPathInput(item.path!)),
+        signal
+      )
+      signal.throwIfAborted()
       shown = target.shown
-      buffer = await readImageFile(target.target, shown, ImageLimits.fileBytes)
+      buffer = await waitWithSignal(
+        readImageFile(target.target, shown, ImageLimits.fileBytes),
+        signal
+      )
     }
+    signal.throwIfAborted()
     const media = detectMediaType(buffer)
     if (media?.kind !== 'image') {
       throw new AppError(
@@ -145,7 +156,11 @@ export class ImageOperations implements ImageOperationsApi {
       mediaType: media.mediaType,
     }
     if (region) request.region = region
-    const shrunk = await shrinkImageToLimits(resize.bind(ctx.images), request, {
+    const resizeWithSignal = (request: ImageResizeRequest) => {
+      signal.throwIfAborted()
+      return waitWithSignal(resize.call(ctx.images, request), signal)
+    }
+    const shrunk = await shrinkImageToLimits(resizeWithSignal, request, {
       longEdge: ImageLimits.edge,
       base64Bytes: ImageLimits.base64Bytes,
     })

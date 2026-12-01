@@ -1,3 +1,5 @@
+import { waitWithSignal } from '@velaros-ai/core'
+
 import type { FeaturesOperationContext } from '../contract/requires.js'
 import type {
   FeatureDefinition,
@@ -48,7 +50,8 @@ class FeaturesOperations implements FeaturesOperationsApi {
   }
   public async list(ctx: FeaturesOperationContext): Promise<readonly FeatureSummary[]> {
     ctx.abortSignal.throwIfAborted()
-    return (await ctx.features.list()).map((feature) => ({
+    const features = await waitWithSignal(ctx.features.list(), ctx.abortSignal)
+    return features.map((feature) => ({
       ...feature,
       selected: !!ctx.features.selection?.some(
         (item) => item.id === feature.id && item.generation === feature.generation
@@ -57,14 +60,20 @@ class FeaturesOperations implements FeaturesOperationsApi {
   }
   public async load(input: FeatureIdInput, ctx: FeaturesOperationContext): Promise<FeatureLoaded> {
     ctx.abortSignal.throwIfAborted()
-    return ctx.features.load({ id: featureIdentity(input) }, ctx.abortSignal)
+    return waitWithSignal(
+      ctx.features.load({ id: featureIdentity(input) }, ctx.abortSignal),
+      ctx.abortSignal
+    )
   }
   public async validate(
     input: FeaturePathInput,
     ctx: FeaturesOperationContext
   ): Promise<FeatureDefinition> {
     ctx.abortSignal.throwIfAborted()
-    return ctx.features.validate({ path: featurePath(input) }, ctx.abortSignal)
+    return waitWithSignal(
+      ctx.features.validate({ path: featurePath(input) }, ctx.abortSignal),
+      ctx.abortSignal
+    )
   }
   public async install(
     input: FeatureInstallInput,
@@ -78,8 +87,9 @@ class FeaturesOperations implements FeaturesOperationsApi {
       path,
       ...(allowDependencyScripts === undefined ? {} : { allowDependencyScripts }),
     })
-    await ctx.features.validate({ path }, ctx.abortSignal)
-    await ctx.authorize('install', request, ctx.abortSignal)
+    await waitWithSignal(ctx.features.validate({ path }, ctx.abortSignal), ctx.abortSignal)
+    ctx.abortSignal.throwIfAborted()
+    await waitWithSignal(ctx.authorize('install', request, ctx.abortSignal), ctx.abortSignal)
     ctx.abortSignal.throwIfAborted()
     ctx.recordEffect('unknown')
     const result = await ctx.features.install(request, ctx.abortSignal)
@@ -88,8 +98,9 @@ class FeaturesOperations implements FeaturesOperationsApi {
   }
   public async remove(input: FeatureIdInput, ctx: FeaturesOperationContext): Promise<void> {
     ctx.recordEffect('none')
+    ctx.abortSignal.throwIfAborted()
     const request: FeatureIdInput = Object.freeze({ id: featureIdentity(input) })
-    await ctx.authorize('remove', request, ctx.abortSignal)
+    await waitWithSignal(ctx.authorize('remove', request, ctx.abortSignal), ctx.abortSignal)
     ctx.abortSignal.throwIfAborted()
     ctx.recordEffect('unknown')
     await ctx.features.remove(request, ctx.abortSignal)
