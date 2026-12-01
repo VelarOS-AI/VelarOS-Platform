@@ -774,7 +774,7 @@ function located(
     column: character + 1,
     code,
     message,
-    frame: renderDiagnosticFrame(file.text, line + 1, character + 1),
+    frame: renderDiagnosticFrame(file, line + 1, character + 1),
   }
   if (file.fileName !== mainFile) shaped.file = file.fileName.slice(LibraryRoot.length + 1)
   return shaped

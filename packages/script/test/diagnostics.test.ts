@@ -123,3 +123,21 @@ test('附属模块的混合换行错误保留文件身份和源码帧', () => {
     frame: '3 | export const second = ;\n  |                       ^',
   })
 })
+
+test('同一附属源码的多处诊断保持各自行号、展示帧和省略数', () => {
+  const lines = Array.from({ length: 30 }, (_, index) => `const value${index} = ;`)
+  const result = codeProgramChecker.check({
+    source: "import './fixture.js';",
+    granted: [],
+    modules: { 'fixture.js': lines.join('\r\n') },
+  })
+
+  expect(result.ok).toBe(false)
+  if (result.ok) throw new Error('附属源码应返回多处语法错误')
+  expect(result.diagnostics).toHaveLength(20)
+  expect(result.omitted).toBe(10)
+  for (const [index, diagnostic] of result.diagnostics.entries()) {
+    expect(diagnostic).toMatchObject({ file: 'fixture.js', line: index + 1 })
+    expect(diagnostic.frame?.split('\n')[0]).toBe(`${index + 1} | ${lines[index]}`)
+  }
+})

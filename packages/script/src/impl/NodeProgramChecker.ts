@@ -55,7 +55,7 @@ class NodeProgramChecker implements NodeProgramCheckerApi {
         message: ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
         line: point.line + 1,
         column: point.character + 1,
-        frame: renderDiagnosticFrame(input.source, point.line + 1, point.character + 1),
+        frame: renderDiagnosticFrame(file, point.line + 1, point.character + 1),
       }
     })
     return !isEmpty(diagnostics) ? rejectWithDiagnostics(diagnostics) : { ok: true }

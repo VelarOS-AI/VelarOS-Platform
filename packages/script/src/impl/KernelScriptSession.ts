@@ -1,5 +1,4 @@
-import { isUndefined } from '@velaros-ai/core'
-import { isArray, isString } from '@velaros-ai/core'
+import { isArray, isString, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { ModuleBinding } from '@velaros-ai/kernel'
 
@@ -21,7 +20,7 @@ import { describeProgramOversize } from '../utils/result.js'
 
 import { codeProgramChecker } from './CodeProgramChecker.js'
 import { createCodeSurfaceSession } from './CodeSurfaceSession.js'
-import { KernelInvocationPort } from './KernelInvocationPort.js'
+import { KernelInvocationPort, type KernelInvocationPortApi } from './KernelInvocationPort.js'
 import { nodeProgramChecker } from './NodeProgramChecker.js'
 import { scriptPackageCompiler } from './ScriptPackageCompiler.js'
 
@@ -113,11 +112,8 @@ class KernelScriptSession implements KernelScriptSessionApi {
   public check(program: CodeProgramRequest): CodeProgramCheckResult {
     const oversized = describeProgramOversize(program.source, program.blobs, program.input)
     if (oversized) throw new AppError(CodeSurfaceErrorCodes.tooLarge, oversized)
-    const imported = new Set(readProgramModuleSpecifiers(program))
-    for (const pkg of this.options.packages ?? [])
-      if (imported.has(pkg.specifier))
-        for (const target of Object.values(pkg.exports)) imported.add(target)
-    const port = new KernelInvocationPort(this.options, imported)
+    const nativeNode = this.options.runner.environment === 'node'
+    const port = this.invocationPort(nativeNode ? [] : readProgramModuleSpecifiers(program))
     const surface = scriptPackageCompiler.compile(
       this.options.packages ?? [],
       Object.keys(port.listOperations()).map((namespace) => ({
@@ -125,7 +121,7 @@ class KernelScriptSession implements KernelScriptSessionApi {
         declarations: this.options.runtime.describe(namespace).declarations,
       }))
     )
-    if (this.options.runner.environment === 'node') {
+    if (nativeNode) {
       const diagnostics = diagnoseSyntax(
         {
           ...program,
@@ -140,11 +136,7 @@ class KernelScriptSession implements KernelScriptSessionApi {
   }
 
   public dependencies(program: CodeProgramRequest): readonly ModuleBinding[] {
-    const imported = new Set(readProgramModuleSpecifiers(program))
-    for (const pkg of this.options.packages ?? [])
-      if (imported.has(pkg.specifier))
-        for (const target of Object.values(pkg.exports)) imported.add(target)
-    return new KernelInvocationPort(this.options, imported).dependencies()
+    return this.invocationPort(readProgramModuleSpecifiers(program)).dependencies()
   }
 
   public run(program: CodeProgramRequest, signal?: AbortSignal): Promise<CodeSurfaceOutcome> {
@@ -153,14 +145,14 @@ class KernelScriptSession implements KernelScriptSessionApi {
         new AppError('CONFLICT', '同一脚本执行身份不能再次运行；继续工作请创建新的执行')
       )
     this.used = true
-    const imported = new Set(
-      [program.source, ...Object.values(program.modules ?? {})].flatMap(readModuleSpecifiers)
+    const nativeNode = this.options.runner.environment === 'node'
+    // 原生 Node 由授权目录提供挂载并在执行时链接；兼容执行器仍登记所有已交来的源码引用。
+    const port = this.invocationPort(
+      nativeNode
+        ? []
+        : [program.source, ...Object.values(program.modules ?? {})].flatMap(readModuleSpecifiers)
     )
-    for (const pkg of this.options.packages ?? [])
-      if (imported.has(pkg.specifier))
-        for (const target of Object.values(pkg.exports)) imported.add(target)
-    const port = new KernelInvocationPort(this.options, imported)
-    if (this.options.runner.environment === 'node') {
+    if (nativeNode) {
       const mode = this.options.mode ?? 'execute'
       const modules = Object.fromEntries(
         Object.entries(port.listOperations()).map(([namespace, available]) => {
@@ -226,6 +218,15 @@ class KernelScriptSession implements KernelScriptSessionApi {
       packages: surface.packages,
       timeoutMs: this.options.timeoutMs,
     })
+  }
+
+  /** 依赖报告和兼容检查共享组合包的授权展开。 */
+  private invocationPort(specifiers: readonly string[]): KernelInvocationPortApi {
+    const imported = new Set(specifiers)
+    for (const pkg of this.options.packages ?? [])
+      if (imported.has(pkg.specifier))
+        for (const target of Object.values(pkg.exports)) imported.add(target)
+    return new KernelInvocationPort(this.options, imported)
   }
 }
 

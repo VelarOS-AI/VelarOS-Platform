@@ -318,6 +318,20 @@ test('INV-40 Node 显式预检核对当前能力及可达附属模块，原生�
       if (result.ok) throw new Error('可达模块必须通过当前合同检查')
       expect(result.diagnostics.some((diagnostic) => diagnostic.file === 'lib/step.js')).toBe(true)
     }
+    const dynamic = { source: "const target = 'velaros:' + 'proof'; await import(target);" }
+    const session = createKernelScriptSession({
+      runtime,
+      sessionId: 'native-directory',
+      executionId: 'native-directory',
+      allowedModules: ['velaros:proof'],
+      runner: {
+        environment: 'node',
+        run: async ({ host }) => ({ ok: true, logs: [], value: Object.keys(host?.modules ?? {}) }),
+      },
+    })
+    expect(session.dependencies(dynamic)).toEqual([])
+    const outcome = await session.run(dynamic)
+    expect(outcome).toMatchObject({ checked: true, rawValue: ['velaros:proof'] })
     expect(effects).toBe(0)
   } finally {
     await runtime.dispose()
