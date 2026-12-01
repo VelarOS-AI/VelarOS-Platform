@@ -12,7 +12,7 @@ import { modelRequestEncoder } from '@velaros-ai/kernel'
 import { ScriptActBridge } from '../contract/constants.js'
 import type { ExternalModelDriverOptions } from '../contract/requires.js'
 import type { ExternalModelPending, ExternalModelReply } from '../types.js'
-import { externalModelImages, externalModelPrompt } from '../utils/encoding.js'
+import { encodeExternalModelPrompt, externalModelImage } from '../utils/encoding.js'
 
 /** 为标准 Runtime 提供一个网页外部模型，保持同一 ScriptAct 接收与执行链。 */
 export interface ExternalModelDriverApi extends ModelDriver {
@@ -36,10 +36,11 @@ class ExternalModelDriver implements ExternalModelDriverApi {
 
   public async estimate(request: ModelTurnRequest): Promise<ModelInputEstimate> {
     if (this.options.estimate) return this.options.estimate(request)
-    const bytes = new TextEncoder().encode(externalModelPrompt(request)).length
+    const { prompt, images } = encodeExternalModelPrompt(request)
+    const bytes = new TextEncoder().encode(prompt).length
     // 一字节至少预留一个 token；真实用量仍由供应商回报，不能把估算写成已测用量。
     return {
-      tokens: bytes + externalModelImages(request).length * ScriptActBridge.imageTokens,
+      tokens: bytes + images.length * ScriptActBridge.imageTokens,
       precision: 'estimate',
       basis: 'external-web:utf8-byte-upper-bound',
     }
@@ -71,13 +72,14 @@ class ExternalModelDriver implements ExternalModelDriverApi {
           revoke(createTimeoutError('网页模型请求超时'))
         )
         // 先登记租约，再发送；同步返回也只能交给这一请求。
+        const { prompt, images } = encodeExternalModelPrompt(request)
         void this.options
           .send({
             requestId,
             lease,
             request,
-            prompt: externalModelPrompt(request),
-            images: externalModelImages(request),
+            prompt,
+            images: images.map(externalModelImage),
           })
           .catch(revoke)
         if (signal.aborted) onAbort()

@@ -214,6 +214,45 @@ test('INV-1 消费者提前 return 仍撤销租约且拒绝迟到回复', async 
   )
 })
 
+test('默认估算与发送使用同一正文和附件顺序', async () => {
+  const input = {
+    ...request,
+    instructions: '查看先前与当前的图像',
+    history: [
+      {
+        role: 'user',
+        content: [{ type: 'image', image: 'data:image/png;base64,AQID', mediaType: 'image/png' }],
+      },
+    ],
+    images: [{ type: 'image-data', data: 'BAUG', mediaType: 'image/jpeg', label: '当前图像' }],
+  }
+  let sent
+  const model = driver(async (value) => {
+    sent = value
+    model.deliver({
+      type: 'finished',
+      requestId: value.requestId,
+      lease: value.lease,
+      text: '完成',
+      reason: 'stop',
+      evidence: 'done',
+    })
+  })
+
+  const estimate = await model.estimate(input)
+  await Array.fromAsync(model.stream(input, new AbortController().signal))
+  const { messages } = JSON.parse(sent.prompt)
+  const references = messages.flatMap(({ content }) =>
+    Array.isArray(content) ? content.filter((part) => part.type === 'image') : []
+  )
+  assert.deepEqual(references, [
+    { type: 'image', mediaType: 'image/png', attachment: 1 },
+    { type: 'image', mediaType: 'image/jpeg', attachment: 2 },
+  ])
+  assert.deepEqual(sent.images.map(({ data }) => data), ['AQID', 'BAUG'])
+  assert.equal(estimate.tokens, Buffer.byteLength(sent.prompt) + 2 * ScriptActBridge.imageTokens)
+})
+
 test('INV-3 信封严格核对身份、可选字段和对象载荷，保留载荷内容', () => {
   const envelope = {
     service: ScriptActBridge.service,
