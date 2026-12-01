@@ -124,6 +124,30 @@ describe('搜索', () => {
     }
   })
 
+  test('INV-22 搜索接口在实际收到的正文超限时停止读取并关闭流', async () => {
+    const space = webSpace({ sites: sitesOf({}) })
+    space.context.web.searchApi = () => ({ provider: 'tavily', apiKey: 'fixture' })
+    const chunk = new Uint8Array(WebTuning.search.apiResponseBytes / 4)
+    let remaining = 7
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (remaining-- > 0) controller.enqueue(chunk)
+        else controller.close()
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    space.context.web.fetchSearchApi = async () => new Response(body)
+
+    const error = await failureOf(space.operations.search({ query: 'docs' }, space.context))
+    expect(error.code).toBe(WebErrorCodes.searchFailed)
+    expect(error.message).toContain('超过大小上限')
+    expect(cancelled).toBe(true)
+    expect(space.record.opened).toBe(0)
+  })
+
   test('INV-22 自定义搜索转发到配置的地址，取消时关闭请求', async () => {
     const space = webSpace({ sites: sitesOf({ bing: { scan: BingResults } }) })
     const endpoint = 'https://gateway.example/freellm/v1/search'

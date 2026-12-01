@@ -12,6 +12,7 @@ import {
   isPresent,
   isString,
   Log,
+  readBoundedBytes,
   toNullable,
   waitWithSignal,
 } from '@velaros-ai/core'
@@ -203,7 +204,14 @@ export class WebOperations implements WebOperationsApi {
           `${label}请求失败（HTTP ${response.status}）。${hint}。`
         )
       }
-      const payload: unknown = await waitWithSignal(response.json(), signal)
+      const bytes = response.body
+        ? await readBoundedBytes(response.body, WebTuning.search.apiResponseBytes, {
+            signal,
+            limitError: () =>
+              new AppError(WebErrorCodes.searchFailed, `${label}返回的搜索结果超过大小上限。`),
+          })
+        : new Uint8Array()
+      const payload: unknown = JSON.parse(new TextDecoder().decode(bytes))
       if (!isPlainObject(payload) || !Array.isArray(payload.results))
         throw new AppError(WebErrorCodes.searchFailed, `${label}返回的搜索结果格式不正确。`)
       const hits: WebRawHit[] = []
