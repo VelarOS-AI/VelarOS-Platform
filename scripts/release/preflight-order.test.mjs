@@ -240,12 +240,12 @@ test('ordinary Platform pair consumption and persisted proof guard precede stabl
           const receiptPath = read.expression.arguments[0]
           receiptBytesGuard = Boolean(
             receiptPath &&
-            ts.isPropertyAccessExpression(receiptPath) &&
-            receiptPath.name.text === 'receiptPath' &&
-            ts.isPropertyAccessExpression(receiptPath.expression) &&
-            receiptPath.expression.name.text === 'local' &&
-            ts.isIdentifier(receiptPath.expression.expression) &&
-            receiptPath.expression.expression.text === 'proof'
+              ts.isPropertyAccessExpression(receiptPath) &&
+              receiptPath.name.text === 'receiptPath' &&
+              ts.isPropertyAccessExpression(receiptPath.expression) &&
+              receiptPath.expression.name.text === 'local' &&
+              ts.isIdentifier(receiptPath.expression.expression) &&
+              receiptPath.expression.expression.text === 'proof'
           )
         }
       }

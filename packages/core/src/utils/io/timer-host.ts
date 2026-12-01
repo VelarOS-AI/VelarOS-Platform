@@ -1,11 +1,6 @@
 import { isFunction, isObject, isPresent } from '../data/typeGuards.js'
 import { createAbortError, createTimeoutError } from '../data/named-error.js'
-import type {
-  AnimationFrameCallback,
-  NativeTimerWithUnref,
-  TimerHost,
-  TimerLease,
-} from '../../types/timers.js'
+import type { NativeTimerWithUnref, TimerHost, TimerLease } from '../../types/timers.js'
 
 /** 从当前运行环境取得计时器。 */
 function getDefaultTimerHost(): TimerHost {

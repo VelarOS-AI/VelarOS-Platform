@@ -108,16 +108,18 @@ export function exactMatchCandidates(
   windows: readonly OffsetWindow[],
   matches: readonly OffsetWindow[]
 ): ProjectMatchCandidate[] {
-  return matches.slice(0, ProjectTuning.editing.candidates).map((match) =>
-    matchCandidate(
-      source,
-      windows.find((window) => window.start <= match.start && window.end >= match.end)!,
-      windows,
-      match.start,
-      match.end,
-      'exact'
+  return matches
+    .slice(0, ProjectTuning.editing.candidates)
+    .map((match) =>
+      matchCandidate(
+        source,
+        windows.find((window) => window.start <= match.start && window.end >= match.end)!,
+        windows,
+        match.start,
+        match.end,
+        'exact'
+      )
     )
-  )
 }
 
 /** 零命中时找所选区域之外的精确原文（有条数上限），只用来指路：可见的改 range，不可见的先读取。 */

@@ -1768,29 +1768,27 @@ test('host filenames remain stable across catalog order and declarations are ord
   assert.equal(catalogs[0], catalogs[1])
 })
 
-test(
-  'native I/O remains inside the actual workspace sandbox',
-  { skip: process.platform !== 'darwin' && process.platform !== 'linux' },
-  async (t) => {
-    const f = await fixture(t, {}, 'workspace-write')
-    const outside = await mkdtemp(join(homedir(), '.velaros-node-confinement-'))
-    t.after(() => rm(outside, { recursive: true, force: true }))
-    const result = await createNodeCodeRunner(f.node).run(
-      request(`
+test('native I/O remains inside the actual workspace sandbox', {
+  skip: process.platform !== 'darwin' && process.platform !== 'linux',
+}, async (t) => {
+  const f = await fixture(t, {}, 'workspace-write')
+  const outside = await mkdtemp(join(homedir(), '.velaros-node-confinement-'))
+  t.after(() => rm(outside, { recursive: true, force: true }))
+  const result = await createNodeCodeRunner(f.node).run(
+    request(`
     import {writeFile} from 'node:fs/promises';
     await writeFile('inside.txt','allowed');
     try { await writeFile(${JSON.stringify(join(outside, 'outside.txt'))},'forbidden'); throw Error('escaped') }
     catch(error) { if(error.message==='escaped') throw error; console.log(error.code) }
   `),
-      noCalls,
-      () => {}
-    )
-    assert.equal(result.ok, true, JSON.stringify(result))
-    assert.equal(await readFile(join(f.cwd, 'inside.txt'), 'utf8'), 'allowed')
-    await assert.rejects(readFile(join(outside, 'outside.txt')), { code: 'ENOENT' })
-    assert.equal(result.process.confinement.mode, 'workspace-write')
-  }
-)
+    noCalls,
+    () => {}
+  )
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(await readFile(join(f.cwd, 'inside.txt'), 'utf8'), 'allowed')
+  await assert.rejects(readFile(join(outside, 'outside.txt')), { code: 'ENOENT' })
+  assert.equal(result.process.confinement.mode, 'workspace-write')
+})
 
 test('native bridge rejects missing credentials before dispatch', async (t) => {
   const f = await fixture(t)

@@ -128,7 +128,7 @@ export class SessionContext implements ContextRuntime {
     if (!input.files?.length && text.length <= ContextLimits.objectChars)
       return this.append({ kind: 'user', body: text }, signal)
     const chunks: ContextRef[] = []
-    for (let offset = 0; offset < text.length;) {
+    for (let offset = 0; offset < text.length; ) {
       let end = Math.min(text.length, offset + ContextLimits.objectChars)
       // UTF-8 存储不能分别保存一个代理对的两半；分块边界保留完整字符。
       if (

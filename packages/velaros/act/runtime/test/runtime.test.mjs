@@ -397,159 +397,155 @@ test('打开会话失败后清除半初始化资源，可以用同一 ID 重试'
   assert.equal((await runtime.openSession('main')).id, 'main')
 })
 
-test(
-  'INV-32 长任务连续 80 次状态推进，观察和租约保持有界，关闭后真实值可恢复',
-  {
-    skip:
-      process.platform === 'darwin' || process.platform === 'linux'
-        ? false
-        : 'The 80-turn observation soak requires a default read-only process backend.',
-  },
-  async (t) => {
-    // Assert the configured cap, including discovery metadata whose size varies by host path.
-    const frameChars = 48000
-    const root = await mkdtemp(join(tmpdir(), 'act-soak-'))
-    const path = join(root, 'context.sqlite')
-    let calls = 0
-    let spaceId
-    let previous = -1
-    const bodies = []
-    const statuses = []
-    let largestFrame
-    // 窗口较小，80 轮里会封几次段；观察到的计数跨段仍须逐轮正确
-    const driver = {
-      id: 'soak',
-      limits: { contextTokens: 40000, inputTokens: 30000, outputTokens: 4096 },
-      estimate: async (request) => ({
-        tokens: Math.ceil(JSON.stringify(request).length / 3),
-        precision: 'estimate',
-        basis: 'deterministic workload',
-      }),
-      async *stream(request) {
-        calls++
-        const frame = JSON.parse(request.materials[0].text)
-        const tag = request.protocol.match(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/)[1]
-        bodies.push(request.materials[0].text.length)
-        if (!largestFrame || request.materials[0].text.length > largestFrame.chars)
-          largestFrame = {
-            chars: request.materials[0].text.length,
-            partitions: Object.fromEntries(
-              Object.entries(frame.partitions).map(([key, value]) => [
-                key,
-                JSON.stringify(value).length,
-              ])
+test('INV-32 长任务连续 80 次状态推进，观察和租约保持有界，关闭后真实值可恢复', {
+  skip:
+    process.platform === 'darwin' || process.platform === 'linux'
+      ? false
+      : 'The 80-turn observation soak requires a default read-only process backend.',
+}, async (t) => {
+  // Assert the configured cap, including discovery metadata whose size varies by host path.
+  const frameChars = 48000
+  const root = await mkdtemp(join(tmpdir(), 'act-soak-'))
+  const path = join(root, 'context.sqlite')
+  let calls = 0
+  let spaceId
+  let previous = -1
+  const bodies = []
+  const statuses = []
+  let largestFrame
+  // 窗口较小，80 轮里会封几次段；观察到的计数跨段仍须逐轮正确
+  const driver = {
+    id: 'soak',
+    limits: { contextTokens: 40000, inputTokens: 30000, outputTokens: 4096 },
+    estimate: async (request) => ({
+      tokens: Math.ceil(JSON.stringify(request).length / 3),
+      precision: 'estimate',
+      basis: 'deterministic workload',
+    }),
+    async *stream(request) {
+      calls++
+      const frame = JSON.parse(request.materials[0].text)
+      const tag = request.protocol.match(/(?:当前帧标记：|Current frame marker: )(@@\w+)[。.]/)[1]
+      bodies.push(request.materials[0].text.length)
+      if (!largestFrame || request.materials[0].text.length > largestFrame.chars)
+        largestFrame = {
+          chars: request.materials[0].text.length,
+          partitions: Object.fromEntries(
+            Object.entries(frame.partitions).map(([key, value]) => [
+              key,
+              JSON.stringify(value).length,
+            ])
+          ),
+          recentResults: frame.partitions.recent.results.length,
+          historyBodies: frame.partitions.recent.results.filter((item) => item.bodyInHistory)
+            .length,
+        }
+      statuses.push(request.contextStatus)
+      const block = (name, source) => `${tag} ${name}()\n${source}\n${tag}\n`
+      if (calls === 1) {
+        yield {
+          type: 'text',
+          text: block(
+            'execute',
+            "import {store} from 'velaros:system';import {output} from 'velaros';const s=await store.create({name:'soak'});await store.set({store:s.id,key:'counter',baseRevision:0,value:0});output(s);"
+          ),
+        }
+      } else {
+        const id = frame.partitions.runtime.stores.active.items[0].id
+        spaceId ??= id
+        assert.equal(id, spaceId)
+        if (calls > 2) {
+          assert.equal(frame.partitions.observation.presentation.format, 'text')
+          const lines = frame.partitions.observation.text.split('\n')
+          assert.equal(JSON.parse(lines[1]).key, 'counter')
+          const value = JSON.parse(lines.slice(2).join('\n')).value
+          assert.equal(value, calls - 2)
+          previous = value
+        }
+        const expression = `await store.get({store:${JSON.stringify(id)},key:'counter'})`
+        if (calls === 2)
+          yield {
+            type: 'text',
+            text: block(
+              'observe',
+              `import {store} from 'velaros:system';import {output} from 'velaros';// 持续观察实际计数\noutput(${expression},{key:'counter',purpose:'Track actual progress'});`
             ),
-            recentResults: frame.partitions.recent.results.length,
-            historyBodies: frame.partitions.recent.results.filter((item) => item.bodyInHistory)
-              .length,
           }
-        statuses.push(request.contextStatus)
-        const block = (name, source) => `${tag} ${name}()\n${source}\n${tag}\n`
-        if (calls === 1) {
+        if (calls <= 81)
           yield {
             type: 'text',
             text: block(
               'execute',
-              "import {store} from 'velaros:system';import {output} from 'velaros';const s=await store.create({name:'soak'});await store.set({store:s.id,key:'counter',baseRevision:0,value:0});output(s);"
+              `import {store} from 'velaros:system';import {output} from 'velaros';const current=${expression};if(!current)throw Error('missing');output(await store.set({store:${JSON.stringify(id)},key:'counter',baseRevision:current.revision,value:Number(current.value)+1}));`
             ),
           }
-        } else {
-          const id = frame.partitions.runtime.stores.active.items[0].id
-          spaceId ??= id
-          assert.equal(id, spaceId)
-          if (calls > 2) {
-            assert.equal(frame.partitions.observation.presentation.format, 'text')
-            const lines = frame.partitions.observation.text.split('\n')
-            assert.equal(JSON.parse(lines[1]).key, 'counter')
-            const value = JSON.parse(lines.slice(2).join('\n')).value
-            assert.equal(value, calls - 2)
-            previous = value
-          }
-          const expression = `await store.get({store:${JSON.stringify(id)},key:'counter'})`
-          if (calls === 2)
-            yield {
-              type: 'text',
-              text: block(
-                'observe',
-                `import {store} from 'velaros:system';import {output} from 'velaros';// 持续观察实际计数\noutput(${expression},{key:'counter',purpose:'Track actual progress'});`
-              ),
-            }
-          if (calls <= 81)
-            yield {
-              type: 'text',
-              text: block(
-                'execute',
-                `import {store} from 'velaros:system';import {output} from 'velaros';const current=${expression};if(!current)throw Error('missing');output(await store.set({store:${JSON.stringify(id)},key:'counter',baseRevision:current.revision,value:Number(current.value)+1}));`
-              ),
-            }
-          else yield { type: 'text', text: `${tag} done` }
-        }
-        yield { type: 'finish', reason: 'stop' }
-      },
-    }
-    const runtime = await createRuntime({
-      storage: await createTestStorage(root),
-      model: driver,
-
-      context: { maintenance: false },
-      limits: { turns: 100, timeoutMs: 180000, projectionChars: frameChars },
-    })
-    t.after(async () => {
-      await runtime.close()
-      await rm(root, { recursive: true, force: true })
-    })
-    const session = await runtime.openSession('main')
-    const events = []
-    for await (const event of session.submit(
-      'Advance the counter 80 times and verify the final observation'
-    ))
-      if (event.type === 'state') events.push(event)
-    assert.equal(events.at(-1).status, 'completed')
-    assert.equal(calls, 82)
-    assert.equal(previous, 80)
-    // 每帧都在窗口内；本帧尾不随轮数变长；中间确实封过段
-    assert(statuses.every((status) => status.inputTokens <= status.inputLimit))
-    assert(Math.max(...bodies) <= frameChars, JSON.stringify(largestFrame))
-    assert(
-      Math.max(...statuses.map((status) => status.segment.index)) >= 2,
-      JSON.stringify(statuses.map((status) => status.segment))
-    )
-    await runtime.close()
-    const storage = localContextStorage({ path })
-    try {
-      assert.equal((await storage.stores.get(spaceId, 'counter')).value, 80)
-      const snapshot = await storage.load('main')
-      const requests = snapshot.records.filter((record) => record.title === 'model-request')
-      assert.equal(requests.length, calls)
-      let requestChars = 0
-      for (const record of requests) {
-        const body = await storage.get('main', record.objectId)
-        assert.equal(record.chars, body.length)
-        assert(body.length < 2048, `request ${record.ref.id}: ${body.length} UTF-16 units`)
-        assert.equal(JSON.parse(body).requestAudit.schemaVersion, 3)
-        requestChars += body.length
+        else yield { type: 'text', text: `${tag} done` }
       }
-      assert(
-        requestChars < calls * 2048,
-        '80-step persistence is bounded per request, independently of historical prefix size'
-      )
-      let frameChars = 0
-      for (const record of snapshot.records.filter((record) =>
-        record.title.startsWith('context:frame:')
-      ))
-        frameChars += (await storage.get('main', record.objectId)).length
-      t.diagnostic(
-        JSON.stringify({
-          modelRequestUtf16: requestChars,
-          contextFrameUtf16: frameChars,
-          requests: calls,
-        })
-      )
-    } finally {
-      await storage.close()
-    }
+      yield { type: 'finish', reason: 'stop' }
+    },
   }
-)
+  const runtime = await createRuntime({
+    storage: await createTestStorage(root),
+    model: driver,
+
+    context: { maintenance: false },
+    limits: { turns: 100, timeoutMs: 180000, projectionChars: frameChars },
+  })
+  t.after(async () => {
+    await runtime.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const session = await runtime.openSession('main')
+  const events = []
+  for await (const event of session.submit(
+    'Advance the counter 80 times and verify the final observation'
+  ))
+    if (event.type === 'state') events.push(event)
+  assert.equal(events.at(-1).status, 'completed')
+  assert.equal(calls, 82)
+  assert.equal(previous, 80)
+  // 每帧都在窗口内；本帧尾不随轮数变长；中间确实封过段
+  assert(statuses.every((status) => status.inputTokens <= status.inputLimit))
+  assert(Math.max(...bodies) <= frameChars, JSON.stringify(largestFrame))
+  assert(
+    Math.max(...statuses.map((status) => status.segment.index)) >= 2,
+    JSON.stringify(statuses.map((status) => status.segment))
+  )
+  await runtime.close()
+  const storage = localContextStorage({ path })
+  try {
+    assert.equal((await storage.stores.get(spaceId, 'counter')).value, 80)
+    const snapshot = await storage.load('main')
+    const requests = snapshot.records.filter((record) => record.title === 'model-request')
+    assert.equal(requests.length, calls)
+    let requestChars = 0
+    for (const record of requests) {
+      const body = await storage.get('main', record.objectId)
+      assert.equal(record.chars, body.length)
+      assert(body.length < 2048, `request ${record.ref.id}: ${body.length} UTF-16 units`)
+      assert.equal(JSON.parse(body).requestAudit.schemaVersion, 3)
+      requestChars += body.length
+    }
+    assert(
+      requestChars < calls * 2048,
+      '80-step persistence is bounded per request, independently of historical prefix size'
+    )
+    let frameChars = 0
+    for (const record of snapshot.records.filter((record) =>
+      record.title.startsWith('context:frame:')
+    ))
+      frameChars += (await storage.get('main', record.objectId)).length
+    t.diagnostic(
+      JSON.stringify({
+        modelRequestUtf16: requestChars,
+        contextFrameUtf16: frameChars,
+        requests: calls,
+      })
+    )
+  } finally {
+    await storage.close()
+  }
+})
 
 test('INV-39 durable execution identity, authorization and capability bindings survive reopen', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'runtime-binding-'))

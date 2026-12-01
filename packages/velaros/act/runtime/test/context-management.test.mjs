@@ -642,110 +642,106 @@ test('INV-15 sealed history stays discoverable in bounded stable pages and origi
   await assert.rejects(history.list({}, aborted), { name: 'AbortError' })
 })
 
-test(
-  'INV-16 forty business rounds keep runtime context bounded while leases expire and original results survive',
-  {
-    skip: platformHasDefaultConfinement
-      ? false
-      : 'The successful persistent observation needs the default read-only process backend; rejection is covered by context-memory tests.',
-  },
-  async (t) => {
-    const samples = []
-    const started = Date.now()
-    let durableRef
-    const f = await fixture(
-      t,
-      async function* (request, f) {
-        const frame = runtimeFrame(request)
-        samples.push({
-          round: f.calls,
-          chars: request.materials[0].text.length,
-          visible: frame.results.length,
-          completedTurns: frame.programFrame.completedTurns,
-        })
-        assert.equal(request.contextStatus.mode, 'partitioned')
-        // 段内历史只往后加；租约已结束的冻结正文在容量不足时一次性退成引用卡，请求始终在窗口内
-        assert(
-          requestSize(request) / 4 <= request.contextStatus.inputLimit,
-          JSON.stringify(samples.at(-1))
-        )
-        assert(frame.results.length <= 3, JSON.stringify(samples.at(-1)))
-        assert.match(frame.observation.text, /persistent-observation/)
-        if (f.calls > 4) {
-          assert(
-            !frame.results.some(
-              (item) => item.remainingTurns !== 'task' && item.text.includes('"iteration":1,')
-            )
-          )
-        }
-        const durable = frame.results.find((item) => item.remainingTurns === 'task')
-        if (durable) durableRef = durable.ref
-        if (f.calls === 41) {
-          yield* done(request)
-          return
-        }
-        const release =
-          f.calls === 16
-            ? `import {memory as memoryApi} from 'velaros:system';const {release}=memoryApi;await release({ref:${JSON.stringify(durableRef)}});`
-            : ''
-        yield {
-          type: 'text',
-          text: `${marker(request)} execute({retain:${f.calls === 1 ? '"task"' : 2}})\n${release}import {output} from 'velaros';output({iteration:${f.calls},detail:'x'.repeat(12000)});\n${marker(request)}`,
-        }
-        yield { type: 'finish', reason: 'stop' }
-      },
-      {
-        limits: {
-          turns: 42,
-          outputTokens: 2048,
-          safetyTokens: 1024,
-          projectionChars: 24000,
-          recoveryChars: 6000,
-          timeoutMs: 90000,
-        },
-      },
-      // 估算与请求大小成正比：过期结果的冻结正文靠容量规划退成引用卡，而不是随轮数累积
-      {
-        limits: { contextTokens: 24000, inputTokens: 20000, outputTokens: 2048 },
-        estimate: async (request) => ({
-          tokens: Math.ceil(requestSize(request) / 4),
-          precision: 'estimate',
-          basis: 'chars/4',
-        }),
-      }
-    )
-    await f.session.observe({
-      source: "import {output} from 'velaros';output('persistent-observation');",
-    })
-    await run(f, 'Run a long task with expiring results')
-    assert.equal(f.calls, 41)
-    const state = await f.storage.load('s')
-    const leases = await f.programs.state()
-    assert(leases.leases.length <= 2)
-    assert(!leases.leases.some((item) => item.task))
-    assert.equal(state.records.filter((item) => item.kind === 'assistant').length, 41)
-    assert.equal(
-      state.records.filter((item) => /^script:[0-9a-f-]{36}:result$/.test(item.title)).length,
-      81
-    )
-    assert((await f.programs.read(durableRef, 0, 60000)).text.includes('"iteration":1'))
-    const steady = samples.slice(5)
-    const maxChars = Math.max(...steady.map((item) => item.chars))
-    assert(maxChars < 40000, JSON.stringify(samples))
-    assert(samples.at(-1).chars <= samples[5].chars + 2000)
-    t.diagnostic(
-      JSON.stringify({
-        modelCalls: f.calls,
-        scriptRuns: 81,
-        records: state.records.length,
-        elapsedMs: Date.now() - started,
-        maxFrameChars: maxChars,
-        finalFrameChars: samples.at(-1).chars,
-        retainedLeases: leases.leases.length,
+test('INV-16 forty business rounds keep runtime context bounded while leases expire and original results survive', {
+  skip: platformHasDefaultConfinement
+    ? false
+    : 'The successful persistent observation needs the default read-only process backend; rejection is covered by context-memory tests.',
+}, async (t) => {
+  const samples = []
+  const started = Date.now()
+  let durableRef
+  const f = await fixture(
+    t,
+    async function* (request, f) {
+      const frame = runtimeFrame(request)
+      samples.push({
+        round: f.calls,
+        chars: request.materials[0].text.length,
+        visible: frame.results.length,
+        completedTurns: frame.programFrame.completedTurns,
       })
-    )
-  }
-)
+      assert.equal(request.contextStatus.mode, 'partitioned')
+      // 段内历史只往后加；租约已结束的冻结正文在容量不足时一次性退成引用卡，请求始终在窗口内
+      assert(
+        requestSize(request) / 4 <= request.contextStatus.inputLimit,
+        JSON.stringify(samples.at(-1))
+      )
+      assert(frame.results.length <= 3, JSON.stringify(samples.at(-1)))
+      assert.match(frame.observation.text, /persistent-observation/)
+      if (f.calls > 4) {
+        assert(
+          !frame.results.some(
+            (item) => item.remainingTurns !== 'task' && item.text.includes('"iteration":1,')
+          )
+        )
+      }
+      const durable = frame.results.find((item) => item.remainingTurns === 'task')
+      if (durable) durableRef = durable.ref
+      if (f.calls === 41) {
+        yield* done(request)
+        return
+      }
+      const release =
+        f.calls === 16
+          ? `import {memory as memoryApi} from 'velaros:system';const {release}=memoryApi;await release({ref:${JSON.stringify(durableRef)}});`
+          : ''
+      yield {
+        type: 'text',
+        text: `${marker(request)} execute({retain:${f.calls === 1 ? '"task"' : 2}})\n${release}import {output} from 'velaros';output({iteration:${f.calls},detail:'x'.repeat(12000)});\n${marker(request)}`,
+      }
+      yield { type: 'finish', reason: 'stop' }
+    },
+    {
+      limits: {
+        turns: 42,
+        outputTokens: 2048,
+        safetyTokens: 1024,
+        projectionChars: 24000,
+        recoveryChars: 6000,
+        timeoutMs: 90000,
+      },
+    },
+    // 估算与请求大小成正比：过期结果的冻结正文靠容量规划退成引用卡，而不是随轮数累积
+    {
+      limits: { contextTokens: 24000, inputTokens: 20000, outputTokens: 2048 },
+      estimate: async (request) => ({
+        tokens: Math.ceil(requestSize(request) / 4),
+        precision: 'estimate',
+        basis: 'chars/4',
+      }),
+    }
+  )
+  await f.session.observe({
+    source: "import {output} from 'velaros';output('persistent-observation');",
+  })
+  await run(f, 'Run a long task with expiring results')
+  assert.equal(f.calls, 41)
+  const state = await f.storage.load('s')
+  const leases = await f.programs.state()
+  assert(leases.leases.length <= 2)
+  assert(!leases.leases.some((item) => item.task))
+  assert.equal(state.records.filter((item) => item.kind === 'assistant').length, 41)
+  assert.equal(
+    state.records.filter((item) => /^script:[0-9a-f-]{36}:result$/.test(item.title)).length,
+    81
+  )
+  assert((await f.programs.read(durableRef, 0, 60000)).text.includes('"iteration":1'))
+  const steady = samples.slice(5)
+  const maxChars = Math.max(...steady.map((item) => item.chars))
+  assert(maxChars < 40000, JSON.stringify(samples))
+  assert(samples.at(-1).chars <= samples[5].chars + 2000)
+  t.diagnostic(
+    JSON.stringify({
+      modelCalls: f.calls,
+      scriptRuns: 81,
+      records: state.records.length,
+      elapsedMs: Date.now() - started,
+      maxFrameChars: maxChars,
+      finalFrameChars: samples.at(-1).chars,
+      retainedLeases: leases.leases.length,
+    })
+  )
+})
 
 /** 请求指令及全部编码消息的字符计量。 */
 function requestSize(request) {

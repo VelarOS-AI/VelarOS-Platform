@@ -14,11 +14,11 @@ const NamedSpecPattern = /^(type\s+)?([\w$]+|"[^"]*"|'[^']*')(?:\s+as\s+([\w$]+)
 
 /** 只作用于下一行的指令注释：它压制的就是紧随其后的那条语句。 */
 const NextLineDirectivePattern =
-  /^\/(?:\/|\*)+\s*(?:@ts-ignore|@ts-expect-error|eslint-disable-next-line|prettier-ignore)\b/
+  /^\/(?:\/|\*)+\s*(?:@ts-ignore|@ts-expect-error|eslint-disable-next-line|prettier-ignore|biome-ignore)(?![-\w])/
 
-/** 只在文件开头注释里生效的 pragma：三斜线指令、@ts-nocheck / @ts-check、@jsx 系列、@flow、整文件 eslint-disable。 */
+/** 文件头指令包括三斜线指令、@ts-nocheck / @ts-check、@jsx 系列、@flow 和整文件 lint 指令。 */
 const FilePragmaPattern =
-  /^\/\/\/\s*<|@(?:ts-nocheck|ts-check|jsx\w*|flow)\b|eslint-disable(?![-\w])/
+  /^\/\/\/\s*<|@(?:ts-nocheck|ts-check|jsx\w*|flow)\b|(?:eslint-disable|biome-ignore-all)(?![-\w])/
 
 /** 注释之后紧跟一个空行：它与后面的代码分离，属于文件头而不是首条语句的文档。 */
 const DetachedCommentPattern = /^[\t ]*\r?\n[\t ]*\r?\n/
@@ -464,7 +464,7 @@ function removeBinding(
 
 /**
  * 删整条声明，连同同行的尾随注释、行尾空白与一个换行，不留空行也不留孤儿注释。紧贴在它上方的下一行指令注释
- * （@ts-ignore、eslint-disable-next-line 等）一并删除——留下来它就改去压制下一条语句。
+ * （@ts-ignore、biome-ignore 等）一并删除——留下来它就改去压制下一条语句。
  */
 function removeStatement(
   sourceFile: ts.SourceFile,

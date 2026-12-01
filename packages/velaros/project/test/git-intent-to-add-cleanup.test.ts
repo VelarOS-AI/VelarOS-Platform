@@ -165,11 +165,13 @@ describe('apply 删除本内核新建过的文件后，索引不留 intent-to-ad
         ['staged.txt', 'user\n'],
         ['staged-empty.txt', ''],
         ['committed.txt', 'committed\n'],
-      ].map(([path, content]): Operation => ({
-        type: 'create_file',
-        path: path!,
-        content: content!,
-      }))
+      ].map(
+        ([path, content]): Operation => ({
+          type: 'create_file',
+          path: path!,
+          content: content!,
+        })
+      )
     )
     git('add', '--', 'staged.txt', 'staged-empty.txt')
     // 空 ITA 与正常暂存空文件的 blob 相同；撤索引必须核 ITA 身份。

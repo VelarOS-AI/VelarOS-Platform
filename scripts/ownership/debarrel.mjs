@@ -19,13 +19,12 @@
 //
 // 相对路径照包里现有相对 import 的多数写法：不带扩展名、写 .js 或写 .ts，哪种多用哪种；不带扩展名时指向目录 index 的写目录。
 // 落盘前在内存里按改后的文本重建程序核对：每个改过的名字仍解析到原来的声明，入口导出面逐个不变，类型诊断不增加；
-// 任何一处不符就整批不落盘。落盘后用仓库 ESLint 配置里的 simple-import-sort 两条规则重排改过的文件（--no-sort 跳过）。
+// 任何一处不符就整批不落盘。落盘后用 Biome 重排改过文件的 import / export（--no-sort 跳过）。
 // 自引用要靠包的 tsconfig paths 把包名映射到 src 才解析得到；解析不到的原样留下并报告。
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 
-import { ESLint } from 'eslint'
 import ts from 'typescript'
 
 const RepoRoot = resolve(import.meta.dir, '../..')
@@ -886,25 +885,28 @@ function newDiagnostics(before, after) {
   return added
 }
 
-/** 用仓库 ESLint 配置里的 simple-import-sort 两条规则重排文件里的 import / export。 */
-async function sortModuleStatements(files) {
-  if (!sortAfterWrite || files.length === 0) return
-  const eslint = new ESLint({
-    cwd: RepoRoot,
-    fix: true,
-    // 只跑排序规则；不报也不修「用不上的 eslint-disable」，否则被过滤掉的规则的 disable 注释会被当成多余删掉。
-    overrideConfig: { linterOptions: { reportUnusedDisableDirectives: 'off' } },
-    ruleFilter: ({ ruleId }) => ruleId.startsWith('simple-import-sort/'),
-  })
-  const results = await eslint.lintFiles(files)
-  await ESLint.outputFixes(results)
-  const remaining = results.flatMap((result) =>
-    result.messages.map(
-      (message) =>
-        `${relative(RepoRoot, result.filePath)}:${message.line} ${message.ruleId ?? '解析'} ${message.message}`
+/** 只重排本轮改写的文件，每批限制路径数，避免超过 Windows 命令行长度。 */
+function sortModuleStatements(files) {
+  if (!sortAfterWrite) return
+  for (let offset = 0; offset < files.length; offset += 100) {
+    execFileSync(
+      process.execPath,
+      [
+        'run',
+        '--silent',
+        'biome',
+        'check',
+        '--write',
+        '--formatter-enabled=false',
+        '--linter-enabled=false',
+        '--assist-enabled=true',
+        '--only=assist/source/organizeImports',
+        '--no-errors-on-unmatched',
+        ...files.slice(offset, offset + 100).map((file) => relative(RepoRoot, file)),
+      ],
+      { cwd: RepoRoot, stdio: 'inherit' }
     )
-  )
-  if (remaining.length > 0) console.info(`重排之后仍有问题：\n  ${remaining.join('\n  ')}`)
+  }
 }
 
 function printList(title, lines) {
@@ -1033,7 +1035,7 @@ async function stepBarrels() {
 }
 
 /** 把覆盖表落盘：新文本写回，null 从工作区删掉（只删纳入 git 的文件；不碰 git 索引，提交时由调用方自己 add）。 */
-async function apply(overlay) {
+function apply(overlay) {
   const written = []
   for (const [file, text] of overlay) {
     if (text === null) {
@@ -1051,7 +1053,7 @@ async function apply(overlay) {
       written.push(file)
     }
   }
-  await sortModuleStatements(written)
+  sortModuleStatements(written)
 }
 
 const plan = stepArg === 'all' ? ['imports', 'entries', 'barrels'] : [stepArg]
@@ -1069,6 +1071,6 @@ for (const step of plan) {
     )
     break
   }
-  await apply(overlay)
+  apply(overlay)
   console.info(`${step} 完成`)
 }

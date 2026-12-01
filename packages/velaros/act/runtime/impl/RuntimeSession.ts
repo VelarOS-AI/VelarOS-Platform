@@ -2151,10 +2151,10 @@ export class RuntimeSession implements VelarosSession {
         'sourceRef' in program && !program.edits && program.sourceRef !== active
       const unchanged = Boolean(
         !historicalSwitch &&
-        baseline &&
-        stableProgramJson(baseline) === stableProgramJson(candidate) &&
-        scriptOutputs.hash(toNullable((await this.programs.version(active!))?.snapshot)) ===
-          scriptOutputs.hash(toNullable(snapshot))
+          baseline &&
+          stableProgramJson(baseline) === stableProgramJson(candidate) &&
+          scriptOutputs.hash(toNullable((await this.programs.version(active!))?.snapshot)) ===
+            scriptOutputs.hash(toNullable(snapshot))
       )
       // 复用一次性源码和重跑观察都不增加编辑版本。
       const reuse =
@@ -3672,12 +3672,12 @@ export class RuntimeSession implements VelarosSession {
         )
         const success = Boolean(
           !failure &&
-          result?.checked &&
-          !result.result.failed &&
-          !result.result.unsettled?.length &&
-          !result.output?.issues.length &&
-          !observationFeedback?.some((item) => item.outcome !== 'succeeded') &&
-          isEmpty(uncertain)
+            result?.checked &&
+            !result.result.failed &&
+            !result.result.unsettled?.length &&
+            !result.output?.issues.length &&
+            !observationFeedback?.some((item) => item.outcome !== 'succeeded') &&
+            isEmpty(uncertain)
         )
         await this.programs.observeHealth(
           source.ref.id,
@@ -3731,10 +3731,10 @@ export class RuntimeSession implements VelarosSession {
         }))
         const failed = Boolean(
           failure ||
-          !result?.checked ||
-          result.result.failed ||
-          result.result.unsettled?.length ||
-          feedback.some((item) => item.outcome !== 'succeeded')
+            !result?.checked ||
+            result.result.failed ||
+            result.result.unsettled?.length ||
+            feedback.some((item) => item.outcome !== 'succeeded')
         )
         const effect =
           result?.checked && result.result.process?.launched
@@ -3928,10 +3928,10 @@ export class RuntimeSession implements VelarosSession {
         const result = persisted ? JSON.parse(persisted) : undefined
         const succeeded = Boolean(
           result?.checked &&
-          !result.result?.failed &&
-          !result.result?.unsettled?.length &&
-          !unknown &&
-          operations.every((item) => item.outcome === 'succeeded')
+            !result.result?.failed &&
+            !result.result?.unsettled?.length &&
+            !unknown &&
+            operations.every((item) => item.outcome === 'succeeded')
         )
         let resultRef = record?.ref.id
         if (!resultRef) {

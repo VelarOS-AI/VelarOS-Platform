@@ -28,7 +28,8 @@ import type { ModelAdapterRegistryApi } from './ModelAdapterRegistry'
  * 由持有服务的宿主自己负责，不对外开放。
  */
 export interface ModelRuntimeCapabilityService
-  extends ModelAdapterRegistryApi, KernelCallableCapabilityService {}
+  extends ModelAdapterRegistryApi,
+    KernelCallableCapabilityService {}
 
 /** 模型能力的服务身份；宿主按它取注册表。 */
 export const ModelCapability: CapabilityToken<ModelRuntimeCapabilityService> =

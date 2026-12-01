@@ -16,7 +16,7 @@ async function runEvaluateScript(
   options: Partial<BrowserEvaluateScriptOptions> & { script: string }
 ): Promise<BrowserScriptOutcome> {
   const pageScript = buildEvaluateScript({ maxResultChars: 10_000_000, ...options })
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval -- 测试里跑的就是构建出来的页面脚本本身。
+  // 测试里跑的就是构建出来的页面脚本本身。
   const run = new Function('location', 'window', `return ${pageScript}`) as (
     location: { href: string },
     window: Record<string, unknown>

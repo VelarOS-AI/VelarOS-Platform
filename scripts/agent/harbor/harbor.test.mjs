@@ -710,110 +710,108 @@ test('a candidate working window reaches real context planning and remains bound
   }
 })
 
-test(
-  'Harbor host runs real project commits and Node commands through ScriptAct and archives full traces',
-  { timeout: 30000 },
-  async (t) => {
-    const workspace = await directory(t)
-    const output = await directory(t)
-    await writeFile(join(workspace, 'value.txt'), 'before\n')
-    let calls = 0
-    const cacheKeys = new Set()
-    const model = {
-      id: 'controlled-model',
-      limits: { contextTokens: 128000, inputTokens: 110000, outputTokens: 12000 },
-      estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
+test('Harbor host runs real project commits and Node commands through ScriptAct and archives full traces', {
+  timeout: 30000,
+}, async (t) => {
+  const workspace = await directory(t)
+  const output = await directory(t)
+  await writeFile(join(workspace, 'value.txt'), 'before\n')
+  let calls = 0
+  const cacheKeys = new Set()
+  const model = {
+    id: 'controlled-model',
+    limits: { contextTokens: 128000, inputTokens: 110000, outputTokens: 12000 },
+    estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
+    async *stream(request) {
+      cacheKeys.add(request.cacheKey)
+      const marker = request.protocol.match(
+        /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
+      )[1]
+      calls++
+      yield {
+        type: 'text',
+        text:
+          calls === 1
+            ? `${marker} execute\nimport {readFile} from 'node:fs/promises';import {commit} from 'velaros:project';import {execa} from 'velaros:npm/execa';import {output} from 'velaros';const before=await readFile('value.txt','utf8');output(await commit({changes:[{path:'value.txt',before,after:before.replace('before','after')}]}));output((await execa(process.execPath,['-e',"require('node:fs').writeFileSync('command.txt','passed')"],{stdin:'ignore',timeout:10000})).exitCode);\n${marker}\n`
+            : calls === 2
+              ? `${marker} execute\nimport { output } from 'velaros'; output('missing closing marker');`
+              : `Done.\n${marker} done`,
+      }
+      yield { type: 'usage', inputTokens: 1000, outputTokens: 100 }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  }
+  const result = await runTask({
+    isolatedContainer: true,
+    workspace,
+    output,
+    model,
+    identity: { sourceCommit: 'controlled' },
+    instruction: 'Update the file and verify it',
+    turns: 6,
+  })
+  assert.equal(result.status, 'completed', result.failure)
+  assert.equal(result.failure, null)
+  assert.equal(calls, 3)
+  const status = JSON.parse(await readFile(join(output, 'status.json'), 'utf8'))
+  assert(status.traceExport.count > 0)
+  assert(status.traceExport.totalMs >= status.traceExport.maxMs)
+  assert(
+    status.traceExport.bytesWritten >=
+      Buffer.byteLength(await readFile(join(output, 'traces.json')))
+  )
+  const events = (await readFile(join(output, 'events.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  assert(events.some((event) => event.type === 'error'))
+  assert.equal(await readFile(join(workspace, 'value.txt'), 'utf8'), 'after\n')
+  assert.equal(await readFile(join(workspace, 'command.txt'), 'utf8'), 'passed')
+  const trajectory = JSON.parse(await readFile(join(output, 'trajectory.json'), 'utf8'))
+  assert.equal(trajectory.agent.name, 'velaros-scriptact')
+  assert(
+    trajectory.steps.some((step) =>
+      step.tool_calls?.some((call) => call.function_name === 'velaros:project.commit')
+    )
+  )
+  const traces = await readTraceArtifact(join(output, 'traces.json')),
+    commit = traces.traces
+      .flatMap((trace) => trace.invocations)
+      .map((record) => JSON.parse(record.body))
+      .find(
+        (call) =>
+          call.prepared.binding.moduleId === 'velaros:project' &&
+          call.prepared.operation === 'commit'
+      )
+  assert.equal(commit.receipt.outcome, 'succeeded')
+  assert.equal(commit.receipt.effect, 'committed')
+  assert.equal(commit.receipt.value.status, 'applied')
+  assert(trajectory.steps.some((step) => step.extra?.request))
+  assert.equal(cacheKeys.size, 1)
+  let nextCacheKey
+  const next = await runTask({
+    isolatedContainer: true,
+    workspace,
+    output: await directory(t),
+    model: {
+      ...model,
       async *stream(request) {
-        cacheKeys.add(request.cacheKey)
+        nextCacheKey = request.cacheKey
         const marker = request.protocol.match(
           /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
         )[1]
-        calls++
-        yield {
-          type: 'text',
-          text:
-            calls === 1
-              ? `${marker} execute\nimport {readFile} from 'node:fs/promises';import {commit} from 'velaros:project';import {execa} from 'velaros:npm/execa';import {output} from 'velaros';const before=await readFile('value.txt','utf8');output(await commit({changes:[{path:'value.txt',before,after:before.replace('before','after')}]}));output((await execa(process.execPath,['-e',"require('node:fs').writeFileSync('command.txt','passed')"],{stdin:'ignore',timeout:10000})).exitCode);\n${marker}\n`
-              : calls === 2
-                ? `${marker} execute\nimport { output } from 'velaros'; output('missing closing marker');`
-                : `Done.\n${marker} done`,
-        }
-        yield { type: 'usage', inputTokens: 1000, outputTokens: 100 }
+        yield { type: 'text', text: `Done.\n${marker} done` }
+        yield { type: 'usage', inputTokens: 1000, outputTokens: 10 }
         yield { type: 'finish', reason: 'stop' }
       },
-    }
-    const result = await runTask({
-      isolatedContainer: true,
-      workspace,
-      output,
-      model,
-      identity: { sourceCommit: 'controlled' },
-      instruction: 'Update the file and verify it',
-      turns: 6,
-    })
-    assert.equal(result.status, 'completed', result.failure)
-    assert.equal(result.failure, null)
-    assert.equal(calls, 3)
-    const status = JSON.parse(await readFile(join(output, 'status.json'), 'utf8'))
-    assert(status.traceExport.count > 0)
-    assert(status.traceExport.totalMs >= status.traceExport.maxMs)
-    assert(
-      status.traceExport.bytesWritten >=
-        Buffer.byteLength(await readFile(join(output, 'traces.json')))
-    )
-    const events = (await readFile(join(output, 'events.jsonl'), 'utf8'))
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line))
-    assert(events.some((event) => event.type === 'error'))
-    assert.equal(await readFile(join(workspace, 'value.txt'), 'utf8'), 'after\n')
-    assert.equal(await readFile(join(workspace, 'command.txt'), 'utf8'), 'passed')
-    const trajectory = JSON.parse(await readFile(join(output, 'trajectory.json'), 'utf8'))
-    assert.equal(trajectory.agent.name, 'velaros-scriptact')
-    assert(
-      trajectory.steps.some((step) =>
-        step.tool_calls?.some((call) => call.function_name === 'velaros:project.commit')
-      )
-    )
-    const traces = await readTraceArtifact(join(output, 'traces.json')),
-      commit = traces.traces
-        .flatMap((trace) => trace.invocations)
-        .map((record) => JSON.parse(record.body))
-        .find(
-          (call) =>
-            call.prepared.binding.moduleId === 'velaros:project' &&
-            call.prepared.operation === 'commit'
-        )
-    assert.equal(commit.receipt.outcome, 'succeeded')
-    assert.equal(commit.receipt.effect, 'committed')
-    assert.equal(commit.receipt.value.status, 'applied')
-    assert(trajectory.steps.some((step) => step.extra?.request))
-    assert.equal(cacheKeys.size, 1)
-    let nextCacheKey
-    const next = await runTask({
-      isolatedContainer: true,
-      workspace,
-      output: await directory(t),
-      model: {
-        ...model,
-        async *stream(request) {
-          nextCacheKey = request.cacheKey
-          const marker = request.protocol.match(
-            /(?:当前帧标记：|Current frame marker: )(@@s[0-9a-z]+)[。.]/
-          )[1]
-          yield { type: 'text', text: `Done.\n${marker} done` }
-          yield { type: 'usage', inputTokens: 1000, outputTokens: 10 }
-          yield { type: 'finish', reason: 'stop' }
-        },
-      },
-      identity: { sourceCommit: 'controlled' },
-      instruction: 'Finish this new task',
-    })
-    assert.equal(next.status, 'completed')
-    assert(nextCacheKey)
-    assert(!cacheKeys.has(nextCacheKey))
-  }
-)
+    },
+    identity: { sourceCommit: 'controlled' },
+    instruction: 'Finish this new task',
+  })
+  assert.equal(next.status, 'completed')
+  assert(nextCacheKey)
+  assert(!cacheKeys.has(nextCacheKey))
+})
 
 test('a frozen task-retention candidate keeps accepted receipt history stable across later turns', async (t) => {
   const histories = []

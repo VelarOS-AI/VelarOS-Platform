@@ -67,15 +67,17 @@ export class SystemCatalog implements SystemCatalogApi {
       SystemCatalogLimits.maxPage
     )
     return {
-      items: cards.slice(offset, offset + limit).map((card): SystemModuleCard => ({
-        ...card,
-        ...(card.space === 'system'
-          ? {
-              exports: members.map(([name]) => name),
-              contentRevision: this.systemRevision(members),
-            }
-          : this.moduleIndex(this.describeCapability(card.specifier))),
-      })),
+      items: cards.slice(offset, offset + limit).map(
+        (card): SystemModuleCard => ({
+          ...card,
+          ...(card.space === 'system'
+            ? {
+                exports: members.map(([name]) => name),
+                contentRevision: this.systemRevision(members),
+              }
+            : this.moduleIndex(this.describeCapability(card.specifier))),
+        })
+      ),
       nextOffset: offset + limit < cards.length ? offset + limit : null,
     }
   }

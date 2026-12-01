@@ -87,32 +87,28 @@ test('changed owner or replaced root cannot authorize deletion', async (t) => {
   assert((await lstat(f.root)).isDirectory())
 })
 
-test(
-  'process cleanup requires the registered workspace and receipt ownership',
-  {
-    skip: process.platform !== 'darwin',
-  },
-  async (t) => {
-    const f = await fixture(t)
-    const directory = join(f.output, 'codex')
-    await mkdir(directory)
-    await assert.rejects(
-      createTaskProcessGuard(f.resource, f.output, directory),
-      /inside owned task root/u
-    )
-    await assert.rejects(
-      createTaskProcessGuard(f.resource, join(f.root, 'workspace'), f.base),
-      /belong to this run/u
-    )
-    const guard = await createTaskProcessGuard(f.resource, join(f.root, 'workspace'), directory)
-    assert.equal((await guard.stop()).scopeEmpty, true)
-    await writeFile(join(f.root, '.evaluation-owner.json'), '{}')
-    await assert.rejects(
-      createTaskProcessGuard(f.resource, join(f.root, 'workspace'), directory),
-      /owner changed/u
-    )
-  }
-)
+test('process cleanup requires the registered workspace and receipt ownership', {
+  skip: process.platform !== 'darwin',
+}, async (t) => {
+  const f = await fixture(t)
+  const directory = join(f.output, 'codex')
+  await mkdir(directory)
+  await assert.rejects(
+    createTaskProcessGuard(f.resource, f.output, directory),
+    /inside owned task root/u
+  )
+  await assert.rejects(
+    createTaskProcessGuard(f.resource, join(f.root, 'workspace'), f.base),
+    /belong to this run/u
+  )
+  const guard = await createTaskProcessGuard(f.resource, join(f.root, 'workspace'), directory)
+  assert.equal((await guard.stop()).scopeEmpty, true)
+  await writeFile(join(f.root, '.evaluation-owner.json'), '{}')
+  await assert.rejects(
+    createTaskProcessGuard(f.resource, join(f.root, 'workspace'), directory),
+    /owner changed/u
+  )
+})
 
 test('corrupt archives do not restore files', async (t) => {
   const f = await fixture(t)
@@ -281,62 +277,59 @@ test('cancellation during copy measurement stops traversal before admission', as
   await assert.rejects(lstat(join(f.root, 'judge')), { code: 'ENOENT' })
 })
 
-test(
-  'live sockets are allowed during measurement but prevent archiving an unsettled task',
-  { skip: process.platform === 'win32' },
-  async (t) => {
-    const f = await fixture(t)
-    const server = createServer()
-    await new Promise((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(join(f.root, 'socket'), resolve)
-    })
-    try {
-      assert((await checkTaskResourceBudget(f.resource)).bytes > 0)
-      await assert.rejects(archiveTaskResources(f.resource), /Unsettled special resource/)
-      assert((await lstat(f.root)).isDirectory())
-    } finally {
-      await new Promise((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve()))
-      )
-    }
-  }
-)
-
-test(
-  'completed FIFO fixtures archive as metadata and restore without opening a stream',
-  { skip: process.platform === 'win32', timeout: 5000 },
-  async (t) => {
-    const f = await fixture(t)
-    const fifo = join(f.root, 'workspace/config pipe')
-    await promisify(execFile)('mkfifo', ['-m', '640', fifo], {
-      env: { PATH: '/usr/bin:/bin' },
-      timeout: 1000,
-    })
-    assert((await lstat(fifo)).isFIFO())
-    const archived = await archiveTaskResources(f.resource)
-    const path = join(f.output, 'execution-resources.jsonl.gz')
-    const records = gunzipSync(await readFile(path))
-      .toString()
-      .trim()
-      .split('\n')
-      .map(JSON.parse)
-    assert.equal(records[0].version, 2)
-    assert.deepEqual(
-      records.find((x) => x.path === 'workspace/config pipe'),
-      { path: 'workspace/config pipe', mode: 0o640, type: 'fifo' }
+test('live sockets are allowed during measurement but prevent archiving an unsettled task', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const f = await fixture(t)
+  const server = createServer()
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(join(f.root, 'socket'), resolve)
+  })
+  try {
+    assert((await checkTaskResourceBudget(f.resource)).bytes > 0)
+    await assert.rejects(archiveTaskResources(f.resource), /Unsettled special resource/)
+    assert((await lstat(f.root)).isDirectory())
+  } finally {
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve()))
     )
-    const destination = join(f.base, 'restored')
-    assert.deepEqual(await restoreResourceArchive(path, destination), archived)
-    assert((await lstat(join(destination, 'workspace/config pipe'))).isFIFO())
-    assert.equal((await lstat(join(destination, 'workspace/config pipe'))).mode & 0o777, 0o640)
-    assert.deepEqual(await readFile(join(destination, 'binary')), Buffer.from([0, 255, 8]))
-    records[0].version = 1
-    const invalid = join(f.output, 'fifo-in-legacy.gz')
-    await writeFile(invalid, gzipSync(records.map(JSON.stringify).join('\n') + '\n'))
-    await assert.rejects(verifyResourceArchive(invalid))
   }
-)
+})
+
+test('completed FIFO fixtures archive as metadata and restore without opening a stream', {
+  skip: process.platform === 'win32',
+  timeout: 5000,
+}, async (t) => {
+  const f = await fixture(t)
+  const fifo = join(f.root, 'workspace/config pipe')
+  await promisify(execFile)('mkfifo', ['-m', '640', fifo], {
+    env: { PATH: '/usr/bin:/bin' },
+    timeout: 1000,
+  })
+  assert((await lstat(fifo)).isFIFO())
+  const archived = await archiveTaskResources(f.resource)
+  const path = join(f.output, 'execution-resources.jsonl.gz')
+  const records = gunzipSync(await readFile(path))
+    .toString()
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+  assert.equal(records[0].version, 2)
+  assert.deepEqual(
+    records.find((x) => x.path === 'workspace/config pipe'),
+    { path: 'workspace/config pipe', mode: 0o640, type: 'fifo' }
+  )
+  const destination = join(f.base, 'restored')
+  assert.deepEqual(await restoreResourceArchive(path, destination), archived)
+  assert((await lstat(join(destination, 'workspace/config pipe'))).isFIFO())
+  assert.equal((await lstat(join(destination, 'workspace/config pipe'))).mode & 0o777, 0o640)
+  assert.deepEqual(await readFile(join(destination, 'binary')), Buffer.from([0, 255, 8]))
+  records[0].version = 1
+  const invalid = join(f.output, 'fifo-in-legacy.gz')
+  await writeFile(invalid, gzipSync(records.map(JSON.stringify).join('\n') + '\n'))
+  await assert.rejects(verifyResourceArchive(invalid))
+})
 
 test('legacy version-one archives still verify and restore byte-for-byte', async (t) => {
   const f = await fixture(t)

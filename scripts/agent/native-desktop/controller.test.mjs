@@ -541,31 +541,29 @@ process.stdin.on('end', () => {
 })
 
 for (const mode of ['deadline', 'cancellation'])
-  test(
-    `native Codex ${mode} reaps its POSIX process group`,
-    { skip: process.platform === 'win32' ? 'Mac evaluation uses POSIX process groups' : false },
-    async (t) => {
-      const common = await nativeCodexFixture(
-        t,
-        'process.stdin.resume(); setInterval(() => {}, 1000);'
-      )
-      const directory = join(common.workspace, mode)
-      await mkdir(directory)
-      const signal = new AbortController()
-      let pid
-      const result = await runCodex({
-        ...common,
-        directory,
-        timeoutMs: mode === 'deadline' ? 50 : 3000,
-        signal: signal.signal,
-        onSpawn: (value) => {
-          pid = value.pid
-          if (mode === 'cancellation') signal.abort()
-        },
-      })
-      assert.equal(result.timedOut, mode === 'deadline')
-      assert.equal(result.cancelled, mode === 'cancellation')
-      assert.equal(result.terminalComplete, false)
-      assert.throws(() => process.kill(-pid, 0), { code: 'ESRCH' })
-    }
-  )
+  test(`native Codex ${mode} reaps its POSIX process group`, {
+    skip: process.platform === 'win32' ? 'Mac evaluation uses POSIX process groups' : false,
+  }, async (t) => {
+    const common = await nativeCodexFixture(
+      t,
+      'process.stdin.resume(); setInterval(() => {}, 1000);'
+    )
+    const directory = join(common.workspace, mode)
+    await mkdir(directory)
+    const signal = new AbortController()
+    let pid
+    const result = await runCodex({
+      ...common,
+      directory,
+      timeoutMs: mode === 'deadline' ? 50 : 3000,
+      signal: signal.signal,
+      onSpawn: (value) => {
+        pid = value.pid
+        if (mode === 'cancellation') signal.abort()
+      },
+    })
+    assert.equal(result.timedOut, mode === 'deadline')
+    assert.equal(result.cancelled, mode === 'cancellation')
+    assert.equal(result.terminalComplete, false)
+    assert.throws(() => process.kill(-pid, 0), { code: 'ESRCH' })
+  })

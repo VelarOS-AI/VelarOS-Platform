@@ -156,26 +156,24 @@ test('timeout retains partial output and terminates the owned process', async (t
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 })
 
-test(
-  'signal termination preserves the signal instead of reporting success',
-  { skip: process.platform === 'win32' },
-  async (t) => {
-    const result = await runCapturedCommand(
-      process.execPath,
-      [
-        '-e',
-        `
+test('signal termination preserves the signal instead of reporting success', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const result = await runCapturedCommand(
+    process.execPath,
+    [
+      '-e',
+      `
     console.log('before signal'); process.kill(process.pid, 'SIGTERM');
   `,
-      ],
-      { cwd: await workspace(t) }
-    )
-    assert.equal(result.exitCode, null)
-    assert.equal(result.signal, 'SIGTERM')
-    assert.equal(result.timedOut, false)
-    assert.equal(result.stdout, 'before signal\n')
-  }
-)
+    ],
+    { cwd: await workspace(t) }
+  )
+  assert.equal(result.exitCode, null)
+  assert.equal(result.signal, 'SIGTERM')
+  assert.equal(result.timedOut, false)
+  assert.equal(result.stdout, 'before signal\n')
+})
 
 test('simultaneous checks keep literal arguments and output isolated', async (t) => {
   const cwd = await workspace(t)

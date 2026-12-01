@@ -105,13 +105,13 @@ async function fixture(t, body) {
   return { campaign, directory, taskRoot, manifest, worker }
 }
 
-test(
-  'kernel rejects signals to foreign PIDs and groups, including an identical separate sandbox',
-  { skip: !mac, timeout: 20000 },
-  async (t) => {
-    const foreign = await sentinel(t)
-    const otherSandbox = await sentinel(t, true)
-    const code = `
+test('kernel rejects signals to foreign PIDs and groups, including an identical separate sandbox', {
+  skip: !mac,
+  timeout: 20000,
+}, async (t) => {
+  const foreign = await sentinel(t)
+  const otherSandbox = await sentinel(t, true)
+  const code = `
       import assert from 'node:assert/strict';
       import {spawn} from 'node:child_process';
       const denied=[];
@@ -131,18 +131,17 @@ test(
       assert.deepEqual(await groupStopped,{code:null,signal:'SIGKILL'});
       console.log(JSON.stringify({denied,ownChild:true,ownProcessGroup:true}));
     `
-    const result = await execute(
-      '/usr/bin/sandbox-exec',
-      ['-p', signalProfile, process.execPath, '--input-type=module', '-e', code],
-      { timeout: 10000 }
-    )
-    assert.equal(JSON.parse(result.stdout).denied.length, 12)
-    assert.equal(foreign.exitCode, null)
-    assert.equal(foreign.signalCode, null)
-    assert.equal(otherSandbox.exitCode, null)
-    assert.equal(otherSandbox.signalCode, null)
-  }
-)
+  const result = await execute(
+    '/usr/bin/sandbox-exec',
+    ['-p', signalProfile, process.execPath, '--input-type=module', '-e', code],
+    { timeout: 10000 }
+  )
+  assert.equal(JSON.parse(result.stdout).denied.length, 12)
+  assert.equal(foreign.exitCode, null)
+  assert.equal(foreign.signalCode, null)
+  assert.equal(otherSandbox.exitCode, null)
+  assert.equal(otherSandbox.signalCode, null)
+})
 
 test('campaign lock excludes concurrent attempts and releases only its own identity', async (t) => {
   const campaign = await temporary(t)
@@ -161,47 +160,43 @@ test('campaign lock excludes concurrent attempts and releases only its own ident
   assert.equal(JSON.parse(await readFile(lock)).nonce, 'replacement-owner')
 })
 
-test(
-  'worker rejects direct execution and forged receipt without a kernel boundary',
-  { skip: !mac, timeout: 15000 },
-  async (t) => {
-    const f = await fixture(
-      t,
-      "await writeFile(join(directory,'paid-call-marker'),'must not run');"
-    )
-    await assert.rejects(
-      execute(process.execPath, [f.worker, f.directory]),
-      /registered evaluation launcher/u
-    )
-    const launchId = randomUUID()
-    await mkdir(join(f.directory, 'isolation'))
-    await writeFile(
-      join(f.directory, 'isolation', `${launchId}.launch.json`),
-      JSON.stringify({
-        launchId,
-        parentPid: process.pid,
-        worker: f.worker,
-        freezeSha256: hash(await readFile(join(f.directory, 'freeze.json'))),
-        profileSha256: f.manifest.executionIsolation.profileSha256,
-      })
-    )
-    await assert.rejects(
-      execute(process.execPath, [f.worker, f.directory], {
-        env: { ...process.env, VELAROS_EVAL_LAUNCH_ID: launchId },
-      }),
-      /Kernel did not enforce/u
-    )
-    await assert.rejects(access(join(f.directory, 'paid-call-marker')), { code: 'ENOENT' })
-  }
-)
+test('worker rejects direct execution and forged receipt without a kernel boundary', {
+  skip: !mac,
+  timeout: 15000,
+}, async (t) => {
+  const f = await fixture(t, "await writeFile(join(directory,'paid-call-marker'),'must not run');")
+  await assert.rejects(
+    execute(process.execPath, [f.worker, f.directory]),
+    /registered evaluation launcher/u
+  )
+  const launchId = randomUUID()
+  await mkdir(join(f.directory, 'isolation'))
+  await writeFile(
+    join(f.directory, 'isolation', `${launchId}.launch.json`),
+    JSON.stringify({
+      launchId,
+      parentPid: process.pid,
+      worker: f.worker,
+      freezeSha256: hash(await readFile(join(f.directory, 'freeze.json'))),
+      profileSha256: f.manifest.executionIsolation.profileSha256,
+    })
+  )
+  await assert.rejects(
+    execute(process.execPath, [f.worker, f.directory], {
+      env: { ...process.env, VELAROS_EVAL_LAUNCH_ID: launchId },
+    }),
+    /Kernel did not enforce/u
+  )
+  await assert.rejects(access(join(f.directory, 'paid-call-marker')), { code: 'ENOENT' })
+})
 
-test(
-  'launcher cleans detached owned children before verified archive and releases campaign lock',
-  { skip: !mac, timeout: 30000 },
-  async (t) => {
-    const f = await fixture(
-      t,
-      `
+test('launcher cleans detached owned children before verified archive and releases campaign lock', {
+  skip: !mac,
+  timeout: 30000,
+}, async (t) => {
+  const f = await fixture(
+    t,
+    `
       const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{
         detached:true,stdio:'ignore',cwd:manifest.taskRoot});
       child.unref();
@@ -210,46 +205,45 @@ test(
       await writeFile(join(directory,'isolation',proof.launchId+'.completed.json'),
         JSON.stringify({launchId:proof.launchId,finished:true}));
     `
-    )
-    await execute(process.execPath, [launchFile, f.directory], { timeout: 25000 })
-    const { pid } = JSON.parse(await readFile(join(f.directory, 'child.json')))
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
-    await assert.rejects(access(f.taskRoot), { code: 'ENOENT' })
-    await assert.rejects(access(join(f.campaign, '.paid-execution.lock')), { code: 'ENOENT' })
-    const archived = await verifyResourceArchive(join(f.directory, 'execution-resources.jsonl.gz'))
-    assert.equal(archived.entries, 2)
-    const entries = await readdir(join(f.directory, 'isolation'))
-    const exit = JSON.parse(
-      await readFile(
-        join(
-          f.directory,
-          'isolation',
-          entries.find((n) => n.endsWith('.exit.json'))
-        )
+  )
+  await execute(process.execPath, [launchFile, f.directory], { timeout: 25000 })
+  const { pid } = JSON.parse(await readFile(join(f.directory, 'child.json')))
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  await assert.rejects(access(f.taskRoot), { code: 'ENOENT' })
+  await assert.rejects(access(join(f.campaign, '.paid-execution.lock')), { code: 'ENOENT' })
+  const archived = await verifyResourceArchive(join(f.directory, 'execution-resources.jsonl.gz'))
+  assert.equal(archived.entries, 2)
+  const entries = await readdir(join(f.directory, 'isolation'))
+  const exit = JSON.parse(
+    await readFile(
+      join(
+        f.directory,
+        'isolation',
+        entries.find((n) => n.endsWith('.exit.json'))
       )
     )
-    assert.equal(exit.cleanup.scopeEmpty, true)
-    assert.equal(exit.failure, null)
-    const worker = JSON.parse(
-      await readFile(
-        join(
-          f.directory,
-          'isolation',
-          entries.find((n) => n.endsWith('.worker.json'))
-        )
+  )
+  assert.equal(exit.cleanup.scopeEmpty, true)
+  assert.equal(exit.failure, null)
+  const worker = JSON.parse(
+    await readFile(
+      join(
+        f.directory,
+        'isolation',
+        entries.find((n) => n.endsWith('.worker.json'))
       )
     )
-    assert.equal(worker.foreignSignal.result, 'EPERM')
-  }
-)
+  )
+  assert.equal(worker.foreignSignal.result, 'EPERM')
+})
 
-test(
-  'launcher cancellation retains evidence, stops its worker and detached task child',
-  { skip: !mac, timeout: 30000 },
-  async (t) => {
-    const f = await fixture(
-      t,
-      `
+test('launcher cancellation retains evidence, stops its worker and detached task child', {
+  skip: !mac,
+  timeout: 30000,
+}, async (t) => {
+  const f = await fixture(
+    t,
+    `
       const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{
         detached:true,stdio:'ignore',cwd:manifest.taskRoot});
       child.unref();
@@ -257,59 +251,56 @@ test(
       await writeFile(join(directory,'child.json'),JSON.stringify({pid:child.pid}));
       setInterval(()=>{},1000);
     `
-    )
-    const child = spawn(process.execPath, [launchFile, f.directory], { stdio: 'ignore' })
-    const done = close(child)
-    t.after(async () => {
-      if (child.exitCode === null) child.kill('SIGKILL')
-      await done
-    })
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if (
-        await access(join(f.directory, 'child.json')).then(
-          () => true,
-          () => false
-        )
+  )
+  const child = spawn(process.execPath, [launchFile, f.directory], { stdio: 'ignore' })
+  const done = close(child)
+  t.after(async () => {
+    if (child.exitCode === null) child.kill('SIGKILL')
+    await done
+  })
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (
+      await access(join(f.directory, 'child.json')).then(
+        () => true,
+        () => false
       )
-        break
-      await delay(50)
-    }
-    const target = JSON.parse(await readFile(join(f.directory, 'child.json')))
-    child.kill('SIGTERM')
-    assert.equal((await done).code, 1)
-    assert.throws(() => process.kill(target.pid, 0), { code: 'ESRCH' })
-    await access(f.taskRoot)
-    await assert.rejects(access(join(f.directory, 'execution-resources.jsonl.gz')), {
-      code: 'ENOENT',
-    })
-    await assert.rejects(access(join(f.campaign, '.paid-execution.lock')), { code: 'ENOENT' })
-  }
-)
-
-test(
-  'changed frozen worker is rejected before any worker action',
-  { skip: !mac, timeout: 10000 },
-  async (t) => {
-    const f = await fixture(t, "await writeFile(join(directory,'paid-call-marker'),'bad');")
-    await writeFile(f.worker, "throw new Error('tampered worker')")
-    await assert.rejects(
-      execute(process.execPath, [launchFile, f.directory]),
-      /Frozen input changed/u
     )
-    await assert.rejects(access(join(f.directory, 'paid-call-marker')), { code: 'ENOENT' })
-    await assert.rejects(access(join(f.campaign, '.paid-execution.lock')), { code: 'ENOENT' })
+      break
+    await delay(50)
   }
-)
+  const target = JSON.parse(await readFile(join(f.directory, 'child.json')))
+  child.kill('SIGTERM')
+  assert.equal((await done).code, 1)
+  assert.throws(() => process.kill(target.pid, 0), { code: 'ESRCH' })
+  await access(f.taskRoot)
+  await assert.rejects(access(join(f.directory, 'execution-resources.jsonl.gz')), {
+    code: 'ENOENT',
+  })
+  await assert.rejects(access(join(f.campaign, '.paid-execution.lock')), { code: 'ENOENT' })
+})
 
-test(
-  'successful exit without worker completion proof cannot archive the task',
-  { skip: !mac, timeout: 15000 },
-  async (t) => {
-    const f = await fixture(t, "await writeFile(join(manifest.taskRoot,'evidence'),'retained');")
-    await assert.rejects(execute(process.execPath, [launchFile, f.directory]), /completed.json/u)
-    await access(join(f.taskRoot, 'evidence'))
-    await assert.rejects(access(join(f.directory, 'execution-resources.jsonl.gz')), {
-      code: 'ENOENT',
-    })
-  }
-)
+test('changed frozen worker is rejected before any worker action', {
+  skip: !mac,
+  timeout: 10000,
+}, async (t) => {
+  const f = await fixture(t, "await writeFile(join(directory,'paid-call-marker'),'bad');")
+  await writeFile(f.worker, "throw new Error('tampered worker')")
+  await assert.rejects(
+    execute(process.execPath, [launchFile, f.directory]),
+    /Frozen input changed/u
+  )
+  await assert.rejects(access(join(f.directory, 'paid-call-marker')), { code: 'ENOENT' })
+  await assert.rejects(access(join(f.campaign, '.paid-execution.lock')), { code: 'ENOENT' })
+})
+
+test('successful exit without worker completion proof cannot archive the task', {
+  skip: !mac,
+  timeout: 15000,
+}, async (t) => {
+  const f = await fixture(t, "await writeFile(join(manifest.taskRoot,'evidence'),'retained');")
+  await assert.rejects(execute(process.execPath, [launchFile, f.directory]), /completed.json/u)
+  await access(join(f.taskRoot, 'evidence'))
+  await assert.rejects(access(join(f.directory, 'execution-resources.jsonl.gz')), {
+    code: 'ENOENT',
+  })
+})

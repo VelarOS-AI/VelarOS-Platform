@@ -130,7 +130,7 @@ function isSafePreviewHref(value: string): boolean {
 
 /** 递归净化一个节点的子树：丢危险标签、拆未知标签、按标签过滤属性。 */
 function sanitizePreviewChildren(parent: DefaultTreeAdapterTypes.ParentNode): void {
-  for (let index = 0; index < parent.childNodes.length;) {
+  for (let index = 0; index < parent.childNodes.length; ) {
     const node = parent.childNodes[index]
     if (!node) break
 
@@ -219,7 +219,7 @@ export function decodeHtmlText(text: string): string {
     quot: '"',
   }
   let decoded = ''
-  for (let index = 0; index < text.length;) {
+  for (let index = 0; index < text.length; ) {
     if (text[index] !== '&') {
       decoded += text[index]
       index += 1

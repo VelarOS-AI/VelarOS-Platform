@@ -77,7 +77,7 @@ describe('continuous journey runner', () => {
     for (const phase of ['capabilities', 'identity'] as const) {
       const driver = successfulDriver([], [])
       driver[phase] = async () => {
-        // eslint-disable-next-line unicorn/error-message -- 空错误消息正是此预检回归的输入。
+        // 空错误消息正是此预检回归的输入。
         throw new Error('')
       }
       let opened = 0

@@ -36,7 +36,8 @@ export interface BrowserInputState {
   y: number
 }
 
-export interface BrowserTargetActionInternalEffectSnapshot extends BrowserTargetActionEffectSnapshot {
+export interface BrowserTargetActionInternalEffectSnapshot
+  extends BrowserTargetActionEffectSnapshot {
   textSampleLines: string[]
   textSampleTruncated: boolean
 }

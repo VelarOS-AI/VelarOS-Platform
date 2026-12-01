@@ -695,15 +695,18 @@ describe('validation failure envelope', () => {
     const diagnostics: Diagnostic[] = [
       { severity: 'warning', message: 'style nit', path: 'note.txt', line: 1 },
       { severity: 'error', message: 'unlocated failure', source: 'test.failing' },
-      ...Array.from({ length: 12 }, (_, index): Diagnostic => ({
-        severity: 'error',
-        message: index === 0 ? `huge output\n${'x'.repeat(10_000)}` : `failure ${index}`,
-        path: 'note.txt',
-        line: index + 2,
-        column: 3,
-        source: 'test.failing',
-        data: { code: 1000 + index },
-      })),
+      ...Array.from(
+        { length: 12 },
+        (_, index): Diagnostic => ({
+          severity: 'error',
+          message: index === 0 ? `huge output\n${'x'.repeat(10_000)}` : `failure ${index}`,
+          path: 'note.txt',
+          line: index + 2,
+          column: 3,
+          source: 'test.failing',
+          data: { code: 1000 + index },
+        })
+      ),
     ]
     await withRoot({ 'note.txt': 'before\n' }, async (root) => {
       const project = await createProjectKernel({ root, plugins: [failingValidator(diagnostics)] })

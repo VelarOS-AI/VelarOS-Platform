@@ -183,7 +183,13 @@ declare module 'velaros:context-materials' {
    * 原文的来源：user 用户输入、assistant 模型回复、tool 能力回执、event 运行事件、note 笔记、checkpoint 检查点、audit 审计记录。
    */
   type ContextRecordKind =
-    'user' | 'assistant' | 'tool' | 'event' | 'note' | 'checkpoint' | 'audit'
+    | 'user'
+    | 'assistant'
+    | 'tool'
+    | 'event'
+    | 'note'
+    | 'checkpoint'
+    | 'audit'
 
   /** 一段直接证据：ref 指原文；offset 为 UTF-16 起点；quote 为该位置逐字引文，最多 4000 字符。 */
   interface ActiveContextEvidence {

@@ -168,7 +168,13 @@ export interface PendingInvocation {
   readonly moduleId: string
   readonly operation: string
   readonly phase:
-    'start' | 'journal' | 'prepare' | 'beforeDispatch' | 'handler' | 'settle' | 'reconcile'
+    | 'start'
+    | 'journal'
+    | 'prepare'
+    | 'beforeDispatch'
+    | 'handler'
+    | 'settle'
+    | 'reconcile'
   readonly cancelRequested: boolean
 }
 

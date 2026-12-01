@@ -110,15 +110,15 @@ export function nodeFrameState(
   const snapshot = frame.workspace.snapshot
   const workspaceVisible = Boolean(
     !isEmpty(frame.notes) ||
-    frame.workspace.omitted ||
-    (isPlainObject(capsule) &&
-      Object.values(capsule).some((value) => (isArray(value) ? value.length : value))) ||
-    (isPlainObject(directory) &&
-      ((isArray(directory.items) && directory.items.length) || directory.omitted)) ||
-    (isPlainObject(snapshot) &&
-      (snapshot.notes ||
-        snapshot.omitted ||
-        (isArray(snapshot.sourcesChanged) && snapshot.sourcesChanged.length)))
+      frame.workspace.omitted ||
+      (isPlainObject(capsule) &&
+        Object.values(capsule).some((value) => (isArray(value) ? value.length : value))) ||
+      (isPlainObject(directory) &&
+        ((isArray(directory.items) && directory.items.length) || directory.omitted)) ||
+      (isPlainObject(snapshot) &&
+        (snapshot.notes ||
+          snapshot.omitted ||
+          (isArray(snapshot.sourcesChanged) && snapshot.sourcesChanged.length)))
   )
   const changes = nodeJobChanges(
     runtime.jobs,
@@ -147,11 +147,11 @@ export function nodeFrameState(
     workspaceVisible,
     observationVisible: Boolean(
       frame.source ||
-      frame.output ||
-      frame.observed.sourceRef ||
-      frame.observed.resultRef ||
-      (isArray(frame.observed.safety) && frame.observed.safety.length) ||
-      (isArray(frame.observed.missingRequired) && frame.observed.missingRequired.length)
+        frame.output ||
+        frame.observed.sourceRef ||
+        frame.observed.resultRef ||
+        (isArray(frame.observed.safety) && frame.observed.safety.length) ||
+        (isArray(frame.observed.missingRequired) && frame.observed.missingRequired.length)
     ),
     runtime: currentRuntime,
     status: nodeStateValues(status),

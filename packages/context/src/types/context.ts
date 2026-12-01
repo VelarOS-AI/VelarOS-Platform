@@ -8,7 +8,13 @@ import type { ContextModelBudgetState } from './model-budget.js'
  * 原文的来源：user 用户输入、assistant 模型回复、tool 能力回执、event 运行事件、note 笔记、checkpoint 检查点、audit 审计记录。
  */
 export type ContextRecordKind =
-  'user' | 'assistant' | 'tool' | 'event' | 'note' | 'checkpoint' | 'audit'
+  | 'user'
+  | 'assistant'
+  | 'tool'
+  | 'event'
+  | 'note'
+  | 'checkpoint'
+  | 'audit'
 /**
  * 内容引用在所属会话中解析。
  * @AgentView
@@ -157,7 +163,8 @@ export interface ContextResourceTarget {
 }
 /** 资源身份和不可变记录引用采用已有会话命名空间。 */
 export type ContextTarget =
-  ContextResourceTarget | { readonly kind: 'artifact'; readonly ref: ContextRef }
+  | ContextResourceTarget
+  | { readonly kind: 'artifact'; readonly ref: ContextRef }
 /** 本次观察的时间要求。 */
 export type ContextTime =
   | { readonly kind: 'after-step' }

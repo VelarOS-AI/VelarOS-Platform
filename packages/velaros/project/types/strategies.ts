@@ -39,4 +39,5 @@ export interface LocatedSymbol {
 export type JsonContainer = JsonValue[] | { [key: string]: JsonValue }
 
 export type JsonPatch =
-  { op: 'add' | 'replace'; path: string; value: JsonValue } | { op: 'remove'; path: string }
+  | { op: 'add' | 'replace'; path: string; value: JsonValue }
+  | { op: 'remove'; path: string }

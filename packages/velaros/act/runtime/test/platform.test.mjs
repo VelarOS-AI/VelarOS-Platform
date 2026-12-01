@@ -564,9 +564,7 @@ test('INV-56 a workspace project can also mount velaros:code and velaros:images 
     await plain.close()
     await plainStorage.close()
   })
-  const listed = await (
-    await open(plain)
-  ).execute({
+  const listed = await (await open(plain)).execute({
     source:
       "import {modules} from 'velaros:system';export const list=await modules.list({limit:64});",
   })
@@ -651,206 +649,198 @@ for (const scenario of [
     cancelAudit: true,
   },
 ])
-  test(
-    `image delivery defers overflow and recovers via release and bounded view (${scenario.name})`,
-    {
-      skip:
-        scenario.observation && process.platform === 'win32'
-          ? 'Windows does not provide the required read-only Node observation sandbox'
-          : false,
-    },
-    async (t) => {
-      const { imageOperations, VelarImagesModule } = await import('../../../dist/images/index.js')
-      const f = await storageFixture(t)
-      const pixel =
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII='
-      const original = Buffer.from(pixel, 'base64')
-      const data = scenario.bytes
-        ? Buffer.concat([original, Buffer.alloc(scenario.bytes - original.length)])
-        : original
-      await writeFile(join(f.root, 'tiny.png'), data)
-      const module = createCapabilityModule({
-        surface: VelarImagesModule,
-        implementation: imageOperations,
-        instanceId: f.root,
-        context: (call) => ({
-          abortSignal: call.signal,
-          images: { locate: async (path) => ({ target: join(f.root, 'tiny.png'), shown: path }) },
-          attachImage: (image) => call.attach({ type: 'image-data', ...image }),
-        }),
-      })
-      const count = scenario.batches.reduce((total, size) => total + size, 0)
-      const files = Array.from({ length: count }, (_, i) => ({ path: `image-${i}.png` }))
-      const seen = new Set()
-      const actualRequests = []
-      let calls = 0
-      const model = {
-        id: 'image-overflow-recovery',
-        limits: { contextTokens: 200000, inputTokens: 180000, outputTokens: 4000 },
-        estimate: async () => ({ tokens: 1000, precision: 'estimate', basis: 'test' }),
-        async *stream(request) {
-          actualRequests.push(request)
-          calls++
-          if (calls === 1) {
-            let offset = 0
-            const groups = scenario.batches.map((size) => {
-              const batch = files.slice(offset, offset + size)
-              offset += size
-              return batch
-            })
-            const sources = groups.map((batch) => `await view({files:${JSON.stringify(batch)}});`)
-            if (scenario.observation) {
-              yield turn(request, {
-                observe: {
-                  source: `import {view} from 'velaros:images';${sources.slice(0, 2).join('')}`,
-                },
-                execute: { source: `import {view} from 'velaros:images';${sources[2]}` },
-              })
-              yield { type: 'finish', reason: 'stop' }
-              return
-            }
-            for (const source of scenario.singleExecution ? [sources.join('')] : sources) {
-              yield turn(request, {
-                execute: { source: `import {view} from 'velaros:images';${source}` },
-              })
-              yield { type: 'text', text: '\n' }
-            }
-            yield { type: 'finish', reason: 'stop' }
-            return
-          }
-          assert(calls <= 3, 'bounded recovery must not loop')
-          for (const image of request.images) seen.add(image.label.match(/image-\d+\.png/)[0])
-          assert(request.images.every((image) => image.data === data.toString('base64')))
-          const frame = JSON.parse(
-            request.materials.findLast((item) => item.origin === 'runtime-view').text
-          )
-          const status = frame.partitions.runtime.materialStatus
-          if (calls === 2) {
-            assert.equal(
-              request.images.length,
-              scenario.delivered,
-              JSON.stringify(runtimeFrame(request).results.map(({ ref, text }) => ({ ref, text })))
-            )
-            const deferred = scenario.singleExecution ? 0 : count - scenario.delivered
-            assert.equal(status.imageDelivery.deferred, deferred)
-            assert.equal(
-              status.imageReferences.filter((item) => item.attached).length,
-              scenario.delivered
-            )
-            assert.equal(status.imageReferences.filter((item) => item.deferred).length, deferred)
-            if (scenario.bytes) assert.equal(status.imageDelivery.base64Bytes, 20 * 1024 * 1024)
-            if (deferred) {
-              assert.match(status.imageDelivery.advice, /materials\.release/)
-              assert.match(status.imageDelivery.advice, /不会自动补送/)
-            } else {
-              assert.match(JSON.stringify(runtimeFrame(request).results), /只给了前 20 张/)
-            }
-            const results = [...new Set(status.imageReferences.map((item) => item.resultRef))]
-            assert(results.every(Boolean))
-            const remaining = files.filter((file) => !seen.has(file.path))
-            if (scenario.observation)
-              yield {
-                type: 'text',
-                text: `${marker(request)} observe({clear:true})\n${marker(request)}\n`,
-              }
+  test(`image delivery defers overflow and recovers via release and bounded view (${scenario.name})`, {
+    skip:
+      scenario.observation && process.platform === 'win32'
+        ? 'Windows does not provide the required read-only Node observation sandbox'
+        : false,
+  }, async (t) => {
+    const { imageOperations, VelarImagesModule } = await import('../../../dist/images/index.js')
+    const f = await storageFixture(t)
+    const pixel =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII='
+    const original = Buffer.from(pixel, 'base64')
+    const data = scenario.bytes
+      ? Buffer.concat([original, Buffer.alloc(scenario.bytes - original.length)])
+      : original
+    await writeFile(join(f.root, 'tiny.png'), data)
+    const module = createCapabilityModule({
+      surface: VelarImagesModule,
+      implementation: imageOperations,
+      instanceId: f.root,
+      context: (call) => ({
+        abortSignal: call.signal,
+        images: { locate: async (path) => ({ target: join(f.root, 'tiny.png'), shown: path }) },
+        attachImage: (image) => call.attach({ type: 'image-data', ...image }),
+      }),
+    })
+    const count = scenario.batches.reduce((total, size) => total + size, 0)
+    const files = Array.from({ length: count }, (_, i) => ({ path: `image-${i}.png` }))
+    const seen = new Set()
+    const actualRequests = []
+    let calls = 0
+    const model = {
+      id: 'image-overflow-recovery',
+      limits: { contextTokens: 200000, inputTokens: 180000, outputTokens: 4000 },
+      estimate: async () => ({ tokens: 1000, precision: 'estimate', basis: 'test' }),
+      async *stream(request) {
+        actualRequests.push(request)
+        calls++
+        if (calls === 1) {
+          let offset = 0
+          const groups = scenario.batches.map((size) => {
+            const batch = files.slice(offset, offset + size)
+            offset += size
+            return batch
+          })
+          const sources = groups.map((batch) => `await view({files:${JSON.stringify(batch)}});`)
+          if (scenario.observation) {
             yield turn(request, {
-              execute: {
-                source: `import {materials} from 'velaros:system';import {view} from 'velaros:images';for(const ref of ${JSON.stringify(results)})await materials.release({ref});await view({files:${JSON.stringify(remaining)}});`,
+              observe: {
+                source: `import {view} from 'velaros:images';${sources.slice(0, 2).join('')}`,
               },
+              execute: { source: `import {view} from 'velaros:images';${sources[2]}` },
             })
             yield { type: 'finish', reason: 'stop' }
             return
           }
-          assert.equal(request.images.length, count - scenario.delivered)
-          assert.equal(status.imageDelivery.deferred, 0)
-          assert.deepEqual([...seen].sort(), files.map((file) => file.path).sort())
-          yield* done(request, 'All images were actually delivered in bounded requests.')
-        },
-      }
-      const shell = createLocalShellHost({
-        cwd: f.root,
-        processConfinement: { mode: 'danger-full-access', workspaceRoot: f.root },
+          for (const source of scenario.singleExecution ? [sources.join('')] : sources) {
+            yield turn(request, {
+              execute: { source: `import {view} from 'velaros:images';${source}` },
+            })
+            yield { type: 'text', text: '\n' }
+          }
+          yield { type: 'finish', reason: 'stop' }
+          return
+        }
+        assert(calls <= 3, 'bounded recovery must not loop')
+        for (const image of request.images) seen.add(image.label.match(/image-\d+\.png/)[0])
+        assert(request.images.every((image) => image.data === data.toString('base64')))
+        const frame = JSON.parse(
+          request.materials.findLast((item) => item.origin === 'runtime-view').text
+        )
+        const status = frame.partitions.runtime.materialStatus
+        if (calls === 2) {
+          assert.equal(
+            request.images.length,
+            scenario.delivered,
+            JSON.stringify(runtimeFrame(request).results.map(({ ref, text }) => ({ ref, text })))
+          )
+          const deferred = scenario.singleExecution ? 0 : count - scenario.delivered
+          assert.equal(status.imageDelivery.deferred, deferred)
+          assert.equal(
+            status.imageReferences.filter((item) => item.attached).length,
+            scenario.delivered
+          )
+          assert.equal(status.imageReferences.filter((item) => item.deferred).length, deferred)
+          if (scenario.bytes) assert.equal(status.imageDelivery.base64Bytes, 20 * 1024 * 1024)
+          if (deferred) {
+            assert.match(status.imageDelivery.advice, /materials\.release/)
+            assert.match(status.imageDelivery.advice, /不会自动补送/)
+          } else {
+            assert.match(JSON.stringify(runtimeFrame(request).results), /只给了前 20 张/)
+          }
+          const results = [...new Set(status.imageReferences.map((item) => item.resultRef))]
+          assert(results.every(Boolean))
+          const remaining = files.filter((file) => !seen.has(file.path))
+          if (scenario.observation)
+            yield {
+              type: 'text',
+              text: `${marker(request)} observe({clear:true})\n${marker(request)}\n`,
+            }
+          yield turn(request, {
+            execute: {
+              source: `import {materials} from 'velaros:system';import {view} from 'velaros:images';for(const ref of ${JSON.stringify(results)})await materials.release({ref});await view({files:${JSON.stringify(remaining)}});`,
+            },
+          })
+          yield { type: 'finish', reason: 'stop' }
+          return
+        }
+        assert.equal(request.images.length, count - scenario.delivered)
+        assert.equal(status.imageDelivery.deferred, 0)
+        assert.deepEqual([...seen].sort(), files.map((file) => file.path).sort())
+        yield* done(request, 'All images were actually delivered in bounded requests.')
+      },
+    }
+    const shell = createLocalShellHost({
+      cwd: f.root,
+      processConfinement: { mode: 'danger-full-access', workspaceRoot: f.root },
+    })
+    f.cleanup.push(() => shell.dispose())
+    const node = createNodeExecutionEnvironment({
+      cwd: f.root,
+      directory: join(f.root, 'runs'),
+      host: shell,
+    })
+    const runtime = await createRuntime({
+      storage: f.storage,
+      node,
+      modules: [module],
+      model,
+      context: { maintenance: false },
+    })
+    f.cleanup.push(() => runtime.close())
+    const session = await runtime.openSession('s')
+    const controller = new AbortController()
+    if (scenario.cancelAudit) {
+      const append = session.context.append.bind(session.context)
+      let audits = 0
+      t.mock.method(session.context, 'append', async (input, signal) => {
+        const result = await append(input, signal)
+        if (input.title === 'model-request' && ++audits === 2) controller.abort()
+        return result
       })
-      f.cleanup.push(() => shell.dispose())
-      const node = createNodeExecutionEnvironment({
-        cwd: f.root,
-        directory: join(f.root, 'runs'),
-        host: shell,
-      })
-      const runtime = await createRuntime({
-        storage: f.storage,
-        node,
-        modules: [module],
-        model,
-        context: { maintenance: false },
-      })
-      f.cleanup.push(() => runtime.close())
-      const session = await runtime.openSession('s')
-      const controller = new AbortController()
-      if (scenario.cancelAudit) {
-        const append = session.context.append.bind(session.context)
-        let audits = 0
-        t.mock.method(session.context, 'append', async (input, signal) => {
-          const result = await append(input, signal)
-          if (input.title === 'model-request' && ++audits === 2) controller.abort()
-          return result
-        })
-      }
-      const events = []
-      for await (const event of session.submit(
-        `Inspect all ${count} images in batches.`,
-        controller.signal
-      ))
-        events.push(event)
-      if (scenario.cancelAudit) {
-        assert.equal(calls, 1, 'cancelled request audit never dispatches the second request')
-        assert.equal((await f.storage.records('s', { title: 'model-request' })).items.length, 2)
-        assert.notEqual(events.at(-1).status, 'completed')
-        return
+    }
+    const events = []
+    for await (const event of session.submit(
+      `Inspect all ${count} images in batches.`,
+      controller.signal
+    ))
+      events.push(event)
+    if (scenario.cancelAudit) {
+      assert.equal(calls, 1, 'cancelled request audit never dispatches the second request')
+      assert.equal((await f.storage.records('s', { title: 'model-request' })).items.length, 2)
+      assert.notEqual(events.at(-1).status, 'completed')
+      return
+    }
+    assert.equal(
+      events.at(-1).status,
+      'completed',
+      JSON.stringify(events.filter((event) => event.type === 'error'))
+    )
+    assert.equal(calls, 3)
+    if (scenario.bytes) {
+      const audits = (await f.storage.records('s', { title: 'model-request' })).items
+      const auditRecord = audits[1]
+      const raw = await f.storage.get('s', auditRecord.objectId)
+      assert(
+        raw.length < 2048,
+        'multi-megabyte live images do not enlarge the persisted request audit'
+      )
+      const manifests = []
+      for (const ref of auditRecord.sources) {
+        const record = await session.context.read(ref, { limit: 1 })
+        const body = await f.storage.get('s', record.record.objectId)
+        if (record.record.title === 'runtime:instruction-manifest') {
+          manifests.push(JSON.parse(body))
+        } else assert(record.record.title.startsWith('context:frame:'))
       }
       assert.equal(
-        events.at(-1).status,
-        'completed',
-        JSON.stringify(events.filter((event) => event.type === 'error'))
+        (await f.storage.records('s', { title: 'model-request:image-data' })).items.length,
+        0
       )
-      assert.equal(calls, 3)
-      if (scenario.bytes) {
-        const audits = (await f.storage.records('s', { title: 'model-request' })).items
-        const auditRecord = audits[1]
-        const raw = await f.storage.get('s', auditRecord.objectId)
-        assert(
-          raw.length < 2048,
-          'multi-megabyte live images do not enlarge the persisted request audit'
-        )
-        const manifests = []
-        for (const ref of auditRecord.sources) {
-          const record = await session.context.read(ref, { limit: 1 })
-          const body = await f.storage.get('s', record.record.objectId)
-          if (record.record.title === 'runtime:instruction-manifest') {
-            manifests.push(JSON.parse(body))
-          } else assert(record.record.title.startsWith('context:frame:'))
-        }
-        assert.equal(
-          (await f.storage.records('s', { title: 'model-request:image-data' })).items.length,
-          0
-        )
-        assert.equal(manifests.length, 1)
-        assert.equal(manifests[0].text, actualRequests[1].instructions)
-        const audit = JSON.parse(raw)
-        assert(!Object.hasOwn(audit, 'request'))
-        assert(!Object.hasOwn(audit, 'providerRequest'))
-        const compiler = createProviderRequestCompiler()
-        const expected = await compiler.compileModelTurn(actualRequests[1], model, 0)
-        assert.deepEqual(audit.requestAudit, JSON.parse(JSON.stringify(expected.requestAudit)))
-        for (const image of actualRequests[1].images)
-          assert.equal(
-            image.data,
-            data.toString('base64'),
-            'live model receives the original pixels'
-          )
-      }
+      assert.equal(manifests.length, 1)
+      assert.equal(manifests[0].text, actualRequests[1].instructions)
+      const audit = JSON.parse(raw)
+      assert(!Object.hasOwn(audit, 'request'))
+      assert(!Object.hasOwn(audit, 'providerRequest'))
+      const compiler = createProviderRequestCompiler()
+      const expected = await compiler.compileModelTurn(actualRequests[1], model, 0)
+      assert.deepEqual(audit.requestAudit, JSON.parse(JSON.stringify(expected.requestAudit)))
+      for (const image of actualRequests[1].images)
+        assert.equal(image.data, data.toString('base64'), 'live model receives the original pixels')
     }
-  )
+  })
 
 test('Node data codecs preserve UTF-8 and binary roundtrips without host objects', async (t) => {
   const f = await storageFixture(t)

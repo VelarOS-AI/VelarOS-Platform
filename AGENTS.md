@@ -12,10 +12,10 @@
 
 # 代码格式
 
-- 文本文件统一使用 LF，由 `.gitattributes` 和 Prettier 固定。运行 `bun run fix:line-endings` 批量整理工作区中的换行符。要限定范围时用 `bun run fix:line-endings -- <路径>`；二进制和标记为原样保存的文件由 Git 属性排除。
-- 代码格式由 Prettier 统一，见 `.prettierrc`。改完代码运行 `bun run format`；`bun run check` 里的 `check:format` 会拦下没格式化的文件。
-- 生成物（`contract/surface.ts`、`baselines/`）、模型面代码模版、vendor、测试夹具、`docs/` 与 Markdown 不参与格式化，见 `.prettierignore`；生成物的版式由生成器决定。
-- 检查脚本与 lint 指令不能依赖源码排版：判断 import、类型等结构用语法树，`eslint-disable-next-line` 紧贴它要管的那一行。
+- 文本文件统一使用 LF，由 `.gitattributes` 和 Biome 固定。运行 `bun run fix:line-endings` 批量整理工作区中的换行符。要限定范围时用 `bun run fix:line-endings -- <路径>`；二进制和标记为原样保存的文件由 Git 属性排除。
+- 代码格式由 Biome 统一，见 `biome.json`。改完代码运行 `bun run format`；`bun run check` 里的 `check:format` 会拦下没格式化的文件。
+- 生成物（`contract/surface.ts`、`baselines/`）、模型面代码模版、vendor、测试夹具、`docs/` 与 Markdown 不参与格式化，见 `biome.json`；生成物的版式由生成器决定。
+- 检查脚本与 lint 指令不能依赖源码排版：判断 import、类型等结构用语法树，`biome-ignore` 紧贴它要管的语句，并说明原因。
 
 # 避免过度防御
 

@@ -260,13 +260,15 @@ describe('adaptive real-task campaign', () => {
         revisions,
         failures: [recorded],
         limit: 10,
-        evidence: selection.selected.map((entry): CampaignEvidence => ({
-          taskId: entry.id,
-          taskRevision: 'r1',
-          outcome: 'pass',
-          failureKey: null,
-          updatedAt: 2,
-        })),
+        evidence: selection.selected.map(
+          (entry): CampaignEvidence => ({
+            taskId: entry.id,
+            taskRevision: 'r1',
+            outcome: 'pass',
+            failureKey: null,
+            updatedAt: 2,
+          })
+        ),
       })
       const reconciled = adaptiveCampaign.reconcileProof(recorded, new Set(observed.reusedTaskIds))
       expect(reconciled.state).toBe('proving')

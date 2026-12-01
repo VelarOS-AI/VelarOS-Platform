@@ -58,4 +58,6 @@ export interface JsTsSymbolQuery {
 }
 
 export type OverloadableDeclaration =
-  ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration
+  | ts.FunctionDeclaration
+  | ts.MethodDeclaration
+  | ts.ConstructorDeclaration

@@ -17,12 +17,10 @@ const embeddedGoogleApiKey = /\bAIza[0-9A-Za-z_-]{35}\b/g
 const disabledGoogleApiKey = 'VELAROS_DISABLED_CRUX_API_KEY'
 const checkOnly = process.argv.includes('--check')
 const upstreamLegacyModuleLoader = `  loadLegacyModule(modulePath: string): Promise<unknown> {
-    // eslint-disable-next-line no-console
     console.log('Loading legacy module: ' + modulePath);
     const importPath =
         \`../../\${modulePath}\`;  // Extracted as a variable so esbuild doesn't attempt to bundle all the things.
     return import(importPath).then(m => {
-      // eslint-disable-next-line no-console
       console.log('Loaded legacy module: ' + modulePath);
       return m;
     });

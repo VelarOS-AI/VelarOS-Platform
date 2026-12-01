@@ -23,7 +23,7 @@ export function nativeProgramToolInput(input: unknown, language?: 'en' | 'zh'): 
     const options: unknown = JSON.parse(input.options)
     if (isPlainObject(options)) return { ...input, options }
   } catch {
-    // 解析失败和解析后不是对象都提示模型提交对象。
+    // arch-guard:silent-catch-ok 解析失败与非对象共用下面的合同错误。
   }
   throw protocolFailure(prompt(language, 'protocol.native-validation.options-object'))
 }

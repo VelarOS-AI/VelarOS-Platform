@@ -217,7 +217,8 @@ export interface KernelCapabilityOperationContext {
 
 /** 权限理由：常量串，或按本次调用算出来的一句话。 */
 export type KernelCapabilityOperationReason =
-  string | ((context: KernelCapabilityOperationContext) => string)
+  | string
+  | ((context: KernelCapabilityOperationContext) => string)
 
 /** 一条可调用操作声明的权限策略。 */
 export interface KernelCapabilityOperationMetadata {

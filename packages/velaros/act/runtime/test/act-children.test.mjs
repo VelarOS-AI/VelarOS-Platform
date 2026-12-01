@@ -888,192 +888,186 @@ test('an incremental child uses history through the same runtime without configu
   assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
 })
 
-test(
-  'parent cancellation waits for a child reservation to return before releasing the root lease',
-  { timeout: 5000 },
-  async (t) => {
-    const entered = Promise.withResolvers()
-    const release = Promise.withResolvers()
-    let childCalls = 0
-    const child = model(async function* (request) {
-      childCalls++
-      yield* done(request)
-    })
-    const f = await setup(t, {
-      agents: { profiles: { read: { model: child, modules: [] } }, concurrency: 1, maxChildren: 2 },
-      model: model(async function* (request) {
-        yield task(
-          request,
-          "import {start,wait} from 'velaros:agents';const job=await start({task:'inspect',profile:'read'});await wait({id:job.id});"
-        )
-        yield { type: 'finish', reason: 'stop' }
-      }),
-    })
-    const reserve = f.session.view.reserveModel.bind(f.session.view)
-    f.session.view.reserveModel = async (...args) => {
-      const [role] = args
-      await reserve(...args)
-      if (role === 'context') {
-        entered.resolve()
-        await release.promise
-      }
+test('parent cancellation waits for a child reservation to return before releasing the root lease', {
+  timeout: 5000,
+}, async (t) => {
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let childCalls = 0
+  const child = model(async function* (request) {
+    childCalls++
+    yield* done(request)
+  })
+  const f = await setup(t, {
+    agents: { profiles: { read: { model: child, modules: [] } }, concurrency: 1, maxChildren: 2 },
+    model: model(async function* (request) {
+      yield task(
+        request,
+        "import {start,wait} from 'velaros:agents';const job=await start({task:'inspect',profile:'read'});await wait({id:job.id});"
+      )
+      yield { type: 'finish', reason: 'stop' }
+    }),
+  })
+  const reserve = f.session.view.reserveModel.bind(f.session.view)
+  f.session.view.reserveModel = async (...args) => {
+    const [role] = args
+    await reserve(...args)
+    if (role === 'context') {
+      entered.resolve()
+      await release.promise
     }
-    const controller = new AbortController()
-    const events = []
-    const pending = (async () => {
-      for await (const event of f.session.submit('Inspect', controller.signal)) events.push(event)
-    })()
-    await entered.promise
-    controller.abort()
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    release.resolve()
-    await pending
-    assert.equal(events.at(-1).status, 'cancelled', JSON.stringify(events))
-    const state = await f.session.view.inspect()
-    assert.equal(childCalls, 0)
-    assert.equal(state.usage.contextCalls, 0)
-    assert.equal(state.lease, null)
   }
-)
+  const controller = new AbortController()
+  const events = []
+  const pending = (async () => {
+    for await (const event of f.session.submit('Inspect', controller.signal)) events.push(event)
+  })()
+  await entered.promise
+  controller.abort()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  release.resolve()
+  await pending
+  assert.equal(events.at(-1).status, 'cancelled', JSON.stringify(events))
+  const state = await f.session.view.inspect()
+  assert.equal(childCalls, 0)
+  assert.equal(state.usage.contextCalls, 0)
+  assert.equal(state.lease, null)
+})
 
-test(
-  'child questions interrupt parent wait and replies resume the original script exactly once',
-  { timeout: 15000 },
-  async (t) => {
-    let main = 0
-    let childCalls = 0
-    let answered = 0
-    const child = model(async function* (request) {
-      if (++childCalls === 1) {
+test('child questions interrupt parent wait and replies resume the original script exactly once', {
+  timeout: 15000,
+}, async (t) => {
+  let main = 0
+  let childCalls = 0
+  let answered = 0
+  const child = model(async function* (request) {
+    if (++childCalls === 1) {
+      yield task(
+        request,
+        "import {ask} from 'velaros:interaction';import {output} from 'velaros';output(await ask({message:'Which environment?'}));"
+      )
+      yield { type: 'finish', reason: 'stop' }
+    } else {
+      assert.match(modelText(request), /staging/)
+      answered++
+      yield* done(request, 'finished after answer')
+    }
+  })
+  const f = await setup(t, {
+    context: { maintenance: false },
+    agents: {
+      profiles: { read: { model: child, modules: [], node: true } },
+      concurrency: 1,
+      maxChildren: 1,
+    },
+    model: model(async function* (request) {
+      main++
+      if (main === 1) {
         yield task(
           request,
-          "import {ask} from 'velaros:interaction';import {output} from 'velaros';output(await ask({message:'Which environment?'}));"
+          "import {start,wait} from 'velaros:agents';import {output} from 'velaros';const job=await start({task:'ask before proceeding',profile:'read'});output(await wait({id:job.id}));"
         )
         yield { type: 'finish', reason: 'stop' }
-      } else {
-        assert.match(modelText(request), /staging/)
-        answered++
-        yield* done(request, 'finished after answer')
-      }
-    })
-    const f = await setup(t, {
-      context: { maintenance: false },
-      agents: {
-        profiles: { read: { model: child, modules: [], node: true } },
-        concurrency: 1,
-        maxChildren: 1,
-      },
-      model: model(async function* (request) {
-        main++
-        if (main === 1) {
-          yield task(
-            request,
-            "import {start,wait} from 'velaros:agents';import {output} from 'velaros';const job=await start({task:'ask before proceeding',profile:'read'});output(await wait({id:job.id}));"
-          )
-          yield { type: 'finish', reason: 'stop' }
-        } else if (main === 2) {
-          const job = runtimeFrame(request).children[0]
-          assert.equal(job.status, 'waiting')
-          assert.equal(job.pending[0].message, 'Which environment?')
-          yield task(
-            request,
-            `import {reply,wait} from 'velaros:agents';import {output} from 'velaros';await reply({id:${JSON.stringify(job.id)},requestId:${JSON.stringify(job.pending[0].id)},value:'staging'});output(await wait({id:${JSON.stringify(job.id)}}));`
-          )
-          yield { type: 'finish', reason: 'stop' }
-        } else yield* done(request)
-      }),
-    })
-    const events = []
-    for await (const event of f.session.submit('investigate')) events.push(event)
-    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-    assert.equal(childCalls, 2)
-    assert.equal(answered, 1)
-    assert.equal(main, 3)
-  }
-)
-test(
-  'same child resumes on another profile and writes, including the parent store, without any grants',
-  { timeout: 15000 },
-  async (t) => {
-    let main = 0
-    let childCalls = 0
-    let writes = 0
-    let childId
-    const module = {
-      binding: { moduleId: 'probe:grant', instanceId: 'world', generation: 1, schemaRevision: '1' },
-      summary: 'world',
-      operations: {
-        write: {
-          summary: 'write',
-          input: { type: 'null' },
-          output: { type: 'number' },
-          effects: 'write',
-          run: (_input, call) => {
-            writes++
-            call.recordEffect('committed')
-            return writes
-          },
-        },
-      },
-    }
-    const child = model(async function* (request) {
-      if (++childCalls === 1) yield* done(request, 'need write phase')
-      else if (childCalls === 2) {
+      } else if (main === 2) {
+        const job = runtimeFrame(request).children[0]
+        assert.equal(job.status, 'waiting')
+        assert.equal(job.pending[0].message, 'Which environment?')
         yield task(
           request,
-          `import {write} from 'probe:grant';import {store} from 'velaros:system';import {output} from 'velaros';await write();output(await store.set({store:${JSON.stringify(storeId)},key:'result',baseRevision:0,value:'done'}));`
+          `import {reply,wait} from 'velaros:agents';import {output} from 'velaros';await reply({id:${JSON.stringify(job.id)},requestId:${JSON.stringify(job.pending[0].id)},value:'staging'});output(await wait({id:${JSON.stringify(job.id)}}));`
         )
         yield { type: 'finish', reason: 'stop' }
       } else yield* done(request)
-    })
-    const f = await setup(t, {
-      modules: [module],
-      context: { maintenance: false },
-      agents: {
-        profiles: {
-          reader: { model: child, modules: [] },
-          writer: { model: child, modules: ['probe:grant'], node: true },
+    }),
+  })
+  const events = []
+  for await (const event of f.session.submit('investigate')) events.push(event)
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+  assert.equal(childCalls, 2)
+  assert.equal(answered, 1)
+  assert.equal(main, 3)
+})
+test('same child resumes on another profile and writes, including the parent store, without any grants', {
+  timeout: 15000,
+}, async (t) => {
+  let main = 0
+  let childCalls = 0
+  let writes = 0
+  let childId
+  const module = {
+    binding: { moduleId: 'probe:grant', instanceId: 'world', generation: 1, schemaRevision: '1' },
+    summary: 'world',
+    operations: {
+      write: {
+        summary: 'write',
+        input: { type: 'null' },
+        output: { type: 'number' },
+        effects: 'write',
+        run: (_input, call) => {
+          writes++
+          call.recordEffect('committed')
+          return writes
         },
-        concurrency: 1,
-        maxChildren: 1,
       },
-      model: model(async function* (request) {
-        if (++main === 1) {
-          yield task(
-            request,
-            "import {start,wait} from 'velaros:agents';import {output} from 'velaros';const job=await start({task:'investigate',profile:'reader'});output(await wait({id:job.id}));"
-          )
-          yield { type: 'finish', reason: 'stop' }
-        } else if (main === 2) {
-          const job = runtimeFrame(request).children[0]
-          childId = job.sessionId
-          yield task(
-            request,
-            `import {resume,wait} from 'velaros:agents';import {output} from 'velaros';const job=await resume({id:${JSON.stringify(job.id)},input:'implement',profile:'writer'});output(await wait({id:job.id}));`
-          )
-          yield { type: 'finish', reason: 'stop' }
-        } else {
-          const job = runtimeFrame(request).children[0]
-          assert.equal(job.sessionId, childId)
-          assert.equal(job.status, 'completed')
-          yield* done(request)
-        }
-      }),
-    })
-    await f.session.context.append({ kind: 'user', body: 'prepare shared work' })
-    const created = await f.session.execute({
-      source:
-        "import {store} from 'velaros:system';import {output} from 'velaros';output(await store.create({name:'shared'}));",
-    })
-    const storeId = created.result.value.default.id
-    const events = []
-    for await (const event of f.session.submit('read then implement')) events.push(event)
-    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-    assert.equal(writes, 1)
-    assert.equal(childCalls, 3)
-    assert.equal((await f.session.view.inspect()).usage.contextCalls, 3)
+    },
   }
-)
+  const child = model(async function* (request) {
+    if (++childCalls === 1) yield* done(request, 'need write phase')
+    else if (childCalls === 2) {
+      yield task(
+        request,
+        `import {write} from 'probe:grant';import {store} from 'velaros:system';import {output} from 'velaros';await write();output(await store.set({store:${JSON.stringify(storeId)},key:'result',baseRevision:0,value:'done'}));`
+      )
+      yield { type: 'finish', reason: 'stop' }
+    } else yield* done(request)
+  })
+  const f = await setup(t, {
+    modules: [module],
+    context: { maintenance: false },
+    agents: {
+      profiles: {
+        reader: { model: child, modules: [] },
+        writer: { model: child, modules: ['probe:grant'], node: true },
+      },
+      concurrency: 1,
+      maxChildren: 1,
+    },
+    model: model(async function* (request) {
+      if (++main === 1) {
+        yield task(
+          request,
+          "import {start,wait} from 'velaros:agents';import {output} from 'velaros';const job=await start({task:'investigate',profile:'reader'});output(await wait({id:job.id}));"
+        )
+        yield { type: 'finish', reason: 'stop' }
+      } else if (main === 2) {
+        const job = runtimeFrame(request).children[0]
+        childId = job.sessionId
+        yield task(
+          request,
+          `import {resume,wait} from 'velaros:agents';import {output} from 'velaros';const job=await resume({id:${JSON.stringify(job.id)},input:'implement',profile:'writer'});output(await wait({id:job.id}));`
+        )
+        yield { type: 'finish', reason: 'stop' }
+      } else {
+        const job = runtimeFrame(request).children[0]
+        assert.equal(job.sessionId, childId)
+        assert.equal(job.status, 'completed')
+        yield* done(request)
+      }
+    }),
+  })
+  await f.session.context.append({ kind: 'user', body: 'prepare shared work' })
+  const created = await f.session.execute({
+    source:
+      "import {store} from 'velaros:system';import {output} from 'velaros';output(await store.create({name:'shared'}));",
+  })
+  const storeId = created.result.value.default.id
+  const events = []
+  for await (const event of f.session.submit('read then implement')) events.push(event)
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+  assert.equal(writes, 1)
+  assert.equal(childCalls, 3)
+  assert.equal((await f.session.view.inspect()).usage.contextCalls, 3)
+})
 
 test('INV-38 live projection clears rejected, cancelled and interrupted previews while retaining accepted text', () => {
   for (const status of ['cancelled', 'failed', 'context_blocked', 'completed']) {
@@ -1125,160 +1119,158 @@ test('live and persisted projection share accepted identities without duplicate 
 
 for (const transport of ['text', 'tools']) {
   for (const winner of ['local-success', 'local-failure', 'child']) {
-    test(
-      `mixed background work wakes the parent for ${winner} over ${transport} while unrelated work continues`,
-      { timeout: 15000 },
-      async (t) => {
-        const gate = () => {
-          let resolve
-          const promise = new Promise((done) => {
-            resolve = done
-          })
-          return { promise, resolve }
+    test(`mixed background work wakes the parent for ${winner} over ${transport} while unrelated work continues`, {
+      timeout: 15000,
+    }, async (t) => {
+      const gate = () => {
+        let resolve
+        const promise = new Promise((done) => {
+          resolve = done
+        })
+        return { promise, resolve }
+      }
+      const local = gate()
+      const child = gate()
+      const localEntered = gate()
+      const childEntered = gate()
+      const resumed = gate()
+      let main = 0
+      let localFinished = false
+      let childFinished = false
+      let waiting = false
+      let doneCalls = 0
+      const driver = (stream) => ({ ...model(stream), nativeTools: transport === 'tools' })
+      const complete = async function* (request, message) {
+        if (transport === 'text') yield* done(request, message)
+        else {
+          yield {
+            type: 'tool-call',
+            value: { id: `done-${++doneCalls}`, name: 'done', input: { message } },
+          }
+          yield { type: 'finish', reason: 'stop' }
         }
-        const local = gate()
-        const child = gate()
-        const localEntered = gate()
-        const childEntered = gate()
-        const resumed = gate()
-        let main = 0
-        let localFinished = false
-        let childFinished = false
-        let waiting = false
-        let doneCalls = 0
-        const driver = (stream) => ({ ...model(stream), nativeTools: transport === 'tools' })
-        const complete = async function* (request, message) {
-          if (transport === 'text') yield* done(request, message)
-          else {
-            yield {
-              type: 'tool-call',
-              value: { id: `done-${++doneCalls}`, name: 'done', input: { message } },
+      }
+      const module = {
+        binding: {
+          moduleId: 'probe:progress',
+          instanceId: 'work',
+          generation: 1,
+          schemaRevision: '1',
+        },
+        summary: 'Controlled background work',
+        operations: {
+          hold: {
+            summary: 'Wait for the independent work result',
+            input: { type: 'null' },
+            output: { type: 'string' },
+            effects: 'none',
+            run: async () => {
+              localEntered.resolve()
+              await local.promise
+              localFinished = true
+              if (winner === 'local-failure') throw Error('LOCAL_WORK_FAILED')
+              return 'LOCAL_WORK_FINISHED'
+            },
+          },
+        },
+      }
+      const f = await setup(t, {
+        modules: [module],
+        protocol: { transport },
+        context: { maintenance: false },
+        agents: {
+          concurrency: 1,
+          maxChildren: 1,
+          profiles: {
+            independent: {
+              modules: [],
+              model: driver(async function* (request) {
+                childEntered.resolve()
+                await child.promise
+                childFinished = true
+                yield* complete(request, 'CHILD_WORK_FINISHED')
+              }),
+            },
+          },
+        },
+        model: driver(async function* (request) {
+          main++
+          if (main === 1) {
+            const source =
+              "import {start} from 'velaros:agents';import {hold} from 'probe:progress';import {output} from 'velaros';await start({task:'Independent work',profile:'independent'});output(await hold());"
+            if (transport === 'tools')
+              yield {
+                type: 'tool-call',
+                value: {
+                  id: 'start-work',
+                  name: 'exec',
+                  input: { code: source, options: { async: true } },
+                },
+              }
+            else {
+              const tag = marker(request)
+              yield { type: 'text', text: `${tag} execute({async:true})\n${source}\n${tag}` }
             }
             yield { type: 'finish', reason: 'stop' }
+          } else if (main === 2) {
+            await Promise.all([localEntered.promise, childEntered.promise])
+            yield { type: 'text', text: 'Waiting for the next completed background operation.' }
+            yield { type: 'finish', reason: 'stop' }
+          } else {
+            if (main === 3) {
+              resumed.resolve({
+                localFinished,
+                childFinished,
+                text: modelText(request),
+                children: runtimeFrame(request).children,
+              })
+              local.resolve()
+              child.resolve()
+            }
+            yield* complete(request, 'Observed background results')
+          }
+        }),
+      })
+      const events = []
+      const run = (async () => {
+        for await (const event of f.session.submit(
+          'Handle each background result as it becomes available.'
+        )) {
+          events.push(event)
+          if (event.type === 'state' && event.status === 'waiting' && main === 2 && !waiting) {
+            waiting = true
+            if (winner === 'child') child.resolve()
+            else local.resolve()
           }
         }
-        const module = {
-          binding: {
-            moduleId: 'probe:progress',
-            instanceId: 'work',
-            generation: 1,
-            schemaRevision: '1',
-          },
-          summary: 'Controlled background work',
-          operations: {
-            hold: {
-              summary: 'Wait for the independent work result',
-              input: { type: 'null' },
-              output: { type: 'string' },
-              effects: 'none',
-              run: async () => {
-                localEntered.resolve()
-                await local.promise
-                localFinished = true
-                if (winner === 'local-failure') throw Error('LOCAL_WORK_FAILED')
-                return 'LOCAL_WORK_FINISHED'
-              },
-            },
-          },
-        }
-        const f = await setup(t, {
-          modules: [module],
-          protocol: { transport },
-          context: { maintenance: false },
-          agents: {
-            concurrency: 1,
-            maxChildren: 1,
-            profiles: {
-              independent: {
-                modules: [],
-                model: driver(async function* (request) {
-                  childEntered.resolve()
-                  await child.promise
-                  childFinished = true
-                  yield* complete(request, 'CHILD_WORK_FINISHED')
-                }),
-              },
-            },
-          },
-          model: driver(async function* (request) {
-            main++
-            if (main === 1) {
-              const source =
-                "import {start} from 'velaros:agents';import {hold} from 'probe:progress';import {output} from 'velaros';await start({task:'Independent work',profile:'independent'});output(await hold());"
-              if (transport === 'tools')
-                yield {
-                  type: 'tool-call',
-                  value: {
-                    id: 'start-work',
-                    name: 'exec',
-                    input: { code: source, options: { async: true } },
-                  },
-                }
-              else {
-                const tag = marker(request)
-                yield { type: 'text', text: `${tag} execute({async:true})\n${source}\n${tag}` }
-              }
-              yield { type: 'finish', reason: 'stop' }
-            } else if (main === 2) {
-              await Promise.all([localEntered.promise, childEntered.promise])
-              yield { type: 'text', text: 'Waiting for the next completed background operation.' }
-              yield { type: 'finish', reason: 'stop' }
-            } else {
-              if (main === 3) {
-                resumed.resolve({
-                  localFinished,
-                  childFinished,
-                  text: modelText(request),
-                  children: runtimeFrame(request).children,
-                })
-                local.resolve()
-                child.resolve()
-              }
-              yield* complete(request, 'Observed background results')
-            }
-          }),
-        })
-        const events = []
-        const run = (async () => {
-          for await (const event of f.session.submit(
-            'Handle each background result as it becomes available.'
-          )) {
-            events.push(event)
-            if (event.type === 'state' && event.status === 'waiting' && main === 2 && !waiting) {
-              waiting = true
-              if (winner === 'child') child.resolve()
-              else local.resolve()
-            }
-          }
-        })()
-        let timer
-        try {
-          const progress = await Promise.race([
-            resumed.promise,
-            new Promise((_, reject) => {
-              timer = setTimeout(
-                () => reject(Error('Parent did not resume for the available result')),
-                4000
-              )
-            }),
-          ])
-          assert.equal(waiting, true)
-          assert.equal(progress.localFinished, winner !== 'child')
-          assert.equal(progress.childFinished, winner === 'child')
-          if (winner === 'child') assert.equal(progress.children[0].status, 'completed')
-          else
-            assert.match(
-              progress.text,
-              winner === 'local-failure' ? /LOCAL_WORK_FAILED/ : /LOCAL_WORK_FINISHED/
+      })()
+      let timer
+      try {
+        const progress = await Promise.race([
+          resumed.promise,
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(Error('Parent did not resume for the available result')),
+              4000
             )
-        } finally {
-          clearTimeout(timer)
-          local.resolve()
-          child.resolve()
-          await run
-        }
-        assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+          }),
+        ])
+        assert.equal(waiting, true)
+        assert.equal(progress.localFinished, winner !== 'child')
+        assert.equal(progress.childFinished, winner === 'child')
+        if (winner === 'child') assert.equal(progress.children[0].status, 'completed')
+        else
+          assert.match(
+            progress.text,
+            winner === 'local-failure' ? /LOCAL_WORK_FAILED/ : /LOCAL_WORK_FINISHED/
+          )
+      } finally {
+        clearTimeout(timer)
+        local.resolve()
+        child.resolve()
+        await run
       }
-    )
+      assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+    })
   }
 }

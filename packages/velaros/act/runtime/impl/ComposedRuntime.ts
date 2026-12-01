@@ -512,12 +512,12 @@ class ComposedRuntime implements VelarosRuntime {
       const stores = this.stores.get(id)
       return Boolean(
         stores &&
-        module ===
-          (stores.mode === 'create'
-            ? StoreModuleId
-            : stores.mode === 'write'
-              ? StoreWriteModuleId
-              : StoreReadModuleId)
+          module ===
+            (stores.mode === 'create'
+              ? StoreModuleId
+              : stores.mode === 'write'
+                ? StoreWriteModuleId
+                : StoreReadModuleId)
       )
     }
     if (scope.kind === 'search') return !!this.search?.allows(id, module)

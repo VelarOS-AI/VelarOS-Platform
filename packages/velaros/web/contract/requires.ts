@@ -16,7 +16,8 @@ import type { WebSearchEngineId } from '../types/web.js'
 
 /** 搜索接口的连接参数，仅由宿主读取并提供。 */
 export type WebSearchApiConnection =
-  { provider: 'tavily'; apiKey: string } | { provider: 'custom'; endpoint: string; apiKey: string }
+  | { provider: 'tavily'; apiKey: string }
+  | { provider: 'custom'; endpoint: string; apiKey: string }
 
 /**
  * `velaros:web` 的空间端口：宿主的无头浏览器与用户的搜索设置。

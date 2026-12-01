@@ -144,7 +144,13 @@ export interface UserActionFormField {
 }
 
 export type UserActionFormFieldType =
-  'text' | 'textarea' | 'number' | 'select' | 'radio' | 'checkbox' | 'checkboxes'
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'select'
+  | 'radio'
+  | 'checkbox'
+  | 'checkboxes'
 
 export interface UserActionFormOption {
   value: string

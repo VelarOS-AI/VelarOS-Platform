@@ -100,11 +100,13 @@ export interface ShellConsoleBuffer {
 
 /** 控制台的另一头：进程的输入管道，或宿主伪终端里的进程。 */
 export type ShellConsoleEnd =
-  { channel: 'pipe'; stdin: Writable } | { channel: 'pty'; terminal: ShellTerminalProcess }
+  | { channel: 'pipe'; stdin: Writable }
+  | { channel: 'pty'; terminal: ShellTerminalProcess }
 
 /** 交给受管进程管的那个进程：Node 起的子进程，或宿主伪终端里的进程；起法不同，收尾的规矩一样。 */
 export type ShellManagedProcessSource =
-  { kind: 'child'; child: ChildProcess } | { kind: 'terminal'; terminal: ShellTerminalProcess }
+  | { kind: 'child'; child: ChildProcess }
+  | { kind: 'terminal'; terminal: ShellTerminalProcess }
 
 /** 选 shell 时的选项；平台、环境变量、指定的 shell 路径与种类见继承的 `ShellCommandSpecOptions`。 */
 export interface ResolveShellOptions extends ShellCommandSpecOptions {

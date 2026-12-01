@@ -556,157 +556,151 @@ test('INV-15 显式关闭时 store 同时退出发现、声明与执行', async 
   assert(!listing.result.value.default.items[0].exports.includes('store'))
 })
 
-test(
-  'INV-14 活动主线等待子任务时，相关状态变化先唤醒下一轮而无需子任务结束',
-  { timeout: 10000 },
-  async (t) => {
-    let release
-    let childStarted
-    let rootCalls = 0
-    let childCalls = 0
-    let woke = false
-    let jobId
-    const hold = new Promise((resolve) => {
-      release = resolve
-    })
-    const started = new Promise((resolve) => {
-      childStarted = resolve
-    })
-    t.after(() => release())
-    const child = model(async function* (request) {
-      childCalls++
-      childStarted()
-      await hold
-      yield* done(request)
-    })
-    const root = model(async function* (request) {
-      rootCalls++
-      if (rootCalls === 1) {
-        yield turn(request, {
-          execute: {
-            source:
-              "import {start} from 'velaros:agents';import {output} from 'velaros';output(await start({task:'wait for release',profile:'worker'}));",
-          },
-        })
-        yield { type: 'finish', reason: 'stop' }
-        return
-      }
-      const frame = runtimeFrame(request)
-      jobId ??= frame.children[0]?.id
-      if (frame.stores.changes.some((x) => x.events.some((event) => event.key === 'signal'))) {
-        assert.equal(frame.children[0].status, 'running')
-        woke = true
-        release()
-      }
-      yield* done(request)
-    })
-    const f = await fixture(t, {
-      model: root,
-      agents: {
-        profiles: { worker: { model: child, modules: [] } },
-        concurrency: 1,
-        maxChildren: 1,
-      },
-    })
-    await execute(f.session, "await store.watch({store:currentStore,keys:['signal']});")
-    const running = submit(f.session)
-    await started
-    // 第一次 waiting 后写入，避免只验证普通下一帧投影。
-    for (let i = 0; rootCalls < 2 && i < 400; i++)
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    assert(rootCalls >= 2)
-    await new Promise((resolve) => setTimeout(resolve, 40))
-    await f.storage.stores.commit({
-      store: f.storeId,
-      key: 'signal',
-      baseRevision: 0,
-      value: 'ready',
-      actor: 'external',
-      operationId: 'wake',
-    })
-    const timer = setTimeout(() => release(), 4000)
-    try {
-      const events = await running
-      assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-      assert(woke)
-      assert.equal(childCalls, 1)
-      assert(jobId)
-    } finally {
-      clearTimeout(timer)
+test('INV-14 活动主线等待子任务时，相关状态变化先唤醒下一轮而无需子任务结束', {
+  timeout: 10000,
+}, async (t) => {
+  let release
+  let childStarted
+  let rootCalls = 0
+  let childCalls = 0
+  let woke = false
+  let jobId
+  const hold = new Promise((resolve) => {
+    release = resolve
+  })
+  const started = new Promise((resolve) => {
+    childStarted = resolve
+  })
+  t.after(() => release())
+  const child = model(async function* (request) {
+    childCalls++
+    childStarted()
+    await hold
+    yield* done(request)
+  })
+  const root = model(async function* (request) {
+    rootCalls++
+    if (rootCalls === 1) {
+      yield turn(request, {
+        execute: {
+          source:
+            "import {start} from 'velaros:agents';import {output} from 'velaros';output(await start({task:'wait for release',profile:'worker'}));",
+        },
+      })
+      yield { type: 'finish', reason: 'stop' }
+      return
+    }
+    const frame = runtimeFrame(request)
+    jobId ??= frame.children[0]?.id
+    if (frame.stores.changes.some((x) => x.events.some((event) => event.key === 'signal'))) {
+      assert.equal(frame.children[0].status, 'running')
+      woke = true
       release()
     }
+    yield* done(request)
+  })
+  const f = await fixture(t, {
+    model: root,
+    agents: {
+      profiles: { worker: { model: child, modules: [] } },
+      concurrency: 1,
+      maxChildren: 1,
+    },
+  })
+  await execute(f.session, "await store.watch({store:currentStore,keys:['signal']});")
+  const running = submit(f.session)
+  await started
+  // 第一次 waiting 后写入，避免只验证普通下一帧投影。
+  for (let i = 0; rootCalls < 2 && i < 400; i++)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  assert(rootCalls >= 2)
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  await f.storage.stores.commit({
+    store: f.storeId,
+    key: 'signal',
+    baseRevision: 0,
+    value: 'ready',
+    actor: 'external',
+    operationId: 'wake',
+  })
+  const timer = setTimeout(() => release(), 4000)
+  try {
+    const events = await running
+    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+    assert(woke)
+    assert.equal(childCalls, 1)
+    assert(jobId)
+  } finally {
+    clearTimeout(timer)
+    release()
   }
-)
+})
 
-test(
-  'INV-15 搜索模型的发现与声明保持叶子能力，不注入共享状态',
-  {
-    skip: platformHasDefaultConfinement
-      ? false
-      : 'Search discovery/report execution requires a read-only Node backend; unavailable observations are rejected without effects in INV-13/16/18.',
-  },
-  async (t) => {
-    let mainCalls = 0
-    let searchCalls = 0
-    const search = model(async function* (request) {
-      searchCalls++
-      assert.equal(runtimeFrame(request).stores, undefined)
-      assert(!request.instructions.includes('store.set'))
-      if (searchCalls === 1) {
-        yield turn(request, {
-          execute: {
-            source:
-              "import {output} from 'velaros';import {modules} from 'velaros:system';output(await modules.list({space:'system'}));",
-          },
-        })
-        yield { type: 'finish', reason: 'stop' }
-      } else {
-        assert(!modelText(request).includes('system-store'))
-        yield {
-          type: 'text',
-          text: `${turn(request, { execute: { source: "import {output} from 'velaros';import {report} from 'velaros:evidence';await report({findings:[],gaps:[],nextSteps:[]});" } }).text}\n${marker(request)} done`,
-        }
-        yield { type: 'finish', reason: 'stop' }
+test('INV-15 搜索模型的发现与声明保持叶子能力，不注入共享状态', {
+  skip: platformHasDefaultConfinement
+    ? false
+    : 'Search discovery/report execution requires a read-only Node backend; unavailable observations are rejected without effects in INV-13/16/18.',
+}, async (t) => {
+  let mainCalls = 0
+  let searchCalls = 0
+  const search = model(async function* (request) {
+    searchCalls++
+    assert.equal(runtimeFrame(request).stores, undefined)
+    assert(!request.instructions.includes('store.set'))
+    if (searchCalls === 1) {
+      yield turn(request, {
+        execute: {
+          source:
+            "import {output} from 'velaros';import {modules} from 'velaros:system';output(await modules.list({space:'system'}));",
+        },
+      })
+      yield { type: 'finish', reason: 'stop' }
+    } else {
+      assert(!modelText(request).includes('system-store'))
+      yield {
+        type: 'text',
+        text: `${turn(request, { execute: { source: "import {output} from 'velaros';import {report} from 'velaros:evidence';await report({findings:[],gaps:[],nextSteps:[]});" } }).text}\n${marker(request)} done`,
       }
-    })
-    const root = model(async function* (request) {
-      if (mainCalls++ === 0) {
-        yield turn(request, {
-          execute: {
-            source: "import {search} from 'velaros:search';await search({query:'inspect'});",
-          },
-        })
-        yield { type: 'finish', reason: 'stop' }
-      } else yield* done(request)
-    })
-    const f = await fixture(t, {
-      model: root,
-      search: {
-        model: search,
-        defaultProfile: 'standard',
-        profiles: {
-          standard: {
-            modelCalls: 8,
-            modelTokens: 200000,
-            finalizationTokens: 16000,
-            timeoutMs: 30000,
-            callTimeoutMs: 3000,
-            finalizationMs: 4000,
-            outputTokens: 1024,
-            projectionChars: 32000,
-            sourceQueries: 16,
-            candidates: 64,
-            reads: 16,
-            readBytes: 128000,
-          },
+      yield { type: 'finish', reason: 'stop' }
+    }
+  })
+  const root = model(async function* (request) {
+    if (mainCalls++ === 0) {
+      yield turn(request, {
+        execute: {
+          source: "import {search} from 'velaros:search';await search({query:'inspect'});",
+        },
+      })
+      yield { type: 'finish', reason: 'stop' }
+    } else yield* done(request)
+  })
+  const f = await fixture(t, {
+    model: root,
+    search: {
+      model: search,
+      defaultProfile: 'standard',
+      profiles: {
+        standard: {
+          modelCalls: 8,
+          modelTokens: 200000,
+          finalizationTokens: 16000,
+          timeoutMs: 30000,
+          callTimeoutMs: 3000,
+          finalizationMs: 4000,
+          outputTokens: 1024,
+          projectionChars: 32000,
+          sourceQueries: 16,
+          candidates: 64,
+          reads: 16,
+          readBytes: 128000,
         },
       },
-    })
-    const events = await submit(f.session)
-    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-    assert.equal(searchCalls, 2)
-  }
-)
+    },
+  })
+  const events = await submit(f.session)
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+  assert.equal(searchCalls, 2)
+})
 
 test('INV-16 模型创建多个同名空间，相同键互不影响；observe 按空间取正文', async (t) => {
   const f = await fixture(t)

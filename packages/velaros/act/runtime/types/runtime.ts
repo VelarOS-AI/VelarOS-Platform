@@ -280,7 +280,13 @@ export interface ScriptProgramVersion {
 /** 控制层检查与提交的可召回回执，执行结果仍使用 ScriptAct 原有结果。 */
 export interface ScriptControlReceipt {
   readonly status:
-    'updated' | 'unchanged' | 'cleared' | 'rejected' | 'prepared' | 'completed' | 'selected'
+    | 'updated'
+    | 'unchanged'
+    | 'cleared'
+    | 'rejected'
+    | 'prepared'
+    | 'completed'
+    | 'selected'
   readonly selectionRef?: string
   readonly sourceRef?: string
   readonly parentRef?: string

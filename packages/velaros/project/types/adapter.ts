@@ -16,7 +16,13 @@ export type AdapterKind =
 
 /** adapter 实例声明的可选能力。 */
 export type AdapterCapability =
-  'read' | 'search' | 'resolve' | 'prepare_edit' | 'validate' | 'render' | 'symbols'
+  | 'read'
+  | 'search'
+  | 'resolve'
+  | 'prepare_edit'
+  | 'validate'
+  | 'render'
+  | 'symbols'
 
 export interface ParseInput {
   snapshot: FileSnapshot

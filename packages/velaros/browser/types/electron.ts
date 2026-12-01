@@ -134,7 +134,9 @@ export type BrowserPopupNavigationResolution =
   | { kind: 'deny'; reason: string }
 
 export type BrowserPopupUrlResolution =
-  { kind: 'route'; url: string } | { kind: 'bootstrap' } | { kind: 'deny'; reason: string }
+  | { kind: 'route'; url: string }
+  | { kind: 'bootstrap' }
+  | { kind: 'deny'; reason: string }
 
 /** 统一的页面 driver 会话：webview 与外部 CDP 二选一，driver 面向多态调用。 */
 export interface BrowserRuntimePageDriverSession extends BrowserPageDriverSession {

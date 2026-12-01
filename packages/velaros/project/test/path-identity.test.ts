@@ -65,14 +65,7 @@ test('项目证据读取和复核各执行一次带路径授权的 stat', async 
     const target = { kind: 'resource', sourceId: 'project', resourceId: 'note.txt' } as const
     const signal = new AbortController().signal
     try {
-      const observed = await source.read(
-        scope,
-        target,
-        'full',
-        { kind: 'after-step' },
-        100,
-        signal
-      )
+      const observed = await source.read(scope, target, 'full', { kind: 'after-step' }, 100, signal)
       expect(observed.text).toBe('original\n')
       expect(stat).toHaveBeenCalledTimes(1)
 
@@ -82,12 +75,10 @@ test('项目证据读取和复核各执行一次带路径授权的 stat', async 
 
       await writeFile(join(root, 'note.txt'), 'modified\n')
       expect(await source.validate(scope, observed.stamp, signal)).toBe('changed')
-      expect(await source.authorize({ ...scope, sessionId: 'another' }, target, signal)).toBe(
+      expect(await source.authorize({ ...scope, sessionId: 'another' }, target, signal)).toBe(false)
+      expect(await source.authorize(scope, { ...target, resourceId: '../outside' }, signal)).toBe(
         false
       )
-      expect(
-        await source.authorize(scope, { ...target, resourceId: '../outside' }, signal)
-      ).toBe(false)
     } finally {
       stat.mockRestore()
     }

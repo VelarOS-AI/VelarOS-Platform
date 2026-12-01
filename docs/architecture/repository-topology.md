@@ -41,7 +41,7 @@ VelarOS UI owns shared components, HTML artifacts and its component catalog. Vel
 | `scripts/script/`                      | Generated operation declarations, schemas and Act catalog            |
 | `scripts/<domain>/`, `tests/<domain>/` | Domain checks and cross-package tests                                |
 | `baselines/<domain>/`                  | Reviewed compatibility and gate baselines                            |
-| `eslint/`                              | Shared and domain lint rules                                         |
+| `biome.json`                           | Shared formatter and lint configuration                              |
 | `docs/`                                | Current guides, architecture decisions and dated validation records  |
 
 ## Changing topology

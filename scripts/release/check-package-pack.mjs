@@ -38,7 +38,9 @@ const destination = await mkdtemp(path.join(tmpdir(), 'velaros-package-pack-chec
 const skillResources = path.join(repositoryRoot, 'packages/velaros/skills/resources')
 const skillResourceFiles = (
   await Promise.all(
-    (await readdir(skillResources, { recursive: true })).map(async (file) =>
+    (
+      await readdir(skillResources, { recursive: true })
+    ).map(async (file) =>
       (await stat(path.join(skillResources, file))).isFile()
         ? `package/dist/skills/resources/${file.split(path.sep).join('/')}`
         : null

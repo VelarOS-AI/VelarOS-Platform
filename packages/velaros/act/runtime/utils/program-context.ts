@@ -165,7 +165,7 @@ export function programContentChange(
   const b = comparable(after)
   const incomplete = Boolean(
     (before && before.totalChars > before.text.length) ||
-    (after && after.totalChars > after.text.length)
+      (after && after.totalChars > after.text.length)
   )
   const changed = incomplete ? before?.record.objectId !== after?.record.objectId : a !== b
   const patch = changed

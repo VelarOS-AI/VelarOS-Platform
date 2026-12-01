@@ -54,9 +54,7 @@ void test('external screenshots restore the latest explicit protocol owner witho
   ])
   await driver.setViewport({ width: 900, height: 600, mobile: false })
   commands.length = 0
-  await (
-    await driver.temporaryViewport({ width: 820, height: 820 })
-  )()
+  await (await driver.temporaryViewport({ width: 820, height: 820 }))()
   assert.equal(commands.at(-1).owner, 'host')
   assert.equal(commands.at(-1).params.width, 900)
   await model.close()

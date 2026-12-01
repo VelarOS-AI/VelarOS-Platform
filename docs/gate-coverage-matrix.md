@@ -32,7 +32,8 @@ The full check builds every package, runs type checking, lint, formatting, tests
 
 | Gate | Responsibility |
 | --- | --- |
-| `check:format` | Checks repository Prettier formatting |
+| `check:format` | Checks repository Biome formatting |
+| `lint` | Runs the Biome correctness checks listed in `biome.json` |
 | `check:package-pack-boundary` / `check:package-pack-safety` | Enforces isolated temporary pack directories and verifies safe packing |
 | `check:host-contract-consumer` | Verifies consumers of the published host contracts |
 | `check:release-source` | Validates local release identity and archive boundaries |
@@ -42,7 +43,7 @@ The full check builds every package, runs type checking, lint, formatting, tests
 | `check:dependency-licenses` | Verifies the dependency license policy |
 | `check:script` / `check:act-catalog` | Verifies generated model declarations, templates and Act documentation |
 | `check:package-catalog` | Verifies the generated package inventory |
-| `check:code-style` | Requires zero language-level architecture/style errors without a baseline |
+| `check:code-style` | Requires zero errors from the selected arch-guard checks in `arch-guard.config.mjs` |
 | `check:dependency-security` | Runs patched-dependency probes and the documented dependency audit policy |
 | `check:devtools-performance-engine` | Rebuilds and byte-compares the pinned third-party performance bundle |
 | `check:public-readiness` | Verifies public metadata, licenses, links, secret patterns, and local-path hygiene |
@@ -52,7 +53,9 @@ For runner and platform limitations, see [testing and platform support](engineer
 
 ## Baselines
 
-Domain compatibility baselines are ratchets, not exemptions for new code. A change may reduce a domain baseline after fixing findings; it must not regenerate a larger baseline to make a gate pass. `check:code-style` deliberately has no baseline: language-level errors must be fixed in source. High-risk categories such as swallowed errors and unlogged failures should be removed before cosmetic categories.
+Domain compatibility baselines are ratchets, not exemptions for new code. A change may reduce a domain baseline after fixing findings; it must not regenerate a larger baseline to make a gate pass. `check:code-style` deliberately has no baseline. The selected arch-guard checks cover silent catches, raw timers, console use, and the repository’s comment language.
+
+Biome’s experimental `noFloatingPromises` check can miss calls whose types it cannot infer, including `readFile` from `node:fs/promises` in the migration probe. Promise handling for such calls needs code review and runtime tests.
 
 ## Pull request expectation
 

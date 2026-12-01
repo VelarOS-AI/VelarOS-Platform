@@ -1,14 +1,10 @@
 import { VelarosRuntimeTypeGuardNames } from '../../contract/constants.js'
-import type {
-  BrandedTypeGuardFunction,
-  VelarosRuntimeTypeGuardName,
-} from '../../types/type-guards.js'
+import type { BrandedTypeGuardFunction } from '../../types/type-guards.js'
 /**
  * 集中实现常用运行时类型判断（含 null / undefined 与 **boolean / string / number / function / bigint / symbol / object / 数组**）。
  *
  * - 所有守卫都是 ESM 具名导出，不修改 `globalThis`。
  * - **`TypeGuards`** 命名空间适合当值传递；一般调用可直接具名导入 **`isPresent` / `isString`**。
- * - 业务代码禁止直接写 `=== null` / `!== null` / `=== undefined` / `!== undefined`（见 arch-guard），应使用上述守卫。
  * - 宽松 **`== null`** / **`!= null`** / **`== undefined`** / **`!= undefined`**（nullish）：分别用 **`!isPresent(...)`** / **`isPresent(...)`**；仅在**严格只要识别 `null`** 时用 **`isNull`** / **`isNotNull`**。
  *
  * **`isRecord`**：`typeof value === 'object'` 且非 `null`、非数组（常用于 JSON/Record 形态）；**`isPlainObject`** 为同实现别名；**`isObject`**：含数组、`Date` 等一切非 null 的 object。

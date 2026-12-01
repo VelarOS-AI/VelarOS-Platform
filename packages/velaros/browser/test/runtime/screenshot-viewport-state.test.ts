@@ -100,9 +100,7 @@ test('an explicit clear is respected and a closed owner is not resurrected', asy
   h.explicit({ width: 900, height: 600 })
   h.viewport.record(h.owner, 'Emulation.clearDeviceMetricsOverride', {}, async () => {})
   h.events.length = 0
-  await (
-    await h.viewport.temporary({ width: 820, height: 820 }, async () => h.channel)
-  )()
+  await (await h.viewport.temporary({ width: 820, height: 820 }, async () => h.channel))()
   expect(h.events.length).toBe(3)
 })
 

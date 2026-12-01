@@ -53,7 +53,7 @@ async function fixture(t, limits = {}) {
   t.after(async () => {
     for (const scope of scopes.reverse()) await scope.close()
     for (const view of views.values()) await view.end()
-    storage.close()
+    await storage.close()
   })
   return { storage, views, tools, agent, nested }
 }
@@ -154,7 +154,7 @@ test('driver preparation can fail without a charge; an entered driver with no us
   const f = await fixture(t)
   const preparation = new BudgetedModelDriver({
     model: {
-      // eslint-disable-next-line require-yield -- 准备失败控制必须在任何模型增量之前抛错。
+      // 准备失败控制必须在任何模型增量之前抛错。
       ...driver(async function* () {
         throw Error('prepare failed')
       }),
@@ -167,7 +167,7 @@ test('driver preparation can fail without a charge; an entered driver with no us
   await preparation.close()
   assert.equal((await f.views.get('root').inspect()).usage.budgetTokens, 0)
   const dispatched = new BudgetedModelDriver({
-    // eslint-disable-next-line require-yield -- 断流控制故意不提供供应商用量或响应。
+    // 断流控制故意不提供供应商用量或响应。
     model: driver(async function* () {
       throw Error('stream interrupted')
     }),

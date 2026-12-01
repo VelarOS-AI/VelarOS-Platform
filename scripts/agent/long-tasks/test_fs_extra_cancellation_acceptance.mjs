@@ -195,39 +195,34 @@ for (const name of methods) {
     })
   )
 
-  test(
-    `${name}: live signals preserve success and leave no listeners`,
-    { timeout: 6000 },
-    async () => {
-      const api = load()
-      for (const form of ['promise', 'callback'])
-        await fixture(async (dir) => {
-          const controller = new AbortController()
-          const signal = controller.signal
-          const args = argumentsFor(name, dir, { signal })
-          if (form === 'promise') await api[name](...args)
-          else assert.equal((await callbackCall(api, name, args)).error, null)
-          await nextTurn()
-          assert.equal(
-            getEventListeners(signal, 'abort').length,
-            0,
-            'settled operation must release listeners'
-          )
-          if (name === 'readJson')
-            assert.deepEqual(await api.readJson(join(dir, 'data.json')), { value: 7 })
-          if (name === 'copy')
-            assert.equal(
-              await native.readFile(join(dir, 'output/tree/sub/b.txt'), 'utf8'),
-              'βeta\n'
-            )
-          if (name === 'move') {
-            assert.equal(await native.readFile(join(dir, 'output/tree/a.txt'), 'utf8'), 'alpha\n')
-            await assert.rejects(native.stat(join(dir, 'input')), { code: 'ENOENT' })
-          }
-          if (name === 'emptyDir') assert.deepEqual(await native.readdir(join(dir, 'input')), [])
-        })
-    }
-  )
+  test(`${name}: live signals preserve success and leave no listeners`, {
+    timeout: 6000,
+  }, async () => {
+    const api = load()
+    for (const form of ['promise', 'callback'])
+      await fixture(async (dir) => {
+        const controller = new AbortController()
+        const signal = controller.signal
+        const args = argumentsFor(name, dir, { signal })
+        if (form === 'promise') await api[name](...args)
+        else assert.equal((await callbackCall(api, name, args)).error, null)
+        await nextTurn()
+        assert.equal(
+          getEventListeners(signal, 'abort').length,
+          0,
+          'settled operation must release listeners'
+        )
+        if (name === 'readJson')
+          assert.deepEqual(await api.readJson(join(dir, 'data.json')), { value: 7 })
+        if (name === 'copy')
+          assert.equal(await native.readFile(join(dir, 'output/tree/sub/b.txt'), 'utf8'), 'βeta\n')
+        if (name === 'move') {
+          assert.equal(await native.readFile(join(dir, 'output/tree/a.txt'), 'utf8'), 'alpha\n')
+          await assert.rejects(native.stat(join(dir, 'input')), { code: 'ENOENT' })
+        }
+        if (name === 'emptyDir') assert.deepEqual(await native.readdir(join(dir, 'input')), [])
+      })
+  })
 }
 
 const aliases = {

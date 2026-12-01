@@ -145,133 +145,125 @@ test('unknown effects do not stop the user from starting a new task', async (t) 
   assert.notEqual((await session.view.inspect()).id, task.id)
 })
 
-test(
-  'uncertain observation effects pause immediately and are never retried automatically',
-  {
-    skip:
-      process.platform !== 'darwin' && process.platform !== 'linux'
-        ? 'Dispatching an observation requires the default read-only process backend.'
-        : false,
-  },
-  async (t) => {
-    let dispatches = 0
-    const frames = []
-    const collect = () => {
-      dispatches++
-      throw Error('transport lost after dispatch')
-    }
-    const module = {
-      binding: { moduleId: 'test:observe', instanceId: 'one', generation: 1, schemaRevision: '1' },
-      summary: 'constrained command',
-      operations: {
-        read: {
-          summary: 'collect',
-          input: { type: 'null' },
-          output: { type: 'null' },
-          effects: 'write',
-          allowedModes: ['observe', 'execute'],
-          observe: collect,
-          run: collect,
-        },
-      },
-    }
-    const runtime = await createRuntime({
-      storage: localContextStorage({ path: ':memory:' }),
-      modules: [module],
-      context: { maintenance: false },
-      model: {
-        id: 'uncertain',
-        limits,
-        estimate,
-        async *stream(request) {
-          frames.push(JSON.parse(request.materials[0].text))
-          yield* done(request)
-        },
-      },
-    })
-    t.after(() => runtime.close())
-    const session = await runtime.openSession('root')
-    await session.observe({ source: "import {read} from 'test:observe';await read();" })
-    assert.equal((await submit(session, 'Inspect')).at(-1).status, 'completed')
-    assert.equal(dispatches, 1)
-    assert.equal(frames[0].partitions.observation.health.status, 'paused')
-    await submit(session, 'Continue inspection')
-    assert.equal(dispatches, 1)
-    assert((await session.view.inspect()).mandatory.some((item) => item.effect === 'unknown'))
+test('uncertain observation effects pause immediately and are never retried automatically', {
+  skip:
+    process.platform !== 'darwin' && process.platform !== 'linux'
+      ? 'Dispatching an observation requires the default read-only process backend.'
+      : false,
+}, async (t) => {
+  let dispatches = 0
+  const frames = []
+  const collect = () => {
+    dispatches++
+    throw Error('transport lost after dispatch')
   }
-)
+  const module = {
+    binding: { moduleId: 'test:observe', instanceId: 'one', generation: 1, schemaRevision: '1' },
+    summary: 'constrained command',
+    operations: {
+      read: {
+        summary: 'collect',
+        input: { type: 'null' },
+        output: { type: 'null' },
+        effects: 'write',
+        allowedModes: ['observe', 'execute'],
+        observe: collect,
+        run: collect,
+      },
+    },
+  }
+  const runtime = await createRuntime({
+    storage: localContextStorage({ path: ':memory:' }),
+    modules: [module],
+    context: { maintenance: false },
+    model: {
+      id: 'uncertain',
+      limits,
+      estimate,
+      async *stream(request) {
+        frames.push(JSON.parse(request.materials[0].text))
+        yield* done(request)
+      },
+    },
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('root')
+  await session.observe({ source: "import {read} from 'test:observe';await read();" })
+  assert.equal((await submit(session, 'Inspect')).at(-1).status, 'completed')
+  assert.equal(dispatches, 1)
+  assert.equal(frames[0].partitions.observation.health.status, 'paused')
+  await submit(session, 'Continue inspection')
+  assert.equal(dispatches, 1)
+  assert((await session.view.inspect()).mandatory.some((item) => item.effect === 'unknown'))
+})
 
-test(
-  'INV-27 repeated observer failures pause across restart; a substantive source update resumes collection',
-  {
-    skip:
-      process.platform !== 'darwin' && process.platform !== 'linux'
-        ? 'Observer RPC failure and recovery require the default read-only process backend.'
-        : false,
-  },
-  async (t) => {
-    const root = await mkdtemp(join(tmpdir(), 'act-health-'))
-    const path = join(root, 'state.sqlite')
-    let reads = 0
-    let fail = true
-    const frames = []
-    const options = () => ({
-      storage: localContextStorage({ path }),
-      context: { maintenance: false },
-      modules: [
-        {
-          binding: { moduleId: 'test:read', instanceId: 'one', generation: 1, schemaRevision: '1' },
-          summary: 'read',
-          operations: {
-            read: {
-              summary: 'read',
-              input: { type: 'null' },
-              output: { type: 'integer' },
-              effects: 'none',
-              run: () => {
-                reads++
-                if (fail) throw Error('unavailable')
-                return 7
-              },
+test('INV-27 repeated observer failures pause across restart; a substantive source update resumes collection', {
+  skip:
+    process.platform !== 'darwin' && process.platform !== 'linux'
+      ? 'Observer RPC failure and recovery require the default read-only process backend.'
+      : false,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'act-health-'))
+  const path = join(root, 'state.sqlite')
+  let reads = 0
+  let fail = true
+  const frames = []
+  const options = () => ({
+    storage: localContextStorage({ path }),
+    context: { maintenance: false },
+    modules: [
+      {
+        binding: { moduleId: 'test:read', instanceId: 'one', generation: 1, schemaRevision: '1' },
+        summary: 'read',
+        operations: {
+          read: {
+            summary: 'read',
+            input: { type: 'null' },
+            output: { type: 'integer' },
+            effects: 'none',
+            run: () => {
+              reads++
+              if (fail) throw Error('unavailable')
+              return 7
             },
           },
         },
-      ],
-      model: {
-        id: 'health',
-        limits,
-        estimate,
-        async *stream(request) {
-          frames.push(JSON.parse(request.materials[0].text))
-          yield* done(request)
-        },
       },
-    })
-    let runtime = await createRuntime(options())
-    let session = await runtime.openSession('root')
-    t.after(async () => {
-      await runtime.close()
-      await rm(root, { recursive: true, force: true })
-    })
-    const source =
-      "import {output} from 'velaros';import {read} from 'test:read';output(await read(),{key:'state'});"
-    await session.observe({ source })
-    for (let i = 0; i < 3; i++) await submit(session, 'Inspect')
-    assert.equal(reads, 3)
-    assert.equal(frames.at(-1).partitions.observation.health.status, 'paused')
+    ],
+    model: {
+      id: 'health',
+      limits,
+      estimate,
+      async *stream(request) {
+        frames.push(JSON.parse(request.materials[0].text))
+        yield* done(request)
+      },
+    },
+  })
+  let runtime = await createRuntime(options())
+  let session = await runtime.openSession('root')
+  t.after(async () => {
     await runtime.close()
-    runtime = await createRuntime(options())
-    session = await runtime.openSession('root')
-    await submit(session, 'Inspect again')
-    assert.equal(reads, 3)
-    assert.equal(frames.at(-1).partitions.observation.health.status, 'paused')
-    fail = false
-    await session.observe({ source: `${source}\n// repaired data source` })
-    await submit(session, 'Inspect fixed source')
-    assert.equal(reads, 4)
-    assert.equal(frames.at(-1).partitions.observation.health.status, 'healthy')
-  }
-)
+    await rm(root, { recursive: true, force: true })
+  })
+  const source =
+    "import {output} from 'velaros';import {read} from 'test:read';output(await read(),{key:'state'});"
+  await session.observe({ source })
+  for (let i = 0; i < 3; i++) await submit(session, 'Inspect')
+  assert.equal(reads, 3)
+  assert.equal(frames.at(-1).partitions.observation.health.status, 'paused')
+  await runtime.close()
+  runtime = await createRuntime(options())
+  session = await runtime.openSession('root')
+  await submit(session, 'Inspect again')
+  assert.equal(reads, 3)
+  assert.equal(frames.at(-1).partitions.observation.health.status, 'paused')
+  fail = false
+  await session.observe({ source: `${source}\n// repaired data source` })
+  await submit(session, 'Inspect fixed source')
+  assert.equal(reads, 4)
+  assert.equal(frames.at(-1).partitions.observation.health.status, 'healthy')
+})
 
 test('completed task snapshot keeps accepted turns and a fixed archive boundary', async (t) => {
   const storage = localContextStorage({ path: ':memory:' })
@@ -352,7 +344,7 @@ for (const [name, barrierMethod] of [
       closed = true
       await close()
     }
-    // eslint-disable-next-line prefer-const -- 初始化前登记清理；初始化拒绝时也必须关闭存储。
+    // 初始化前登记清理；初始化拒绝时也必须关闭存储。
     let runtime
     t.after(async () => {
       release.resolve()
@@ -515,7 +507,7 @@ test('host material reads reject admission from a synchronous model cancellation
     if (selections.some((item) => item.title === 'runtime:binding')) authorityReads++
     return selectSnapshot(sessionId, selections)
   }
-  // eslint-disable-next-line prefer-const -- 模型取消回调先声明，再绑定实际打开的会话句柄。
+  // 模型取消回调先声明，再绑定实际打开的会话句柄。
   let session
   let attempted
   const runtime = await createRuntime({

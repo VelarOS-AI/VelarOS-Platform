@@ -125,7 +125,7 @@ export function contextProgress(
     })
   const newStep = Boolean(
     frame.lastStep &&
-    previous?.lastStep?.result.record.ref.id !== frame.lastStep.result.record.ref.id
+      previous?.lastStep?.result.record.ref.id !== frame.lastStep.result.record.ref.id
   )
   const imagesChanged =
     JSON.stringify(previous?.lastStep?.attachments?.map((image) => image.hash) ?? []) !==
@@ -133,19 +133,19 @@ export function contextProgress(
   const planChanged = JSON.stringify(frame.plan) !== JSON.stringify(previous?.plan)
   const noProgress = Boolean(
     previous &&
-    !imagesChanged &&
-    !planChanged &&
-    !script.changed &&
-    !result.changed &&
-    isEmpty(changes) &&
-    JSON.stringify(frame.capsule) === JSON.stringify(previous.capsule) &&
-    !frame.mandatory.some(
-      (item) =>
-        item.executionId === task.executionId &&
-        item.operation !== 'script.execute' &&
-        !/^velaros:(?:script|artifacts|modules|programs|results)\./u.test(item.operation) &&
-        ['committed', 'partial', 'unknown'].includes(item.effect)
-    )
+      !imagesChanged &&
+      !planChanged &&
+      !script.changed &&
+      !result.changed &&
+      isEmpty(changes) &&
+      JSON.stringify(frame.capsule) === JSON.stringify(previous.capsule) &&
+      !frame.mandatory.some(
+        (item) =>
+          item.executionId === task.executionId &&
+          item.operation !== 'script.execute' &&
+          !/^velaros:(?:script|artifacts|modules|programs|results)\./u.test(item.operation) &&
+          ['committed', 'partial', 'unknown'].includes(item.effect)
+      )
   )
   const repeatedSteps = planChanged
     ? 0

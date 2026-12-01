@@ -147,7 +147,8 @@ export interface CapabilitySessionOpenFailure {
 
 /** 会话打开的应答。 */
 export type CapabilitySessionOpenResponse =
-  CapabilitySessionOpenSuccess | CapabilitySessionOpenFailure
+  | CapabilitySessionOpenSuccess
+  | CapabilitySessionOpenFailure
 
 /** 关闭能力会话。 */
 export interface CapabilitySessionCloseRequest {

@@ -42,7 +42,8 @@ import {
  * 要把 PDF 变成 Word：readPdf 读出文字，再用 createWord 按页写成标题与段落。
  */
 export interface OfficeOperationsApi
-  extends OfficeOperationsDocumentsApi, OfficeOperationsMarkdownApi {
+  extends OfficeOperationsDocumentsApi,
+    OfficeOperationsMarkdownApi {
   /** @AgentView 把 Word 文档转成 PDF，尽量保留排版（要本机装了 LibreOffice）。
    * @OperationEffect write
    */

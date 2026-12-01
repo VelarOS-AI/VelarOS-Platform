@@ -14,7 +14,8 @@ export interface KernelClientCapabilityBindRequest {
 
 /** 客户端准入策略对一次绑定请求的判定：准或不准，不准时带原因。 */
 export type KernelClientAccessDecision =
-  { readonly status: 'granted' } | { readonly status: 'denied'; readonly reason: string }
+  | { readonly status: 'granted' }
+  | { readonly status: 'denied'; readonly reason: string }
 
 /** 一条已经绑进会话的能力要求：调用来时按它判断这次调用在不在授权范围里。 */
 export interface BoundCapabilityRequirement {

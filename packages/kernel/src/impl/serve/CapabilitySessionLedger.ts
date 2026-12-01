@@ -31,17 +31,19 @@ export class CapabilitySessionLedger implements CapabilitySessionLedgerApi {
     const sessionId = globalThis.crypto.randomUUID()
     const record: CapabilitySessionRecord = {
       sessionId,
-      requires: requires.map((item): BoundCapabilityRequirement => ({
-        capabilityId: item.capabilityId,
-        operations: isNull(item.operations) ? null : new Set(item.operations),
-        scope: isNull(item.scope)
-          ? null
-          : {
-              id: item.scope.id,
-              ownerModuleId: item.scope.ownerModuleId,
-              kind: item.scope.kind,
-            },
-      })),
+      requires: requires.map(
+        (item): BoundCapabilityRequirement => ({
+          capabilityId: item.capabilityId,
+          operations: isNull(item.operations) ? null : new Set(item.operations),
+          scope: isNull(item.scope)
+            ? null
+            : {
+                id: item.scope.id,
+                ownerModuleId: item.scope.ownerModuleId,
+                kind: item.scope.kind,
+              },
+        })
+      ),
     }
     this.sessions.set(sessionId, record)
     return record

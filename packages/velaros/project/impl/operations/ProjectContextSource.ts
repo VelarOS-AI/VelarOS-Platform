@@ -80,8 +80,7 @@ export class ProjectContextSource implements ProjectContextSourceApi {
     signal: AbortSignal
   ): Promise<ContextSourceRead> {
     const stat = await this.statWithinScope(scope, target, signal)
-    if (!stat || target.kind !== 'resource')
-      throw new AppError('DENIED', '目标不在项目范围内')
+    if (!stat || target.kind !== 'resource') throw new AppError('DENIED', '目标不在项目范围内')
     if (time.kind !== 'after-step')
       throw new AppError('UNSUPPORTED_TIME', '项目源提供当前版本；历史正文需使用已归档的材料引用')
     if (!stat.exists || stat.kind !== 'file')

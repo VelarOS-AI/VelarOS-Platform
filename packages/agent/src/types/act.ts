@@ -38,7 +38,13 @@ export interface ActInput {
 }
 /** 核心循环的状态，由真实生命周期变化驱动。 */
 export type ActRunStatus =
-  'thinking' | 'executing' | 'waiting' | 'completed' | 'cancelled' | 'failed' | 'context_blocked'
+  | 'thinking'
+  | 'executing'
+  | 'waiting'
+  | 'completed'
+  | 'cancelled'
+  | 'failed'
+  | 'context_blocked'
 /** 协议解码器分流的展示增量，不代表程序已经执行。 */
 export type ActPreview =
   | { readonly type: 'text'; readonly text: string }

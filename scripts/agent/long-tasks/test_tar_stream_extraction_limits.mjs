@@ -298,56 +298,52 @@ test('chunk boundaries do not change bounded outcomes', async () => {
   }
 })
 
-test(
-  'offending header rejects before body or input end and settles the pipeline',
-  { timeout: 2500 },
-  async () => {
-    const stream = tar.extract({ maxEntrySize: 3 })
-    let emitted = 0
-    stream.on('entry', () => emitted++)
-    const errorEvent = Promise.withResolvers(),
-      pipelineResult = Promise.withResolvers()
-    stream.once('error', errorEvent.resolve)
-    const input = new PassThrough()
-    pipeline(input, stream, pipelineResult.resolve)
-    input.write(header('too-large', 4))
-    const timeout = setTimeout(() => stream.destroy(Error('header rejection timed out')), 1500)
-    try {
-      const error = await errorEvent.promise
-      assert.equal(await pipelineResult.promise, error)
-      assert(error instanceof tar.ExtractLimitError)
-      assert.equal(emitted, 0)
-      assert.equal(error.entryName, 'too-large')
-    } finally {
-      clearTimeout(timeout)
-      stream.destroy()
-    }
-  }
-)
-
-test(
-  'async iteration observes the same entry boundary and typed error',
-  { timeout: 2500 },
-  async () => {
-    const stream = tar.extract({ maxEntries: 1 }),
-      names = []
-    stream.end(archive(entry('first', 'a'), entry('second', 'b')))
-    let error
-    try {
-      for await (const body of stream) {
-        names.push(body.header.name)
-        for await (const _chunk of body) {
-        }
-      }
-    } catch (caught) {
-      error = caught
-    }
-    assert.deepEqual(names, ['first'])
+test('offending header rejects before body or input end and settles the pipeline', {
+  timeout: 2500,
+}, async () => {
+  const stream = tar.extract({ maxEntrySize: 3 })
+  let emitted = 0
+  stream.on('entry', () => emitted++)
+  const errorEvent = Promise.withResolvers(),
+    pipelineResult = Promise.withResolvers()
+  stream.once('error', errorEvent.resolve)
+  const input = new PassThrough()
+  pipeline(input, stream, pipelineResult.resolve)
+  input.write(header('too-large', 4))
+  const timeout = setTimeout(() => stream.destroy(Error('header rejection timed out')), 1500)
+  try {
+    const error = await errorEvent.promise
+    assert.equal(await pipelineResult.promise, error)
     assert(error instanceof tar.ExtractLimitError)
-    assert.equal(error.limit, 'maxEntries')
-    assert.equal(error.entryName, 'second')
+    assert.equal(emitted, 0)
+    assert.equal(error.entryName, 'too-large')
+  } finally {
+    clearTimeout(timeout)
+    stream.destroy()
   }
-)
+})
+
+test('async iteration observes the same entry boundary and typed error', {
+  timeout: 2500,
+}, async () => {
+  const stream = tar.extract({ maxEntries: 1 }),
+    names = []
+  stream.end(archive(entry('first', 'a'), entry('second', 'b')))
+  let error
+  try {
+    for await (const body of stream) {
+      names.push(body.header.name)
+      for await (const _chunk of body) {
+      }
+    }
+  } catch (caught) {
+    error = caught
+  }
+  assert.deepEqual(names, ['first'])
+  assert(error instanceof tar.ExtractLimitError)
+  assert.equal(error.limit, 'maxEntries')
+  assert.equal(error.entryName, 'second')
+})
 
 test('omitted limits preserve normal extraction and existing writable options', async () => {
   const data = archive(entry('one', 'a'), entry('two', 'bb'))

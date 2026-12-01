@@ -176,10 +176,8 @@ export interface TraceChildPhase {
 }
 
 /** 请求的有界元数据；不保存完整请求，也不证明供应商已收到请求。 */
-export interface ActRequestSummary extends Omit<
-  ProviderRequestAudit,
-  'schemaVersion' | 'requestFingerprint'
-> {
+export interface ActRequestSummary
+  extends Omit<ProviderRequestAudit, 'schemaVersion' | 'requestFingerprint'> {
   /** 实际完整 live 请求的内容指纹，不由展示元数据重新推算。 */
   readonly fingerprint: string
 }

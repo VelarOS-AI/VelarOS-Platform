@@ -368,7 +368,7 @@ describe('页面脚本', () => {
       SettleProbeScript,
       ReadableTextScript,
     ]) {
-      // eslint-disable-next-line @typescript-eslint/no-implied-eval -- 只编译不执行，核对拼出来的脚本没有语法错误。
+      // 只编译不执行，核对拼出来的脚本没有语法错误。
       expect(() => new Function(`return ${script}`)).not.toThrow()
     }
     expect(BingResultsScript).toContain(`slice(0, ${WebTuning.search.probeTextChars})`)

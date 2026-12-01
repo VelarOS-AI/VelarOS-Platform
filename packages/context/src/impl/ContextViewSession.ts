@@ -545,11 +545,11 @@ export class ContextViewSession implements ContextViewApi {
     const task = await this.inspect()
     return Boolean(
       task &&
-      task.view?.id === view.id &&
-      task.revision === view.scope.revision &&
-      (task.status !== 'executing' ||
-        Object.values(task.activeExecutions ?? {}).every((item) => item.concurrent)) &&
-      (await this.builder.validate(view, signal))
+        task.view?.id === view.id &&
+        task.revision === view.scope.revision &&
+        (task.status !== 'executing' ||
+          Object.values(task.activeExecutions ?? {}).every((item) => item.concurrent)) &&
+        (await this.builder.validate(view, signal))
     )
   }
 

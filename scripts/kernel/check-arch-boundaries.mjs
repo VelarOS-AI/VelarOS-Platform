@@ -24,8 +24,9 @@
 // 有意的基线变化:VELAROS_ARCH_BASELINE_UPDATE=1 bun scripts/check-arch-boundaries.mjs 重生成基线,
 // 并在提交信息里说明差异。
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const RepoRoot = resolve(HERE, '../..')
@@ -150,33 +151,47 @@ function scanLines(roots, test, build) {
   return violations
 }
 
-/** 同 {@link scanLines},但先把折成多行的 import / export 语句折回一行(行号取语句开头那一行)。 */
-function scanStatements(roots, test, build) {
+/** 从语法树读取模块引用，保留合同登记所需的具名类型导入和转发信息。 */
+function scanModuleReferences(repositoryRoot, roots, test, build) {
   const violations = []
   for (const root of roots) {
-    const sourceDir = resolve(RepoRoot, root)
-    if (!existsSync(sourceDir)) continue
-    for (const file of collectSourceFiles(sourceDir)) {
-      const relativeFile = normalizeSeparators(relative(RepoRoot, file))
-      const lines = stripCodeComments(readFileSync(file, 'utf8')).split('\n')
-      for (let index = 0; index < lines.length; index += 1) {
-        let statement = lines[index]
-        let start = index
-        // 折行的 `import type {\n … \n} from '…'`:一直并到出现 `from '…'` 为止。
-        if (
-          /^\s*(?:import\b|export\s+(?:type\s+)?\{)/.test(statement) &&
-          statement.includes('{') &&
-          !statement.includes('}')
+    for (const file of collectSourceFiles(resolve(repositoryRoot, root))) {
+      const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)
+      const relativeFile = normalizeSeparators(relative(repositoryRoot, file))
+      function visit(node) {
+        let literal
+        let namedTypeOnly = false
+        if (ts.isImportDeclaration(node)) {
+          literal = node.moduleSpecifier
+          const clause = node.importClause
+          namedTypeOnly =
+            clause?.isTypeOnly && clause.namedBindings && ts.isNamedImports(clause.namedBindings)
+        } else if (ts.isExportDeclaration(node)) {
+          literal = node.moduleSpecifier
+          namedTypeOnly =
+            node.isTypeOnly && node.exportClause && ts.isNamedExports(node.exportClause)
+        } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+          literal = node.argument.literal
+        } else if (ts.isExternalModuleReference(node)) {
+          literal = node.expression
+        } else if (
+          ts.isCallExpression(node) &&
+          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+            (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
         ) {
-          while (index + 1 < lines.length && !/\}\s*from\s*['"]/.test(lines[index])) {
-            index += 1
-            statement += ` ${lines[index].trim()}`
-          }
+          literal = node.arguments[0]
         }
-        const match = test(statement)
-        if (!match) continue
-        violations.push(build(relativeFile, start + 1, match, statement))
+        if (
+          literal &&
+          ts.isStringLiteralLike(literal) &&
+          test(literal.text, relativeFile, namedTypeOnly)
+        ) {
+          const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
+          violations.push(build(relativeFile, line))
+        }
+        ts.forEachChild(node, visit)
       }
+      visit(source)
     }
   }
   return violations
@@ -237,8 +252,60 @@ function scanHostNeutrality() {
 }
 
 // —— 防线③ 依赖方向 ——
-const InternalImplementationPattern =
-  /(?:from\s+|import\s*\(|require\()\s*['"][^'"]*\/src\/(rpc|daemon|launcher|internal)(?:\/[^'"]*)?['"]/
+const KernelPackage = '@velaros-ai/kernel'
+
+function isKernelPackage(specifier) {
+  return specifier === KernelPackage || specifier.startsWith(`${KernelPackage}/`)
+}
+
+function importsKernelSlice(specifier, file, slices) {
+  if (!specifier.startsWith('.')) return false
+  const target = posix.normalize(posix.join(posix.dirname(file), normalizeSeparators(specifier)))
+  return slices.some((slice) => {
+    const root = `${KernelLibraryRoot}/${slice}`
+    return target === root || target.startsWith(`${root}/`)
+  })
+}
+
+export function scanKernelImportBoundaries(repositoryRoot) {
+  // provides 中对已登记实现接口的具名类型引用属于合同登记。
+  return [
+    ...scanModuleReferences(
+      repositoryRoot,
+      [`${KernelLibraryRoot}/contract`, `${KernelLibraryRoot}/types`],
+      (specifier, file, namedTypeOnly) => {
+        if (
+          isKernelPackage(specifier) ||
+          /\/src\/(?:rpc|daemon|launcher|internal)(?:\/|$)/.test(specifier)
+        )
+          return true
+        if (importsKernelSlice(specifier, file, ['utils'])) return true
+        return (
+          importsKernelSlice(specifier, file, ['impl']) &&
+          !(namedTypeOnly && file === `${KernelLibraryRoot}/contract/provides.ts`)
+        )
+      },
+      (file, line) => ({
+        rule: 'contracts-dependency-direction',
+        fingerprint: `contracts-dependency-direction::${file}:${line}`,
+        message: `${file}:${line}: Kernel 的 contract 与 types 不得依赖 impl 与 utils。`,
+      })
+    ),
+    // 瘦客户端只依赖合同与 utils，不能绕回进程内内核或 serve 实现。
+    ...scanModuleReferences(
+      repositoryRoot,
+      [`${KernelLibraryRoot}/impl/client`],
+      (specifier, file) =>
+        isKernelPackage(specifier) ||
+        importsKernelSlice(specifier, file, ['impl/runtime', 'impl/serve']),
+      (file, line) => ({
+        rule: 'client-dependency-direction',
+        fingerprint: `client-dependency-direction::${file}:${line}`,
+        message: `${file}:${line}: Kernel 瘦客户端只能依赖合同与 utils，不得依赖进程内内核或 serve。`,
+      })
+    ),
+  ]
+}
 
 function importsPackage(line, names) {
   const pattern = new RegExp(
@@ -248,7 +315,7 @@ function importsPackage(line, names) {
 }
 
 function scanDependencyDirection() {
-  const violations = []
+  const violations = scanKernelImportBoundaries(RepoRoot)
 
   // Core 是无领域语义的共享 primitives,Kernel 只能单向依赖 Core。
   violations.push(
@@ -260,42 +327,6 @@ function scanDependencyDirection() {
         fingerprint: `core-kernel-independence::${file}:${line}`,
         message: `${file}:${line}: Core 是共享 primitives,不得依赖 Kernel。`,
       })
-    )
-  )
-
-  // contract 与 types 是最内层稳定面,不得认识实现或部署切片。
-  //
-  // wire 类型已经手写进 types/wire.ts、schema 留在 utils/wire 并 `satisfies z.ZodType<…>` 反向守,
-  // 所以这条从「只禁 impl」收紧成「impl 与 utils 都禁」(方案 §3.5 第 1 条)。
-  const contractsForbidden = (line) =>
-    InternalImplementationPattern.test(line) ||
-    importsPackage(line, [
-      '@velaros-ai/kernel',
-      '@velaros-ai/kernel/client',
-      '@velaros-ai/kernel/serve',
-      '@velaros-ai/kernel/remote',
-    ]) ||
-    /(?:from\s+|import\s*\(|require\()\s*['"]\.\.(?:\/\.\.)*\/(?:impl|utils)(?:\/[^'"]*)?['"]/.test(
-      line
-    )
-  const contractsViolation = (file, line) => ({
-    rule: 'contracts-dependency-direction',
-    fingerprint: `contracts-dependency-direction::${file}:${line}`,
-    message: `${file}:${line}: Kernel 的 contract 与 types 不得依赖 impl 与 utils。`,
-  })
-  // types 一条口子都不留:它只引 types 与合同。
-  violations.push(
-    ...scanLines(['packages/kernel/src/types'], contractsForbidden, contractsViolation)
-  )
-  // contract 唯一的例外是纯类型的登记语句:仓库标准(ADR 0007 / docs/architecture/module-ownership.md)
-  // 规定类实现的 API 写在类上方,由 provides.ts 用 `export type { X } from '../impl/<类>.js'` 登记,
-  // 合同里的接口引用这些登记过的名字也只许 `import type`。那是登记,不是依赖;值一律不许过来。
-  // 语句可能折成多行,所以先把花括号里的换行折回一行再逐行判。
-  violations.push(
-    ...scanStatements(
-      ['packages/kernel/src/contract'],
-      (line) => !/^\s*(?:import|export) type \{/.test(line) && contractsForbidden(line),
-      contractsViolation
     )
   )
 
@@ -316,23 +347,6 @@ function scanDependencyDirection() {
         rule: 'runtime-dependency-direction',
         fingerprint: `runtime-dependency-direction::${file}:${line}`,
         message: `${file}:${line}: Kernel 的进程内内核不得依赖 client、serve、updater 或远程节点两端。`,
-      })
-    )
-  )
-
-  // 瘦客户端只依赖合同与 utils;不能绕回进程内内核或 serve 实现。
-  violations.push(
-    ...scanLines(
-      ['packages/kernel/src/impl/client'],
-      (line) =>
-        importsPackage(line, ['@velaros-ai/kernel', '@velaros-ai/kernel/serve']) ||
-        /(?:from\s+|import\s*\(|require\()\s*['"]\.\.(?:\/\.\.)*\/(?:runtime|serve)(?:\/[^'"]*)?['"]/.test(
-          line
-        ),
-      (file, line) => ({
-        rule: 'client-dependency-direction',
-        fingerprint: `client-dependency-direction::${file}:${line}`,
-        message: `${file}:${line}: Kernel 瘦客户端只能依赖合同与 utils,不得依赖进程内内核或 serve。`,
       })
     )
   )
@@ -489,7 +503,13 @@ function scanConcreteCapabilityDirection() {
 // helper from weakening its own verifier at the same time.
 function scanReleaseIdentityBoundary() {
   const violations = []
-  const expectedWorkflowFiles = ['ci.yml', 'codeql.yml', 'release-packages.yml']
+  const expectedWorkflowFiles = [
+    'ci.yml',
+    'codeql.yml',
+    'foundation-consumer.yml',
+    'release-packages.yml',
+  ]
+  const setupBun = 'uses: ./.github/actions/setup-bun'
   const actualWorkflowFiles = readdirSync(resolve(RepoRoot, '.github/workflows'), {
     withFileTypes: true,
   })
@@ -526,7 +546,7 @@ function scanReleaseIdentityBoundary() {
         'ref: refs/tags/${{ inputs.tag }}',
         'fetch-depth: 0',
         'persist-credentials: false',
-        'bun-version-file: package.json',
+        setupBun,
         'contents: write',
         'GH_TOKEN: ${{ secrets.PLATFORM_RELEASE_TOKEN || github.token }}',
         'run: bun run release:github "$RELEASE_TAG"',
@@ -550,7 +570,7 @@ function scanReleaseIdentityBoundary() {
         'pull_request:',
         'contents: read',
         'persist-credentials: false',
-        'bun-version-file: package.json',
+        setupBun,
         'bun install --frozen-lockfile',
         'bun run check',
       ],
@@ -559,6 +579,37 @@ function scanReleaseIdentityBoundary() {
         'contents: write',
         'secrets.',
         'continue-on-error:',
+      ],
+    },
+    {
+      file: '.github/workflows/foundation-consumer.yml',
+      markers: [
+        'name: Foundation Linux consumer',
+        'workflow_dispatch:',
+        'contents: read',
+        'persist-credentials: false',
+        setupBun,
+        'bun install --frozen-lockfile',
+        'bun run check:unified-platform',
+      ],
+      forbiddenMarkers: [
+        'push:',
+        'pull_request',
+        'schedule:',
+        'contents: write',
+        'packages: write',
+        'secrets.',
+        'continue-on-error:',
+      ],
+    },
+    {
+      file: '.github/actions/setup-bun/action.yml',
+      markers: [
+        'using: composite',
+        "require('./package.json').packageManager",
+        'https://api.github.com/repos/oven-sh/bun/releases/assets/',
+        'sha256sum --check --status',
+        'bun" --version)" = "$bun_version"',
       ],
     },
     {
@@ -773,4 +824,4 @@ function main() {
   process.exit(1)
 }
 
-main()
+if (import.meta.main) main()

@@ -12,20 +12,17 @@ import { monitorHostIo } from './host-health.mjs'
 
 const execute = promisify(execFile)
 
-test(
-  'fatal host guard terminates while a real native filesystem worker cannot finish',
-  {
-    skip: process.platform === 'win32',
-  },
-  async (t) => {
-    const directory = await mkdtemp(join(tmpdir(), 'host-native-failure-'))
-    t.after(() => rm(directory, { recursive: true, force: true }))
-    const fifo = join(directory, 'blocked-open')
-    await execute('/usr/bin/mkfifo', [fifo])
-    const worker = join(directory, 'worker.mjs')
-    await writeFile(
-      worker,
-      `import fs from 'node:fs';
+test('fatal host guard terminates while a real native filesystem worker cannot finish', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'host-native-failure-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const fifo = join(directory, 'blocked-open')
+  await execute('/usr/bin/mkfifo', [fifo])
+  const worker = join(directory, 'worker.mjs')
+  await writeFile(
+    worker,
+    `import fs from 'node:fs';
 import { monitorHostIo } from ${JSON.stringify(new URL('./host-health.mjs', import.meta.url).href)};
 // A genuine libuv worker blocks opening a pipe with no writer. The health probe queues behind it.
 fs.open(${JSON.stringify(fifo)}, 'r', () => {});
@@ -33,29 +30,22 @@ const monitor = monitorHostIo({ directory: ${JSON.stringify(directory)}, interva
 monitor.setPhase('fixture:native-worker-blocked');
 await new Promise(() => {});
 `
-    )
-    const result = await execute(process.execPath, [worker], {
-      env: { ...process.env, UV_THREADPOOL_SIZE: '1' },
-      timeout: 5000,
-      killSignal: 'SIGKILL',
-    }).catch((error) => error)
-    assert.equal(result.killed, false, 'Host guard must terminate before the test watchdog')
-    assert.equal(result.signal, 'SIGKILL')
-    const record = JSON.parse(
-      await readFile(join(directory, 'evaluator-host-failure.json'), 'utf8')
-    )
-    assert.equal(record.kind, 'async-io-timeout')
-    assert.equal(record.action, 'force-controller-sigkill')
-    assert.equal(record.phase, 'fixture:native-worker-blocked')
-    assert.equal(record.processCleanupVerified, false)
-    assert.equal(
-      record.exitedAt,
-      undefined,
-      'The controller can only record its termination request'
-    )
-    assert.equal(typeof record.terminationRequestedAt, 'string')
-  }
-)
+  )
+  const result = await execute(process.execPath, [worker], {
+    env: { ...process.env, UV_THREADPOOL_SIZE: '1' },
+    timeout: 5000,
+    killSignal: 'SIGKILL',
+  }).catch((error) => error)
+  assert.equal(result.killed, false, 'Host guard must terminate before the test watchdog')
+  assert.equal(result.signal, 'SIGKILL')
+  const record = JSON.parse(await readFile(join(directory, 'evaluator-host-failure.json'), 'utf8'))
+  assert.equal(record.kind, 'async-io-timeout')
+  assert.equal(record.action, 'force-controller-sigkill')
+  assert.equal(record.phase, 'fixture:native-worker-blocked')
+  assert.equal(record.processCleanupVerified, false)
+  assert.equal(record.exitedAt, undefined, 'The controller can only record its termination request')
+  assert.equal(typeof record.terminationRequestedAt, 'string')
+})
 
 test('healthy filesystem probes continue through phases and stop without failure evidence', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'host-health-'))

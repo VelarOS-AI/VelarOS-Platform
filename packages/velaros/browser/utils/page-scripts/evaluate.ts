@@ -13,7 +13,7 @@ const EvaluateSourceUrl = 'velaros-evaluate.js'
  */
 function precheckBrowserInlineScriptSyntax(functionBody: string): Nullable<string> {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval -- 仅编译校验语法，绝不调用。
+    // 仅编译校验语法，绝不调用。
     new Function(`return (async function () {\n${functionBody}\n})`)
     return null
   } catch (error) {

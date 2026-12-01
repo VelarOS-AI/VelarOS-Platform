@@ -60,16 +60,18 @@ function withCalls(names: readonly string[]): Observation {
         id: 'turn-1',
         index: 1,
         finishReasons: [],
-        toolCalls: names.map((name, index): ToolCallRecord => ({
-          id: `call-${index}`,
-          turnId: 'turn-1',
-          name,
-          input: name === 'browser:inspect_page' ? { maxElements: 120 } : { ref: `@e${index}` },
-          result: { ok: true },
-          isError: false,
-          startedAt: index * 2,
-          finishedAt: index * 2 + 1,
-        })),
+        toolCalls: names.map(
+          (name, index): ToolCallRecord => ({
+            id: `call-${index}`,
+            turnId: 'turn-1',
+            name,
+            input: name === 'browser:inspect_page' ? { maxElements: 120 } : { ref: `@e${index}` },
+            result: { ok: true },
+            isError: false,
+            startedAt: index * 2,
+            finishedAt: index * 2 + 1,
+          })
+        ),
       },
     ],
   }

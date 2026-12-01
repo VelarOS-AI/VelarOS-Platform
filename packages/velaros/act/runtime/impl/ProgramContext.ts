@@ -1699,8 +1699,8 @@ export class ProgramContext implements ProgramContextApi {
         const output = archived.output as Optional<ScriptOutputCapture>
         const managed = Boolean(
           output &&
-          (Object.keys(output.config).length ||
-            output.blocks.some((block) => Object.keys(block.options).length))
+            (Object.keys(output.config).length ||
+              output.blocks.some((block) => Object.keys(block.options).length))
         )
         const recalled = new Map<string, readonly SegmentOutputProof[]>()
         const displays: ScriptOutputDisplay[] = []
@@ -1743,12 +1743,12 @@ export class ProgramContext implements ProgramContextApi {
           : undefined
         const rawInHistory = Boolean(
           materialIdentity &&
-          result.record.sequence > reset &&
-          archived.mode !== 'observe' &&
-          !archived.attachments?.length &&
-          retained.some(
-            (entry) => entry.ref === lease.ref && entry.fullMaterial === materialIdentity
-          )
+            result.record.sequence > reset &&
+            archived.mode !== 'observe' &&
+            !archived.attachments?.length &&
+            retained.some(
+              (entry) => entry.ref === lease.ref && entry.fullMaterial === materialIdentity
+            )
         )
         return {
           lease,

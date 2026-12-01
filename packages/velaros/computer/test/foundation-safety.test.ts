@@ -44,7 +44,8 @@ for (const exitOnEof of [false, true]) {
     let ends = 0
     let spawns = 0
     let reentrantAvailability:
-      ReturnType<ReturnType<typeof createComputerRuntime>['ensureAvailable']> | undefined
+      | ReturnType<ReturnType<typeof createComputerRuntime>['ensureAvailable']>
+      | undefined
     const child: ComputerSidecarProcess = {
       stdin: {
         write: () => {

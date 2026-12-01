@@ -677,10 +677,9 @@ try {
         upstreamSettlementMs: Date.now() - startedAt - solveMs,
         totalParticipantMs: Date.now() - startedAt,
       })
-      const installed = await (
-        node
-          ? nodeDependencyState(workspace, node)
-          : execute(python, ['-m', 'pip', 'freeze']).then((value) => value.stdout)
+      const installed = await (node
+        ? nodeDependencyState(workspace, node)
+        : execute(python, ['-m', 'pip', 'freeze']).then((value) => value.stdout)
       ).then(
         (value) => ({ finalDependencies: value }),
         (error) => ({ finalDependencies: null, inspectionError: redact(error) })

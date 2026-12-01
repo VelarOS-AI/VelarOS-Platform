@@ -357,11 +357,14 @@ describe('fixed coordinates and exact text preservation', () => {
 
   test('1000 replacements use original coordinates in a large file without replaying old source', () => {
     const original = Array.from({ length: 50_000 }, (_, index) => `row ${index + 1}`).join('\n')
-    const operations = Array.from({ length: 1000 }, (_, index): ProjectContentEdit => ({
-      op: 'replace',
-      range: (index + 1) * 40,
-      text: `changed ${index}`,
-    })).reverse()
+    const operations = Array.from(
+      { length: 1000 },
+      (_, index): ProjectContentEdit => ({
+        op: 'replace',
+        range: (index + 1) * 40,
+        text: `changed ${index}`,
+      })
+    ).reverse()
     const actual = edit(original, operations).split('\n')
     expect(actual).toHaveLength(50_000)
     for (let index = 0; index < 1000; index += 1)

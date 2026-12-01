@@ -892,83 +892,81 @@ for (const transport of ['text', 'tools'])
     )
   })
 
-test(
-  'a real control process stops one of four occupied slots and advances a queued program within its deadline',
-  { timeout: 60000 },
-  async (t) => {
-    let target
-    let queued
-    let started
-    let elapsed
-    const f = await fixture(
-      t,
-      'tools',
-      async (f) => {
-        if (f.requests.length === 1)
-          return Array.from({ length: 4 }, (_, index) => ({
-            code: held
-              .replaceAll("'started'", `'started-${index}'`)
-              .replaceAll("'first'", `'first-${index}'`),
+test('a real control process stops one of four occupied slots and advances a queued program within its deadline', {
+  timeout: 60000,
+}, async (t) => {
+  let target
+  let queued
+  let started
+  let elapsed
+  const f = await fixture(
+    t,
+    'tools',
+    async (f) => {
+      if (f.requests.length === 1)
+        return Array.from({ length: 4 }, (_, index) => ({
+          code: held
+            .replaceAll("'started'", `'started-${index}'`)
+            .replaceAll("'first'", `'first-${index}'`),
+          options: { async: true },
+        }))
+      if (f.requests.length === 2) {
+        await until(async () => {
+          try {
+            await Promise.all(
+              Array.from({ length: 4 }, (_, index) => readFile(join(f.root, `started-${index}`)))
+            )
+            return true
+          } catch {
+            return false
+          }
+        })
+        const jobs = (await f.programs.state()).jobs
+        assert.equal(jobs.filter((job) => job.status === 'running').length, 4)
+        target = jobs[0].executionId
+        return [
+          {
+            code: "import {writeFile} from 'node:fs/promises'; await writeFile('queue-advanced','yes');",
             options: { async: true },
-          }))
-        if (f.requests.length === 2) {
-          await until(async () => {
-            try {
-              await Promise.all(
-                Array.from({ length: 4 }, (_, index) => readFile(join(f.root, `started-${index}`)))
-              )
-              return true
-            } catch {
-              return false
-            }
-          })
-          const jobs = (await f.programs.state()).jobs
-          assert.equal(jobs.filter((job) => job.status === 'running').length, 4)
-          target = jobs[0].executionId
-          return [
-            {
-              code: "import {writeFile} from 'node:fs/promises'; await writeFile('queue-advanced','yes');",
-              options: { async: true },
-            },
-          ]
-        }
-        if (f.requests.length === 3) {
-          const jobs = (await f.programs.state()).jobs
-          queued = jobs.find((job) => job.status === 'queued')?.executionId
-          assert(queued, 'the fifth ordinary program must wait for a slot')
-          started = performance.now()
-          return [{ code: '', options: { control: { kind: 'stop', executionId: target } } }]
-        }
-        if (f.requests.length === 4) {
-          elapsed = performance.now() - started
-          assert(elapsed < 5000, `control preparation, process start and stop took ${elapsed} ms`)
-          await until(
-            async () =>
-              (await f.programs.state()).jobs.find((job) => job.executionId === queued)?.status ===
-              'succeeded'
-          )
-          assert.equal(await readFile(join(f.root, 'queue-advanced'), 'utf8'), 'yes')
-          await writeFile(join(f.root, 'release'), 'go')
-        }
-      },
-      { concurrency: 4, maxBlocks: 8 }
-    )
-    await f.collect()
-    const stopped = await f.session.executions.read(
-      { executionId: target },
-      new AbortController().signal
-    )
-    assert.equal(stopped.status, 'cancelled')
-    assert.equal(stopped.stopRequested, true)
-    assert.equal(
-      (await f.programs.state()).jobs.find((job) => job.executionId === queued)?.status,
-      'succeeded'
-    )
-    t.diagnostic(
-      `real four-slot stop including host directory and process preparation: ${Math.round(elapsed)} ms`
-    )
-  }
-)
+          },
+        ]
+      }
+      if (f.requests.length === 3) {
+        const jobs = (await f.programs.state()).jobs
+        queued = jobs.find((job) => job.status === 'queued')?.executionId
+        assert(queued, 'the fifth ordinary program must wait for a slot')
+        started = performance.now()
+        return [{ code: '', options: { control: { kind: 'stop', executionId: target } } }]
+      }
+      if (f.requests.length === 4) {
+        elapsed = performance.now() - started
+        assert(elapsed < 5000, `control preparation, process start and stop took ${elapsed} ms`)
+        await until(
+          async () =>
+            (await f.programs.state()).jobs.find((job) => job.executionId === queued)?.status ===
+            'succeeded'
+        )
+        assert.equal(await readFile(join(f.root, 'queue-advanced'), 'utf8'), 'yes')
+        await writeFile(join(f.root, 'release'), 'go')
+      }
+    },
+    { concurrency: 4, maxBlocks: 8 }
+  )
+  await f.collect()
+  const stopped = await f.session.executions.read(
+    { executionId: target },
+    new AbortController().signal
+  )
+  assert.equal(stopped.status, 'cancelled')
+  assert.equal(stopped.stopRequested, true)
+  assert.equal(
+    (await f.programs.state()).jobs.find((job) => job.executionId === queued)?.status,
+    'succeeded'
+  )
+  t.diagnostic(
+    `real four-slot stop including host directory and process preparation: ${Math.round(elapsed)} ms`
+  )
+})
 
 test('stopping an execution does not wait behind the write lock held by its in-flight call', async (t) => {
   let entered = false
@@ -1437,8 +1435,9 @@ for (const transport of ['tools', 'text'])
 
 test('ordinary output remains readable and persisted without decision wake timers', async (t) => {
   const { ExecutionProgress } = await import('../../../dist/act/runtime/impl/ExecutionProgress.js')
-  const { ExecutionObservabilityLimits } =
-    await import('../../../dist/act/runtime/contract/constants.js')
+  const { ExecutionObservabilityLimits } = await import(
+    '../../../dist/act/runtime/contract/constants.js'
+  )
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const writes = []
   const progress = new ExecutionProgress(

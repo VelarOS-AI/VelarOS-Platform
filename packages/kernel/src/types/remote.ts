@@ -42,7 +42,8 @@ export interface RemoteNodeKeyPair {
 
 /** 一帧的解码结果:成功带帧,失败带一句可读因由(因由只进日志,不回给对端当协议内容)。 */
 export type FrameDecodeResult<TFrame> =
-  { readonly ok: true; readonly frame: TFrame } | { readonly ok: false; readonly reason: string }
+  | { readonly ok: true; readonly frame: TFrame }
+  | { readonly ok: false; readonly reason: string }
 
 /**
  * 关闭码判决:还试不试。
@@ -210,7 +211,12 @@ export interface RemoteNodeReadyWaiter {
 
 /** 一条连接在握手状态机里的位置;`closed` 是终态。 */
 export type RemoteNodeConnectionPhase =
-  'hello' | 'pair' | 'pairing' | 'authenticate' | 'ready' | 'closed'
+  | 'hello'
+  | 'pair'
+  | 'pairing'
+  | 'authenticate'
+  | 'ready'
+  | 'closed'
 
 /** Node 侧记的一条在线连接。 */
 export interface RemoteNodeConnection {

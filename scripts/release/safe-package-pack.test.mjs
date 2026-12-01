@@ -395,146 +395,130 @@ test('uses taskkill tree arguments and force only for escalation on Windows', ()
   assert.deepEqual(windowsTaskkillArguments(123, { force: true }), ['/PID', '123', '/T', '/F'])
 })
 
-test(
-  'times out and removes the detached Bun process group including its grandchild',
-  {
-    skip: process.platform === 'win32',
-  },
-  async (t) => {
-    const { destination, fixtureRoot, packageDirectory } = await createFixture(t)
-    await installFakeBun(t, fixtureRoot, 'hang')
-    const pidFile = path.join(fixtureRoot, 'pids.json')
-    setTestEnvironment(t, 'SAFE_PACK_PID_FILE', pidFile)
-    registerProcessGroupCleanup(t, pidFile)
+test('times out and removes the detached Bun process group including its grandchild', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const { destination, fixtureRoot, packageDirectory } = await createFixture(t)
+  await installFakeBun(t, fixtureRoot, 'hang')
+  const pidFile = path.join(fixtureRoot, 'pids.json')
+  setTestEnvironment(t, 'SAFE_PACK_PID_FILE', pidFile)
+  registerProcessGroupCleanup(t, pidFile)
 
-    const readiness = waitFor(() => {
-      try {
-        return Boolean(JSON.parse(readFileSync(pidFile, 'utf8')))
-      } catch {
-        return false
-      }
-    }, 1_500)
-    const timeoutResult = safePackPackage({
-      packageDirectory,
-      destination,
-      timeoutMs: 2_000,
-    }).then(
-      () => ({ error: undefined }),
-      (error) => ({ error })
-    )
+  const readiness = waitFor(() => {
+    try {
+      return Boolean(JSON.parse(readFileSync(pidFile, 'utf8')))
+    } catch {
+      return false
+    }
+  }, 1_500)
+  const timeoutResult = safePackPackage({
+    packageDirectory,
+    destination,
+    timeoutMs: 2_000,
+  }).then(
+    () => ({ error: undefined }),
+    (error) => ({ error })
+  )
 
-    assert.equal(await readiness, true, 'fake Bun did not install its signal traps before timeout')
-    const { error } = await timeoutResult
-    assert.match(error?.message ?? '', /timed out after 2000 ms.*SIGTERM followed by SIGKILL/u)
+  assert.equal(await readiness, true, 'fake Bun did not install its signal traps before timeout')
+  const { error } = await timeoutResult
+  assert.match(error?.message ?? '', /timed out after 2000 ms.*SIGTERM followed by SIGKILL/u)
 
-    const { child, grandchild } = JSON.parse(await readFile(pidFile, 'utf8'))
-    assert.equal(
-      await waitFor(() => !isProcessAlive(child)),
-      true,
-      `child ${child} remained alive: ${processDiagnostic(child)}`
-    )
-    assert.equal(
-      await waitFor(() => !isProcessAlive(grandchild)),
-      true,
-      `grandchild ${grandchild} remained alive: ${processDiagnostic(grandchild)}`
-    )
-  }
-)
+  const { child, grandchild } = JSON.parse(await readFile(pidFile, 'utf8'))
+  assert.equal(
+    await waitFor(() => !isProcessAlive(child)),
+    true,
+    `child ${child} remained alive: ${processDiagnostic(child)}`
+  )
+  assert.equal(
+    await waitFor(() => !isProcessAlive(grandchild)),
+    true,
+    `grandchild ${grandchild} remained alive: ${processDiagnostic(grandchild)}`
+  )
+})
 
-test(
-  'removes a same-group grandchild after the Bun leader exits successfully',
-  {
-    skip: process.platform === 'win32',
-  },
-  async (t) => {
-    const { destination, fixtureRoot, packageDirectory } = await createFixture(t)
-    await installFakeBun(t, fixtureRoot, 'orphan')
-    const pidFile = path.join(fixtureRoot, 'orphan-pid.json')
-    setTestEnvironment(t, 'SAFE_PACK_PID_FILE', pidFile)
-    registerProcessGroupCleanup(t, pidFile)
+test('removes a same-group grandchild after the Bun leader exits successfully', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const { destination, fixtureRoot, packageDirectory } = await createFixture(t)
+  await installFakeBun(t, fixtureRoot, 'orphan')
+  const pidFile = path.join(fixtureRoot, 'orphan-pid.json')
+  setTestEnvironment(t, 'SAFE_PACK_PID_FILE', pidFile)
+  registerProcessGroupCleanup(t, pidFile)
 
-    const result = await safePackPackage({
-      packageDirectory,
-      destination,
-      stdio: 'ignore',
-      timeoutMs: 5_000,
-    })
-    const { grandchild } = JSON.parse(await readFile(pidFile, 'utf8'))
+  const result = await safePackPackage({
+    packageDirectory,
+    destination,
+    stdio: 'ignore',
+    timeoutMs: 5_000,
+  })
+  const { grandchild } = JSON.parse(await readFile(pidFile, 'utf8'))
 
-    assert.equal(result.code, 0)
-    assert.equal(
-      await waitFor(() => !isProcessAlive(grandchild)),
-      true,
-      `grandchild ${grandchild} remained alive after its Bun leader exited`
-    )
-  }
-)
+  assert.equal(result.code, 0)
+  assert.equal(
+    await waitFor(() => !isProcessAlive(grandchild)),
+    true,
+    `grandchild ${grandchild} remained alive after its Bun leader exited`
+  )
+})
 
-test(
-  'cleans the Bun process group on SIGHUP even if another signal arrives during cleanup',
-  {
-    skip: process.platform === 'win32',
-  },
-  async (t) => {
-    const { destination, fixtureRoot, packageDirectory } = await createFixture(t)
-    const pidFile = path.join(fixtureRoot, 'signal-pids.json')
-    const runner = await startHangingPackRunner(t, {
-      destination,
-      fixtureRoot,
-      packageDirectory,
-      pidFile,
-    })
-    runner.kill('SIGHUP')
-    setTimeout(() => {
-      if (runner.exitCode === null && runner.signalCode === null) runner.kill('SIGTERM')
-    }, 50)
-    const status = await waitForChildExit(runner)
-    const { child, grandchild } = JSON.parse(await readFile(pidFile, 'utf8'))
+test('cleans the Bun process group on SIGHUP even if another signal arrives during cleanup', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const { destination, fixtureRoot, packageDirectory } = await createFixture(t)
+  const pidFile = path.join(fixtureRoot, 'signal-pids.json')
+  const runner = await startHangingPackRunner(t, {
+    destination,
+    fixtureRoot,
+    packageDirectory,
+    pidFile,
+  })
+  runner.kill('SIGHUP')
+  setTimeout(() => {
+    if (runner.exitCode === null && runner.signalCode === null) runner.kill('SIGTERM')
+  }, 50)
+  const status = await waitForChildExit(runner)
+  const { child, grandchild } = JSON.parse(await readFile(pidFile, 'utf8'))
 
-    assert.deepEqual(status, { code: null, signal: 'SIGHUP' })
-    assert.equal(
-      await waitFor(() => !isProcessAlive(child)),
-      true,
-      `child ${child} remained alive: ${processDiagnostic(child)}`
-    )
-    assert.equal(
-      await waitFor(() => !isProcessAlive(grandchild)),
-      true,
-      `grandchild ${grandchild} remained alive: ${processDiagnostic(grandchild)}`
-    )
-  }
-)
+  assert.deepEqual(status, { code: null, signal: 'SIGHUP' })
+  assert.equal(
+    await waitFor(() => !isProcessAlive(child)),
+    true,
+    `child ${child} remained alive: ${processDiagnostic(child)}`
+  )
+  assert.equal(
+    await waitFor(() => !isProcessAlive(grandchild)),
+    true,
+    `grandchild ${grandchild} remained alive: ${processDiagnostic(grandchild)}`
+  )
+})
 
-test(
-  'uses the synchronous exit fallback when the parent calls process.exit',
-  {
-    skip: process.platform === 'win32',
-  },
-  async (t) => {
-    const { destination, fixtureRoot, packageDirectory } = await createFixture(t)
-    const pidFile = path.join(fixtureRoot, 'exit-pids.json')
-    const runner = await startHangingPackRunner(t, {
-      destination,
-      fixtureRoot,
-      ipc: true,
-      packageDirectory,
-      pidFile,
-    })
+test('uses the synchronous exit fallback when the parent calls process.exit', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const { destination, fixtureRoot, packageDirectory } = await createFixture(t)
+  const pidFile = path.join(fixtureRoot, 'exit-pids.json')
+  const runner = await startHangingPackRunner(t, {
+    destination,
+    fixtureRoot,
+    ipc: true,
+    packageDirectory,
+    pidFile,
+  })
 
-    runner.send('exit-now')
-    const status = await waitForChildExit(runner)
-    const { child, grandchild } = JSON.parse(await readFile(pidFile, 'utf8'))
+  runner.send('exit-now')
+  const status = await waitForChildExit(runner)
+  const { child, grandchild } = JSON.parse(await readFile(pidFile, 'utf8'))
 
-    assert.deepEqual(status, { code: 23, signal: null })
-    assert.equal(
-      await waitFor(() => !isProcessAlive(child)),
-      true,
-      `child ${child} remained alive: ${processDiagnostic(child)}`
-    )
-    assert.equal(
-      await waitFor(() => !isProcessAlive(grandchild)),
-      true,
-      `grandchild ${grandchild} remained alive: ${processDiagnostic(grandchild)}`
-    )
-  }
-)
+  assert.deepEqual(status, { code: 23, signal: null })
+  assert.equal(
+    await waitFor(() => !isProcessAlive(child)),
+    true,
+    `child ${child} remained alive: ${processDiagnostic(child)}`
+  )
+  assert.equal(
+    await waitFor(() => !isProcessAlive(grandchild)),
+    true,
+    `grandchild ${grandchild} remained alive: ${processDiagnostic(grandchild)}`
+  )
+})

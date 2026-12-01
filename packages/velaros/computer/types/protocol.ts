@@ -47,4 +47,5 @@ export interface ComputerHelperFailure {
 }
 
 export type ComputerHelperResponse<TResult = unknown> =
-  ComputerHelperSuccess<TResult> | ComputerHelperFailure
+  | ComputerHelperSuccess<TResult>
+  | ComputerHelperFailure

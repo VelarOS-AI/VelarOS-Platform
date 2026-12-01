@@ -26,15 +26,15 @@ test('minimatch guards reject a modified or unreviewed installation', async (t) 
   const directory = await mkdtemp(join(tmpdir(), 'velaros-minimatch-integrity-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const copy = installedDependencyGraph(manifests).find(
-    ({ manifest }) => manifest.name === 'minimatch' && manifest.version === '10.2.6'
+    ({ manifest }) => manifest.name === 'minimatch'
   )
   assert(copy)
   await cp(copy.root, directory, { recursive: true, dereference: true })
-  await writeFile(join(directory, 'dist/esm/index.js'), '// missing protection')
+  await writeFile(join(directory, 'minimatch.js'), '// modified runtime')
   assert.throws(() => assertMinimatchProtection(directory), /保护内容变化/)
   await writeFile(
     join(directory, 'package.json'),
-    JSON.stringify({ name: 'minimatch', version: '10.0.0' })
+    JSON.stringify({ name: 'minimatch', version: '10.2.6' })
   )
   assert.throws(() => assertMinimatchProtection(directory), /尚未核验/)
 })

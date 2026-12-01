@@ -141,98 +141,96 @@ async function search(f, input = { query: 'Find logout' }) {
   return result.result.value.default
 }
 
-test(
-  'an active search and its report use the existing child card on the parent execution',
-  { timeout: 12000 },
-  async (t) => {
-    const entered = Promise.withResolvers()
-    const release = Promise.withResolvers()
-    const query = 'Find logout'
-    let mainCalls = 0
-    const run = async (request, dispatch) => {
-      const call = (callId, namespace, operation, input) =>
-        dispatch({ callId, namespace, operation, input }, () => () => {})
-      if (request.source.includes("from 'velaros:search'")) {
-        const result = await call(1, 'velaros:search', 'search', { query })
-        return result.error
-          ? { ok: false, error: result.error, logs: [] }
-          : { ok: true, value: result.value, logs: [] }
-      }
-      assert.match(request.source, /from 'velaros:evidence'/)
-      const read = await call(1, 'velaros:evidence', 'read', { target })
-      assert.equal(read.error, undefined)
-      const report = await call(2, 'velaros:evidence', 'report', {
-        findings: [{ text: 'Verified logout behavior', evidenceIds: [read.value.id] }],
-        gaps: [],
-        nextSteps: [],
-      })
-      assert.equal(report.error, undefined)
-      return { ok: true, logs: [] }
+test('an active search and its report use the existing child card on the parent execution', {
+  timeout: 12000,
+}, async (t) => {
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const query = 'Find logout'
+  let mainCalls = 0
+  const run = async (request, dispatch) => {
+    const call = (callId, namespace, operation, input) =>
+      dispatch({ callId, namespace, operation, input }, () => () => {})
+    if (request.source.includes("from 'velaros:search'")) {
+      const result = await call(1, 'velaros:search', 'search', { query })
+      return result.error
+        ? { ok: false, error: result.error, logs: [] }
+        : { ok: true, value: result.value, logs: [] }
     }
-    const f = await fixture(
-      t,
-      async function* (request) {
-        entered.resolve()
-        await release.promise
-        yield {
-          type: 'text',
-          text: `${block(request, 'execute()', "import {read,report} from 'velaros:evidence';")}${marker(request)} done`,
-        }
-        yield finish
-      },
-      {
-        runner: { environment: 'node', observationSupport: () => ({ available: true }), run },
-        protocol: { transport: 'text' },
-        model: {
-          id: 'search-card-parent',
-          limits: { contextTokens: 150000, inputTokens: 140000, outputTokens: 4096 },
-          estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
-          async *stream(request) {
-            if (++mainCalls === 1) {
-              yield {
-                type: 'text',
-                text: block(request, 'execute()', "import {search} from 'velaros:search';"),
-              }
-              yield finish
-            } else {
-              assert.match(modelText(request), /Verified logout behavior/)
-              yield* done(request)
-            }
-          },
-        },
-      }
-    )
-    const pending = consume(f.session.submit(query))
-    let running
-    try {
-      await Promise.race([entered.promise, pending.then(() => assert.fail('search did not start'))])
-      const trace = await f.runtime.trace('main')
-      const turn = trace.turns[0]
-      running = turn.agents[0]
-      assert.equal(running.title, '高级检索')
-      assert.equal(running.task, query)
-      assert.equal(running.status, 'running')
-      assert.equal(running.executionId, turn.executions[0].executionId)
-      assert.ok(
-        trace.branches.some(
-          ({ sessionId, kind }) => kind === 'search' && sessionId === running.sessionId
-        )
-      )
-    } finally {
-      release.resolve()
-      await pending
-    }
-    assert.equal((await pending).at(-1).status, 'completed')
-    const trace = await f.runtime.trace('main')
-    const [finished] = trace.turns[0].agents
-    assert.equal(finished.id, running.id)
-    assert.equal(finished.sessionId, running.sessionId)
-    assert.equal(finished.status, 'completed')
-    assert.equal(finished.answer, 'Verified logout behavior')
-    const child = await f.runtime.trace('main', { sessionId: finished.sessionId })
-    assert.ok(child.turns[0].invocations.some((item) => item.summary.operation === 'report'))
+    assert.match(request.source, /from 'velaros:evidence'/)
+    const read = await call(1, 'velaros:evidence', 'read', { target })
+    assert.equal(read.error, undefined)
+    const report = await call(2, 'velaros:evidence', 'report', {
+      findings: [{ text: 'Verified logout behavior', evidenceIds: [read.value.id] }],
+      gaps: [],
+      nextSteps: [],
+    })
+    assert.equal(report.error, undefined)
+    return { ok: true, logs: [] }
   }
-)
+  const f = await fixture(
+    t,
+    async function* (request) {
+      entered.resolve()
+      await release.promise
+      yield {
+        type: 'text',
+        text: `${block(request, 'execute()', "import {read,report} from 'velaros:evidence';")}${marker(request)} done`,
+      }
+      yield finish
+    },
+    {
+      runner: { environment: 'node', observationSupport: () => ({ available: true }), run },
+      protocol: { transport: 'text' },
+      model: {
+        id: 'search-card-parent',
+        limits: { contextTokens: 150000, inputTokens: 140000, outputTokens: 4096 },
+        estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
+        async *stream(request) {
+          if (++mainCalls === 1) {
+            yield {
+              type: 'text',
+              text: block(request, 'execute()', "import {search} from 'velaros:search';"),
+            }
+            yield finish
+          } else {
+            assert.match(modelText(request), /Verified logout behavior/)
+            yield* done(request)
+          }
+        },
+      },
+    }
+  )
+  const pending = consume(f.session.submit(query))
+  let running
+  try {
+    await Promise.race([entered.promise, pending.then(() => assert.fail('search did not start'))])
+    const trace = await f.runtime.trace('main')
+    const turn = trace.turns[0]
+    running = turn.agents[0]
+    assert.equal(running.title, '高级检索')
+    assert.equal(running.task, query)
+    assert.equal(running.status, 'running')
+    assert.equal(running.executionId, turn.executions[0].executionId)
+    assert.ok(
+      trace.branches.some(
+        ({ sessionId, kind }) => kind === 'search' && sessionId === running.sessionId
+      )
+    )
+  } finally {
+    release.resolve()
+    await pending
+  }
+  assert.equal((await pending).at(-1).status, 'completed')
+  const trace = await f.runtime.trace('main')
+  const [finished] = trace.turns[0].agents
+  assert.equal(finished.id, running.id)
+  assert.equal(finished.sessionId, running.sessionId)
+  assert.equal(finished.status, 'completed')
+  assert.equal(finished.answer, 'Verified logout behavior')
+  const child = await f.runtime.trace('main', { sessionId: finished.sessionId })
+  assert.ok(child.turns[0].invocations.some((item) => item.summary.operation === 'report'))
+})
 
 function findEvidence(request) {
   for (const item of historyEntries(request).reverse()) {
@@ -1790,12 +1788,88 @@ test('formal ScriptAct reports cleanup failure and retains the published report 
   }
 })
 
-test(
-  'cancelling a parent ScriptAct call closes its active search and releases the unused finalization budget',
-  { timeout: 5000 },
-  async (t) => {
-    const entered = Promise.withResolvers()
-    const f = await fixture(t, async function* (request, _f, signal) {
+test('cancelling a parent ScriptAct call closes its active search and releases the unused finalization budget', {
+  timeout: 5000,
+}, async (t) => {
+  const entered = Promise.withResolvers()
+  const f = await fixture(t, async function* (request, _f, signal) {
+    entered.resolve(request)
+    await new Promise((resolve) => {
+      if (signal.aborted) resolve()
+      else signal.addEventListener('abort', resolve, { once: true })
+    })
+    signal.throwIfAborted()
+    yield finish
+  })
+  const controller = new AbortController()
+  const pending = f.session.execute(
+    { source: "import {search} from 'velaros:search';await search({query:'auth'});" },
+    2,
+    controller.signal
+  )
+  const request = await entered.promise
+  const id = runtimeFrame(request).scope.sessionId
+  const child = f.runtime.getSession(id)
+  const closing = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const close = child.close.bind(child)
+  child.close = async () => {
+    closing.resolve()
+    await release.promise
+    await close()
+  }
+  let finished = false
+  void pending.then(
+    () => {
+      finished = true
+    },
+    () => {
+      finished = true
+    }
+  )
+  controller.abort()
+  try {
+    await closing.promise
+    assert.equal(finished, false, 'parent must await search cleanup')
+    assert((await f.session.view.inspect()).lease, 'parent keeps its budget lease during cleanup')
+  } finally {
+    release.resolve()
+  }
+  await pending.catch((error) => {
+    assert.match(String(error), /取消|abort/iu)
+  })
+  const snapshot = await f.storage.load(id)
+  const record = snapshot.records.findLast((item) => item.title === 'search:state')
+  const state = JSON.parse(await f.storage.get(id, record.objectId))
+  assert.equal(state.activation, undefined)
+  assert.equal(f.runtime.getSession(id), undefined)
+  assert.equal((await f.session.view.inspect()).usage.contextCalls, 1)
+  assert.equal(f.calls, 1)
+})
+
+test('INV-17 parent model cancellation settles nested search before ending its ContextView', {
+  timeout: 5000,
+}, async (t) => {
+  const entered = Promise.withResolvers()
+  const main = {
+    id: 'main-cancel',
+    limits: { contextTokens: 150000, inputTokens: 140000, outputTokens: 4096 },
+    estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
+    async *stream(request) {
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute()',
+          "import {search} from 'velaros:search';await search({query:'auth'});"
+        ),
+      }
+      yield finish
+    },
+  }
+  const f = await fixture(
+    t,
+    async function* (request, _f, signal) {
       entered.resolve(request)
       await new Promise((resolve) => {
         if (signal.aborted) resolve()
@@ -1803,142 +1877,60 @@ test(
       })
       signal.throwIfAborted()
       yield finish
-    })
-    const controller = new AbortController()
-    const pending = f.session.execute(
-      { source: "import {search} from 'velaros:search';await search({query:'auth'});" },
-      2,
-      controller.signal
-    )
-    const request = await entered.promise
-    const id = runtimeFrame(request).scope.sessionId
-    const child = f.runtime.getSession(id)
-    const closing = Promise.withResolvers()
-    const release = Promise.withResolvers()
-    const close = child.close.bind(child)
-    child.close = async () => {
-      closing.resolve()
+    },
+    { model: main }
+  )
+  const controller = new AbortController()
+  const events = []
+  const pending = (async () => {
+    for await (const event of f.session.submit('Investigate and cancel', controller.signal))
+      events.push(event)
+  })()
+  const request = await entered.promise
+  controller.abort()
+  await pending
+  const id = runtimeFrame(request).scope.sessionId
+  assert.equal(events.at(-1).status, 'cancelled', JSON.stringify(events))
+  assert.equal(f.runtime.getSession(id), undefined)
+  const state = await f.session.view.inspect()
+  assert.equal(state.lease, null)
+  assert.equal(state.usage.contextCalls, 1)
+  assert.equal(f.calls, 1)
+})
+
+test('cancelling during durable search reservation waits for undispatched budget refund', {
+  timeout: 5000,
+}, async (t) => {
+  const f = await fixture(t, researcher)
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const reserve = f.session.view.reserveModel.bind(f.session.view)
+  let reservations = 0
+  f.session.view.reserveModel = async (...args) => {
+    await reserve(...args)
+    if (++reservations === 2) {
+      entered.resolve()
       await release.promise
-      await close()
     }
-    let finished = false
-    void pending.then(
-      () => {
-        finished = true
-      },
-      () => {
-        finished = true
-      }
-    )
-    controller.abort()
-    try {
-      await closing.promise
-      assert.equal(finished, false, 'parent must await search cleanup')
-      assert((await f.session.view.inspect()).lease, 'parent keeps its budget lease during cleanup')
-    } finally {
-      release.resolve()
-    }
-    await pending.catch((error) => {
-      assert.match(String(error), /取消|abort/iu)
-    })
-    const snapshot = await f.storage.load(id)
-    const record = snapshot.records.findLast((item) => item.title === 'search:state')
-    const state = JSON.parse(await f.storage.get(id, record.objectId))
-    assert.equal(state.activation, undefined)
-    assert.equal(f.runtime.getSession(id), undefined)
-    assert.equal((await f.session.view.inspect()).usage.contextCalls, 1)
-    assert.equal(f.calls, 1)
   }
-)
-
-test(
-  'INV-17 parent model cancellation settles nested search before ending its ContextView',
-  { timeout: 5000 },
-  async (t) => {
-    const entered = Promise.withResolvers()
-    const main = {
-      id: 'main-cancel',
-      limits: { contextTokens: 150000, inputTokens: 140000, outputTokens: 4096 },
-      estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
-      async *stream(request) {
-        yield {
-          type: 'text',
-          text: block(
-            request,
-            'execute()',
-            "import {search} from 'velaros:search';await search({query:'auth'});"
-          ),
-        }
-        yield finish
-      },
-    }
-    const f = await fixture(
-      t,
-      async function* (request, _f, signal) {
-        entered.resolve(request)
-        await new Promise((resolve) => {
-          if (signal.aborted) resolve()
-          else signal.addEventListener('abort', resolve, { once: true })
-        })
-        signal.throwIfAborted()
-        yield finish
-      },
-      { model: main }
-    )
-    const controller = new AbortController()
-    const events = []
-    const pending = (async () => {
-      for await (const event of f.session.submit('Investigate and cancel', controller.signal))
-        events.push(event)
-    })()
-    const request = await entered.promise
-    controller.abort()
-    await pending
-    const id = runtimeFrame(request).scope.sessionId
-    assert.equal(events.at(-1).status, 'cancelled', JSON.stringify(events))
-    assert.equal(f.runtime.getSession(id), undefined)
-    const state = await f.session.view.inspect()
-    assert.equal(state.lease, null)
-    assert.equal(state.usage.contextCalls, 1)
-    assert.equal(f.calls, 1)
-  }
-)
-
-test(
-  'cancelling during durable search reservation waits for undispatched budget refund',
-  { timeout: 5000 },
-  async (t) => {
-    const f = await fixture(t, researcher)
-    const entered = Promise.withResolvers()
-    const release = Promise.withResolvers()
-    const reserve = f.session.view.reserveModel.bind(f.session.view)
-    let reservations = 0
-    f.session.view.reserveModel = async (...args) => {
-      await reserve(...args)
-      if (++reservations === 2) {
-        entered.resolve()
-        await release.promise
-      }
-    }
-    const controller = new AbortController()
-    const pending = f.session.execute(
-      { source: "import {search} from 'velaros:search';await search({query:'auth'});" },
-      2,
-      controller.signal
-    )
-    const outcome = pending.catch((error) => {
-      assert.match(String(error), /取消|abort/iu)
-    })
-    await entered.promise
-    controller.abort()
-    // 让取消到达驱动的收尾路径，再允许已落盘的预留返回。
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    release.resolve()
-    await outcome
-    assert.equal(f.calls, 0)
-    assert.equal((await f.session.view.inspect()).usage.contextCalls, 0)
-  }
-)
+  const controller = new AbortController()
+  const pending = f.session.execute(
+    { source: "import {search} from 'velaros:search';await search({query:'auth'});" },
+    2,
+    controller.signal
+  )
+  const outcome = pending.catch((error) => {
+    assert.match(String(error), /取消|abort/iu)
+  })
+  await entered.promise
+  controller.abort()
+  // 让取消到达驱动的收尾路径，再允许已落盘的预留返回。
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  release.resolve()
+  await outcome
+  assert.equal(f.calls, 0)
+  assert.equal((await f.session.view.inspect()).usage.contextCalls, 0)
+})
 
 test('INV-33 search keeps runtime evidence after execution output expires and finalizes from real IDs', async (t) => {
   const f = await fixture(t, async function* (request, f) {

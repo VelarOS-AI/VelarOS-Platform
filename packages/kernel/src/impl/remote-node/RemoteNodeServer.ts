@@ -514,7 +514,9 @@ export class RemoteNodeServer implements RemoteNodeServerApi {
   /** 凭据写入只由本服务端排序；失败仍交给原调用方，后续清除不能被失败的 save 卡住。 */
   private writeCredential(write: () => Promise<void>): Promise<void> {
     const writing = this.credentialWrites.then(write)
-    this.credentialWrites = writing.catch(() => undefined)
+    this.credentialWrites = writing.catch(() => {
+      // arch-guard:silent-catch-ok 调用方仍收到原 Promise 的失败，队列继续处理后续写入。
+    })
     return writing
   }
 

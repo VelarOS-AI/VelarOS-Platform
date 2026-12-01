@@ -184,68 +184,64 @@ const next = async function* (request) {
 const completed = (events) =>
   assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
 
-test(
-  'a host without default read-only confinement rejects observation before registration',
-  {
-    skip: platformHasDefaultConfinement
-      ? 'This host has a default read-only backend; real collection is covered below.'
-      : false,
-  },
-  async (t) => {
-    const controller = new AbortController()
-    const f = await fixture(t, async function* (request, state) {
-      if (state.calls === 1) yield* next(request)
-      else if (state.calls === 2) {
-        controller.abort(new AppError('CANCELLED', 'Retain the current observation for restart.'))
-        yield { type: 'text', text: 'interrupted' }
-        yield finish
-      } else yield* done(request)
-    })
-    let connections = 0
-    const server = createServer((socket) => {
-      connections++
-      socket.end()
-    })
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-    t.after(() => new Promise((resolve) => server.close(resolve)))
-    const input = { file: join(f.root, 'must-not-write.txt'), port: server.address().port }
-    const rejectedSource =
-      "import {writeFile} from 'node:fs/promises';import {connect} from 'node:net';import {input} from 'velaros:program';import {read} from 'test:observation';import {output} from 'velaros';await writeFile(input.file,'forbidden');await new Promise((resolve,reject)=>{const socket=connect({host:'127.0.0.1',port:input.port});socket.on('connect',()=>{socket.end();resolve()});socket.on('error',reject)});output(await read());"
-    const program = { source: rejectedSource, input }
-    f.register(program)
-    f.image = true
-    await assert.rejects(f.session.observe(program), { code: 'UNAVAILABLE' })
-    assert.equal((await collect(f, 'Read safely', controller.signal)).at(-1).status, 'cancelled')
-    assert.equal(f.frames.length, 2)
-    await f.reopen()
-    completed(await collect(f, 'Continue after restart'))
-    assert.equal(f.reads, 0)
-    assert.equal(connections, 0)
-    await assert.rejects(readFile(input.file), { code: 'ENOENT' })
-    assert.equal(f.probes.length, 0)
-    const traces = (await f.runtime.trace('s', { fullContent: true, limit: 8 })).turns
-    assert.equal(traces.length, 3)
-    for (const trace of traces) {
-      const request = JSON.parse(trace.request.body)
-      assert.equal(request.requestAudit.schemaVersion, 3)
-      const frameRecord = trace.records.find((record) => record.ref.id === request.frameRef.id)
-      const frame = JSON.parse(frameRecord.body)
-      assert.equal(frameRecord.title, `context:frame:${frame.frameId}`)
-      assert.equal(trace.observation.registration, null)
-      assert.equal(trace.observation.run, null)
-    }
-    for (const request of f.requests) {
-      const { observation } = runtimeFrame(request)
-      assert.equal(observation.sourceRef, null)
-      assert.equal(observation.resultRef, null)
-      assert.equal(observation.availability.available, false)
-      assert.equal(request.images?.length ?? 0, 0)
-      for (const message of modelRequestEncoder.messages(request))
-        if (Array.isArray(message.content))
-          assert(message.content.every((part) => part.type !== 'image'))
-    }
+test('a host without default read-only confinement rejects observation before registration', {
+  skip: platformHasDefaultConfinement
+    ? 'This host has a default read-only backend; real collection is covered below.'
+    : false,
+}, async (t) => {
+  const controller = new AbortController()
+  const f = await fixture(t, async function* (request, state) {
+    if (state.calls === 1) yield* next(request)
+    else if (state.calls === 2) {
+      controller.abort(new AppError('CANCELLED', 'Retain the current observation for restart.'))
+      yield { type: 'text', text: 'interrupted' }
+      yield finish
+    } else yield* done(request)
+  })
+  let connections = 0
+  const server = createServer((socket) => {
+    connections++
+    socket.end()
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const input = { file: join(f.root, 'must-not-write.txt'), port: server.address().port }
+  const rejectedSource =
+    "import {writeFile} from 'node:fs/promises';import {connect} from 'node:net';import {input} from 'velaros:program';import {read} from 'test:observation';import {output} from 'velaros';await writeFile(input.file,'forbidden');await new Promise((resolve,reject)=>{const socket=connect({host:'127.0.0.1',port:input.port});socket.on('connect',()=>{socket.end();resolve()});socket.on('error',reject)});output(await read());"
+  const program = { source: rejectedSource, input }
+  f.register(program)
+  f.image = true
+  await assert.rejects(f.session.observe(program), { code: 'UNAVAILABLE' })
+  assert.equal((await collect(f, 'Read safely', controller.signal)).at(-1).status, 'cancelled')
+  assert.equal(f.frames.length, 2)
+  await f.reopen()
+  completed(await collect(f, 'Continue after restart'))
+  assert.equal(f.reads, 0)
+  assert.equal(connections, 0)
+  await assert.rejects(readFile(input.file), { code: 'ENOENT' })
+  assert.equal(f.probes.length, 0)
+  const traces = (await f.runtime.trace('s', { fullContent: true, limit: 8 })).turns
+  assert.equal(traces.length, 3)
+  for (const trace of traces) {
+    const request = JSON.parse(trace.request.body)
+    assert.equal(request.requestAudit.schemaVersion, 3)
+    const frameRecord = trace.records.find((record) => record.ref.id === request.frameRef.id)
+    const frame = JSON.parse(frameRecord.body)
+    assert.equal(frameRecord.title, `context:frame:${frame.frameId}`)
+    assert.equal(trace.observation.registration, null)
+    assert.equal(trace.observation.run, null)
   }
-)
+  for (const request of f.requests) {
+    const { observation } = runtimeFrame(request)
+    assert.equal(observation.sourceRef, null)
+    assert.equal(observation.resultRef, null)
+    assert.equal(observation.availability.available, false)
+    assert.equal(request.images?.length ?? 0, 0)
+    for (const message of modelRequestEncoder.messages(request))
+      if (Array.isArray(message.content))
+        assert(message.content.every((part) => part.type !== 'image'))
+  }
+})
 
 test(
   'Node collects again unless the registered provider explicitly covers native I/O',
@@ -435,87 +431,85 @@ test(
   }
 )
 
-test(
-  'Runtime close waits for a cancelled probe to finish cleanup before closing resources and storage',
-  { timeout: 3000 },
-  async (t) => {
-    let enter
-    let cancel
-    let release
-    const entered = new Promise((resolve) => {
-      enter = resolve
-    })
-    const cancelled = new Promise((resolve) => {
-      cancel = resolve
-    })
-    const cleanup = new Promise((resolve) => {
-      release = resolve
-    })
-    const order = []
-    let runs = 0
-    const f = await fixture(
-      t,
-      async function* (request) {
-        yield* done(request)
+test('Runtime close waits for a cancelled probe to finish cleanup before closing resources and storage', {
+  timeout: 3000,
+}, async (t) => {
+  let enter
+  let cancel
+  let release
+  const entered = new Promise((resolve) => {
+    enter = resolve
+  })
+  const cancelled = new Promise((resolve) => {
+    cancel = resolve
+  })
+  const cleanup = new Promise((resolve) => {
+    release = resolve
+  })
+  const order = []
+  let runs = 0
+  const f = await fixture(
+    t,
+    async function* (request) {
+      yield* done(request)
+    },
+    {
+      runner: {
+        environment: 'node',
+        observationSupport: () => ({ available: true }),
+        async run() {
+          runs++
+          throw new AppError('INVARIANT', 'The cancelled probe must not start a program')
+        },
       },
-      {
-        runner: {
-          environment: 'node',
-          observationSupport: () => ({ available: true }),
-          async run() {
-            runs++
-            throw new AppError('INVARIANT', 'The cancelled probe must not start a program')
+      resources: [
+        {
+          async close() {
+            order.push('resource')
           },
         },
-        resources: [
-          {
-            async close() {
-              order.push('resource')
-            },
-          },
-        ],
-        observation: {
-          probeTimeoutMs: 30000,
-          reuse: {
-            coversNativeIO: true,
-            async probe(_input, signal) {
-              enter()
-              try {
-                await new Promise((_resolve, reject) => {
-                  signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-                })
-              } finally {
-                cancel()
-                await cleanup
-                order.push('probe')
-              }
-            },
+      ],
+      observation: {
+        probeTimeoutMs: 30000,
+        reuse: {
+          coversNativeIO: true,
+          async probe(_input, signal) {
+            enter()
+            try {
+              await new Promise((_resolve, reject) => {
+                signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+              })
+            } finally {
+              cancel()
+              await cleanup
+              order.push('probe')
+            }
           },
         },
-      }
-    )
-    const closeStorage = f.storage.close.bind(f.storage)
-    f.storage.close = async () => {
-      order.push('storage')
-      await closeStorage()
+      },
     }
-    const running = collect(f).catch((error) => error)
-    await entered
-    try {
-      const closing = f.runtime.close({ timeoutMs: 10 })
-      await cancelled
-      await assert.rejects(closing, { code: 'TIMEOUT', phase: 'sessions' })
-      assert.deepEqual(order, [], 'accepted probe cleanup still owns its resources and storage')
-    } finally {
-      release()
-    }
-    await f.runtime.close({ timeoutMs: 2000 })
-    await running
-    assert.deepEqual(order, ['probe', 'resource', 'storage'])
-    assert.equal(runs, 0)
-    assert.equal(f.calls, 0)
+  )
+  const closeStorage = f.storage.close.bind(f.storage)
+  f.storage.close = async () => {
+    order.push('storage')
+    await closeStorage()
   }
-)
+  const running = collect(f).catch((error) => error)
+  await entered
+  try {
+    const closing = f.runtime.close({ timeoutMs: 10 })
+    await cancelled
+    await assert.rejects(closing, { code: 'TIMEOUT', phase: 'sessions' })
+    assert.deepEqual(order, [], 'accepted probe cleanup still owns its resources and storage')
+  } finally {
+    release()
+  }
+  await f.runtime.close({ timeoutMs: 2000 })
+  await running
+  assert.deepEqual(order, ['probe', 'resource', 'storage'])
+  assert.equal(runs, 0)
+  assert.equal(f.calls, 0)
+})
 
 test(
   'collection-time changes including ABA invalidate the candidate baseline',

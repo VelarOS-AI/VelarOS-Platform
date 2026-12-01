@@ -29,10 +29,8 @@ export interface RuntimeBootstrapApi {
   prepare(options: VelarosRuntimeOptions): Promise<RuntimeBootstrapOptions>
 }
 /** 注入唯一运行时的具体执行依赖。 */
-export interface RuntimeBootstrapOptions extends Omit<
-  VelarosRuntimeOptions,
-  'runner' | 'modules' | 'limits'
-> {
+export interface RuntimeBootstrapOptions
+  extends Omit<VelarosRuntimeOptions, 'runner' | 'modules' | 'limits'> {
   /** 已选定的隔离执行器。 */
   readonly runner: CodeRunnerApi
   /** 实际挂载的业务模块。 */

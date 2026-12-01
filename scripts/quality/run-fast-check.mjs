@@ -44,6 +44,8 @@ const node = process.execPath
 // 这些检查互补且便宜；继续执行可在一次本地运行里汇总格式、静态和声明错误。
 run('format', bun, ['run', 'check:format'])
 run('lint', bun, ['run', 'lint'])
+run('code style', bun, ['run', 'check:code-style'])
+run('Kernel architecture', bun, ['run', 'check:kernel-arch'])
 run('lockfile', bun, ['run', 'check:lockfile-consistency'])
 run('project architecture', bun, ['run', 'check:project-arch'])
 run('generated platform', bun, ['run', 'check:platform-generation'])

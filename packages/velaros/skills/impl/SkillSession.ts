@@ -101,7 +101,7 @@ class SkillSession implements SkillSessionApi {
     this.releasing ??= this.pending
       .then(async () => {
         let failure: { error: unknown } | undefined
-        for (let index = 0; index < this.leases.length;) {
+        for (let index = 0; index < this.leases.length; ) {
           try {
             await this.leases[index]!.release()
             this.leases.splice(index, 1)

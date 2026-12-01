@@ -908,7 +908,7 @@ for (const variant of KernelVariants) {
       ).toBe("const n: number = 'oops'\n")
       expect(
         await mutate(
-          "import { a } from './a'\n// 为什么需要它\n// eslint-disable-next-line import/no-unresolved\n/* @ts-expect-error */\nimport b from 'b'\nexport const x = a\n",
+          "import { a } from './a'\n// 为什么需要它\n// eslint-disable-next-line import/no-unresolved\n// biome-ignore lint/correctness/noUnusedImports: 工具生成。\n/* @ts-expect-error */\nimport b from 'b'\nexport const x = a\n",
           {
             type: 'remove_import',
             path: 'a.ts',
@@ -941,6 +941,10 @@ for (const variant of KernelVariants) {
       )
       expect(await add('/* License: MIT */\n\n/** 文档 */\nexport const y = 1\n')).toBe(
         '/* License: MIT */\nimport { a } from "./x";\n\n/** 文档 */\nexport const y = 1\n'
+      )
+      const fileDirective = '// biome-ignore-all lint/correctness/noUnusedImports: 工具生成。\n'
+      expect(await add(`${fileDirective}export const y = 1\n`)).toBe(
+        `${fileDirective}import { a } from "./x";\nexport const y = 1\n`
       )
       expect(await add('/** 文档 */\nexport const y = 1\n')).toBe(
         'import { a } from "./x";\n/** 文档 */\nexport const y = 1\n'

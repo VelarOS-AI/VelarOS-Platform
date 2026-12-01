@@ -20,7 +20,7 @@ bun install --frozen-lockfile
 bun run check
 ```
 
-Format code with `bun run format` (Prettier, same configuration as Desktop); `bun run check` includes `check:format`. Pure formatting commits are listed in `.git-blame-ignore-revs`.
+Format code with `bun run format` (Biome). The default `bun run check` runs the format, lint, and arch-guard checks. Pure formatting commits are listed in `.git-blame-ignore-revs`.
 
 See [testing and platform support](docs/engineering/testing.md) for the distinction between Bun tests and the Node host, Windows constraints, and current validation evidence.
 

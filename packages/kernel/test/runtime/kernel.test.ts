@@ -7,10 +7,7 @@ import { kernelModules } from '../../src/impl/runtime/KernelModuleKit'
 const ValueCapability = kernelModules.token('test.value', '2.4.0')
 
 function valueModule(
-  options: {
-    readonly onInvoke?: () => void
-    readonly failReady?: boolean
-  } = {}
+  options: { readonly onInvoke?: () => void; readonly failReady?: boolean } = {}
 ) {
   return kernelModules.define({
     manifest: {

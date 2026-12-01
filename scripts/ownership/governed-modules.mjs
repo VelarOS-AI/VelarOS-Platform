@@ -314,7 +314,13 @@ export const GovernedModules = [
     ],
     layers: [
       ['NodeProcessControl.ts'],
-      ['FileSecretBox.ts', 'ExclusiveSqliteLock.ts', 'KeyedSerialQueue.ts', 'TimerScope.ts', 'SystemProxyTransport.ts'],
+      [
+        'FileSecretBox.ts',
+        'ExclusiveSqliteLock.ts',
+        'KeyedSerialQueue.ts',
+        'TimerScope.ts',
+        'SystemProxyTransport.ts',
+      ],
       ['AppError.ts'],
     ],
     invariants: 'spec/invariants.md',

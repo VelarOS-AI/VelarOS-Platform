@@ -409,10 +409,11 @@ export interface McpModuleOptions {
 }
 
 /** 声明式 Provider 配置；凭据只用于建立驱动，不进入模型材料和追踪。 */
-export interface RuntimeModelConfiguration extends Pick<
-  ModelAdapterConfig,
-  'provider' | 'apiKey' | 'baseURL' | 'reasoningLevel' | 'openaiExplicitCacheBreakpoints'
-> {
+export interface RuntimeModelConfiguration
+  extends Pick<
+    ModelAdapterConfig,
+    'provider' | 'apiKey' | 'baseURL' | 'reasoningLevel' | 'openaiExplicitCacheBreakpoints'
+  > {
   /** 供应商接受的模型标识。 */
   readonly model: string
   /** 当前宿主采用的运行窗口预算，可按供应商实际容量覆盖。 */
@@ -483,10 +484,8 @@ export interface NodeRuntimeBindingOptions {
 }
 
 /** 普通 Node 环境装配；不根据路径或模型推导领域能力。 */
-export interface NodeRuntimeOptions extends Omit<
-  VelarosRuntimeOptions,
-  'storage' | 'runner' | 'node' | 'model'
-> {
+export interface NodeRuntimeOptions
+  extends Omit<VelarosRuntimeOptions, 'storage' | 'runner' | 'node' | 'model'> {
   /** 真实 Node 进程的绝对工作目录，不代表产品项目。 */
   readonly cwd: string
   /** 运行事实和进程档案的绝对目录，必须位于执行目录之外。 */

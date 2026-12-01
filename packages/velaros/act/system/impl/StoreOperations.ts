@@ -119,7 +119,9 @@ export interface StoreOperationsCreateApi {
 
 /** 三份合在一起的完整能力；实现类只有这一份。 */
 export interface StoreOperationsApi
-  extends StoreOperationsReadApi, StoreOperationsWriteApi, StoreOperationsCreateApi {}
+  extends StoreOperationsReadApi,
+    StoreOperationsWriteApi,
+    StoreOperationsCreateApi {}
 
 export class StoreOperations implements StoreOperationsApi {
   public async list(input: StoreListInput, ctx: StoreOperationContext): Promise<StoreEntryPage> {

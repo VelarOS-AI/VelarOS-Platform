@@ -931,11 +931,11 @@ export class ContextMemory implements ContextMemoryApi {
             const record = records.get(entry.ref)
             return Boolean(
               entry.role === 'user' &&
-              (entry.outputViews || entry.fullMaterial) &&
-              record &&
-              record.sequence > reset &&
-              (record.sequence > segment.from || segment.carried.includes(entry.ref)) &&
-              /^script:(?:[a-f0-9]{8}|[0-9a-f-]{36}):result$/u.test(record.title)
+                (entry.outputViews || entry.fullMaterial) &&
+                record &&
+                record.sequence > reset &&
+                (record.sequence > segment.from || segment.carried.includes(entry.ref)) &&
+                /^script:(?:[a-f0-9]{8}|[0-9a-f-]{36}):result$/u.test(record.title)
             )
           })
         : []
@@ -1739,8 +1739,8 @@ export class ContextMemory implements ContextMemoryApi {
       : undefined
     const active = Boolean(
       policy &&
-      (isUndefined(policy.expiresAfterTurn) ||
-        (await this.programs.state()).completedTurns < policy.expiresAfterTurn)
+        (isUndefined(policy.expiresAfterTurn) ||
+          (await this.programs.state()).completedTurns < policy.expiresAfterTurn)
     )
     return { id: active ? record!.ref.id : null, policy, active }
   }
@@ -2138,7 +2138,7 @@ export class ContextMemory implements ContextMemoryApi {
     const previous = snapshot?.records.findLast((record) => record.title === 'context:delivered')
     const duplicate = Boolean(
       previous &&
-      JSON.parse((await this.storage.get(this.id, previous.objectId))!).frameId === frameId
+        JSON.parse((await this.storage.get(this.id, previous.objectId))!).frameId === frameId
     )
     if (duplicate && !request) return
     const body = (await this.storage.get(this.id, frame.objectId))!

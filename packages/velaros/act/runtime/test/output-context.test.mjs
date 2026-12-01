@@ -30,39 +30,33 @@ const readOnlyObservation = {
     ? false
     : 'This successful observation body/image needs the default read-only process backend.',
 }
-test(
-  'required observation remains unread when the host rejects its read-only process',
-  {
-    skip: platformHasDefaultConfinement
-      ? 'This host has a default read-only backend; successful required output is covered below.'
-      : false,
-  },
-  async (t) => {
-    const source =
-      "import {read} from 'test:world';import {output} from 'velaros';output(await read(),{key:'critical',required:true,view:{mode:'full'}});"
-    const f = await fixture(t, source)
-    const events = []
-    for await (const event of f.session.submit('Read required evidence')) events.push(event)
-    assert.equal(events.at(-1).status, 'failed')
-    assert(
-      events.some((event) => event.type === 'completion' && event.reason === 'CONTEXT_REQUIRED')
-    )
-    assert.equal(f.reads, 0)
-    const frame = JSON.parse(
-      f.requests[0].materials.find((item) => item.origin === 'runtime-view').text
-    )
-    const observed = frame.partitions.observation
-    assert.equal(observed.failure.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
-    assert((observed.blocks ?? []).every((block) => block.bodyIncluded !== true))
-    const archived = JSON.parse((await f.programs.read(observed.resultRef)).text)
-    assert.equal(archived.result.failed.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
-    assert.equal(archived.result.process, undefined)
-    assert.equal(archived.output, undefined)
-    const saved = JSON.parse((await f.programs.readProgram(f.initial.sourceRef)).text)
-    assert.equal(saved.source, source)
-    assert(f.requests.every((request) => (request.images?.length ?? 0) === 0))
-  }
-)
+test('required observation remains unread when the host rejects its read-only process', {
+  skip: platformHasDefaultConfinement
+    ? 'This host has a default read-only backend; successful required output is covered below.'
+    : false,
+}, async (t) => {
+  const source =
+    "import {read} from 'test:world';import {output} from 'velaros';output(await read(),{key:'critical',required:true,view:{mode:'full'}});"
+  const f = await fixture(t, source)
+  const events = []
+  for await (const event of f.session.submit('Read required evidence')) events.push(event)
+  assert.equal(events.at(-1).status, 'failed')
+  assert(events.some((event) => event.type === 'completion' && event.reason === 'CONTEXT_REQUIRED'))
+  assert.equal(f.reads, 0)
+  const frame = JSON.parse(
+    f.requests[0].materials.find((item) => item.origin === 'runtime-view').text
+  )
+  const observed = frame.partitions.observation
+  assert.equal(observed.failure.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
+  assert((observed.blocks ?? []).every((block) => block.bodyIncluded !== true))
+  const archived = JSON.parse((await f.programs.read(observed.resultRef)).text)
+  assert.equal(archived.result.failed.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
+  assert.equal(archived.result.process, undefined)
+  assert.equal(archived.output, undefined)
+  const saved = JSON.parse((await f.programs.readProgram(f.initial.sourceRef)).text)
+  assert.equal(saved.source, source)
+  assert(f.requests.every((request) => (request.images?.length ?? 0) === 0))
+})
 async function fixture(t, source, modelOverride, options = {}, registration = {}) {
   const storage = localContextStorage({ path: ':memory:' })
   const requests = []
@@ -1741,7 +1735,7 @@ test('process log head-tail projection keeps conclusions, exact gaps and history
     assert.equal(field.omitted.from, head.shown)
     assert.equal(field.omitted.shown, tail.from - head.shown)
     let middle = ''
-    for (let offset = head.shown; offset < tail.from;) {
+    for (let offset = head.shown; offset < tail.from; ) {
       const part = readMaterialField(
         archive,
         field.read.pointer,

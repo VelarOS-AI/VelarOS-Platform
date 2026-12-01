@@ -517,36 +517,31 @@ test('search only discovers its evidence and local system members, including in 
   assert(checked)
 })
 
-test(
-  'Windows discovers and runs search without an observation backend',
-  { skip: process.platform !== 'win32' },
-  async (t) => {
-    let main = 0
-    let calls = 0
-    const search = searchOptions(async function* (request) {
-      calls++
-      assert.match(request.instructions, /只通过 velaros:evidence 取证/)
-      yield* report(request)
-    })
-    search.profiles.standard = { ...searchProfile, modelCalls: 2 }
-    const f = await fixture(t, {
-      context: { maintenance: false },
-      search,
-      model: model(async function* (request) {
-        if (++main === 1) {
-          const tree = runtimeFrame(request).inventory.workflow.investigate
-          const capability = tree.capabilities.find(({ module }) => module === 'velaros:search')
-          assert.deepEqual(Object.keys(capability.operations).sort(), [
-            'profiles',
-            'read',
-            'search',
-          ])
-          assert(
-            capability.operations.search.routes.some(({ id }) => id === 'platform/advanced-search')
-          )
-          yield execute(
-            request,
-            `
+test('Windows discovers and runs search without an observation backend', {
+  skip: process.platform !== 'win32',
+}, async (t) => {
+  let main = 0
+  let calls = 0
+  const search = searchOptions(async function* (request) {
+    calls++
+    assert.match(request.instructions, /只通过 velaros:evidence 取证/)
+    yield* report(request)
+  })
+  search.profiles.standard = { ...searchProfile, modelCalls: 2 }
+  const f = await fixture(t, {
+    context: { maintenance: false },
+    search,
+    model: model(async function* (request) {
+      if (++main === 1) {
+        const tree = runtimeFrame(request).inventory.workflow.investigate
+        const capability = tree.capabilities.find(({ module }) => module === 'velaros:search')
+        assert.deepEqual(Object.keys(capability.operations).sort(), ['profiles', 'read', 'search'])
+        assert(
+          capability.operations.search.routes.some(({ id }) => id === 'platform/advanced-search')
+        )
+        yield execute(
+          request,
+          `
             import {readFile} from 'node:fs/promises';
             import {join} from 'node:path';
             import {modules} from 'velaros:system';
@@ -567,24 +562,23 @@ test(
             if(result.status!=='completed')throw Error(JSON.stringify(result));
             output('catalogs-agree-and-search-completed');
           `
-          )
-          yield finish
-        } else {
-          assert.match(modelText(request), /catalogs-agree-and-search-completed/)
-          yield* done(request)
-        }
-      }),
-    })
-    const events = []
-    for await (const event of f.session.submit('Run an advanced search')) events.push(event)
-    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-    assert.equal(calls, 1)
-    const directory = await f.runtime.trace('root')
-    const branch = directory.branches.find((item) => item.kind === 'search')
-    const card = directory.turns[0].agents.find((item) => item.sessionId === branch?.sessionId)
-    assert.equal(card?.status, 'completed')
-  }
-)
+        )
+        yield finish
+      } else {
+        assert.match(modelText(request), /catalogs-agree-and-search-completed/)
+        yield* done(request)
+      }
+    }),
+  })
+  const events = []
+  for await (const event of f.session.submit('Run an advanced search')) events.push(event)
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+  assert.equal(calls, 1)
+  const directory = await f.runtime.trace('root')
+  const branch = directory.branches.find((item) => item.kind === 'search')
+  const card = directory.turns[0].agents.find((item) => item.sessionId === branch?.sessionId)
+  assert.equal(card?.status, 'completed')
+})
 
 test('new logical task renews child allocation; continuing cannot reset the task quota', async (t) => {
   let main = 0

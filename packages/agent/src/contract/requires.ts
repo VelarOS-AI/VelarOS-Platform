@@ -213,10 +213,8 @@ export interface ActRunServiceOptions extends Omit<ActLoopOptions, 'control'> {
 import type { ActRunServiceApi } from '../impl/ActRunService.js'
 import type { AgentJob, AgentStart, ModelToolDelivery } from '../types/delegation.js'
 /** 子任务复用相同的 Act 运行服务。 */
-export interface ActChildSession extends Pick<
-  ActRunServiceApi,
-  'submit' | 'steer' | 'answer' | 'cancel' | 'close'
-> {}
+export interface ActChildSession
+  extends Pick<ActRunServiceApi, 'submit' | 'steer' | 'answer' | 'cancel' | 'close'> {}
 /** 调度器仅处理运行权，装配层提供受权限和预算约束的同一会话工厂。 */
 export interface AgentSupervisorOptions {
   /** Runtime 把已经落盘的子任务结果发布为统一交付。 */

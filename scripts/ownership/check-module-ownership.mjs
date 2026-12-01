@@ -1687,11 +1687,13 @@ for (const module of selectedModules) {
   }
   const portableSourceFile = portablePath ? program.getSourceFile(portablePath) : undefined
   for (const statement of portableSourceFile?.statements ?? []) {
-    if (!(
-      ts.isInterfaceDeclaration(statement) ||
-      ts.isTypeAliasDeclaration(statement) ||
-      ts.isVariableStatement(statement)
-    ))
+    if (
+      !(
+        ts.isInterfaceDeclaration(statement) ||
+        ts.isTypeAliasDeclaration(statement) ||
+        ts.isVariableStatement(statement)
+      )
+    )
       continue
     if (ts.isVariableStatement(statement)) continue
     if (closure.has(statement)) continue

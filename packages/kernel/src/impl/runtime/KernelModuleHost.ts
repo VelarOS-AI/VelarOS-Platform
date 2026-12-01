@@ -604,8 +604,8 @@ export class KernelModuleHost implements KernelModuleHostApi {
           providerModuleId: provider.providerModuleId,
           active: Boolean(
             active &&
-            active.ownerModuleId === provider.providerModuleId &&
-            active.capabilityVersion === provider.version
+              active.ownerModuleId === provider.providerModuleId &&
+              active.capabilityVersion === provider.version
           ),
           activeGeneration:
             active?.ownerModuleId === provider.providerModuleId ? active.generation : null,

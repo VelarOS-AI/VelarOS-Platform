@@ -147,8 +147,9 @@ async function worker(root, phase, mode) {
   const { createRuntime } = await import('../../../packages/velaros/dist/act/runtime/index.js')
   const { nodeSubprocessCodeRunner } = await import('@velaros-ai/script')
   const { localContextStorage } = await import('@velaros-ai/context/node')
-  const { turn, done } =
-    await import('../../../packages/velaros/act/runtime/test/support/model-turn.mjs')
+  const { turn, done } = await import(
+    '../../../packages/velaros/act/runtime/test/support/model-turn.mjs'
+  )
   const marker = join(root, 'effects.jsonl')
   const hold = setInterval(() => {}, 1000)
   const ready = () => process.stdout.write('FAULT_READY\n')

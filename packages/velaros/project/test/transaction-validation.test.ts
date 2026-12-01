@@ -39,10 +39,7 @@ function transaction(changedFiles: string[]): StoredTransaction {
 }
 
 function validationResult(
-  options: {
-    diagnostics?: Diagnostic[]
-    checks?: ValidationResult['checks']
-  } = {}
+  options: { diagnostics?: Diagnostic[]; checks?: ValidationResult['checks'] } = {}
 ): ValidationResult {
   return {
     ok: true,

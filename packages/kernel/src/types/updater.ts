@@ -21,7 +21,12 @@ export type KernelArchitecture = 'arm64' | 'x64'
 
 /** 一份制品面向的「操作系统-架构」组合，发布清单按它分发。 */
 export type KernelArtifactTarget =
-  'darwin-arm64' | 'darwin-x64' | 'linux-arm64' | 'linux-x64' | 'win32-arm64' | 'win32-x64'
+  | 'darwin-arm64'
+  | 'darwin-x64'
+  | 'linux-arm64'
+  | 'linux-x64'
+  | 'win32-arm64'
+  | 'win32-x64'
 
 /** 制品的打包格式；`raw` 是单个不透明文件，其余要靠注入的解包器展开。 */
 export type KernelArtifactFormat = 'raw' | 'tar.gz' | 'tar.zst' | 'zip'

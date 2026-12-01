@@ -110,14 +110,18 @@ export interface ProjectTransactionInput {
 
 /** Project 持久化、运行时与公开查询共享的稳定事务生命周期状态。 */
 export type ProjectTransactionStatus =
-  PreparedTransaction['status'] | 'validated' | 'applied' | 'rolled_back'
+  | PreparedTransaction['status']
+  | 'validated'
+  | 'applied'
+  | 'rolled_back'
 
 /** 只存在于一次命令执行期间、不写入 durable snapshot 的事务阶段。 */
 export type ProjectTransactionExecutionStatus = 'applying' | 'rolling_back'
 
 /** 状态机可以观察到的完整生命周期；执行态由 TransactionCoordinator 串行保护。 */
 export type ProjectTransactionLifecycleStatus =
-  ProjectTransactionStatus | ProjectTransactionExecutionStatus
+  | ProjectTransactionStatus
+  | ProjectTransactionExecutionStatus
 
 /**
  * getTransaction、内核内存表和持久化事务状态共享的真实事务形状。

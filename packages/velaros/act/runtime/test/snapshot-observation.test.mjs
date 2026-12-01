@@ -455,32 +455,28 @@ test('observation history indexes A A B A transitions without copying archived c
   await assert.rejects(programs.stageDynamicExchange(nextExchange, signal), { code: 'PERMISSION' })
 })
 
-test(
-  'INV-80 an unavailable read-only backend rejects programs before capture and still accepts history selections',
-  {
-    skip: platformHasDefaultConfinement
-      ? 'This host has a default read-only backend; successful derivation is covered below.'
-      : false,
-  },
-  async (t) => {
-    const f = await fixture(t, steady(2), { custom: true })
-    await assert.rejects(f.session.observe(snapshot()), { code: 'UNAVAILABLE' })
-    const selection = await f.session.observe({ history: { kind: 'list' } })
-    assert.equal(selection.status, 'selected')
-    assert.equal(selection.executed, false)
-    assert.equal(f.reads, 0)
-    assert.equal(f.captureCalls, 0)
-    assert.equal(f.runs.length, 0)
-    assert.equal(
-      await readFile(join(f.workspace, 'facts.json'), 'utf8'),
-      '{"active":{"items":[1,2],"enabled":true},"ignored":7}'
-    )
-    assert.equal(
-      (await new ProgramContext('s', f.session.context, f.storage).state()).observation,
-      undefined
-    )
-  }
-)
+test('INV-80 an unavailable read-only backend rejects programs before capture and still accepts history selections', {
+  skip: platformHasDefaultConfinement
+    ? 'This host has a default read-only backend; successful derivation is covered below.'
+    : false,
+}, async (t) => {
+  const f = await fixture(t, steady(2), { custom: true })
+  await assert.rejects(f.session.observe(snapshot()), { code: 'UNAVAILABLE' })
+  const selection = await f.session.observe({ history: { kind: 'list' } })
+  assert.equal(selection.status, 'selected')
+  assert.equal(selection.executed, false)
+  assert.equal(f.reads, 0)
+  assert.equal(f.captureCalls, 0)
+  assert.equal(f.runs.length, 0)
+  assert.equal(
+    await readFile(join(f.workspace, 'facts.json'), 'utf8'),
+    '{"active":{"items":[1,2],"enabled":true},"ignored":7}'
+  )
+  assert.equal(
+    (await new ProgramContext('s', f.session.context, f.storage).state()).observation,
+    undefined
+  )
+})
 
 test('INV-80 denied capture and project escape never start a derivation on any host', async (t) => {
   const f = await fixture(t, steady(1), { custom: true })

@@ -51,11 +51,13 @@ export function selectProcesses(
   const currentUser = toNullable(process.env.USER ?? process.env.LOGNAME ?? process.env.USERNAME)
 
   return rows
-    .map((row): SystemProcessInfo => ({
-      ...row,
-      cwd: null,
-      startTime: row.startTime || null,
-    }))
+    .map(
+      (row): SystemProcessInfo => ({
+        ...row,
+        cwd: null,
+        startTime: row.startTime || null,
+      })
+    )
     .filter((processInfo) => {
       if (filter && !`${processInfo.name}\0${processInfo.command}`.toLowerCase().includes(filter))
         return false

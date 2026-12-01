@@ -54,7 +54,7 @@ export function limitContent(
   let consumedChars = 0
   let consumedCharacterCount = 0
   let consumedBytes = 0
-  for (let offset = 0; offset < content.length;) {
+  for (let offset = 0; offset < content.length; ) {
     const crlf = content[offset] === '\r' && content[offset + 1] === '\n'
     const char = crlf ? '\n' : String.fromCodePoint(content.codePointAt(offset)!)
     const charUnits = crlf ? 2 : char.length

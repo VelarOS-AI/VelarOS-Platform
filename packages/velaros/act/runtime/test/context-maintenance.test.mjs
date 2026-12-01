@@ -563,62 +563,56 @@ async function setupDataTool(t, main, maintenance, extra = {}) {
   })
 }
 
-test(
-  'unavailable read-only script maintenance archives rejection without changing primary notes',
-  {
-    skip: platformHasDefaultConfinement
-      ? 'This host has a default read-only backend; successful script transport is covered below.'
-      : false,
-  },
-  async (t) => {
-    let calls = 0
-    const maintenance = driver(async function* (request) {
-      calls++
-      yield* deliverPatch(request)
-    })
-    const f = await setupTool(t, driver(done), maintenance, {
-      context: {
-        sources: [],
-        maintenance: { model: maintenance, execution: 'script', profile: { modelCalls: 2 } },
-      },
-    })
-    const saved = await f.session.execute({
-      source:
-        "import * as contextFixture from 'test:context-fixture';await contextFixture.update({key:'protected',baseRevision:0,body:'Keep the primary evidence'});await contextFixture.organize({focus:'Preserve original evidence'});",
-    })
-    assert.equal(saved.result.failed, undefined, JSON.stringify(saved))
-    const primary = (await f.storage.load('root')).records.findLast(
-      (record) => record.title === 'workspace:note:protected'
-    )
-    const original = await f.storage.get('root', primary.objectId)
-    await runTool(f)
-    assert.equal(calls, 2)
-    const state = await f.storage.load('root')
-    assert(!state.records.some((record) => record.title === 'context-maintenance:applied'))
-    const current = state.records.findLast((record) => record.title === primary.title)
-    assert.equal(await f.storage.get('root', current.objectId), original)
-    const record = state.records.findLast(
-      (record) => record.title === 'context-maintenance:outcome'
-    )
-    const outcome = JSON.parse(await f.storage.get('root', record.objectId))
-    assert.equal(outcome.status, 'failed')
-    const branch = await f.storage.load(outcome.sessionId)
-    const rejected = branch.records.filter((item) =>
-      /^script:[0-9a-f-]{36}:result$/u.test(item.title)
-    )
-    assert.equal(rejected.length, 2)
-    for (const failed of rejected) {
-      const result = JSON.parse(await f.storage.get(outcome.sessionId, failed.objectId))
-      assert.equal(result.result.failed.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
-      assert.equal(result.result.process, undefined)
-      const sourceRef = failed.sources.find((ref) => ref.sessionId === outcome.sessionId)
-      const sourceRecord = branch.records.find((item) => item.ref.id === sourceRef.id)
-      const source = JSON.parse(await f.storage.get(outcome.sessionId, sourceRecord.objectId))
-      assert.match(source.source, /velaros:context-materials/)
-      assert.match(source.source, /submit/)
-    }
+test('unavailable read-only script maintenance archives rejection without changing primary notes', {
+  skip: platformHasDefaultConfinement
+    ? 'This host has a default read-only backend; successful script transport is covered below.'
+    : false,
+}, async (t) => {
+  let calls = 0
+  const maintenance = driver(async function* (request) {
+    calls++
+    yield* deliverPatch(request)
+  })
+  const f = await setupTool(t, driver(done), maintenance, {
+    context: {
+      sources: [],
+      maintenance: { model: maintenance, execution: 'script', profile: { modelCalls: 2 } },
+    },
+  })
+  const saved = await f.session.execute({
+    source:
+      "import * as contextFixture from 'test:context-fixture';await contextFixture.update({key:'protected',baseRevision:0,body:'Keep the primary evidence'});await contextFixture.organize({focus:'Preserve original evidence'});",
+  })
+  assert.equal(saved.result.failed, undefined, JSON.stringify(saved))
+  const primary = (await f.storage.load('root')).records.findLast(
+    (record) => record.title === 'workspace:note:protected'
+  )
+  const original = await f.storage.get('root', primary.objectId)
+  await runTool(f)
+  assert.equal(calls, 2)
+  const state = await f.storage.load('root')
+  assert(!state.records.some((record) => record.title === 'context-maintenance:applied'))
+  const current = state.records.findLast((record) => record.title === primary.title)
+  assert.equal(await f.storage.get('root', current.objectId), original)
+  const record = state.records.findLast((record) => record.title === 'context-maintenance:outcome')
+  const outcome = JSON.parse(await f.storage.get('root', record.objectId))
+  assert.equal(outcome.status, 'failed')
+  const branch = await f.storage.load(outcome.sessionId)
+  const rejected = branch.records.filter((item) =>
+    /^script:[0-9a-f-]{36}:result$/u.test(item.title)
+  )
+  assert.equal(rejected.length, 2)
+  for (const failed of rejected) {
+    const result = JSON.parse(await f.storage.get(outcome.sessionId, failed.objectId))
+    assert.equal(result.result.failed.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
+    assert.equal(result.result.process, undefined)
+    const sourceRef = failed.sources.find((ref) => ref.sessionId === outcome.sessionId)
+    const sourceRecord = branch.records.find((item) => item.ref.id === sourceRef.id)
+    const source = JSON.parse(await f.storage.get(outcome.sessionId, sourceRecord.objectId))
+    assert.match(source.source, /velaros:context-materials/)
+    assert.match(source.source, /submit/)
   }
-)
+})
 
 test(
   'a truncated maintenance request remains pageable through the available read operation',
