@@ -13,6 +13,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { isEmpty, Log, readErrnoCode } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
+import { nodeProcessControl } from '@velaros-ai/core/process'
 import { writeJsonFileAtomically } from '@velaros-ai/core/utils/FilePersistence'
 import { createKeyedSerialQueue } from '@velaros-ai/core/utils/KeyedSerialQueue'
 import type { NodeRuntimeEnvironment, NodeRuntimePackage } from '@velaros-ai/script'
@@ -287,16 +288,12 @@ class SkillRegistry implements SkillRegistryApi {
       for (const name of await readdir(leaseDirectory)) {
         const file = join(leaseDirectory, name)
         const lease = parseSkillLease(JSON.parse(await readFile(file, 'utf8')))
-        try {
-          process.kill(lease.pid, 0)
-        } catch (error) {
-          const code = readErrnoCode(error)
-          if (code === 'ESRCH') {
-            await rm(file)
-            continue
-          }
-          if (code !== 'EPERM') throw error
+        const probe = nodeProcessControl.probePid(lease.pid)
+        if (probe.status === 'missing') {
+          await rm(file)
+          continue
         }
+        if (probe.status === 'unknown') throw probe.error
         for (const generation of lease.generations) used.add(generation)
         environments.add(lease.environment)
       }

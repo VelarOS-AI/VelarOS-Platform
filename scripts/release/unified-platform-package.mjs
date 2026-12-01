@@ -38,10 +38,6 @@ export function relocatePlatformText(text) {
       `${scope}velaros/${name}`
     )
   }
-  text = text.replace(
-    /@velaros-ai\/skill-jsts(?=\/package\.json|\/SKILL\.md)/gu,
-    '@velaros-ai/capabilities/skill-jsts'
-  )
   for (const unit of platformDistributions.capabilities.units) {
     text = text.replace(
       new RegExp(`${scope}velaros/${unit}(?=[/"'\x60\\s]|$)`, 'gu'),
@@ -352,8 +348,6 @@ export async function stageUnifiedPlatformPackage(directory, manifest, distribut
       await copyPublishedFiles(source, target, internal)
       for (const [key, value] of Object.entries(internal.exports ?? {}))
         result.exports[`./${name}${key === '.' ? '' : key.slice(1)}`] = mapTarget(value, name)
-      if (name === 'skill-jsts')
-        await writeFile(path.join(target, 'package.json'), `${JSON.stringify(internal, null, 2)}\n`)
       for (const [command, file] of Object.entries(internal.bin ?? {})) {
         result.bin ??= {}
         result.bin[command] = `./modules/${name}/${file.replace(/^\.\//u, '')}`

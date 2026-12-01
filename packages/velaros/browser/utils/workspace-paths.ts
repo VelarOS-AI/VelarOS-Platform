@@ -1,11 +1,12 @@
+import { createReadStream } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { lstat } from 'node:fs/promises'
 import { mkdir, realpath } from 'node:fs/promises'
-import { readFile, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { resolve } from 'node:path'
 
-import { readErrnoCode } from '@velaros-ai/core'
+import { isFiniteNumber, readErrnoCode, textLineSpans } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { currentPlatform } from '@velaros-ai/core/platform'
 import { resolveRealPath } from '@velaros-ai/core/utils/RealPath'
@@ -106,33 +107,65 @@ export async function readResolvedFile(
     })
   }
 
-  const content = await readFile(target.path, 'utf8')
-  const lines = content.split('\n')
-  const totalLines = lines.length
-  const safeStartLine = clampInteger(startLine, 1, Math.max(1, totalLines), 1)
-  const safeEndLine = clampInteger(
+  const firstLine = clampInteger(startLine, 1, Number.MAX_SAFE_INTEGER, 1)
+  const lastLine = clampInteger(
     endLine,
-    safeStartLine,
-    Math.max(safeStartLine, totalLines),
-    totalLines
+    firstLine,
+    Number.MAX_SAFE_INTEGER,
+    Number.MAX_SAFE_INTEGER
   )
-  const rangedContent = lines.slice(safeStartLine - 1, safeEndLine).join('\n')
-  const safeMaxChars =
-    Number.isFinite(maxChars) && (maxChars as number) > 0
-      ? Math.max(1, Math.trunc(maxChars as number))
+  const charLimit =
+    isFiniteNumber(maxChars) && maxChars > 0
+      ? Math.max(1, Math.trunc(maxChars))
       : BrowserFileLimits.readChars
-  const returnedContent =
-    rangedContent.length > safeMaxChars ? rangedContent.slice(0, safeMaxChars) : rangedContent
-  const truncated = returnedContent.length < rangedContent.length || safeEndLine < totalLines
+  let totalLines = 1
+  let totalChars = 0
+  let windowChars = 0
+  let content = ''
+  let tailChars = 0
+  let tail = ''
+
+  for await (const chunk of createReadStream(target.path, { encoding: 'utf8' })) {
+    const text = chunk as string
+    totalChars += text.length
+    for (const [from, to, terminated] of textLineSpans(text)) {
+      if (totalLines < firstLine) {
+        // 请求起点超出文件时回到最后一行，只保留尚未结束的行。
+        if (terminated) {
+          tail = ''
+          tailChars = 0
+        } else {
+          tail += text.slice(from, Math.min(to, from + charLimit - tail.length))
+          tailChars += to - from
+        }
+      } else if (totalLines <= lastLine) {
+        content += text.slice(from, Math.min(to, from + charLimit - content.length))
+        windowChars += to - from
+        if (terminated && totalLines < lastLine) {
+          if (content.length < charLimit) content += '\n'
+          windowChars++
+        }
+      }
+      if (terminated) totalLines++
+    }
+  }
+
+  if (totalLines < firstLine) {
+    content = tail
+    windowChars = tailChars
+  }
+  const safeStartLine = Math.min(firstLine, totalLines)
+  const safeEndLine = Math.min(lastLine, totalLines)
+  const truncated = content.length < windowChars || safeEndLine < totalLines
 
   return {
     path: target.path,
-    content: returnedContent,
+    content,
     totalLines,
     startLine: safeStartLine,
     endLine: safeEndLine,
-    totalChars: content.length,
-    returnedChars: returnedContent.length,
+    totalChars,
+    returnedChars: content.length,
     truncated,
     hasMore: truncated,
     remainingLines: Math.max(0, totalLines - safeEndLine),

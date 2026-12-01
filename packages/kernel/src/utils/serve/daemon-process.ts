@@ -1,7 +1,7 @@
-import type { ChildProcess } from 'node:child_process'
 import { type FileHandle, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 
-import { isFunction, isNotNull, isNotUndefined, isNull, isObject, Log } from '@velaros-ai/core'
+import { isFunction, isNotUndefined, isNull, isObject, Log } from '@velaros-ai/core'
+import { nodeProcessControl } from '@velaros-ai/core/process'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
 import { KernelClientErrorCodes } from '../../contract/constants'
@@ -51,13 +51,8 @@ export async function assertKernelRuntimeDirectoryIsPrivate(directory: string): 
 
 /** descriptor 或锁文件里记的进程还活着吗；EPERM 表示进程在、但属于别人（共享守护进程的常态），照样算活着。 */
 export function isKernelDaemonProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return isNodeError(error, 'EPERM')
-  }
+  const { status } = nodeProcessControl.probePid(pid)
+  return status === 'present' || status === 'denied'
 }
 
 /** 读锁文件里记的属主 pid；读不出来（文件刚建还没写、内容坏了）就回 undefined，不抛。 */
@@ -140,11 +135,6 @@ export async function writeKernelDaemonDescriptor(
     mode: 0o600,
   })
   await rename(temporaryPath, path)
-}
-
-/** 子进程已经退了吗（退出码或终止信号任一有值就算退了）。 */
-export function hasChildProcessExited(child: ChildProcess): boolean {
-  return isNotNull(child.exitCode) || isNotNull(child.signalCode)
 }
 
 /**

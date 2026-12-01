@@ -262,11 +262,7 @@ for (const [distribution, configuration] of Object.entries(platformDistributions
       await assert.rejects(lstat(path.join(installed, 'dist', unit)), { code: 'ENOENT' }, unit)
     for (const resource of platformDistributions.capabilities.resources)
       await assert.rejects(lstat(path.join(installed, resource)), { code: 'ENOENT' }, resource)
-    assert(
-      !Object.keys(manifest.exports).some(
-        (entry) => entry === './project' || entry.startsWith('./skill-jsts')
-      )
-    )
+    assert(!Object.hasOwn(manifest.exports, './project'))
   } else {
     assert.equal(manifest.dependencies['@velaros-ai/velaros'], undefined)
     assert.equal(manifest.peerDependencies['@velaros-ai/velaros'], sourceManifest.version)

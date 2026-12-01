@@ -926,7 +926,7 @@ const userChromeDir = (channel = 'Chrome') =>
   `${Home}/Library/Application Support/Google/${channel}`
 
 /** 一台假机器：假文件、假网络、假进程；启动器的依赖全换成它们，不碰真的 Chrome 与用户目录。 */
-function createMachine() {
+function createMachine(options = {}) {
   const files = new Map([[ChromeExecutable, '']])
   const reads = []
   const network = new FakeNetwork()
@@ -952,10 +952,12 @@ function createMachine() {
       removed.push(path)
     },
     sleep: () => settle(),
-    processKill: (pid, signal) => {
-      kills.push([pid, signal])
-      return true
-    },
+    signalTree:
+      options.signalTree ??
+      (async (pid, signal) => {
+        kills.push([pid, signal])
+        return true
+      }),
     createSocket: network.createSocket,
     spawn: (command, args) => {
       const index = spawned.length
@@ -1428,7 +1430,7 @@ describe('外部浏览器启动器', () => {
     machine.launcher.dispose()
     await settle()
 
-    assert.deepEqual(machine.kills, [[-child.pid, 'SIGTERM']], '只杀自己拉起的进程组')
+    assert.deepEqual(machine.kills, [[child.pid, 'SIGTERM']], '只杀自己拉起的进程树')
     assert.deepEqual(machine.removed, [userDataDir], '删自己建的临时目录')
     assert.equal(userBrowser.running, true)
     assert.equal(userBrowser.sockets[0].closed, true, '连接断开')
@@ -1438,6 +1440,34 @@ describe('外部浏览器启动器', () => {
     await assert.rejects(machine.launcher.launch({ platform: 'darwin' }), {
       code: 'EXECUTION_ABORTED',
     })
+  })
+
+  test('等待进程树命令期间浏览器已退出，直接清理配置目录', async () => {
+    const signaled = Promise.withResolvers()
+    const commandResult = Promise.withResolvers()
+    const machine = createMachine({
+      signalTree() {
+        signaled.resolve()
+        return commandResult.promise
+      },
+    })
+    await machine.launcher.launch({ url: 'https://a.test/', platform: 'darwin' })
+    const [{ child, userDataDir }] = machine.spawned
+    let onExit
+    child.once = (event, listener) => {
+      if (event === 'exit') onExit = listener
+    }
+
+    machine.launcher.dispose()
+    await signaled.promise
+    assert.deepEqual(machine.removed, [])
+    child.exitCode = 0
+    onExit()
+    commandResult.resolve(false)
+    await settle()
+
+    assert.deepEqual(machine.kills, [])
+    assert.deepEqual(machine.removed, [userDataDir])
   })
 
   test('preferRunningBrowser: false 不碰用户的 Chrome：一个用户目录都不读', async () => {

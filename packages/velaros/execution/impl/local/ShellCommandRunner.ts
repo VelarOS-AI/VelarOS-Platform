@@ -20,7 +20,7 @@ import {
   toNullable,
 } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
-import type { PlatformCompatibilityApi } from '@velaros-ai/core/platform'
+import { currentPlatform, type PlatformCompatibilityApi } from '@velaros-ai/core/platform'
 import { shortReferenceId } from '@velaros-ai/core/utils/shortReferenceId'
 
 import { ShellLimits } from '../../contract/constants.js'
@@ -70,7 +70,6 @@ import {
 } from '../../utils/process.js'
 import {
   buildNativeCommandSpec,
-  describeNativeCommand,
   describeUnavailableShellKind,
   detectAvailableShells,
   toShellDescriptor,
@@ -260,7 +259,7 @@ export class ShellCommandRunner implements ShellCommandRunnerApi {
     if (!directory?.isDirectory())
       throw new AppError('NOT_FOUND', `工作目录不存在或不是目录：${cwd}`)
     const command = options.nativeCommand
-      ? describeNativeCommand(options.nativeCommand)
+      ? currentPlatform.describeNativeCommand(options.nativeCommand)
       : commandInput
     const startedAt = Date.now()
     const prepared = await this.prepare(command, options, abortSignal)

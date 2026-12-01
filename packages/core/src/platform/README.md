@@ -36,6 +36,8 @@ const resourcesRoot = velarosSharedResources.resourcesRoot()
 
 ## 约定
 
+- `currentPlatform.describeNativeCommand(spec)` 把文件名和每个 argv 参数分别显示成 JSON 字面量，供审批和日志展示。
+
 - 兼容层只按构造时给的平台与环境变量回答，缺省取当前进程；没有 `process` 的渲染进程里按 `linux`、空环境回答，要准就显式传 `platform`。
 - CMD 下带换行、NUL 或 `%` 的参数，`quoteShellArg` 抛 `VALIDATION`，要改用原生 file + argv 执行；本平台没有的命令规格（非 Windows 要 taskkill、未知平台要系统指标）返回 `null`，不猜。
 - Windows 的文件/网址关联和应用打开经系统 Windows PowerShell 的隐藏、无 profile 进程调用图形 shell（`ProcessStartInfo.UseShellExecute`），数据以 UTF-16LE/Base64 传输；不经 CMD 解析，保留应用参数的空串、引号、反斜线及目标先于参数的顺序。Windows PowerShell 必须可用且获宿主允许；启动失败直接交给调用方，不绕执行策略或回落 CMD。NUL 不是合法的原生参数，构造规格时拒绝。

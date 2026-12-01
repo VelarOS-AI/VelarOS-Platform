@@ -96,6 +96,8 @@ export interface PlatformCompatibilityApi {
   buildExecutableCandidates(commandName: string, env?: PlatformEnvironment): string[]
   /** 生成「用某个 shell 执行一段命令」的启动规格：按 shell 种类（PowerShell / CMD / Git Bash / POSIX）拼参数，统一 UTF-8 输出。没指定 shell 时用默认 shell。 */
   getShellCommandSpec(command: string, options?: ShellCommandSpecOptions): CommandSpec
+  /** 以 JSON 字面量展示原生命令的文件和各个参数，供审批和日志使用。 */
+  describeNativeCommand(command: CommandSpec): string
   /** 根据 shell 可执行文件的路径判断它是哪种 shell：pwsh、powershell、cmd、git-bash 或 posix。 */
   getShellKind(shellPath: string): ShellKind
   /** 默认用哪个 shell：POSIX 取 SHELL（没有时 macOS 用 zsh、其他用 sh）；Windows 依次看 VELAROS_SHELL_PATH、VELAROS_GIT_BASH，最后是系统的 cmd.exe。 */
@@ -344,6 +346,10 @@ export class PlatformCompatibility implements PlatformCompatibilityApi {
     if (this.isWindows()) return [...defaults, 'winget', 'choco', 'scoop']
     if (this.platform === 'linux') return [...defaults, 'apt', 'apt-get', 'dnf', 'pacman']
     return defaults
+  }
+
+  public describeNativeCommand(command: CommandSpec): string {
+    return [command.file, ...command.args].map((value) => JSON.stringify(value)).join(' ')
   }
 
   public shouldUseDetachedProcessGroup(): boolean {

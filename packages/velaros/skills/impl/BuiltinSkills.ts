@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { AppError } from '@velaros-ai/core/error'
@@ -50,11 +49,8 @@ export class BuiltinSkills implements BuiltinSkillsApi {
   }
 }
 
-/** 发行包可提供独立的 Skill 资源根；开发环境沿正式包入口解析。 */
+/** 宿主可指定独立的 Skill 资源根，默认读取能力包自带资源。 */
 export function builtinSkillDirectories(directory?: string): readonly string[] {
   if (directory) return Object.keys(BuiltinSkillNames).map((name) => join(directory, name))
-  return [
-    fileURLToPath(new URL('../resources/browser', import.meta.url)),
-    dirname(createRequire(import.meta.url).resolve('@velaros-ai/skill-jsts/package.json')),
-  ]
+  return [fileURLToPath(new URL('../resources/browser', import.meta.url))]
 }

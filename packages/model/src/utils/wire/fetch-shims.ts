@@ -1,4 +1,4 @@
-import { isBlank, isPlainObject, isString, Log, optionalWhen } from '@velaros-ai/core'
+import { isPlainObject, isString, Log, optionalWhen } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { ModelTuning } from '../tuning'
@@ -100,16 +100,44 @@ export function readJsonRequestBody<TInit extends object>(
   }
 }
 
-/** 取错误响应的正文做诊断；读不出来（已被消费、非文本）时不让诊断本身再抛一次。 */
+/** 读错误响应的短前缀做诊断，达到字符或字节上限即停止。 */
 export async function readResponseSummary(response: Response): Promise<string> {
+  if (!response.body) return '服务端未返回正文'
+  if (response.bodyUsed) return '服务端未返回可读正文'
+  let reader: Optional<ReadableStreamDefaultReader<Uint8Array>>
+  let completed = false
   try {
-    const text = (await response.text()).trim()
-    return isBlank(text)
-      ? '服务端未返回正文'
-      : text.slice(0, ModelTuning.errors.velarEmbeddingSummaryChars)
+    reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    const { velarEmbeddingSummaryChars: maxChars, velarEmbeddingSummaryBytes: maxBytes } =
+      ModelTuning.errors
+    let remaining = maxBytes
+    let text = ''
+    while (remaining > 0) {
+      const { done, value } = await reader.read()
+      if (done) {
+        completed = true
+        text += decoder.decode()
+        break
+      }
+      const prefix = value.subarray(0, remaining)
+      remaining -= prefix.byteLength
+      text += decoder.decode(prefix, { stream: true })
+      if (text.trim().length >= maxChars) break
+    }
+    return text.trim().slice(0, maxChars) || '服务端未返回正文'
   } catch (error) {
     Log.tag('VelarModelAdapter').debug('读取 Velar embedding 失败响应正文失败', { error })
     return '服务端未返回可读正文'
+  } finally {
+    if (reader) {
+      if (!completed) {
+        void reader.cancel().catch((error: unknown) => {
+          Log.tag('VelarModelAdapter').debug('关闭 Velar embedding 错误响应失败', { error })
+        })
+      }
+      reader.releaseLock()
+    }
   }
 }
 

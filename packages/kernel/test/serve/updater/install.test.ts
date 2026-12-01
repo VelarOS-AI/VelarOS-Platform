@@ -176,6 +176,29 @@ describe('Kernel side-by-side installation', () => {
     expect(await readdir(join(root, '.staging'))).toEqual([])
   })
 
+  test('cancellation after extraction preserves the installed version on disk', async () => {
+    const root = await directories.create()
+    await createUpdater(root).ensureInstalled('1.1.0')
+    const marker = join(root, 'versions', '1.1.0', 'old-version')
+    await writeFile(marker, 'preserve')
+    const controller = new AbortController()
+    const extractor = new PassthroughKernelArtifactExtractor()
+    const updater = createUpdater(root, {
+      extractor: {
+        async extract(context) {
+          await extractor.extract(context)
+          controller.abort()
+        },
+      },
+    })
+
+    await expect(
+      updater.ensureInstalled('1.1.0', { force: true, signal: controller.signal })
+    ).rejects.toMatchObject({ code: 'INSTALL_FAILED' })
+    expect(await readFile(marker, 'utf8')).toBe('preserve')
+    expect(await readdir(join(root, '.staging'))).toEqual([])
+  })
+
   test('leaves nothing behind when staging fails midway through an install', async () => {
     const root = await directories.create()
     await createUpdater(root).ensureInstalled('1.0.0')

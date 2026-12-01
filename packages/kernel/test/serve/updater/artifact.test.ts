@@ -1,4 +1,4 @@
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -11,6 +11,7 @@ import {
   parseKernelUpdateManifest,
   selectKernelArtifact,
 } from '../../../src/utils/updater/manifest'
+import { nodeKernelFetch } from '../../../src/utils/updater/transport'
 
 import {
   artifactOf,
@@ -60,6 +61,39 @@ describe('Kernel artifact download and verification', () => {
     const written = await readFile(destination)
     expect(written.toString('utf8')).toBe(payload)
     expect(digestOf(written)).toBe(artifact.descriptor.sha256)
+  })
+
+  test('a cancelled local download leaves the existing destination untouched', async () => {
+    const directory = await directories.create()
+    const source = join(directory, 'source')
+    const destination = join(directory, 'payload')
+    await writeFile(source, artifact.bytes)
+    await writeFile(destination, 'existing')
+
+    await expect(
+      downloadKernelArtifact({
+        artifact: artifactFor({ url: source }),
+        destination,
+        signal: AbortSignal.abort(),
+      })
+    ).rejects.toMatchObject({ code: 'DOWNLOAD_FAILED' })
+    expect(await readFile(destination, 'utf8')).toBe('existing')
+  })
+
+  test('cancellation interrupts an already opened local artifact stream', async () => {
+    const directory = await directories.create()
+    const source = join(directory, 'source')
+    await writeFile(source, new Uint8Array(2 * 1024 * 1024))
+    const controller = new AbortController()
+    const response = await nodeKernelFetch({ url: source, signal: controller.signal })
+    const chunks = response.body[Symbol.asyncIterator]()
+    try {
+      expect((await chunks.next()).done).toBe(false)
+      controller.abort()
+      await expect(chunks.next()).rejects.toMatchObject({ name: 'AbortError' })
+    } finally {
+      await chunks.return?.()
+    }
   })
 
   test('rejects a digest mismatch and removes the partial download', async () => {

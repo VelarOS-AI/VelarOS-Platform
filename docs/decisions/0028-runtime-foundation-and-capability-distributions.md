@@ -46,7 +46,7 @@ createNodeRuntime(options: NodeRuntimeOptions): Promise<VelarosRuntime>
 - Skills 的租约、会话与模块由产品显式建立。项目语言授权所有者机制保留为 `createSkillProjectCodeQuery(codeIndex, skills)` 的结构端口，不由 Runtime 猜测。
 - 旧 `runtime:workspace` 持久绑定及旧产品 root 默认语义不作兼容读取；旧会话应由产品显式迁移到经核验的新执行身份，或建立新会话。核心不静默接纳旧事实。
 
-基础公开单元为根、contracts、renderer、node、execution、memory、act/system、act/search、act/agents，以及 core/kernel/model/agent/context/script 的公开子路径。搜索、子任务、长期记忆、包环境只在显式配置时装配；运行正确性所需上下文维护继续保留。专项扩展为 features、images、sandbox、project、computer、office、browser、web、sessions、skills、act/bridge 及 skill-jsts 资源。旧 `@velaros-ai/velaros/project` 等专项发行入口删除，不加别名。
+基础公开单元为根、contracts、renderer、node、execution、memory、act/system、act/search、act/agents，以及 core/kernel/model/agent/context/script 的公开子路径。搜索、子任务、长期记忆、包环境只在显式配置时装配；运行正确性所需上下文维护继续保留。专项扩展为 features、images、sandbox、project、computer、office、browser、web、sessions、skills、act/bridge。旧 `@velaros-ai/velaros/project` 等专项发行入口删除，不加别名。
 
 ## 消费者职责与发行
 

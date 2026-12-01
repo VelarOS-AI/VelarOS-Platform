@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { open, rm } from 'node:fs/promises'
+import { type FileHandle, open, rm } from 'node:fs/promises'
 
 import { Log } from '@velaros-ai/core'
 
@@ -26,16 +26,19 @@ const log = Log.tag('KernelArtifactDownload')
 export async function downloadKernelArtifact(
   options: KernelArtifactDownloadOptions
 ): Promise<KernelArtifactDownloadResult> {
-  const { artifact, destination } = options
+  const { artifact, destination, signal } = options
   const fetchImplementation = options.fetch ?? nodeKernelFetch
   const hash = createHash('sha256')
-  const handle = await open(destination, 'w', 0o600)
+  let handle: Optional<FileHandle>
   let size = 0
 
   try {
+    signal?.throwIfAborted()
+    handle = await open(destination, 'w', 0o600)
+    signal?.throwIfAborted()
     const response = await fetchImplementation({
       url: artifact.url,
-      signal: options.signal,
+      signal,
     })
     if (response.status < 200 || response.status >= 300) {
       throw new KernelUpdaterError(
@@ -45,6 +48,7 @@ export async function downloadKernelArtifact(
       )
     }
     for await (const chunk of response.body) {
+      signal?.throwIfAborted()
       size += chunk.byteLength
       if (size > artifact.size) {
         throw new KernelUpdaterError('ARTIFACT_SIZE_MISMATCH', '内核制品比清单声明的还大', {
@@ -56,14 +60,17 @@ export async function downloadKernelArtifact(
       await handle.write(chunk)
     }
     await handle.close()
+    signal?.throwIfAborted()
   } catch (error) {
-    await handle.close().catch((cleanupError) => {
-      log.warn('清理时关闭内核制品文件句柄失败', {
-        error: cleanupError,
-        path: destination,
+    if (handle) {
+      await handle.close().catch((cleanupError) => {
+        log.warn('清理时关闭内核制品文件句柄失败', {
+          error: cleanupError,
+          path: destination,
+        })
       })
-    })
-    await rm(destination, { force: true })
+      await rm(destination, { force: true })
+    }
     if (error instanceof KernelUpdaterError) throw error
     throw new KernelUpdaterError(
       'DOWNLOAD_FAILED',

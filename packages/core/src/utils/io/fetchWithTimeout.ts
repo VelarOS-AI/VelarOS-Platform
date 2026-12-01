@@ -1,9 +1,11 @@
-import type { FetchTransport, FetchTimeoutOptions } from '../../types/fetch.js'
+import type { FetchTimeoutOptions } from '../../types/fetch.js'
 import { AppError } from '@velaros-ai/core/error'
 import { CoreErrorMessages } from '../../contract/constants.js'
 
 import { toOptional } from '../data/nullish.js'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
+
+export type { FetchTimeoutOptions, FetchTransport } from '../../types/fetch.js'
 
 /**
  * 在同一截止时间内发送请求并消费响应正文；状态码与解析规则由调用方决定。

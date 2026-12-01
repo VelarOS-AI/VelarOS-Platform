@@ -87,11 +87,6 @@ test('rewrites static, dynamic, require and declaration references without prefi
     assert.equal(relocatePlatformText(text), expected)
   }
   assert.equal(relocatePlatformText('@velaros-ai/core-extra'), '@velaros-ai/core-extra')
-  assert.equal(relocatePlatformText('@velaros-ai/skill-jsts'), '@velaros-ai/skill-jsts')
-  assert.equal(
-    relocatePlatformText('@velaros-ai/skill-jsts/package.json'),
-    '@velaros-ai/capabilities/skill-jsts/package.json'
-  )
 })
 
 test('assigns public exports and resources to one install boundary', () => {
@@ -201,7 +196,7 @@ test('staged distributions use the real root release identity without developmen
   }
   for (const file of ['dist/act/runtime/index.js', 'dist/project/index.js'])
     await writeFile(path.join(directory, file), 'export {}\n')
-  for (const name of [...platformModules, 'skill-jsts']) {
+  for (const name of platformModules) {
     const source = path.join(root, 'packages', name)
     await mkdir(source, { recursive: true })
     await writeFile(

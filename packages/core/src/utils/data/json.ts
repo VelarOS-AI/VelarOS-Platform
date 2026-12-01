@@ -9,6 +9,8 @@ import type { StableJsonOptions } from '../../types/json.js'
 import { AppError } from '@velaros-ai/core/error'
 import { isArray, isRecord, isUndefined } from './typeGuards.js'
 
+export type { StableJsonOptions } from '../../types/json.js'
+
 /** 环引用占位：指纹与诊断路径遇环降级成占位，不抛断调用方。 */
 const CircularMarker = '[circular]'
 

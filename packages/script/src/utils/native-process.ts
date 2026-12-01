@@ -4,6 +4,7 @@ import { execa } from 'execa'
 
 import { Log } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
+import { nodeProcessControl } from '@velaros-ai/core/process'
 
 import { NodeExecutionLimits } from '../contract/constants.js'
 import type { NodeProcessRequest, NodeProcessResult } from '../types/script.js'
@@ -53,12 +54,10 @@ export function executeNativeNode(
     const stop = () => {
       if (!child.pid) return
       try {
-        process.kill(-child.pid, 'SIGKILL')
+        nodeProcessControl.signalGroup(child.pid, 'SIGKILL')
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
-          cleanupIncomplete = true
-          Log.tag('NodeProcess').caught('无法收束进程组', error)
-        }
+        cleanupIncomplete = true
+        Log.tag('NodeProcess').caught('无法收束进程组', error)
       }
     }
     const receive = (kind: 'stdout' | 'stderr', text: string) => {

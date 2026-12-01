@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 
 import electron from 'electron'
 
-import { isFalse, isNumber, toNullable } from '@velaros-ai/core'
+import { isFalse, isNumber, readBoundedBytes, toNullable } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { BrowserFetchLimits } from '../../contract/constants'
@@ -243,7 +243,6 @@ export class BrowserPageDataEngine extends CdpPageDataEngine implements BrowserP
     const response = await this.fetchResponse(targetUrl, fetchOptions)
 
     const status = response.status
-    let bytes: Buffer
     try {
       abortSignal?.throwIfAborted()
       if (!response.ok) {
@@ -261,48 +260,25 @@ export class BrowserPageDataEngine extends CdpPageDataEngine implements BrowserP
           { url: targetUrl, bytes: contentLength }
         )
       }
-      const chunks: Buffer[] = []
-      let receivedBytes = 0
-      const reader = response.body?.getReader()
-      if (reader) {
-        const cancelReader = (): void => {
-          void reader.cancel(abortSignal?.reason).catch((error) => {
-            this.log.debug('取消资源读取未完成', { error: AppError.from(error).message })
-          })
-        }
-        abortSignal?.addEventListener('abort', cancelReader, { once: true })
-        try {
-          if (abortSignal?.aborted) cancelReader()
-          while (true) {
-            abortSignal?.throwIfAborted()
-            const chunk = await reader.read()
-            abortSignal?.throwIfAborted()
-            if (chunk.done) break
-            receivedBytes += chunk.value.byteLength
-            if (receivedBytes > BrowserFetchLimits.fileBytes) {
-              throw new AppError(
-                'VALIDATION',
-                `资源过大（至少 ${receivedBytes} 字节），超过 ${BrowserFetchLimits.fileBytes} 字节上限。`,
-                undefined,
-                { url: targetUrl, bytes: receivedBytes }
-              )
-            }
-            chunks.push(Buffer.from(chunk.value))
-          }
-        } finally {
-          abortSignal?.removeEventListener('abort', cancelReader)
-          reader.releaseLock()
-        }
-      }
-      bytes = Buffer.concat(chunks, receivedBytes)
     } catch (error) {
-      try {
-        await response.body?.cancel()
-      } catch (cleanupError) {
+      void response.body?.cancel().catch((cleanupError) => {
         this.log.debug('停止资源下载未完成', { error: AppError.from(cleanupError).message })
-      }
+      })
       throw error
     }
+
+    const bytes = response.body
+      ? await readBoundedBytes(response.body, BrowserFetchLimits.fileBytes, {
+          signal: abortSignal,
+          limitError: (receivedBytes) =>
+            new AppError(
+              'VALIDATION',
+              `资源过大（至少 ${receivedBytes} 字节），超过 ${BrowserFetchLimits.fileBytes} 字节上限。`,
+              undefined,
+              { url: targetUrl, bytes: receivedBytes }
+            ),
+        })
+      : new Uint8Array()
 
     abortSignal?.throwIfAborted()
     const artifactPath = await resolveWorkspaceFilePath(

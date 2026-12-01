@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { readRawString, readRawStringScalar, readString } from '../src/utils/unknownJsonRecord.js'
+import { readRawString, readRawStringScalar, readString } from '../src/utils/data/unknownJsonRecord.js'
 
 describe('unknown JSON string readers', () => {
   test('keeps normalized and raw string semantics separate', () => {

@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -62,6 +71,39 @@ test('default text reads respect the declared character limit while explicit lar
     const complete = await f.access.readFile('large.txt', 1, undefined, content.length)
     assert.equal(complete.content, content)
     assert.equal(complete.truncated, false)
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('text windows preserve UTF-8 across chunks and report exact totals and EOF clamping', async () => {
+  const f = await fixture()
+  try {
+    const firstLine = `${'a'.repeat(65_535)}😀\r`
+    const source = `${firstLine}\n\nlast😀`
+    const path = join(f.root, 'window.txt')
+    await writeFile(path, source, 'utf8')
+    assert.equal((await f.access.readFile('window.txt', 1, 1)).content, firstLine)
+    assert.deepEqual(await f.access.readFile('window.txt', 2, 3, 5), {
+      path: await realpath(path),
+      content: '\nlast',
+      startLine: 2,
+      endLine: 3,
+      totalLines: 3,
+      totalChars: source.length,
+      returnedChars: 5,
+      truncated: true,
+      hasMore: true,
+      nextStartLine: null,
+      remainingLines: 0,
+    })
+    const beyondEof = await f.access.readFile('window.txt', 10)
+    assert.equal(beyondEof.startLine, 3)
+    assert.equal(beyondEof.content, 'last😀')
+    await writeFile(path, `${source}\n`, 'utf8')
+    const trailingLine = await f.access.readFile('window.txt', 10)
+    assert.equal(trailingLine.startLine, 4)
+    assert.equal(trailingLine.content, '')
   } finally {
     await f.dispose()
   }

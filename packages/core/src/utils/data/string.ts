@@ -49,3 +49,19 @@ export function takeTail(value: string, maxChars: number): string {
 
   return value.slice(clampToCodePointBoundary(value, value.length - maxChars, 'forward'))
 }
+
+/** 遍历一块解码文本中的行片段，给出 UTF-16 切片范围，以及是否遇到换行。 */
+export function* textLineSpans(
+  chunk: string
+): Iterable<readonly [from: number, to: number, terminated: boolean]> {
+  let from = 0
+  while (from < chunk.length) {
+    const newline = chunk.indexOf('\n', from)
+    if (newline < 0) {
+      yield [from, chunk.length, false]
+      return
+    }
+    yield [from, newline, true]
+    from = newline + 1
+  }
+}

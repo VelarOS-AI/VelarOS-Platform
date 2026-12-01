@@ -116,7 +116,6 @@ assert(
 )
 for (const [name, bundled] of [
   ['script', 'globby'],
-  ['skill-jsts', 'ts-morph'],
   ['velaros', 'mammoth'],
 ]) {
   const manifest = JSON.parse(

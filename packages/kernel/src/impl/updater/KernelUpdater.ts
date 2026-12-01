@@ -348,6 +348,7 @@ export class KernelUpdater implements KernelUpdaterApi {
         fetch: this.fetch,
         signal: options.signal,
       })
+      options.signal?.throwIfAborted()
       const signature = await this.signatureVerifier.verify({
         version,
         target: this.target,
@@ -364,6 +365,7 @@ export class KernelUpdater implements KernelUpdaterApi {
       }
 
       await mkdir(stagedDirectory, { recursive: true, mode: 0o755 })
+      options.signal?.throwIfAborted()
       await this.extractor.extract({
         version,
         target: this.target,
@@ -381,6 +383,7 @@ export class KernelUpdater implements KernelUpdaterApi {
         installedAt: this.now(),
       }
       await writeKernelInstallRecord(stagedDirectory, record)
+      options.signal?.throwIfAborted()
       await rm(destination, { recursive: true, force: true })
       await rename(stagedDirectory, destination)
       return { version, path: destination, installed: true, record }

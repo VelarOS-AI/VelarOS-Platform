@@ -9,6 +9,14 @@ import { createPlatform, currentPlatform } from '../index'
 import { velarosSharedResources } from '../shared-resources'
 
 describe('跨平台兼容层', () => {
+  test('INV-5 原生命令的文件名与参数逐项展示', () => {
+    const command = { file: 'C:\\tool space\\tool.exe', args: ['', 'a\nb', '"quoted"'] }
+    const description = String.raw`"C:\\tool space\\tool.exe" "" "a\nb" "\"quoted\""`
+    for (const platform of ['linux', 'win32'] as const) {
+      expect(createPlatform({ platform }).describeNativeCommand(command)).toBe(description)
+    }
+  })
+
   test('INV-2 在一台机器上按指定平台回答，不看当前进程', () => {
     const windows = createPlatform({
       platform: 'win32',

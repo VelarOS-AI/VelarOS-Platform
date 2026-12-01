@@ -17,7 +17,7 @@
 //  - **只杀自己拉起的**：dispose 杀我们拉起的进程、删我们建的临时目录；只是连上的浏览器（用户自己的 Chrome、早先留下的）绝不关。
 //  - **连接断了就划掉**：用户退出浏览器、socket 断开，那条记录立刻划掉（我们拉起的顺手收尸），下次 launch 重连或重新拉起。
 //  - **不改用户自己 Chrome 的下载行为**：下载目录只设在我们自己配置目录上的浏览器上；设了是整个浏览器上下文的事。
-import { execFileSync as defaultExecFileSync, spawn as defaultSpawn } from 'node:child_process'
+import { spawn as defaultSpawn } from 'node:child_process'
 import { existsSync as defaultExistsSync } from 'node:fs'
 import {
   mkdtemp as defaultMkdtemp,
@@ -31,6 +31,7 @@ import { join } from 'node:path'
 import { isPresent } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { Log } from '@velaros-ai/core/logger'
+import { nodeProcessControl, type NodeProcessControlApi } from '@velaros-ai/core/process'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
 import { ExternalBrowserUnavailableReason } from '../../contract/constants.js'
@@ -56,7 +57,6 @@ import { buildLaunchArgs, formatChromeEarlyExitMessage } from '../../utils/cdp/l
 import { captureChromeStderr } from '../../utils/cdp/launcher'
 import { BrowserTuning } from '../../utils/tuning'
 
-import { BrowserPlatformCompatibility } from './BrowserPlatformCompatibility'
 import { CdpBrowserConnection, type CdpBrowserConnectionApi } from './CdpBrowserConnection'
 import { CdpBrowserPageDriver } from './CdpBrowserPageDriver'
 
@@ -74,10 +74,8 @@ export interface CdpExternalBrowserLauncherDependencies {
   rm?: LooseOptional<(path: string, options: { recursive: true; force: true }) => Promise<void>>
   /** 拉起之前删掉上一次留下的调试端口文件。 */
   unlink?: LooseOptional<(path: string) => Promise<void>>
-  /** 给进程（组）发信号。 */
-  processKill?: LooseOptional<(pid: number, signal?: NodeJS.Signals | number) => boolean>
-  /** Windows 上杀进程树。 */
-  execFileSync?: LooseOptional<typeof defaultExecFileSync>
+  /** 给自有进程树发信号。 */
+  signalTree?: LooseOptional<NodeProcessControlApi['signalTree']>
   /** 轮询之间等一会儿。 */
   sleep?: LooseOptional<(ms: number) => Promise<void>>
   /** 造 WebSocket；不给用运行环境的 WebSocket。 */
@@ -121,8 +119,7 @@ class CdpExternalBrowserLauncher implements CdpExternalBrowserLauncherApi {
   private readonly readFile: (path: string, encoding: 'utf8') => Promise<string>
   private readonly rm: (path: string, options: { recursive: true; force: true }) => Promise<void>
   private readonly unlink: (path: string) => Promise<void>
-  private readonly processKill: (pid: number, signal?: NodeJS.Signals | number) => boolean
-  private readonly execFileSync: typeof defaultExecFileSync
+  private readonly signalTree: NodeProcessControlApi['signalTree']
   private readonly sleep: (ms: number) => Promise<void>
   private readonly createSocket: LooseOptional<(url: string) => CdpWebSocketLike>
   private readonly homedir: () => string
@@ -145,8 +142,8 @@ class CdpExternalBrowserLauncher implements CdpExternalBrowserLauncherApi {
     this.readFile = dependencies.readFile ?? defaultReadFile
     this.rm = dependencies.rm ?? defaultRm
     this.unlink = dependencies.unlink ?? defaultUnlink
-    this.processKill = dependencies.processKill ?? process.kill
-    this.execFileSync = dependencies.execFileSync ?? defaultExecFileSync
+    this.signalTree =
+      dependencies.signalTree ?? nodeProcessControl.signalTree.bind(nodeProcessControl)
     this.sleep =
       dependencies.sleep ?? ((ms) => TimerScope.sleep(ms, { label: 'cdpExternalBrowser.poll' }))
     this.createSocket = dependencies.createSocket
@@ -377,7 +374,7 @@ class CdpExternalBrowserLauncher implements CdpExternalBrowserLauncherApi {
       })
     } catch (error) {
       connection?.dispose()
-      this.disposeLaunchedBrowser(
+      await this.disposeLaunchedBrowser(
         child,
         temporaryUserDataDir,
         platform,
@@ -419,19 +416,22 @@ class CdpExternalBrowserLauncher implements CdpExternalBrowserLauncherApi {
     this.browsers.delete(url)
     const pages = this.browserPages.get(browser)
     for (const driver of [...(pages?.drivers ?? [])]) driver.dispose()
-    const closeBrowser = (): void => {
+    const closeBrowser = async (): Promise<void> => {
       this.browserPages.delete(browser)
       browser.connection.dispose()
       if (browser.child)
-        this.disposeLaunchedBrowser(browser.child, browser.temporaryUserDataDir, browser.platform)
+        await this.disposeLaunchedBrowser(
+          browser.child,
+          browser.temporaryUserDataDir,
+          browser.platform
+        )
     }
-    if (pages?.pending.size)
-      void Promise.allSettled([...pages.pending])
-        .then(closeBrowser)
-        .catch((error) => {
-          this.log.error('页面排空后的外部浏览器释放失败', { error: AppError.from(error).message })
-        })
-    else closeBrowser()
+    const closing = pages?.pending.size
+      ? Promise.allSettled([...pages.pending]).then(closeBrowser)
+      : closeBrowser()
+    void closing.catch((error) => {
+      this.log.error('外部浏览器释放失败', { error: AppError.from(error).message })
+    })
   }
 
   private requireBrowserPages(browser: CdpExternalBrowserLauncherBrowser): {
@@ -554,7 +554,7 @@ class CdpExternalBrowserLauncher implements CdpExternalBrowserLauncherApi {
 
     while (Date.now() <= deadline) {
       assertSpawn()
-      if (isPresent(child.exitCode)) {
+      if (nodeProcessControl.hasExited(child)) {
         await this.sleep(0)
         throw new AppError('EXECUTION_FAILED', formatChromeEarlyExitMessage(child, stderr))
       }
@@ -584,70 +584,56 @@ class CdpExternalBrowserLauncher implements CdpExternalBrowserLauncherApi {
     }
   }
 
-  private disposeLaunchedBrowser(
+  private async disposeLaunchedBrowser(
     child: Nullable<CdpExternalBrowserChildProcess>,
     tempUserDataDir: Nullable<string>,
     platform: NodeJS.Platform,
     failedToSpawn = false
-  ): void {
+  ): Promise<void> {
     // 进程已经退了就不再发信号：pid 可能已经被别的进程重用。
-    const running =
-      child !== null && !failedToSpawn && !isPresent(child.exitCode) && !isPresent(child.signalCode)
-    if (child && !child.killed && running) {
-      const killedProcessGroup = this.killLaunchedBrowserProcessGroup(child, platform)
-      if (!killedProcessGroup) {
-        child.kill('SIGTERM')
-      }
-    }
-    if (!tempUserDataDir) return
-
-    const remove = (): void => {
-      void this.rm(tempUserDataDir, { recursive: true, force: true }).catch((error) => {
-        this.log.debug('临时配置目录没删掉', {
-          path: tempUserDataDir,
-          error: AppError.from(error).message,
+    const running = child !== null && !failedToSpawn && !nodeProcessControl.hasExited(child)
+    if (tempUserDataDir) {
+      const remove = (): void => {
+        void this.rm(tempUserDataDir, { recursive: true, force: true }).catch((error) => {
+          this.log.debug('临时配置目录没删掉', {
+            path: tempUserDataDir,
+            error: AppError.from(error).message,
+          })
         })
-      })
+      }
+      // 先登记退出监听，等 Chrome 释放配置目录后再删除。
+      if (running && child.once) child.once('exit', remove)
+      else remove()
     }
-    // Chrome 退出途中还在往配置目录里写：等它退了再删，当场删会删不干净。
-    if (running && child?.once) child.once('exit', remove)
-    else remove()
+    if (child && !child.killed && running) {
+      await this.stopLaunchedBrowser(child, platform)
+    }
   }
 
-  private killLaunchedBrowserProcessGroup(
+  private async stopLaunchedBrowser(
     child: CdpExternalBrowserChildProcess,
     platform: NodeJS.Platform
-  ): boolean {
+  ): Promise<void> {
     const pid = child.pid
-    if (!isPresent(pid) || !Number.isInteger(pid) || pid <= 0) return false
-
-    if (platform === 'win32') {
-      const commandSpec = new BrowserPlatformCompatibility(platform).getProcessTreeKillCommandSpec(
-        pid,
-        'SIGTERM'
-      )
-      if (!commandSpec) return false
-
+    if (isPresent(pid)) {
       try {
-        this.execFileSync(commandSpec.file, commandSpec.args, { stdio: 'ignore' })
-        return true
+        if (await this.signalTree(pid, 'SIGTERM', { platform })) return
       } catch (error) {
-        this.log.debug('清理 Windows 外部浏览器进程树失败，回退到主进程 kill', {
+        this.log.debug('清理外部浏览器进程树失败', {
           pid,
           error: AppError.from(error).message,
         })
-        return false
       }
     }
 
+    if (nodeProcessControl.hasExited(child)) return
     try {
-      return this.processKill(-pid, 'SIGTERM')
+      child.kill('SIGTERM')
     } catch (error) {
-      this.log.debug('清理外部浏览器进程组失败，回退到主进程 kill', {
+      this.log.debug('清理外部浏览器主进程失败', {
         pid,
         error: AppError.from(error).message,
       })
-      return false
     }
   }
 }

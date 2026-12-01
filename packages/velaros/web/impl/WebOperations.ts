@@ -190,7 +190,10 @@ export class WebOperations implements WebOperationsApi {
         signal
       )
       if (!response.ok) {
-        await response.body?.cancel()
+        void response.body?.cancel().catch((error: unknown) => {
+          log.debug('搜索接口响应体关闭失败', { error })
+        })
+        signal.throwIfAborted()
         const hint =
           response.status === 401 || response.status === 403
             ? '请检查设置中的 API Key'

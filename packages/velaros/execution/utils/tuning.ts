@@ -45,10 +45,6 @@ export const ShellTuning = Object.freeze({
     spawnTimeoutMs: 2_000,
     /** 伪终端没有公开握手事件时，核对其有效 PID 的间隔毫秒数。 */
     spawnPollMs: 10,
-    /** 进程控制用的短命令（查进程启动时刻等）的超时毫秒数。 */
-    controlTimeoutMs: 2_000,
-    /** 进程控制用的短命令最多收多少字节的输出。 */
-    controlOutputBytes: 32 * 1024,
   }),
   /** shell 选择与自检：ShellResolver。 */
   shell: Object.freeze({

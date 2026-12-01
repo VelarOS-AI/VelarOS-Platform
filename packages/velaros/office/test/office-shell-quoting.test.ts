@@ -3,9 +3,10 @@ import { stat } from 'node:fs/promises'
 
 import { describe, expect, test } from 'bun:test'
 
+import { currentPlatform } from '@velaros-ai/core/platform'
+
 import { officeConverters } from '../impl/operations/OfficeConverters'
 import type { OfficeNativeCommand, OfficeOperationContext } from '../index'
-import { describeOfficeNativeCommand } from '../utils/commands'
 import { buildLatexCompileCommands } from '../utils/pdf/latex'
 
 describe('Office 命令描述串', () => {
@@ -14,7 +15,7 @@ describe('Office 命令描述串', () => {
       file: '/Applications/LibreOffice.app/Contents/MacOS/soffice',
       args: ["中文 O'Brien", '$HOME `printf injected` $(printf injected)', 'a"b\\c'],
     }
-    const described = describeOfficeNativeCommand(command)
+    const described = currentPlatform.describeNativeCommand(command)
 
     expect(described).toBe(
       '"/Applications/LibreOffice.app/Contents/MacOS/soffice" "中文 O\'Brien" "$HOME `printf injected` $(printf injected)" "a\\"b\\\\c"'
@@ -133,7 +134,7 @@ describe('Office native process bridge', () => {
       abortSignal: new AbortController().signal,
       office: {
         runCommand: async (native: OfficeNativeCommand, options: { description: string }) => {
-          expect(options.description).toBe(describeOfficeNativeCommand(native))
+          expect(options.description).toBe(currentPlatform.describeNativeCommand(native))
           expect(native).toEqual(nativeCommand)
           const result = spawnSync(native.file, native.args, { encoding: 'utf8' })
           return {

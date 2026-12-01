@@ -14,7 +14,6 @@ VelarOS Platform is a flat Bun workspace with nine published packages. `velaros.
 | `packages/agent`      | ActLoop, durable ActRunService and bounded AgentSupervisor                                           |
 | `packages/velaros`    | Runtime assembly, model tools, system operations and domain capability implementations               |
 | `packages/agent-lab`  | Deterministic and real-model evaluation infrastructure                                               |
-| `packages/skill-jsts` | Installable JavaScript and TypeScript Skill with a fixed package environment                         |
 
 Velaros composes Agent, Context, Script, Model and Kernel through their public contracts. Agent consumes Model, Context and Kernel contracts; protocol decoding, execution and context preparation enter through its injected ports. These lower layers do not import Velaros. Core remains below domain runtimes.
 

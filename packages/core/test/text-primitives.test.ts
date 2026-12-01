@@ -3,10 +3,10 @@ import { describe, expect, test } from 'bun:test'
 import { AppError, createAbortError, createTimeoutError } from '../src/error.js'
 import { Result } from '../src/result.js'
 import { isString } from '../src/utils/data/typeGuards.js'
-import { readErrnoCode } from '../src/utils/errors.js'
-import { stableStringify } from '../src/utils/json.js'
-import { optionalWhen } from '../src/utils/optionalWhen.js'
-import { clampToCodePointBoundary, takeTail, truncate } from '../src/utils/string.js'
+import { readErrnoCode } from '../src/utils/data/errors.js'
+import { stableStringify } from '../src/utils/data/json.js'
+import { optionalWhen } from '../src/utils/data/optionalWhen.js'
+import { clampToCodePointBoundary, takeTail, truncate } from '../src/utils/data/string.js'
 
 /** 是否含孤立代理项（`String.prototype.isWellFormed` 要 ES2024 的 lib，这里就地判定）。 */
 function hasLoneSurrogate(text: string): boolean {

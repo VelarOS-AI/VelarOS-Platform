@@ -14,7 +14,7 @@ VelarOS Desktop 是首款真实产品、桌面 Shell 和 reference integration�
 
 ## 仓库结构
 
-VelarOS Platform 包含 9 个 package workspace，各自独立发布。公开包各自遵循 semver，
+VelarOS Platform 包含 8 个 package workspace，各自独立发布。公开包各自遵循 semver，
 并通过统一的 `velaros.platform` 代号声明跨包兼容性。
 
 | 领域 | 包 |
@@ -25,14 +25,13 @@ VelarOS Platform 包含 9 个 package workspace，各自独立发布。公开包
 | 能力公共件 | `@velaros-ai/script`、`@velaros-ai/context`、`@velaros-ai/velaros` |
 | 模型供应方 | `@velaros-ai/model` |
 | 评测 | `@velaros-ai/agent-lab` |
-| 可安装 JS/TS Skill | `@velaros-ai/skill-jsts` |
 
 根 `package.json` 中的包清单是机械核对的身份单源。公开 API 以包 manifest 和包 README 为准；架构与协议裁决归本仓 `docs/` 所有。
 
 ## 环境要求
 
 - [Bun](https://bun.sh/) 1.4.3
-- 完整工作区（含 JS/TS Skill）要求 Node.js 22.15 或更新版本；当前 Windows 核验使用 Node.js 24.22.0。默认 SQLite 适配器单独要求 Node.js 22.13 或更新版本。
+- 完整工作区要求 Node.js 24.22.0 或更新版本。默认 SQLite 适配器单独要求 Node.js 22.13 或更新版本。
 - 单包消费者还需遵守各包 engines 及宿主依赖要求
 
 ## 开发

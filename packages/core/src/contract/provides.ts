@@ -9,6 +9,8 @@ export type { FileSecretBoxApi, FileSecretBoxOptions } from '../impl/FileSecretB
 export { createFileSecretBox } from '../impl/FileSecretBox.js'
 export type { KeyedSerialQueueApi } from '../impl/KeyedSerialQueue.js'
 export { createKeyedSerialQueue } from '../impl/KeyedSerialQueue.js'
+export type { NodeProcessControlApi } from '../impl/NodeProcessControl.js'
+export { nodeProcessControl } from '../impl/NodeProcessControl.js'
 export { TimerScope } from '../impl/TimerScope.js'
 export type { AppErrorOptions, ErrorCode, ErrorContext, SerializedError } from '../types/error.js'
 export type { FetchTimeoutOptions, FetchTransport } from '../types/fetch.js'
@@ -19,6 +21,7 @@ export type {
   AtomicTextFileWriteOptions,
 } from '../types/file-persistence.js'
 export type { StableJsonOptions } from '../types/json.js'
+export type { ReadBoundedBytesOptions } from '../types/streams.js'
 export type {
   DebouncedTimerCallback,
   TimerHost,
@@ -41,7 +44,13 @@ export { clamp, clampRounded } from '../utils/data/number.js'
 export { optionalWhen, optionalWhenLazy } from '../utils/data/optionalWhen.js'
 export { Result } from '../utils/data/result.js'
 export { shortReferenceId } from '../utils/data/shortReferenceId.js'
-export { clampToCodePointBoundary, isBlank, takeTail, truncate } from '../utils/data/string.js'
+export {
+  clampToCodePointBoundary,
+  isBlank,
+  takeTail,
+  textLineSpans,
+  truncate,
+} from '../utils/data/string.js'
 export { unifiedLineDiff } from '../utils/data/textDiff.js'
 export {
   isArray,
@@ -100,4 +109,7 @@ export {
   writeTextFileAtomicallySync,
 } from '../utils/io/FilePersistence.js'
 export { resolveRealPath } from '../utils/io/RealPath.js'
+export { readBoundedBytes } from '../utils/io/readBoundedBytes.js'
 export { waitWithSignal } from '../utils/io/waitWithSignal.js'
+export type { SystemProxyTransportApi } from '../impl/SystemProxyTransport.js'
+export { SystemProxyTransport } from '../impl/SystemProxyTransport.js'

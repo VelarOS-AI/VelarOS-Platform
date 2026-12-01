@@ -14,7 +14,7 @@ The source code is licensed under the [Apache License 2.0](LICENSE).
 
 ## Repository structure
 
-VelarOS Platform has 9 package workspaces, published independently. Published
+VelarOS Platform has 8 package workspaces, published independently. Published
 packages declare a shared `velaros.platform` generation for cross-package compatibility.
 
 | Domain | Packages |
@@ -25,7 +25,6 @@ packages declare a shared `velaros.platform` generation for cross-package compat
 | Shared capability foundations | `@velaros-ai/script`, `@velaros-ai/context`, `@velaros-ai/velaros` |
 | Model providers | `@velaros-ai/model` |
 | Evaluation | `@velaros-ai/agent-lab` |
-| Installable JS/TS Skill | `@velaros-ai/skill-jsts` |
 
 Language services are part of `@velaros-ai/velaros/project`. The `velaros` CLI is maintained in VelarOS-Termel; UI and component-library in VelarOS-UI; document-renderer in VelarOS-Desktop.
 
@@ -38,7 +37,7 @@ decisions live in this repository's `docs/` tree.
 ## Requirements
 
 - [Bun](https://bun.sh/) 1.4.3
-- Node.js 22.15 or newer for the complete workspace, including the JS/TS Skill; Node.js 24.22.0 is the current Windows verification environment. The SQLite adapter alone requires Node.js 22.13 or newer.
+- The complete workspace requires Node.js 24.22.0 or newer. The standalone SQLite adapter requires Node.js 22.13 or newer.
 - Individual consumers must also follow each package’s engines and host dependencies
 
 ## Development

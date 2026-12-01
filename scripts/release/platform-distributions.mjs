@@ -42,7 +42,7 @@ export const platformDistributions = Object.freeze({
       'skills',
       'act/bridge',
     ]),
-    modules: Object.freeze(['skill-jsts']),
+    modules: Object.freeze([]),
     resources: Object.freeze([
       'computer/runtime',
       'office/vendor',

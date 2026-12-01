@@ -4,6 +4,7 @@ export * from './error.js'
 export { Log } from './logger/index.js'
 export * from './result.js'
 export type { StableJsonOptions } from './types/json.js'
+export type { ReadBoundedBytesOptions } from './types/streams.js'
 export type { VelarosRuntimeTypeGuardName, VelarTypeGuards } from './types/type-guards.js'
 export { compact, first, isEmpty, last, sum, unique } from './utils/data/array.js'
 export { readErrnoCode } from './utils/data/errors.js'
@@ -13,7 +14,13 @@ export { mapDefined } from './utils/data/mapDefined.js'
 export { toNullable, toOptional } from './utils/data/nullish.js'
 export { clamp } from './utils/data/number.js'
 export { optionalWhen, optionalWhenLazy } from './utils/data/optionalWhen.js'
-export { clampToCodePointBoundary, isBlank, takeTail, truncate } from './utils/data/string.js'
+export {
+  clampToCodePointBoundary,
+  isBlank,
+  takeTail,
+  textLineSpans,
+  truncate,
+} from './utils/data/string.js'
 export { unifiedLineDiff } from './utils/data/textDiff.js'
 export {
   isArray,
@@ -42,4 +49,6 @@ export {
   TypeGuards,
   VelarosTypeGuardName,
 } from './utils/data/typeGuards.js'
+export { readBoundedBytes } from './utils/io/readBoundedBytes.js'
 export { waitWithSignal } from './utils/io/waitWithSignal.js'
+export { type SystemProxyTransportApi, SystemProxyTransport } from './impl/SystemProxyTransport.js'

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
 
-import { isEmpty, isUndefined, mapDefined, optionalWhen } from '@velaros-ai/core'
+import { isEmpty, isUndefined, mapDefined, optionalWhen, textLineSpans } from '@velaros-ai/core'
 import { textCodec, textFileIo } from '@velaros-ai/core/text-files'
 import type { TextChunk, TextEncoding } from '@velaros-ai/core/text-files/contracts'
 
@@ -318,10 +318,7 @@ export async function readTextLineWindow(
   let hasMore = false
   let totalLines: Optional<number>
   outer: for await (const part of readProjectTextChunks(absPath, encoding)) {
-    let from = 0
-    while (from < part.content.length) {
-      const newline = part.content.indexOf('\n', from)
-      const end = newline < 0 ? part.content.length : newline
+    for (const [from, end, terminated] of textLineSpans(part.content)) {
       if (currentLine >= startLine) {
         const text = part.content.slice(from, end)
         pieces.push(text)
@@ -331,14 +328,14 @@ export async function readTextLineWindow(
           range.endLine !== currentLine ||
           isUndefined(range.endColumn) ||
           currentColumn + text.length >= range.endColumn ||
-          newline >= 0
+          terminated
         if (outputLength >= outputLimit && endColumnKnown) {
           hasMore = true
           break outer
         }
       }
       currentColumn += end - from
-      if (newline < 0) break
+      if (!terminated) break
       if (currentLine >= requestedEndLine) {
         hasMore = true
         break outer
@@ -349,7 +346,6 @@ export async function readTextLineWindow(
       }
       currentLine += 1
       currentColumn = 1
-      from = newline + 1
     }
   }
   if (!hasMore) totalLines = currentLine

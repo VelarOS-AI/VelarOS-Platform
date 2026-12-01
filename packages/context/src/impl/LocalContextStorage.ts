@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite'
 
 import { isEmpty, isFalse, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
+import { nodeProcessControl } from '@velaros-ai/core/process'
 import { shortReferenceId } from '@velaros-ai/core/utils/shortReferenceId'
 
 import { ContextLimits } from '../contract/constants.js'
@@ -51,12 +52,9 @@ export class LocalContextStorage implements ContextStorage {
       identity.pid! <= 0
     )
       return
-    try {
-      process.kill(identity.pid!, 0)
-      return true
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === 'ESRCH' ? false : undefined
-    }
+    const { status } = nodeProcessControl.probePid(identity.pid!)
+    if (status === 'present') return true
+    if (status === 'missing') return false
   }
   /** 同连接的独立持久对象空间。 */
   public readonly stores: StoreStorage

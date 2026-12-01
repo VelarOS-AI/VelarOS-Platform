@@ -6,6 +6,11 @@ export const CoreErrorMessages = Object.freeze({
   invalidFetchTimeout: 'Fetch timeout must be a finite non-negative number',
 } as const)
 
+/** Core 的 Node 进程控制入口读取的系统环境变量。 */
+export const CoreEnvironmentVariables = Object.freeze({
+  systemRoot: { name: 'SystemRoot', purpose: 'Windows 系统工具所在的系统目录。' },
+})
+
 /** 可作为条件输入的类型守卫名称。 */
 export const VelarosRuntimeTypeGuardNames = Object.freeze([
   'isNull',

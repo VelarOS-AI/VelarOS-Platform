@@ -1111,76 +1111,11 @@ test('INV-6 旧安装索引明确拒绝，不转换或覆盖原文件', async ()
   expect(await readFile(path, 'utf8')).toBe(bytes)
 })
 
-test('INV-7 内置 Skill 与安装包共用选择和租约，JS/TS 包按需公开', async () => {
-  const f = await fixture(undefined, true)
-  const installed = await f.registry.list()
-  expect(installed.map((item) => item.manifest.name).sort()).toEqual(
-    Object.values(BuiltinSkillNames).sort()
-  )
-  expect(installed.every((item) => item.builtin)).toBe(true)
-  const base = await f.registry.acquire()
-  expect(base.environment.packages).toHaveLength(0)
-  await base.release()
-  const selected = skillComposition.select(installed, [], [BuiltinSkillNames.jsts])
-  const lease = await f.registry.acquire(selected)
-  expect(lease.skills[0]!.grants).toEqual(['project:language:jsts'])
-  await f.registry.assertGranted(
-    BuiltinSkillNames.jsts,
-    lease.skills[0]!.generation,
-    'project:language:jsts'
-  )
-  expect(lease.environment.packages.map((pkg) => pkg.name).sort()).toEqual([
-    '@ast-grep/napi',
-    '@playwright/test',
-    'jsonc-parser',
-    'prettier',
-    'ts-morph',
-    'typescript',
-  ])
-  const runner = createNodeCodeRunner({
-    ...(await nodeOptions(f.root)),
-    runtime: lease.environment,
-  })
-  const result = await runner.run(
-    {
-      source: `
-    import {Project} from 'ts-morph'; import ts from 'typescript'; import {format} from 'prettier';
-    import {modify,applyEdits} from 'jsonc-parser'; import {parse,Lang} from '@ast-grep/napi';
-    import {test} from '@playwright/test';
-    const project = new Project({useInMemoryFileSystem:true});
-    const a=project.createSourceFile('/a.ts','export const answer = 42');
-    const b=project.createSourceFile('/b.ts',"import {answer} from './a'; console.log(answer)");
-    a.getVariableDeclarationOrThrow('answer').rename('total');
-    const config='{// keep\\n"value":1}';
-    export default { code:b.getFullText(), compiled:ts.transpileModule('const n:number=42;',{}).outputText, formatted:await format('const n:number=42',{parser:'typescript',semi:false}), config:applyEdits(config,modify(config,['value'],2,{})), matches:parse(Lang.TypeScript,'call(42)').root().findAll('call($A)').length, playwright:typeof test};
-  `,
-      modules: {},
-      blobs: {},
-      operations: {},
-      input: null,
-      mode: 'execute',
-      timeoutMs: 10000,
-    },
-    async () => {
-      throw new Error('unexpected call')
-    },
-    () => {}
-  )
-  expect(result.ok).toBe(true)
-  expect(result.value).toMatchObject({
-    code: "import {total} from './a'; console.log(total)",
-    compiled: 'var n = 42;\n',
-    formatted: 'const n: number = 42\n',
-    matches: 1,
-    playwright: 'function',
-  })
-  expect(JSON.stringify(result.value)).toContain('keep')
-  await lease.release()
-})
-
 test('INV-7 内置身份不能被安装替换或删除，缺失宿主绑定显式失败', async () => {
   const f = await fixture(undefined, true)
   const records = await f.registry.list()
+  expect(records.map((record) => record.manifest.name)).toEqual([BuiltinSkillNames.browser])
+  expect(records[0]!.builtin).toBe(true)
   await expect(f.registry.remove(BuiltinSkillNames.browser)).rejects.toMatchObject({
     code: 'PERMISSION',
   })
@@ -1191,6 +1126,8 @@ test('INV-7 内置身份不能被安装替换或删除，缺失宿主绑定显�
   const lease = await f.registry.acquire(
     skillComposition.select(records, [], [BuiltinSkillNames.browser])
   )
+  expect(lease.skills.map((skill) => skill.manifest.name)).toEqual([BuiltinSkillNames.browser])
+  expect(lease.environment.packages).toHaveLength(0)
   await expect(
     skillCapabilityModules.create({ registry: f.registry, lease, node: await nodeOptions(f.root) })
   ).rejects.toMatchObject({ code: 'UNAVAILABLE' })

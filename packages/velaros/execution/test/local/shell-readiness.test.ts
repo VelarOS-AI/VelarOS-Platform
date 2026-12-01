@@ -3,13 +3,12 @@ import { win32 } from 'node:path'
 
 import { describe, expect, test } from 'bun:test'
 
-import { createPlatform } from '@velaros-ai/core/platform'
+import { createPlatform, currentPlatform } from '@velaros-ai/core/platform'
 
 import { shellResolver } from '../../impl/local/ShellResolver.js'
 import { ShellUnavailableError } from '../../impl/local/ShellUnavailableError.js'
 import {
   buildNativeCommandSpec,
-  describeNativeCommand,
   detectAvailableShells,
   replaceEnvironment,
 } from '../../utils/shells.js'
@@ -137,7 +136,9 @@ describe('Windows shell readiness and fallback', () => {
     const batch = buildNativeCommandSpec({ file: 'C:\\Tools\\npm.cmd', args: ['--version'] }, shell)
     expect(batch.file).toBe(cmd)
     expect(batch.windowsVerbatimArguments).toBe(true)
-    expect(describeNativeCommand({ file: plan.file, args })).toContain('"/container/path"')
+    expect(currentPlatform.describeNativeCommand({ file: plan.file, args })).toContain(
+      '"/container/path"'
+    )
   })
 
   test('writing a refreshed Windows environment back keeps the shell the host chose', () => {

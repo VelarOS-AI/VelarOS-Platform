@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { expect, test } from 'bun:test'
 
 import { AppError } from '../src/error.js'
-import { fetchWithTimeout } from '../src/utils/fetchWithTimeout.js'
+import { fetchWithTimeout } from '../src/utils/io/fetchWithTimeout.js'
 
 for (const status of [200, 503]) {
   test(`deadline includes a stalled ${status} response body and closes the request`, async () => {

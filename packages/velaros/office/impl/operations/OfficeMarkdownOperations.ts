@@ -8,6 +8,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 
+import { currentPlatform } from '@velaros-ai/core/platform'
+
 import { OfficeMarkItDownInputExtensions } from '../../contract/constants.js'
 import type { OfficeOperationContext } from '../../contract/requires.js'
 import type {
@@ -15,7 +17,7 @@ import type {
   OfficeMarkdown,
   OfficeMarkdownInput,
 } from '../../types/office.js'
-import { buildMarkItDownCommand, describeOfficeNativeCommand } from '../../utils/commands.js'
+import { buildMarkItDownCommand } from '../../utils/commands.js'
 import { conversionFailedError, markItDownUnavailableError } from '../../utils/errors.js'
 import { truncateMarkdown } from '../../utils/markdown.js'
 import { writeOfficeFile } from '../../utils/paths.js'
@@ -90,7 +92,7 @@ export class OfficeMarkdownOperations implements OfficeMarkdownOperationsApi {
     const commandResult = await input.ctx.office.runCommand(
       nativeCommand,
       {
-        description: describeOfficeNativeCommand(nativeCommand),
+        description: currentPlatform.describeNativeCommand(nativeCommand),
         cwd: this.workspace.rootPath(input.ctx),
         timeoutMs: OfficeTuning.command.markItDownTimeoutMs,
         maxOutputChars: input.maxChars + OfficeTuning.markdown.stdoutHeadroomChars,
@@ -138,7 +140,7 @@ export class OfficeMarkdownOperations implements OfficeMarkdownOperationsApi {
       const commandResult = await input.ctx.office.runCommand(
         nativeCommand,
         {
-          description: describeOfficeNativeCommand(nativeCommand),
+          description: currentPlatform.describeNativeCommand(nativeCommand),
           cwd: this.workspace.rootPath(input.ctx),
           timeoutMs: OfficeTuning.command.markItDownTimeoutMs,
           maxOutputChars: OfficeTuning.command.outputChars,

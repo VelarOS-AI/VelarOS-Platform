@@ -31,8 +31,7 @@
       "foundations": [
         "script",
         "velaros",
-        "context",
-        "skill-jsts"
+        "context"
       ],
       "model": [
         "model"

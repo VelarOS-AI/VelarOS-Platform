@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
 
-import { isArray, isPlainObject, isString } from '@velaros-ai/core'
+import { isArray, isPlainObject, isString, readBoundedBytes } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
@@ -118,25 +118,14 @@ export class MediaGeneration implements MediaGenerationApi {
   }
 
   private async readBytes(response: Response, signal: AbortSignal): Promise<Uint8Array> {
-    const reader = response.body?.getReader()
-    if (!reader) throw new AppError('PROTOCOL', '媒体服务返回了空文件。')
-    const chunks: Uint8Array[] = []
-    let size = 0
+    if (!response.body) throw new AppError('PROTOCOL', '媒体服务返回了空文件。')
     const maxBytes =
       this.kind === 'video' ? MediaGeneration.MaxVideoBytes : MediaGeneration.MaxImageOrAudioBytes
-    try {
-      for (;;) {
-        signal.throwIfAborted()
-        const { done, value } = await reader.read()
-        if (done) break
-        size += value.byteLength
-        if (size > maxBytes) throw new AppError('LIMIT', '生成文件超过大小限制。')
-        chunks.push(value)
-      }
-    } finally {
-      await reader.cancel()
-    }
-    if (!size) throw new AppError('PROTOCOL', '媒体服务返回了空文件。')
-    return Buffer.concat(chunks, size)
+    const bytes = await readBoundedBytes(response.body, maxBytes, {
+      signal,
+      limitError: () => new AppError('LIMIT', '生成文件超过大小限制。'),
+    })
+    if (!bytes.byteLength) throw new AppError('PROTOCOL', '媒体服务返回了空文件。')
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   }
 }

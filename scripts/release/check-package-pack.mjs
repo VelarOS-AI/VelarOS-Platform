@@ -77,7 +77,7 @@ const requiredPackageFiles = new Map([
         )
       ),
       ...skillResourceFiles,
-      'package/dist/skills/contract/surface.js',
+      'package/dist/features/contract/surface.js',
       'package/browser/vendor/devtools-performance-engine/devtoolsPerformanceEngine.mjs',
     ],
   ],

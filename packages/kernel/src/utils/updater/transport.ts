@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { isNotUndefined, isNull } from '@velaros-ai/core'
+import { readBoundedBytes } from '@velaros-ai/core'
 
 import type { KernelFetch } from '../../contract/requires'
 import { KernelUpdaterError } from '../errors'
@@ -35,17 +35,19 @@ export const nodeKernelFetch: KernelFetch = async (request) => {
       redirect: 'follow',
       signal: request.signal,
     })
-    return { status: response.status, body: readWebStream(response.body) }
+    return { status: response.status, body: response.body ?? EmptyResponseBody }
   }
 
   const path = toLocalPath(request.url)
+  request.signal?.throwIfAborted()
   try {
     await stat(path)
   } catch (error) {
     if (!isNodeError(error, 'ENOENT')) throw error
     return { status: 404, body: EmptyResponseBody }
   }
-  return { status: 200, body: createReadStream(path) }
+  request.signal?.throwIfAborted()
+  return { status: 200, body: createReadStream(path, { signal: request.signal }) }
 }
 
 /** 把一个来源整份读成文本；状态码不是 2xx、读不动或超过体积上限都抛 MANIFEST_UNREACHABLE。 */
@@ -63,19 +65,16 @@ export async function fetchKernelText(
     )
   }
 
-  const chunks: Uint8Array[] = []
-  let size = 0
   try {
-    for await (const chunk of response.body) {
-      size += chunk.byteLength
-      if (size > MaximumKernelManifestBytes) {
-        throw new KernelUpdaterError('MANIFEST_UNREACHABLE', '内核更新清单超过了允许的最大体积', {
+    const bytes = await readBoundedBytes(response.body, MaximumKernelManifestBytes, {
+      signal,
+      limitError: () =>
+        new KernelUpdaterError('MANIFEST_UNREACHABLE', '内核更新清单超过了允许的最大体积', {
           url,
           expected: String(MaximumKernelManifestBytes),
-        })
-      }
-      chunks.push(chunk)
-    }
+        }),
+    })
+    return new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
   } catch (error) {
     throw error instanceof KernelUpdaterError
       ? error
@@ -86,7 +85,6 @@ export async function fetchKernelText(
           { cause: error }
         )
   }
-  return Buffer.concat(chunks).toString('utf8')
 }
 
 /** 把一个来源折成本机路径；`file:` URL 与绝对路径都认，别的协议抛 DOWNLOAD_FAILED。 */
@@ -96,21 +94,4 @@ function toLocalPath(source: string): string {
   throw new KernelUpdaterError('DOWNLOAD_FAILED', `"${source}" 用了不支持的内核制品 URL 协议`, {
     url: source,
   })
-}
-
-/** 把 Web 的 ReadableStream 转成按块产出的异步迭代器；流为空时一个块都不产。 */
-async function* readWebStream(
-  stream: Nullable<ReadableStream<Uint8Array>>
-): AsyncGenerator<Uint8Array> {
-  if (isNull(stream)) return
-  const reader = stream.getReader()
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (isNotUndefined(value)) yield value
-    }
-  } finally {
-    reader.releaseLock()
-  }
 }

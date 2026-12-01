@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { shortReferenceId } from '../src/utils/shortReferenceId.js'
+import { shortReferenceId } from '../src/utils/data/shortReferenceId.js'
 
 describe('短引用签发', () => {
   test('跳过真实碰撞，只返回未占用的 8 位身份', () => {

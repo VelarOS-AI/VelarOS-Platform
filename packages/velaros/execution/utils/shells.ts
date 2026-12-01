@@ -275,11 +275,6 @@ export function escapeCmdArgument(value: string, doubleEscape: boolean): string 
   return doubleEscape ? escaped.replace(cmdMetaCharacters, '^$1') : escaped
 }
 
-/** 把宿主生成的原生调用写成审批与日志里展示的命令文本。 */
-export function describeNativeCommand(input: { file: string; args: string[] }): string {
-  return [input.file, ...input.args].map((value) => JSON.stringify(value)).join(' ')
-}
-
 /**
  * 列出本机可用的 shell 候选，只查文件、不试跑；第一个就是默认用的那个。
  * POSIX 只有一个：指定的 shellPath 或默认 shell。Windows 按 Git Bash、PowerShell 7、Windows PowerShell、CMD 的顺序，逐个核对文件存在、种类符合、Git Bash 安装完整。

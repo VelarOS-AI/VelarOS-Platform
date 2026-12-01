@@ -8,6 +8,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 
+import { currentPlatform } from '@velaros-ai/core/platform'
+
 import { OfficeErrorCodes } from '../../contract/constants.js'
 import type { OfficeOperationContext } from '../../contract/requires.js'
 import type {
@@ -17,7 +19,7 @@ import type {
   OfficeNativeCommand,
   OfficeSystemCommandResult,
 } from '../../types/office.js'
-import { describeOfficeNativeCommand, libreOfficeCommandCandidates } from '../../utils/commands.js'
+import { libreOfficeCommandCandidates } from '../../utils/commands.js'
 import { conversionFailedError, missingOutputError, officeError } from '../../utils/errors.js'
 import { findGeneratedOfficeFile } from '../../utils/paths.js'
 import { resolveLatexCompilerCandidates } from '../../utils/pdf/latex.js'
@@ -114,7 +116,7 @@ export class OfficeConverters implements OfficeConvertersApi {
     const result = await ctx.office.runCommand(
       command,
       {
-        description: describeOfficeNativeCommand(command),
+        description: currentPlatform.describeNativeCommand(command),
         cwd,
         timeoutMs,
         maxOutputChars: OfficeTuning.command.outputChars,

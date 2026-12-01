@@ -156,8 +156,3 @@ export interface BrowserTurnContextDeltaSource {
   /** 读一段还没被消费的增量。 */
   peekCached(input: BrowserTurnContextSourcePeekInput): BrowserTurnContextSourcePeekResult
 }
-
-export interface BrowserCommandSpec {
-  file: string
-  args: string[]
-}

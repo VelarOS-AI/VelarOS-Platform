@@ -23,5 +23,4 @@ export const SkillLimits = Object.freeze({
 /** 工作区组合引用同一套内置 Skill 身份。 */
 export const BuiltinSkillNames = Object.freeze({
   browser: '@velaros-ai/skill-browser',
-  jsts: '@velaros-ai/skill-jsts',
 })

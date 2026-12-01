@@ -86,6 +86,7 @@ Core 已发布的基础函数和构造器、Logger 已发布的日志构造器�
 - `packageEntry: true`：单元承载包根入口；当前 Velaros 的 `.` 映射到 `dist/act/runtime/index.js`。以清单中的完整映射为准。
 - 新增子路径必须由独立能力单元或运行环境边界支撑，不能为同一职责堆叠入口。可移植数据与 Node 本机适配器分别在 contracts/local/node/renderer 等已声明入口发布。
 - browserSafeEntries 的整条值依赖链不能加载 Node 内置模块；名字叫 contracts 或 renderer 并不自动证明可在浏览器运行。
+- Core 的通用工具子路径可在 exports 中直接映射到同名的 `utils/data` 或 `utils/io` 实现，由门禁继续检查公开签名和实现分层。
 - 单元根目录的 README.md、模板、spec/test 和登记的 assets 属于说明、验收或分发资产；资产须进入 package.json files，不能混入源码层级。
 - 可执行入口在包根 bin，清单登记目标、shebang 和分发文件。启动壳只转交进程参数及环境，业务行为由包内能力承担。
 

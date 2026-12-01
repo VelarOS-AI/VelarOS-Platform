@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { VelarCloudModelRuntime } from '../src/impl/providers/VelarCloudModelRuntime'
 import { createModelRuntimeComposition, modelCatalog } from '../src/index'
 import { isVelarCloudManagedProvider } from '../src/utils/catalog/model-selection'
+import { readResponseSummary } from '../src/utils/wire/fetch-shims'
 
 const VelarDevModelId = 'velar-dev/Z3B0LTUuNC1taW5p'
 
@@ -349,6 +350,32 @@ describe('Velar Cloud managed providers', () => {
     expect(request.execute?.()).rejects.toThrow(
       'Velar embedding 请求失败（HTTP 402）：{"error":"quota"}'
     )
+  })
+
+  test('embedding 诊断拼接跨块 UTF-8，并跳过摘要之后的正文', async () => {
+    const bytes = new TextEncoder().encode(`  😀${'x'.repeat(250)}`)
+    let pulls = 0
+    let canceled = false
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls++
+          if (pulls === 1) controller.enqueue(bytes.subarray(0, 4))
+          else if (pulls === 2) controller.enqueue(bytes.subarray(4))
+          else controller.close()
+        },
+        cancel() {
+          canceled = true
+        },
+      },
+      { highWaterMark: 0 }
+    )
+
+    const response = new Response(body, { status: 502 })
+    expect(await readResponseSummary(response)).toBe(`😀${'x'.repeat(198)}`)
+    expect(pulls).toBe(2)
+    expect(canceled).toBe(true)
+    expect(body.locked).toBe(false)
   })
 
   test('服务地址末尾的多余分隔符被去干净', () => {

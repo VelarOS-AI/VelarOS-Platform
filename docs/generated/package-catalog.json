@@ -31,6 +31,7 @@
         "./platform",
         "./platform/contracts",
         "./platform/shared-resources",
+        "./process",
         "./result",
         "./text-files",
         "./text-files/contracts",
@@ -91,18 +92,6 @@
         "./contracts"
       ],
       "repositoryDirectory": "packages/script"
-    },
-    {
-      "domain": "foundations",
-      "directory": "packages/skill-jsts",
-      "name": "@velaros-ai/skill-jsts",
-      "version": "0.2.0",
-      "description": "JS/TS 项目的语义重构、结构搜索、配置修改、格式化与网页测试。",
-      "exportSubpaths": [
-        "./SKILL.md",
-        "./package.json"
-      ],
-      "repositoryDirectory": "packages/skill-jsts"
     },
     {
       "domain": "foundations",

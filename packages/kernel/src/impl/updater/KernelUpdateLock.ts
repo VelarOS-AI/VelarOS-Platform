@@ -3,6 +3,7 @@ import { type FileHandle, mkdir, open, readFile, unlink } from 'node:fs/promises
 import { dirname } from 'node:path'
 
 import { isNotUndefined, isNull, isNumber, isObject, isUndefined, Log } from '@velaros-ai/core'
+import { nodeProcessControl } from '@velaros-ai/core/process'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
 import { KernelUpdaterErrorCodes } from '../../contract/constants'
@@ -140,12 +141,8 @@ export class KernelUpdateLock implements KernelUpdateLockApi {
   private isOwnerAlive(pid: number): boolean {
     const probe = this.options.isProcessAlive
     if (isNotUndefined(probe)) return probe(pid)
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch (error) {
-      return isNodeError(error, 'EPERM')
-    }
+    const { status } = nodeProcessControl.probePid(pid)
+    return status === 'present' || status === 'denied'
   }
 
   /** 两次重读属主之间等一小会儿；宿主可以注入自己的 sleep（测试用）。 */

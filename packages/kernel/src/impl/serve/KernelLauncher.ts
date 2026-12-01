@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 
 import { isNotUndefined, isUndefined, Log } from '@velaros-ai/core'
+import { nodeProcessControl } from '@velaros-ai/core/process'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
 import { KernelClientErrorCodes } from '../../contract/constants'
@@ -9,7 +10,6 @@ import type { KernelVersionResolver, KernelVersionTarget } from '../../types/ser
 import { KernelClientError } from '../../utils/errors'
 import { createDefaultKernelDaemonPaths } from '../../utils/rpc/descriptor'
 import {
-  hasChildProcessExited,
   isKernelDaemonProcessAlive,
   launcherDisposedFailure,
   meansKernelDaemonIsNotRunning,
@@ -149,7 +149,7 @@ export class KernelLauncher implements KernelLauncherApi {
     this.assertStartupActive(generation)
     if (isNotUndefined(existing)) return { ...existing, started: false }
 
-    if (this.child && !hasChildProcessExited(this.child))
+    if (this.child && !nodeProcessControl.hasExited(this.child))
       throw new KernelClientError({
         code: KernelClientErrorCodes.kernelStartFailed,
         message: '先前的 Kernel 进程仍未退出，不能覆盖它的启动归属',
@@ -179,7 +179,7 @@ export class KernelLauncher implements KernelLauncherApi {
     while (this.now() < deadline) {
       this.assertStartupActive(generation)
       // 子进程可能在监听器挂载前退出，因此循环内也要检查退出状态。
-      if (isUndefined(exitFailure) && hasChildProcessExited(child)) {
+      if (isUndefined(exitFailure) && nodeProcessControl.hasExited(child)) {
         exitFailure = new KernelClientError({
           code: KernelClientErrorCodes.kernelStartFailed,
           message: `Kernel 进程在启动过程中退出（${
@@ -247,7 +247,7 @@ export class KernelLauncher implements KernelLauncherApi {
       try {
         await this.stopChildOnce(child)
       } finally {
-        if (hasChildProcessExited(child) && this.child === child) this.child = undefined
+        if (nodeProcessControl.hasExited(child) && this.child === child) this.child = undefined
         if (this.childStop?.promise === stopping) this.childStop = undefined
       }
     })
@@ -256,7 +256,7 @@ export class KernelLauncher implements KernelLauncherApi {
   }
 
   private async stopChildOnce(child: ChildProcess): Promise<void> {
-    if (hasChildProcessExited(child)) return
+    if (nodeProcessControl.hasExited(child)) return
 
     child.kill('SIGTERM')
     if (await this.waitForExit(child, this.stopGraceMs)) return
@@ -273,10 +273,10 @@ export class KernelLauncher implements KernelLauncherApi {
   private async waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
     const deadline = this.now() + timeoutMs
     while (this.now() < deadline) {
-      if (hasChildProcessExited(child)) return true
+      if (nodeProcessControl.hasExited(child)) return true
       await this.sleep(this.pollIntervalMs)
     }
-    return hasChildProcessExited(child)
+    return nodeProcessControl.hasExited(child)
   }
 
   public async restart(): Promise<KernelLauncherResult> {

@@ -47,60 +47,60 @@
       "import": "./dist/utils/KeyedSerialQueue.js"
     },
     "./utils/RealPath": {
-      "types": "./dist/utils/RealPath.d.ts",
-      "import": "./dist/utils/RealPath.js"
+      "types": "./dist/utils/io/RealPath.d.ts",
+      "import": "./dist/utils/io/RealPath.js"
     },
     "./utils/TimerScope": {
       "types": "./dist/utils/TimerScope.d.ts",
       "import": "./dist/utils/TimerScope.js"
     },
     "./utils/array": {
-      "types": "./dist/utils/array.d.ts",
-      "import": "./dist/utils/array.js"
+      "types": "./dist/utils/data/array.d.ts",
+      "import": "./dist/utils/data/array.js"
     },
     "./utils/errors": {
-      "types": "./dist/utils/errors.d.ts",
-      "import": "./dist/utils/errors.js"
+      "types": "./dist/utils/data/errors.d.ts",
+      "import": "./dist/utils/data/errors.js"
     },
     "./utils/fetchWithTimeout": {
-      "types": "./dist/utils/fetchWithTimeout.d.ts",
-      "import": "./dist/utils/fetchWithTimeout.js"
+      "types": "./dist/utils/io/fetchWithTimeout.d.ts",
+      "import": "./dist/utils/io/fetchWithTimeout.js"
     },
     "./utils/json": {
-      "types": "./dist/utils/json.d.ts",
-      "import": "./dist/utils/json.js"
+      "types": "./dist/utils/data/json.d.ts",
+      "import": "./dist/utils/data/json.js"
     },
     "./utils/mapDefined": {
-      "types": "./dist/utils/mapDefined.d.ts",
-      "import": "./dist/utils/mapDefined.js"
+      "types": "./dist/utils/data/mapDefined.d.ts",
+      "import": "./dist/utils/data/mapDefined.js"
     },
     "./utils/nullish": {
-      "types": "./dist/utils/nullish.d.ts",
-      "import": "./dist/utils/nullish.js"
+      "types": "./dist/utils/data/nullish.d.ts",
+      "import": "./dist/utils/data/nullish.js"
     },
     "./utils/number": {
-      "types": "./dist/utils/number.d.ts",
-      "import": "./dist/utils/number.js"
+      "types": "./dist/utils/data/number.d.ts",
+      "import": "./dist/utils/data/number.js"
     },
     "./utils/optionalWhen": {
-      "types": "./dist/utils/optionalWhen.d.ts",
-      "import": "./dist/utils/optionalWhen.js"
+      "types": "./dist/utils/data/optionalWhen.d.ts",
+      "import": "./dist/utils/data/optionalWhen.js"
     },
     "./utils/shortReferenceId": {
-      "types": "./dist/utils/shortReferenceId.d.ts",
-      "import": "./dist/utils/shortReferenceId.js"
+      "types": "./dist/utils/data/shortReferenceId.d.ts",
+      "import": "./dist/utils/data/shortReferenceId.js"
     },
     "./utils/string": {
-      "types": "./dist/utils/string.d.ts",
-      "import": "./dist/utils/string.js"
+      "types": "./dist/utils/data/string.d.ts",
+      "import": "./dist/utils/data/string.js"
     },
     "./utils/textDiff": {
-      "types": "./dist/utils/textDiff.d.ts",
-      "import": "./dist/utils/textDiff.js"
+      "types": "./dist/utils/data/textDiff.d.ts",
+      "import": "./dist/utils/data/textDiff.js"
     },
     "./utils/unknownJsonRecord": {
-      "types": "./dist/utils/unknownJsonRecord.d.ts",
-      "import": "./dist/utils/unknownJsonRecord.js"
+      "types": "./dist/utils/data/unknownJsonRecord.d.ts",
+      "import": "./dist/utils/data/unknownJsonRecord.js"
     },
     "./platform": {
       "types": "./dist/platform/index.d.ts",
@@ -113,6 +113,10 @@
     "./platform/shared-resources": {
       "types": "./dist/platform/shared-resources.d.ts",
       "import": "./dist/platform/shared-resources.js"
+    },
+    "./process": {
+      "types": "./dist/process.d.ts",
+      "import": "./dist/process.js"
     },
     "./text-files": {
       "types": "./dist/text-files/index.d.ts",

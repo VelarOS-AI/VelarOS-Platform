@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { constants } from 'node:os'
-import { dirname, isAbsolute, join, win32 } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -14,6 +14,7 @@ import { promisify } from 'node:util'
 import { isPlainObject, isString, toNullable } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { CommandSpec } from '@velaros-ai/core/platform/contracts'
+import { nodeProcessControl, type ProcessTreeSignalOptions } from '@velaros-ai/core/process'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
 import type { ShellProcessHostOptions } from '../types/local.js'
@@ -95,66 +96,14 @@ export function buildOwnedProcessSpec(
   }
 }
 
-/** 在期限内执行一条短命令并返回 stdout，超时强制结束。 */
-export function execBounded(
-  file: string,
-  args: string[],
-  timeoutMs: number = ShellTuning.process.controlTimeoutMs
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let settled = false
-    const timers = new TimerScope({ name: 'ShellProcessControl' })
-    const finish = (error: Nullable<Error>, stdout = ''): void => {
-      if (settled) return
-      settled = true
-      timers.dispose()
-      if (error) reject(error)
-      else resolve(stdout)
-    }
-    const child = execFile(
-      file,
-      args,
-      {
-        encoding: 'utf8',
-        timeout: timeoutMs,
-        killSignal: 'SIGKILL',
-        windowsHide: true,
-        maxBuffer: ShellTuning.process.controlOutputBytes,
-      },
-      (error, stdout) => finish(error, stdout)
-    )
-    // execFile 自己的超时先到；看门狗晚 100 毫秒兜底，防它没收住子进程。
-    timers.after(timeoutMs + 100, () => {
-      child.kill('SIGKILL')
-      child.stdout?.destroy()
-      child.stderr?.destroy()
-      child.unref()
-      finish(new AppError('TIMEOUT', '进程控制命令超过期限'))
-    })
-  })
-}
-
 /** 终止一个进程及其子进程：Windows 用 taskkill，其他平台向进程组发信号；返回 true 只表示信号已发出。 */
 export async function terminateProcessTree(
   pid: number,
   signal: NodeJS.Signals = 'SIGTERM',
-  options: { platform?: NodeJS.Platform; timeoutMs?: number } = {}
+  options: ProcessTreeSignalOptions = {}
 ): Promise<boolean> {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  const platform = options.platform ?? process.platform
   try {
-    if (platform === 'win32') {
-      const systemRoot = process.env.SystemRoot || 'C:\\Windows'
-      await execBounded(
-        win32.join(systemRoot, 'System32', 'taskkill.exe'),
-        ['/PID', String(pid), '/T', ...(signal === 'SIGKILL' ? ['/F'] : [])],
-        options.timeoutMs
-      )
-    } else {
-      // 受管 POSIX 子进程都在各自独立的进程组中启动。
-      process.kill(-pid, signal)
-    }
-    return true
+    return await nodeProcessControl.signalTree(pid, signal, options)
   } catch {
     // arch-guard:silent-catch-ok 返回 false 明确表示未确认终止，调用方等待实际清理回执。
     return false

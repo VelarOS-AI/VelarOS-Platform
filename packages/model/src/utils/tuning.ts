@@ -131,5 +131,7 @@ export const ModelTuning = Object.freeze({
   errors: Object.freeze({
     /** Velar embedding 失败时带进错误文案的服务端正文最多几个字符。 */
     velarEmbeddingSummaryChars: 200,
+    /** 诊断最多检查多少正文前缀字节，正文全是空白时也在此停止。 */
+    velarEmbeddingSummaryBytes: 4 * 1024,
   }),
 })

@@ -1444,12 +1444,23 @@ for (const module of selectedModules) {
 
   // ── 6. 对外入口由接口控制 ───────────────────────────────────────────────
   const exportFiles = sourceFiles.filter(isEntryFile)
-  const entryFileOfSubpath = (subpath) => join(srcRoot, `${subpathName(subpath)}.ts`)
+  const directExports = new Set()
+  const publicEntryPaths = new Set()
   const subpaths = manifestSubpaths
   for (const subpath of subpaths) {
     const target = manifest.exports[subpath]
     const name = subpathName(subpath)
-    const built = unit ? `./dist/${unit}/${name}` : `./dist/${name}`
+    const directDirectory =
+      module.directUtilityExports && /^utils\/[^/]+$/u.test(name)
+        ? ['data', 'io'].find(
+            (directory) => target?.import === `./dist/utils/${directory}/${basename(name)}.js`
+          )
+        : undefined
+    const sourceName = directDirectory ? `utils/${directDirectory}/${basename(name)}` : name
+    const entryFile = join(srcRoot, `${sourceName}.ts`)
+    const built = unit ? `./dist/${unit}/${sourceName}` : `./dist/${sourceName}`
+    publicEntryPaths.add(entryFile)
+    if (directDirectory) directExports.add(entryFile)
     const expected = { types: `${built}.d.ts`, import: `${built}.js` }
     for (const key of ['types', 'import']) {
       if (target?.[key] !== expected[key])
@@ -1457,10 +1468,8 @@ for (const module of selectedModules) {
           `${label}: package.json exports["${subpath}"].${key} 应当是 ${expected[key]}，现在是 ${target?.[key] ?? '(缺)'}`
         )
     }
-    if (!existsSync(entryFileOfSubpath(subpath)))
-      fail(
-        `${label}: package.json 登记了入口 ${subpath}，但没有 ${shortPath(entryFileOfSubpath(subpath))}`
-      )
+    if (!existsSync(entryFile))
+      fail(`${label}: package.json 登记了入口 ${subpath}，但没有 ${shortPath(entryFile)}`)
   }
   for (const file of exportFiles) {
     const name = entryNameOf(file)
@@ -1471,14 +1480,13 @@ for (const module of selectedModules) {
       )
     }
   }
-  const publicEntryPaths = new Set(subpaths.map(entryFileOfSubpath))
   const isPubliclyExported = (record) =>
     !!record && [...record.entries].some((entry) => publicEntryPaths.has(entry))
   const exported = new Map() // 声明 → { name, isValue, entries }
-  for (const file of exportFiles) {
+  for (const file of [...exportFiles, ...directExports]) {
     const sourceFile = program.getSourceFile(file)
     if (!sourceFile) continue
-    for (const statement of sourceFile.statements) {
+    for (const statement of directExports.has(file) ? [] : sourceFile.statements) {
       if (!ts.isExportDeclaration(statement) || !statement.moduleSpecifier) {
         fail(
           `${label}: 入口 ${shortPath(file)} 里有转发以外的语句（${statement.getText(sourceFile).split('\n')[0].slice(0, 60)}）；入口只转发，不写声明`

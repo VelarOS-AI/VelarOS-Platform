@@ -102,6 +102,28 @@ describe('搜索', () => {
     expect((await search()).engine).toBe('bing')
   })
 
+  test('INV-22 搜索接口错误无需等待响应体关闭', async () => {
+    const space = webSpace({ sites: sitesOf({}) })
+    space.context.web.searchApi = () => ({ provider: 'tavily', apiKey: 'fixture' })
+    const closing = Promise.withResolvers<void>()
+    let cancelRequested = false
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelRequested = true
+        return closing.promise
+      },
+    })
+    space.context.web.fetchSearchApi = async () => new Response(body, { status: 503 })
+    try {
+      const error = await failureOf(space.operations.search({ query: 'docs' }, space.context))
+      expect(error.code).toBe(WebErrorCodes.searchFailed)
+      expect(error.message).toContain('HTTP 503')
+      expect(cancelRequested).toBe(true)
+    } finally {
+      closing.resolve()
+    }
+  })
+
   test('INV-22 自定义搜索转发到配置的地址，取消时关闭请求', async () => {
     const space = webSpace({ sites: sitesOf({ bing: { scan: BingResults } }) })
     const endpoint = 'https://gateway.example/freellm/v1/search'

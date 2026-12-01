@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite'
 
 import { isArray, isObject, isPlainObject, isString, Log } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
+import { nodeProcessControl } from '@velaros-ai/core/process'
 import {
   createExclusiveSqliteLock,
   type ExclusiveSqliteLockApi,
@@ -256,14 +257,13 @@ class EnvironmentRegistry implements EnvironmentRegistryApi {
           lease.generations.some((id) => !isString(id))
         )
           throw new AppError('VALIDATION', '环境租约损坏，暂不回收')
-        try {
-          if (!lease.retained) process.kill(Number(lease.pid), 0)
-        } catch (error) {
-          if (isObject(error) && 'code' in error && error.code === 'ESRCH') {
+        if (!lease.retained) {
+          const probe = nodeProcessControl.probePid(Number(lease.pid))
+          if (probe.status === 'missing') {
             await rm(path, { force: true })
             continue
           }
-          throw error
+          if (probe.status === 'denied' || probe.status === 'unknown') throw probe.error
         }
         for (const id of lease.generations) used.add(String(id))
       }

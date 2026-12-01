@@ -6,8 +6,9 @@
 import type { ChildProcess } from 'node:child_process'
 import { win32 } from 'node:path'
 
+import { nodeProcessControl } from '@velaros-ai/core/process'
+
 import type { ShellTerminalProcess } from '../../contract/requires.js'
-import { execBounded } from '../../utils/process.js'
 import { ShellTuning } from '../../utils/tuning.js'
 
 import type {
@@ -88,7 +89,7 @@ class ShellProcessManager implements ShellProcessManagerApi {
     try {
       const output =
         platform === 'win32'
-          ? await execBounded(
+          ? await nodeProcessControl.runControlCommand(
               win32.join(
                 process.env.SystemRoot || 'C:\\Windows',
                 'System32',
@@ -103,7 +104,12 @@ class ShellProcessManager implements ShellProcessManagerApi {
                 `$ErrorActionPreference='Stop'; (Get-Process -Id ${pid}).StartTime.ToUniversalTime().Ticks.ToString()`,
               ]
             )
-          : await execBounded('/bin/ps', ['-p', String(pid), '-o', 'lstart='])
+          : await nodeProcessControl.runControlCommand('/bin/ps', [
+              '-p',
+              String(pid),
+              '-o',
+              'lstart=',
+            ])
       return output.trim() || null
     } catch {
       // arch-guard:silent-catch-ok 返回 null 表示身份未知，无法据此授予进程终止权限。
@@ -125,14 +131,8 @@ class ShellProcessManager implements ShellProcessManagerApi {
       return owned.exited ? 'exited' : 'running'
     }
     const current = await this.captureIdentity(pid, platform)
-    if (!current) {
-      try {
-        process.kill(pid, 0)
-        return 'unknown'
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code === 'ESRCH' ? 'exited' : 'unknown'
-      }
-    }
+    if (!current)
+      return nodeProcessControl.probePid(pid).status === 'missing' ? 'exited' : 'unknown'
     return current === expectedIdentity ? 'running' : 'exited'
   }
 

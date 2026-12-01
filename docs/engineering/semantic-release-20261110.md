@@ -6,7 +6,7 @@
 
 本轮全部源码修复见 [最后一批差量](semantic-resource-cleanup-20261110.md) 与 [26 模块覆盖](semantic-review-coverage-20261110.md)，之前各批报告与提交同样进入 main。已有 53 个定向场景、各包构建/类型与门禁绿项保留；此次只新增发行版本、锁文件、生成目录与正式源码/归档身份所需检查，不扩审查或运行重型全套。
 
-源码包按独立 SemVer 递增补丁：core 0.4.5、kernel 0.7.2、context 0.12.1、model 0.10.7、agent 10.1.2、agent-lab 0.2.1、velaros 0.9.6。ProjectPackageVersion 与 AgentLabPackageVersion 同步各自包版本，仅改变版本元数据。未变的 script 与 skill-jsts 版本不动。agent-lab 的修复和版本随源码交付；它仍是独立工具包，不冒充基础/能力归档内容。
+源码包按独立 SemVer 递增补丁：core 0.4.5、kernel 0.7.2、context 0.12.1、model 0.10.7、agent 10.1.2、agent-lab 0.2.1、velaros 0.9.6。ProjectPackageVersion 与 AgentLabPackageVersion 同步各自包版本，仅改变版本元数据。未变的 script 版本不动。agent-lab 的修复和版本随源码交付；它仍是独立工具包，不冒充基础/能力归档内容。
 
 公开操作签名、效果、模式及上限无新变化。0.9.6 当时的能力包精确 peer 已由后续实际普通安装证实不能满足新规则；正式依赖以 0.9.7 的 canonical 普通来源合同为准，不写 overrides/resolutions，开发覆盖不构成生产要求。Windows 打开规格改为系统 PowerShell，Project definition 不再伪签独立读取版本，Runtime 基础故障保留原错，以及新任务输入归属等行为差量已在模块 README 与差量报告明确。Office XML 依赖只属于能力归档闭包。
 

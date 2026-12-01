@@ -74,6 +74,7 @@ Result.match(saved, {
 | `@velaros-ai/core/utils/unknownJsonRecord` | 任何进程 | 读取未知 JSON 字段 |
 | [`@velaros-ai/core/logger`](src/logger/README.md) | 任何进程 | 分域日志与输出端，另有 Node 文件日志入口 `/node` |
 | [`@velaros-ai/core/platform`](src/platform/README.md) | 任何进程 | 跨平台约定：路径文本、shell 与进程命令规格、应用数据目录；另有 `/contracts`，以及只给 Node 的 `/shared-resources` |
+| `@velaros-ai/core/process` | Node | `nodeProcessControl` 提供子进程退出确认、进程树信号与有界短命令 |
 | [`@velaros-ai/core/text-files`](src/text-files/README.md) | Node | 磁盘文本的无损读写：认编码、严格解码、按原编码写回、原子替换、有界读与流式读；另有 `/contracts` |
 | [`@velaros-ai/core/path-rules`](src/path-rules/README.md) | Node | glob 匹配、.gitignore 判定、遍历时的忽略策略；另有 `/contracts` |
 
@@ -84,5 +85,9 @@ Result.match(saved, {
 - 错误过 IPC 只带 `code`、`message`、`context`（`toJSON` / `AppError.fromJSON`，`Result` 就是这么传的）；`withFields` 挂的字段和 `cause` 过不去，要过边界的细节放进 `context`。
 - `AppError.from` 按名称把标准 `AbortError`、`TimeoutError` 分别归为 `CANCELLED`、`TIMEOUT`。传给 `Result` 后接收端可按这两个错误码分支。
 - `waitWithSignal(work, signal)` 以信号原因为由结束已开始工作的等待，底层资源由调用方管理。`sha256Hex(text)` 在 Web Crypto 环境下返回 UTF-8 文本的完整 SHA-256 小写十六进制摘要。
+- `new SystemProxyTransport(getSession)` 使用宿主的系统网络会话发送 HTTP 请求，也能按目标 URL 为子进程准备代理环境。见[系统代理接入与故障记录](../../docs/engineering/system-proxy.md)。
 - `writeFileAtomically(path, content, { signal })` 在原子改名前检查取消。已经成功改名的写入照常完成。
+- `nodeProcessControl.signalTree` 的成功回执表示信号已发出。`hasExited` 通过退出码或终止信号确认子进程已经退出。
+- `nodeProcessControl.probePid` 区分进程存在、不存在、权限不足和其他错误。锁和租约是否可回收由调用方决定。
+- `readBoundedBytes(source, maxBytes, options)` 按收到的实际字节数限制 Web 流或异步可迭代来源，超限或取消时发起关闭。
 - 只收无领域语义、至少被两个不相邻领域复用的原语，`check:core-semantic-vocabulary` 拦领域词回流；有领域语义的放回拥有它的包。
