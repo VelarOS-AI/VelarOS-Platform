@@ -15,7 +15,7 @@ import { createConfinedShellRunner } from '@velaros-ai/velaros/execution/local'
 
 import { RehearsalSandboxLimits } from '../contract/constants.js'
 import type { LocalSandboxHostOptions, RehearsalSandboxHostPort } from '../contract/requires.js'
-import type { LocalSandboxEntry, SandboxManifest } from '../types/mirror.js'
+import type { LocalSandboxEntry, SandboxManifest, SandboxScanCache } from '../types/mirror.js'
 import type {
   SandboxApplyOptions,
   SandboxApplyResult,
@@ -29,7 +29,6 @@ import type {
 } from '../types/rehearsal-sandbox.js'
 import {
   applyMirrorChanges,
-  contentStamp,
   diffMirror,
   disableGitPush,
   isPathInsideRoot,
@@ -41,6 +40,7 @@ import {
   sandboxBaseDirectory,
   sandboxChangedSinceDiff,
   sandboxDirectoryOf,
+  scanMirrorFile,
   scanTree,
 } from '../utils/mirror.js'
 import { SandboxTuning } from '../utils/tuning.js'
@@ -137,21 +137,18 @@ export class LocalSandboxHost implements LocalSandboxHostApi {
       // 先建受约束执行器：它先探测约束后端，没有就在这里拒绝，不留一个没有约束的目录副本冒充沙箱。
       runner = this.createRunner(root, temp, network)
       const ignorePolicy = createIgnorePolicy(realSource, { rulesFrom: 'repository' })
+      const scanCache: SandboxScanCache = new Map()
       const mirrored = await mirrorTree(realSource, root, {
         signal,
         ignored,
+        scanCache,
         shouldSkip: (absolutePath, isDirectory) =>
           ignorePolicy.shouldSkip(absolutePath, isDirectory),
         limits: { files: RehearsalSandboxLimits.files, bytes: RehearsalSandboxLimits.bytes },
       })
       // 剪断镜像里每个仓库的推送；改过的配置文件在清单里记改完的印记，刚建好的沙箱差量才是干净的。
       for (const path of await disableGitPush(root, mirrored.gitConfigs, signal))
-        mirrored.mirror[path] = await contentStamp(
-          join(root, path),
-          await lstat(join(root, path)),
-          undefined,
-          signal
-        )
+        mirrored.mirror[path] = await scanMirrorFile(root, path, scanCache, signal)
       const record: SandboxRecord = {
         id,
         root,
@@ -186,6 +183,7 @@ export class LocalSandboxHost implements LocalSandboxHostApi {
         runner,
         controller: new AbortController(),
         operations: new Set(),
+        scanCache,
       })
       log.info('sandbox created', {
         id,
@@ -226,7 +224,7 @@ export class LocalSandboxHost implements LocalSandboxHostApi {
     return this.withEntry(options.sandboxId, signal, async (entry, signal) => {
       signal.throwIfAborted()
       const manifest = await readSandboxManifest(entry.directory, entry.record)
-      const current = await scanTree(entry.record.root, signal)
+      const current = await scanTree(entry.record.root, signal, entry.scanCache)
       const changes = await diffMirror(manifest, current, {
         paths: options.paths,
         textDiffs: options.textDiffs,
@@ -486,6 +484,7 @@ export class LocalSandboxHost implements LocalSandboxHostApi {
       runner: this.createRunner(root, temp, manifest.record.network),
       controller: new AbortController(),
       operations: new Set(),
+      scanCache: new Map(),
     }
     this.entries.set(sandboxId, entry)
     return entry

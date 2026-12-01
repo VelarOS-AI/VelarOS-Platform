@@ -35,6 +35,7 @@ export type { VelarosRuntimeTypeGuardName, VelarTypeGuards } from '../types/type
 export { compact, first, isEmpty, last, sum, unique } from '../utils/data/array.js'
 export { assertInvariant, assertPresent, required } from '../utils/data/assertions.js'
 export { readErrnoCode } from '../utils/data/errors.js'
+export { fileMetadataToken } from '../utils/data/fileMetadata.js'
 export { sha256Hex } from '../utils/data/hash.js'
 export { stableStringify, stringifyPretty } from '../utils/data/json.js'
 export { mapDefined } from '../utils/data/mapDefined.js'

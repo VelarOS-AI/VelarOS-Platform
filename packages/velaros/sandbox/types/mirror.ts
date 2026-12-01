@@ -19,6 +19,9 @@ export interface SandboxFileStamp {
 /** 遍历一棵树得到的印记表：相对 posix 路径 → 印记。 */
 export type SandboxStampTable = Record<string, SandboxFileStamp>
 
+/** 镜像路径最近一次稳定读取的元数据和内容版本，随宿主句柄释放。 */
+export type SandboxScanCache = Map<string, { token: string; contentVersion: string }>
+
 /**
  * 镜像清单，落在沙箱目录旁的 manifest.json，内核重启后仍能用。
  * files 是创建时源目录里每个文件的印记（落回前核对源目录有没有变过），mirror 是刚复制完镜像里每个条目的印记（算镜像相对创建时的变化）；两边修改时间不同，所以分两张表。
@@ -49,4 +52,5 @@ export interface LocalSandboxEntry {
   controller: AbortController
   /** 正在借用镜像的操作；目录删除必须等它们全部收束。 */
   operations: Set<Promise<unknown>>
+  scanCache: SandboxScanCache
 }

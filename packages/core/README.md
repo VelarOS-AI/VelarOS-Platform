@@ -90,4 +90,5 @@ Result.match(saved, {
 - `nodeProcessControl.signalTree` 的成功回执表示信号已发出。`hasExited` 通过退出码或终止信号确认子进程已经退出。
 - `nodeProcessControl.probePid` 区分进程存在、不存在、权限不足和其他错误。锁和租约是否可回收由调用方决定。
 - `readBoundedBytes(source, maxBytes, options)` 按收到的实际字节数限制 Web 流或异步可迭代来源，超限或取消时发起关闭。
+- `fileMetadataToken(stats)` 由文件身份、大小、权限和纳秒时间戳生成内存缓存键，适用于判断何时重新读取文件。
 - 只收无领域语义、至少被两个不相邻领域复用的原语，`check:core-semantic-vocabulary` 拦领域词回流；有领域语义的放回拥有它的包。

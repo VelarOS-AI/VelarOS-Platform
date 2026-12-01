@@ -3,7 +3,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto'
-import type { Stats } from 'node:fs'
+import type { BigIntStats, Stats } from 'node:fs'
 import { constants, createReadStream } from 'node:fs'
 import {
   chmod,
@@ -28,6 +28,7 @@ import { dirname, join, posix, resolve } from 'node:path'
 import { createTwoFilesPatch } from 'diff'
 
 import {
+  fileMetadataToken,
   isArray,
   isEmpty,
   isFalse,
@@ -49,6 +50,7 @@ import type {
   SandboxConflict,
   SandboxFileStamp,
   SandboxManifest,
+  SandboxScanCache,
   SandboxStampTable,
 } from '../types/mirror.js'
 import type {
@@ -218,11 +220,17 @@ function stampTable(value: unknown): boolean {
 }
 
 /** 从 lstat 结果取一个条目的印记；符号链接记它指向哪。 */
-export function stampOfEntry(stats: Stats, link?: string): SandboxFileStamp {
+export function stampOfEntry(stats: Stats | BigIntStats, link?: string): SandboxFileStamp {
+  // 纳秒值按整秒拆开计算，与普通 Stats 的毫秒精度一致。
+  const mtimeMs =
+    'mtimeNs' in stats
+      ? Number(stats.mtimeNs / 1_000_000_000n) * 1_000 +
+        Number(stats.mtimeNs % 1_000_000_000n) / 1_000_000
+      : stats.mtimeMs
   const stamp: SandboxFileStamp = {
-    size: stats.size,
-    mtimeMs: stats.mtimeMs,
-    mode: stats.mode & 0o777,
+    size: Number(stats.size),
+    mtimeMs,
+    mode: Number(stats.mode) & 0o777,
   }
   if (isPresent(link)) stamp.link = link
   return stamp
@@ -231,7 +239,7 @@ export function stampOfEntry(stats: Stats, link?: string): SandboxFileStamp {
 /** 普通文件补充流式内容版本，避免时间戳精度碰撞漏掉等长改写。 */
 export async function contentStamp(
   path: string,
-  stats: Stats,
+  stats: Stats | BigIntStats,
   link?: string,
   signal?: AbortSignal
 ): Promise<SandboxFileStamp> {
@@ -243,6 +251,35 @@ export async function contentStamp(
     if (!version.startsWith(`["file",${stamp.mode},`))
       throw new AppError('CONFLICT', `镜像期间文件类型或权限改变：${path}`)
     stamp.contentVersion = version
+  }
+  return stamp
+}
+
+/** 预览复用上次的内容版本；首次读取或元数据改变后，只缓存读取前后稳定的文件。 */
+export async function scanMirrorFile(
+  root: string,
+  relativePath: string,
+  cache: SandboxScanCache,
+  signal?: AbortSignal
+): Promise<SandboxFileStamp> {
+  const path = join(root, relativePath)
+  const stats = await lstat(path, { bigint: true })
+  const token =
+    stats.isFile() && stats.ino !== 0n && stats.ctimeNs !== 0n
+      ? fileMetadataToken(stats)
+      : undefined
+  const cached = cache.get(relativePath)
+  if (token && cached?.token === token)
+    return { ...stampOfEntry(stats), contentVersion: cached.contentVersion }
+  cache.delete(relativePath)
+  const stamp = await contentStamp(path, stats, undefined, signal)
+  if (token && stamp.contentVersion) {
+    const after = await lstat(path, { bigint: true }).catch((error: unknown) => {
+      if (readErrnoCode(error) === 'ENOENT') return null
+      throw error
+    })
+    if (after?.isFile() && fileMetadataToken(after) === token)
+      cache.set(relativePath, { token, contentVersion: stamp.contentVersion })
   }
   return stamp
 }
@@ -298,6 +335,7 @@ export async function mirrorTree(
     ignored: SandboxIgnoredMode
     shouldSkip: (absolutePath: string, isDirectory: boolean) => Promise<boolean>
     limits: { files: number; bytes: number }
+    scanCache?: SandboxScanCache
     signal?: AbortSignal
   }
 ): Promise<{
@@ -388,12 +426,9 @@ export async function mirrorTree(
       await copyFile(sourcePath, mirrorPath, constants.COPYFILE_FICLONE)
       await chmod(mirrorPath, stats.mode & 0o777)
       files[relativePath] = await contentStamp(sourcePath, stats, undefined, signal)
-      mirror[relativePath] = await contentStamp(
-        mirrorPath,
-        await lstat(mirrorPath),
-        undefined,
-        signal
-      )
+      mirror[relativePath] = options.scanCache
+        ? await scanMirrorFile(root, relativePath, options.scanCache, signal)
+        : await contentStamp(mirrorPath, await lstat(mirrorPath), undefined, signal)
       if (isGitConfigPath(relativePath)) gitConfigs.push(relativePath)
     }
   }
@@ -428,7 +463,11 @@ export async function removeSandboxDirectory(directory: string): Promise<void> {
 }
 
 /** 遍历一棵树得到每个文件与符号链接的印记，不跟随符号链接（链接过去的忽略目录因此不会被翻）。 */
-export async function scanTree(root: string, signal?: AbortSignal): Promise<SandboxStampTable> {
+export async function scanTree(
+  root: string,
+  signal?: AbortSignal,
+  cache?: SandboxScanCache
+): Promise<SandboxStampTable> {
   const files: SandboxStampTable = Object.create(null)
   const pending: string[] = ['']
   while (!isEmpty(pending)) {
@@ -439,14 +478,20 @@ export async function scanTree(root: string, signal?: AbortSignal): Promise<Sand
       signal?.throwIfAborted()
       const relativePath = relative ? posix.join(relative, entry.name) : entry.name
       const absolutePath = join(root, relativePath)
-      const stats = await lstat(absolutePath)
       if (entry.isSymbolicLink()) {
-        files[relativePath] = stampOfEntry(stats, await readlink(absolutePath))
+        files[relativePath] = stampOfEntry(await lstat(absolutePath), await readlink(absolutePath))
       } else if (entry.isDirectory()) {
         pending.push(relativePath)
       } else if (entry.isFile()) {
-        files[relativePath] = await contentStamp(absolutePath, stats, undefined, signal)
+        files[relativePath] = cache
+          ? await scanMirrorFile(root, relativePath, cache, signal)
+          : await contentStamp(absolutePath, await lstat(absolutePath), undefined, signal)
       }
+    }
+  }
+  if (cache) {
+    for (const path of cache.keys()) {
+      if (!files[path]?.contentVersion) cache.delete(path)
     }
   }
   return files
@@ -563,15 +608,16 @@ export async function diffMirror(
     }
     const after = current[path]!
     if (sameStamp(before, after)) continue
+    const sourceBefore = manifest.files[path]
     if (
       before.size === after.size &&
       before.mode === after.mode &&
-      before.link === after.link &&
-      !isPresent(after.link)
+      !isPresent(before.link) &&
+      isPresent(after.contentVersion) &&
+      after.contentVersion === sourceBefore?.contentVersion
     ) {
-      // 大小和权限位没变、只是时间变了：和源目录里没动过的那份比内容，内容一样不算改。只改了权限位的算修改。
+      // 内容版本已在扫描时算出；只有和创建时的源版本相同，才需要检查源文件是否仍是基线。
       const sourceStats = await lstatIfPresent(join(source, path))
-      const sourceBefore = manifest.files[path]
       if (
         sourceStats?.isFile() &&
         sourceBefore &&
@@ -579,18 +625,8 @@ export async function diffMirror(
           await contentStamp(join(source, path), sourceStats, undefined, signal),
           sourceBefore
         )
-      ) {
-        const results = await Promise.allSettled([
-          readFile(join(root, path), { signal }),
-          readFile(join(source, path), { signal }),
-        ])
-        const buffers = results.map((result) => {
-          if (result.status === 'rejected') throw result.reason
-          return result.value
-        })
-        const [mirrorBuffer, sourceBuffer] = buffers
-        if (mirrorBuffer!.equals(sourceBuffer!)) continue
-      }
+      )
+        continue
     }
     if (!noteGit(path)) modified.push(path)
   }
@@ -599,20 +635,11 @@ export async function diffMirror(
     if (path in current) continue
     if (!noteGit(path)) deleted.push(path)
   }
-  const versions: Array<readonly [string, Nullable<string>]> = []
-  const changed = [...created, ...modified]
-  for (let start = 0; start < changed.length; start += 16) {
-    signal?.throwIfAborted()
-    const results = await Promise.allSettled(
-      changed
-        .slice(start, start + 16)
-        .map(async (path) => [path, await sandboxEntryVersion(join(root, path), signal)] as const)
-    )
-    for (const result of results) {
-      if (result.status === 'rejected') throw result.reason
-      versions.push(result.value)
-    }
-  }
+  // 直接使用本次扫描的版本；落回准备和暂存完成后会分别重新扫描核对指纹。
+  const versions = [...created, ...modified].map((path) => {
+    const { link, contentVersion } = current[path]!
+    return [path, isPresent(link) ? JSON.stringify(['link', link]) : (contentVersion ?? null)]
+  })
   const fingerprint = createHash('sha256')
     .update(
       JSON.stringify({

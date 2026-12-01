@@ -21,6 +21,7 @@ import { lstat, mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 
 import {
+  fileMetadataToken,
   isNull,
   isObject,
   isPresent,
@@ -507,13 +508,7 @@ export class FileStore implements FileStoreApi {
     const { abs, rel } = await this.authorize(pathInput)
     const metadata = await stat(abs, { bigint: true })
     if (!metadata.isFile() || metadata.size > this.policy.maxSearchFileSizeBytes) return 'excluded'
-    const token = [
-      metadata.dev,
-      metadata.ino,
-      metadata.size,
-      metadata.mtimeNs,
-      metadata.ctimeNs,
-    ].join(':')
+    const token = fileMetadataToken(metadata)
     const cached = this.searchTextKinds.get(rel)
     const now = Date.now()
     if (cached) cached.lastUsedAt = now

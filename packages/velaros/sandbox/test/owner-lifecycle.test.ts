@@ -1,3 +1,4 @@
+import * as fs from 'node:fs'
 import {
   mkdir,
   mkdtemp,
@@ -12,7 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 
 import { AppError } from '@velaros-ai/core/error'
 
@@ -120,6 +121,41 @@ test('剪断 git push 后生产完整内容版本，初始差量干净且同元�
     await utimes(config, before.atime, before.mtime)
     expect((await f.host.diffSandbox({ sandboxId: record.id })).gitChanged).toBe(true)
   } finally {
+    await f.close()
+  }
+})
+
+test('预览只重新读取变化的镜像文件，落回接受同一差量的指纹', async () => {
+  const f = await site()
+  const streams = spyOn(fs, 'createReadStream')
+  try {
+    await writeFile(join(f.source, 'unchanged.txt'), 'leave alone')
+    const record = await f.host.createSandbox({ source: f.source })
+    const options = { sandboxId: record.id, textDiffs: false }
+    const note = join(record.root, 'note.txt')
+    streams.mockClear()
+    expect(await f.host.diffSandbox(options)).toMatchObject({ modified: [] })
+    expect(streams).not.toHaveBeenCalled()
+
+    const time = new Date('2020-01-01T00:00:00Z')
+    await utimes(note, time, time)
+    expect(await f.host.diffSandbox(options)).toMatchObject({ modified: [] })
+    await writeFile(note, 'ORIGINAL')
+    await utimes(note, time, time)
+    streams.mockClear()
+    const changed = await f.host.diffSandbox(options)
+    expect(changed.modified).toEqual(['note.txt'])
+    expect(streams.mock.calls.map(([path]) => path)).toEqual([note])
+
+    streams.mockClear()
+    expect((await f.host.diffSandbox(options)).fingerprint).toBe(changed.fingerprint)
+    expect(streams).not.toHaveBeenCalled()
+    expect(
+      await f.host.applySandbox({ sandboxId: record.id, fingerprint: changed.fingerprint })
+    ).toMatchObject({ modified: ['note.txt'] })
+    expect(await readFile(join(f.source, 'note.txt'), 'utf8')).toBe('ORIGINAL')
+  } finally {
+    streams.mockRestore()
     await f.close()
   }
 })
