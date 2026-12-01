@@ -10,7 +10,8 @@ import { AppError } from '@velaros-ai/core/error'
 
 import type { MemoryStoreOptions } from '../contract/requires.js'
 import type { MemoryIdInput, MemoryScopeSummary } from '../types/memory.js'
-import { readSubdirectoryNames, readTextIfExists } from '../utils/fs.js'
+import { parseMemoryContents } from '../utils/entry-file.js'
+import { readMemoryEntries, readSubdirectoryNames, readTextIfExists } from '../utils/fs.js'
 import { removeInput } from '../utils/input.js'
 import {
   compareScopeSummaries,
@@ -46,10 +47,12 @@ export class MemoryStore implements MemoryStoreApi {
 
   public async listScopes(): Promise<MemoryScopeSummary[]> {
     // 根目录里的普通文件（Finder 的 .DS_Store、宿主以前留下的东西）不是作用域，只看子目录。
-    const summaries = await Promise.all(
-      (await readSubdirectoryNames(this.root)).map((name) => this.summarize(name))
-    )
-    return summaries.filter(isPresent).sort(compareScopeSummaries)
+    const summaries: MemoryScopeSummary[] = []
+    for (const name of await readSubdirectoryNames(this.root)) {
+      const summary = await this.summarize(name)
+      if (isPresent(summary)) summaries.push(summary)
+    }
+    return summaries.sort(compareScopeSummaries)
   }
 
   /** 一个作用域目录的概况：没有 `.scope` 的目录不是记忆库建的，一条记忆都没有的也不列。 */
@@ -57,9 +60,14 @@ export class MemoryStore implements MemoryStoreApi {
     const directory = join(this.root, directoryName)
     const scope = await readTextIfExists(join(directory, ScopeRecordFileName))
     if (!isPresent(scope)) return null
-    const entries = await new MemoryScope(scope, directory).list()
-    const latest = entries[0]
-    return latest ? { scope, count: entries.length, updatedAt: latest.updatedAt } : null
+    let count = 0
+    let updatedAt = ''
+    for await (const { id, raw } of readMemoryEntries(directory)) {
+      const entry = parseMemoryContents(id, raw)
+      count += 1
+      if (entry.updatedAt > updatedAt) updatedAt = entry.updatedAt
+    }
+    return count ? { scope, count, updatedAt } : null
   }
 }
 

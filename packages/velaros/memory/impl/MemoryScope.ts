@@ -21,17 +21,17 @@ import {
   assertMemoryExpected,
   compareByRecency,
   memoryFileName,
-  memoryIdOfFile,
   memoryRevision,
+  parseMemoryContents,
   parseMemoryFile,
   serializeMemoryFile,
 } from '../utils/entry-file.js'
 import {
-  readDirectoryNames,
+  memoryPathExists,
+  readMemoryEntries,
   readTextIfExists,
   removeFileIfExists,
   withMemoryWriteLock,
-  writeFileIfMissing,
 } from '../utils/fs.js'
 import { removeInput, saveInput } from '../utils/input.js'
 import { ScopeRecordFileName } from '../utils/scope-directory.js'
@@ -46,12 +46,11 @@ export class MemoryScope implements MemoryScopeApi {
   ) {}
 
   public async list(signal?: AbortSignal): Promise<MemoryEntry[]> {
+    const entries: MemoryEntry[] = []
+    for await (const { id, raw } of readMemoryEntries(this.directory, signal))
+      entries.push(parseMemoryFile(id, raw))
     signal?.throwIfAborted()
-    const ids = (await readDirectoryNames(this.directory)).map(memoryIdOfFile).filter(isPresent)
-    signal?.throwIfAborted()
-    const entries = await Promise.all(ids.map((id) => this.read(id)))
-    signal?.throwIfAborted()
-    return entries.filter(isPresent).sort(compareByRecency)
+    return entries.sort(compareByRecency)
   }
 
   public async save(input: MemorySaveInput, signal?: AbortSignal): Promise<MemorySaved> {
@@ -62,12 +61,15 @@ export class MemoryScope implements MemoryScopeApi {
     return withMemoryWriteLock(
       path,
       async () => {
-        const previous = await readTextIfExists(path)
+        const previous = await readTextIfExists(path, signal)
         assertMemoryExpected(previous, entry.expectedRevision)
-        const current = isPresent(previous) ? parseMemoryFile(entry.id, previous) : null
+        const current = isPresent(previous) ? parseMemoryContents(entry.id, previous) : null
         const tags = entry.tags ?? current?.tags ?? []
         signal?.throwIfAborted()
-        await writeFileIfMissing(join(this.directory, ScopeRecordFileName), this.scope)
+        const scopeRecord = join(this.directory, ScopeRecordFileName)
+        // 同一目录的写者发布相同的作用域原串，改名前管理页只会看到旧记录或没有记录。
+        if (!(await memoryPathExists(scopeRecord)))
+          await writeFileAtomically(scopeRecord, this.scope, { signal })
         const raw = serializeMemoryFile({ ...entry, tags }, new Date().toISOString())
         await writeFileAtomically(path, raw, { signal })
         return { id: entry.id, created: !isPresent(previous), revision: memoryRevision(raw) }
@@ -80,26 +82,19 @@ export class MemoryScope implements MemoryScopeApi {
     signal?.throwIfAborted()
     const { id, expectedRevision: expected } = removeInput(input)
     const path = join(this.directory, memoryFileName(id))
-    if (!isPresent(await readTextIfExists(path))) {
+    if (!(await memoryPathExists(path))) {
       assertMemoryExpected(null, expected)
       return { removed: false }
     }
     return withMemoryWriteLock(
       path,
       async () => {
-        const previous = await readTextIfExists(path)
+        const previous = await readTextIfExists(path, signal)
         assertMemoryExpected(previous, expected)
         signal?.throwIfAborted()
         return { removed: await removeFileIfExists(path) }
       },
       signal
     )
-  }
-
-  /** 读一条当前格式的记忆；格式错误明确失败，文件被并发删除才忽略。 */
-  private async read(id: string): Promise<Nullable<MemoryEntry>> {
-    const path = join(this.directory, memoryFileName(id))
-    const raw = await readTextIfExists(path)
-    return isPresent(raw) ? parseMemoryFile(id, raw) : null
   }
 }

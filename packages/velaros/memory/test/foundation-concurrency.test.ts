@@ -1,10 +1,14 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+
+import { AppError } from '@velaros-ai/core/error'
 
 import { createMemoryStore } from '../impl/MemoryStore'
+import { scopeDirectoryName } from '../utils/scope-directory'
 
 let root: string
 beforeEach(async () => {
@@ -52,6 +56,44 @@ test('expected absence is an exclusive create across separate store instances', 
     b.save({ ...entry, expectedRevision: null }),
   ])
   expect(result.filter((item) => item.status === 'fulfilled')).toHaveLength(1)
+})
+
+test('concurrent first writes only expose a complete scope record', async () => {
+  const name = 'shared scope'
+  const path = join(root, scopeDirectoryName(name), '.scope')
+  const store = createMemoryStore({ root })
+  const reachedRename = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const rename = fs.rename
+  let parked = false
+  const hook = spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (to === path && !parked) {
+      parked = true
+      reachedRename.resolve()
+      await release.promise
+    }
+    return rename(from, to)
+  })
+  const first = store.scope(name).save(entry)
+  try {
+    await Promise.race([
+      reachedRename.promise,
+      first.then(() => {
+        throw new AppError('INVARIANT', 'Scope record should be published by rename')
+      }),
+    ])
+    await expect(readFile(path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await store.scope(name).save({ ...entry, id: 'second' })
+    expect(await readFile(path, 'utf8')).toBe(name)
+  } finally {
+    release.resolve()
+    try {
+      await first
+    } finally {
+      hook.mockRestore()
+    }
+  }
+  expect(await store.listScopes()).toMatchObject([{ scope: name, count: 2 }])
 })
 
 test('cooperating separate processes have one CAS winner for the same revision', async () => {

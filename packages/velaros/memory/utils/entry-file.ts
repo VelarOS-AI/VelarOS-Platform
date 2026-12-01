@@ -32,8 +32,15 @@ export function memoryIdOfFile(fileName: string): Nullable<string> {
 
 /** 只读当前格式；BOM 与文本换行可规范，版本始终取未经改写的原始内容。 */
 export function parseMemoryFile(id: string, raw: string): MemoryEntry {
+  const { updatedAt, ...entry } = parseMemoryContents(id, raw)
+  return { ...entry, revision: memoryRevision(raw), updatedAt }
+}
+
+/** 核对和读取正文；调用方只需要标签或更新时间时可省去版本散列。 */
+export function parseMemoryContents(id: string, raw: string): Omit<MemoryEntry, 'revision'> {
   try {
-    const lines = normalizeText(raw).split('\n')
+    const text = normalizeText(raw)
+    const lines = text.split('\n', 8)
     if (lines[0] !== '---' || lines[6] !== '---' || lines[7] !== '')
       throw new AppError('VALIDATION', '需要当前五字段头部与空行分隔')
     const fields = HeaderFields.map((field, index) => {
@@ -60,9 +67,9 @@ export function parseMemoryFile(id: string, raw: string): MemoryEntry {
       description: JSON.parse(description),
       type,
       tags,
-      content: lines.slice(8).join('\n'),
+      content: text.slice(lines.reduce((offset, line) => offset + line.length + 1, 0)),
     })
-    return { ...entry, tags: entry.tags!, revision: memoryRevision(raw), updatedAt }
+    return { ...entry, tags: entry.tags!, updatedAt }
   } catch (error) {
     throw new AppError('VALIDATION', `记忆 ${id} 的文件格式无效：${AppError.from(error).message}`)
   }

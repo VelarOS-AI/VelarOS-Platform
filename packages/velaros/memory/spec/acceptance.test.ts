@@ -16,6 +16,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { VelarMemoryModule } from '../contract/surface'
 import type { MemorySaveInput } from '../index'
 import { createMemoryStore, MemoryLimits, memoryOperations, MemoryTypes } from '../index'
+import { serializeMemoryFile } from '../utils/entry-file'
+import { scopeDirectoryName } from '../utils/scope-directory'
 
 import {
   failureOf,
@@ -102,6 +104,30 @@ describe('作用域', () => {
         )
       ).code
     ).toBe('VALIDATION')
+  })
+
+  test('INV-2 管理页跨多个读取批次取出最新时间，并拒绝损坏的正文', async () => {
+    const name = 'summary scope'
+    const directory = join(root, scopeDirectoryName(name))
+    const store = createMemoryStore({ root })
+    const recent = '2026-03-01T00:00:00.000Z'
+    const old = '2026-02-01T00:00:00.000Z'
+    await mkdir(directory)
+    await writeFile(join(directory, '.scope'), name)
+    for (let index = 0; index < 37; index += 1) {
+      const id = `memory-${index}`
+      await writeFile(
+        join(directory, `${id}.md`),
+        serializeMemoryFile(
+          { ...entry(id), tags: [], content: '第一行\n\n第三行\n第四行' },
+          index === 0 ? recent : old
+        )
+      )
+    }
+    expect(await store.listScopes()).toEqual([{ scope: name, count: 37, updatedAt: recent }])
+    expect((await store.scope(name).list())[0]?.content).toBe('第一行\n\n第三行\n第四行')
+    await writeFile(join(directory, 'memory-36.md'), '正文缺少头部')
+    await expect(store.listScopes()).rejects.toMatchObject({ code: 'VALIDATION' })
   })
 
   test('INV-3 id 就是文件名：只许小写字母、数字和连字符，最多 64 个字符，不许 Windows 保留名', async () => {

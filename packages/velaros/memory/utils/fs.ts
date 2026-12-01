@@ -1,20 +1,28 @@
-/** 磁盘上的几个小动作：原子写、新建但不覆盖、列目录与读小文件、删文件；「不存在」按正常结果交回，别的错照常抛。 */
+/** 记忆文件的存在检查、分批读取、删除与写锁；「不存在」按正常结果交回。 */
 
 import { isUtf8 } from 'node:buffer'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 
-import { Log, readErrnoCode } from '@velaros-ai/core'
+import { isPresent, Log, readErrnoCode } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
-/** 新建一个文件写进内容；已经有了就不动。 */
-export async function writeFileIfMissing(path: string, content: string): Promise<void> {
-  await writeFile(path, content, { encoding: 'utf8', flag: 'wx' }).catch((error: unknown) => {
-    if (readErrnoCode(error) !== 'EEXIST') throw error
-  })
+import { memoryFileName, memoryIdOfFile } from './entry-file.js'
+import { MemoryTuning } from './tuning.js'
+
+/** 仅检查路径是否存在，缺席才交回 false。 */
+export async function memoryPathExists(path: string): Promise<boolean> {
+  try {
+    await access(path)
+    return true
+  } catch (error) {
+    if (readErrnoCode(error) === 'ENOENT') return false
+    throw error
+  }
 }
 
 /** 列一个目录下的名字；目录还不存在时交回空的。 */
-export async function readDirectoryNames(directory: string): Promise<string[]> {
+async function readDirectoryNames(directory: string): Promise<string[]> {
   return readdir(directory).catch((error: unknown) => {
     if (readErrnoCode(error) === 'ENOENT') return []
     throw error
@@ -31,14 +39,41 @@ export async function readSubdirectoryNames(directory: string): Promise<string[]
 }
 
 /** 严格读取 UTF-8 小文本，保留 BOM 供原始版本核验；非法字节拒绝，不存在才交回 null。 */
-export async function readTextIfExists(path: string): Promise<Nullable<string>> {
+export async function readTextIfExists(
+  path: string,
+  signal?: AbortSignal
+): Promise<Nullable<string>> {
   try {
-    const bytes = await readFile(path)
+    const bytes = await readFile(path, { signal })
     if (!isUtf8(bytes)) throw new AppError('VALIDATION', `记忆文件不是有效 UTF-8：${path}`)
     return bytes.toString('utf8')
   } catch (error) {
+    signal?.throwIfAborted()
     if (readErrnoCode(error) === 'ENOENT') return null
     throw error
+  }
+}
+
+/** 逐批读取作用域内的记忆；列目录之后被删除的条目不计入结果。 */
+export async function* readMemoryEntries(
+  directory: string,
+  signal?: AbortSignal
+): AsyncGenerator<{ id: string; raw: string }> {
+  signal?.throwIfAborted()
+  const ids = (await readDirectoryNames(directory)).map(memoryIdOfFile).filter(isPresent)
+  for (let offset = 0; offset < ids.length; offset += MemoryTuning.readBatchSize) {
+    signal?.throwIfAborted()
+    const batch = ids.slice(offset, offset + MemoryTuning.readBatchSize)
+    const entries = await Promise.all(
+      batch.map(async (id) => ({
+        id,
+        raw: await readTextIfExists(join(directory, memoryFileName(id)), signal),
+      }))
+    )
+    for (const { id, raw } of entries) {
+      signal?.throwIfAborted()
+      if (isPresent(raw)) yield { id, raw }
+    }
   }
 }
 

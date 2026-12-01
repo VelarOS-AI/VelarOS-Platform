@@ -574,6 +574,7 @@ export const GovernedModules = [
     portable: 'memory.ts',
     impl: 'memory/impl',
     utils: 'memory/utils',
+    tuning: 'tuning.ts',
     // 根入口读写磁盘，只给 Node；渲染进程只能加载可移植数据
     browserSafeEntries: ['contracts.ts'],
     // 作用域端口：三个操作经 ctx.memory 调它；每个方法都必须有操作在调
