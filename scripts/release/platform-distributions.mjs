@@ -10,6 +10,9 @@ export const platformModules = Object.freeze([
   'script',
 ])
 export const sharedDeclarationSupport = Object.freeze(['dist/internal/utility-types.d.ts'])
+export const windowsProcessHostFiles = Object.freeze(
+  ['x64', 'arm64'].map((arch) => `execution/native/win32-${arch}/velaros-process-host.exe`)
+)
 // 系统组合模板由 act-catalog 的系统入口引用，不属于某一组 Operations 的生成模板。
 export const compositeModelSourceAssets = Object.freeze(['dist/act/system/template.js'])
 

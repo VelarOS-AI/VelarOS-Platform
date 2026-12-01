@@ -24,7 +24,6 @@ VelarOS Platform 包含 8 个 package workspace，各自独立发布。公开包
 | 共享原语 | `@velaros-ai/core`（基础原语，外加 `platform`、`text-files`、`path-rules` 三个单元） |
 | 能力公共件 | `@velaros-ai/script`、`@velaros-ai/context`、`@velaros-ai/velaros` |
 | 模型供应方 | `@velaros-ai/model` |
-| 评测 | `@velaros-ai/agent-lab` |
 
 根 `package.json` 中的包清单是机械核对的身份单源。公开 API 以包 manifest 和包 README 为准；架构与协议裁决归本仓 `docs/` 所有。
 
@@ -44,9 +43,9 @@ bun run test
 bun run check
 ```
 
-`bun run check` 是合入总门：构建全部包、类型检查、lint、测试、架构边界和公开发布不变量必须同时通过。
+`bun run check` 是合入时的快速门禁，覆盖全量构建、类型检查、lint、定向测试和部分仓库门禁。完整测试套件和门禁用 `bun run check:full`。
 
-架构、包边界与开发者指南从[文档索引](docs/readme.md)开始阅读。
+架构与包边界见[文档索引](docs/readme.md)，仓库命令见[脚本索引](scripts/README.md)。
 独立安装的 VelarOS Termel 产品负责自己的 Host 组合与原生发布生命周期；共享远程节点传输归 Kernel。
 
 ## 从这里开始
@@ -64,7 +63,7 @@ bun run check
 
 [测试与平台支持](docs/engineering/testing.md)说明测试运行器、Windows 限制与专项检查。Bun 用于仓库工具和 TypeScript 测试，应用中的程序执行引擎是 Node.js。Bun 下的失败需要区分宿主差异，类型检查通过也不等于真实运行通过。
 
-依赖安全门先核验已安装补丁字节，再应用有文档依据的审计例外，见[依赖安全策略](docs/engineering/dependency-security.md)。CI 与正式包发布在 GitHub Actions 使用固定工具链执行完整质量门；GitHub Releases 提供可公开下载的归档及源码、哈希清单，见[发布流程](docs/engineering/local-package-release.md)。
+依赖安全门先核验已安装补丁字节，再应用有文档依据的审计例外，见[依赖安全策略](docs/engineering/dependency-security.md)。CI 与正式包发布在 GitHub Actions 上使用固定工具链，发布流程额外核验 tag 对应的源码及包归档。GitHub Releases 提供可公开下载的归档和源码、哈希清单，见[发布流程](docs/engineering/local-package-release.md)。
 
 ## 贡献与安全
 

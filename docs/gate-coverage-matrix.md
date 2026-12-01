@@ -2,13 +2,14 @@
 
 This page maps the maintained repository gates to their ownership. The root `package.json` is the canonical execution graph; update this page whenever a gate is added, removed, or renamed.
 
-## Full validation
+## Fast and full validation
 
 ```bash
-bun run check
+bun run check       # fast CI gate
+bun run check:full  # full repository validation
 ```
 
-The full check builds every package, runs type checking, lint, formatting, tests, maintained suites, and all repository gates. A package-local check is useful during development but is not equivalent to the full repository result.
+The merge workflow runs the fast gate with a five-minute job limit. It checks formatting, lint, selected repository gates, the workspace build and types, and targeted runtime tests. The full command adds the complete built test suites and the remaining maintained gates. See the [script index](../scripts/README.md) for entry points by purpose.
 
 ## Domain gates
 
@@ -26,12 +27,12 @@ The full check builds every package, runs type checking, lint, formatting, tests
 | Ownership | `check:module-ownership` | Unified contract/types/impl/utils for every registered module; product API registration and documented injection contracts; class APIs beside implementations; data-only types and portable boundaries; registered implementation layers and tuning; operation-definition locations and generated surfaces; interface-controlled exports; registered environment variables and bounded lazy imports; browser-safe value chains; package entry mapping, module cards and executable invariant registries. See [module ownership](architecture/module-ownership.md). |
 | Model | `check:model-arch` | Model package boundaries and publication metadata |
 | Project | `check:project-arch` | Package shape and host/capability boundaries |
-| Agent Lab | `check:agent-lab-package` | Evaluation package contract and tests |
 
 ## Repository-wide gates
 
 | Gate | Responsibility |
 | --- | --- |
+| `check:docs` | Verifies registered design sections, generated navigation, local links, and diff impact when given a base |
 | `check:format` | Checks repository Biome formatting |
 | `lint` | Runs the Biome correctness checks listed in `biome.json` |
 | `check:package-pack-boundary` / `check:package-pack-safety` | Enforces isolated temporary pack directories and verifies safe packing |
@@ -53,7 +54,9 @@ For runner and platform limitations, see [testing and platform support](engineer
 
 ## Baselines
 
-Domain compatibility baselines are ratchets, not exemptions for new code. A change may reduce a domain baseline after fixing findings; it must not regenerate a larger baseline to make a gate pass. `check:code-style` deliberately has no baseline. The selected arch-guard checks cover silent catches, raw timers, console use, and the repository’s comment language.
+The Agent and Kernel architecture checks fail on every violation. The maintained Agent snapshot records reviewed public declarations and their package version. The maintained Kernel snapshot records reviewed wire schemas and their protocol version. Both compatibility checks require an explicit update after review.
+
+`check:code-style` requires zero violations of its selected arch-guard rules. These cover silent catches, raw timers, console use, and the repository’s comment language.
 
 Biome’s experimental `noFloatingPromises` check can miss calls whose types it cannot infer, including `readFile` from `node:fs/promises` in the migration probe. Promise handling for such calls needs code review and runtime tests.
 

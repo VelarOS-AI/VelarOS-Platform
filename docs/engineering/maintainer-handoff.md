@@ -1,6 +1,6 @@
 # Platform 维护交接指南
 
-换机或接手维护时，先恢复可构建的源码，再沿合同定位问题。本指南保存跨会话容易丢失的工程经验；接口和约束以当前仓库中的可执行合同为准。当前验证边界见[测试与平台支持](testing.md)，历史工作状态见 [2026 年 10 月交接快照](handoff-state-20261015.md)，评测经验见 [ScriptAct 评测与故障诊断](scriptact-evaluation-lessons.md)。
+换机或接手维护时，先恢复可构建的源码，再沿合同定位问题。本指南保存跨会话容易丢失的工程经验；接口和约束以当前仓库中的可执行合同为准。当前验证边界见[测试与平台支持](testing.md)，评测经验见 [ScriptAct 评测与故障诊断](scriptact-evaluation-lessons.md)。
 
 ## 恢复开发环境
 
@@ -24,13 +24,13 @@ bun run build
 bun run check
 ```
 
-当前公开链接以 bun run check:public-readiness 的结果为准。旧交接快照保留当时的失败记录，不作为当前失败清单；Windows 与 Bun 的运行差异、测试资源清理顺序见[测试指南](testing.md)。
+当前链接与锚点通过 bun run check:docs 校验。Windows 与 Bun 的运行差异、测试资源清理顺序见[测试指南](testing.md)。
 
 源码拉取后立刻出现依赖缺失，先核对冻结安装是否完成。链接包更新后消费者仍表现为旧接口，先核对它实际加载的 `dist` 是否来自新构建。消费仓的源码检查与独立安装消费验证承担不同职责，两者都要覆盖公开 API 变更。
 
 ## 找到正确的所有者
 
-定位顺序是 [模块登记](../../scripts/ownership/governed-modules.mjs)、包清单 `exports`、所属单元的 `contract/provides.ts` 和 `contract/requires.ts`，再进入实现及验收。完整规范见 [模块结构与所有权](../architecture/module-ownership.md)。
+先从 [模块设计索引](../architecture/modules.md) 找到设计和验收。源码定位从 [模块登记](../../scripts/ownership/governed-modules.mjs)、包清单 `exports`、所属单元的 `contract/provides.ts` 和 `contract/requires.ts`，再进入实现及验收。完整规范见 [模块结构与所有权](../architecture/module-ownership.md)。
 
 | 维护对象 | 所有者与边界 |
 | --- | --- |
@@ -43,7 +43,7 @@ bun run check
 | Runtime 装配与领域能力 | Velaros；Act 的 runtime、system、search、agents 各有职责，进程基础设施在 execution |
 | 原生资源、产品策略、UI、存储根和发布 | 产品宿主；Desktop、Workbench、Termel 等通过公开 API 消费 Platform |
 
-Platform 是多个 Agent 产品复用的基础。跨仓库问题优先修共享机制的所有者，再验证消费者适配；产品里的重复实现容易使后续产品继承不同语义。共享 UI 在 VelarOS-UI，CLI 在 VelarOS-Termel，Document Renderer 在 VelarOS-Desktop。当前包清单以根 `velaros.domainPackages` 为准，旧记录中的包数量和历史包名只用于定位历史。
+Platform 是多个 Agent 产品复用的基础。跨仓库问题优先修共享机制的所有者，再验证消费者适配；产品里的重复实现容易使后续产品继承不同语义。共享 UI 在 VelarOS-UI，CLI 在 VelarOS-Termel，Document Renderer 在 VelarOS-Desktop。当前包清单以根 `velaros.domainPackages` 为准。
 
 宿主包子路径与模型 import 名称面向不同调用方。例如宿主从 `@velaros-ai/velaros` 导入 `createRuntime`，模型通过 `velaros:system` 使用自管理能力。新增公开入口应对应实际能力或运行环境边界。
 
@@ -111,8 +111,6 @@ GitHub Actions 的 [CI](../../.github/workflows/ci.yml) 在 main 推送、PR 和
 
 Git 推送、包发布和消费者升级是三个独立阶段。交付推送后核对本地 SHA、远端分支 SHA 和追踪分支差异；上传文档本身不会更新已安装的包。
 
-## 持续保存工程记忆
+## 文档与交付
 
-长期规则进入现有架构说明或 ADR；一次实验的结果进入带日期的验证记录。记录需要留下触发条件、通用根因、所有者、复现或验收入口，以及结果的适用范围。过往日志中的通过次数属于当时的源码身份。
-
-在共享工作区先盘点改动，再精确暂存自己负责的文件。基线失败、被中断的检查和真实通过分别记录。交接时同时区分 Git 中的源码、工作区代码、忽略目录中的实验资料和已发布包；[状态快照](handoff-state-20261015.md)提供本次交接的具体边界。
+更新设计、合同和验收后运行 [文档检查](../architecture/documentation.md)。交付差量说明代码归属、已验证的行为和实际限制；工作区、归档和已发布包使用各自的身份核对。

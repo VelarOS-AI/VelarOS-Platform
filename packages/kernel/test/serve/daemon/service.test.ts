@@ -13,7 +13,6 @@ import { kernelModules } from '../../../src/impl/runtime/KernelModuleKit'
 import { InProcessKernelTransport } from '../../../src/impl/serve/InProcessKernelTransport'
 import { KernelService } from '../../../src/impl/serve/KernelService'
 import type { KernelModuleHealth } from '../../../src/types/kernel'
-import type { KernelModCatalog } from '../../../src/types/serve'
 import type { CapabilityCallRequest } from '../../../src/utils/wire/capability'
 import { KernelProtocolVersion } from '../../../src/utils/wire/version'
 
@@ -75,7 +74,6 @@ function lifecycleService(
     readonly invoke?: (signal: AbortSignal, input: unknown) => unknown
     readonly health?: () => KernelModuleHealth | Promise<KernelModuleHealth>
     readonly clientAccessBroker?: KernelClientAccessBroker
-    readonly modCatalog?: KernelModCatalog
   } = {}
 ) {
   const host = new KernelModuleHost({ apiVersion: 1 })
@@ -112,7 +110,6 @@ function lifecycleService(
     clientAccessBroker: options.clientAccessBroker ?? {
       requestBind: async () => ({ status: 'granted' as const }),
     },
-    modCatalog: options.modCatalog,
   })
   return { service, publish: (payload: unknown) => publish(payload) }
 }
@@ -468,18 +465,6 @@ describe('InProcessKernelTransport lifecycle', () => {
             sessionId: firstSession.sessionId,
           }),
         () => first.call({ ...clientRequest(), sessionId: firstSession.sessionId }),
-        () => first.listMods({ protocolVersion: KernelProtocolVersion }),
-        () =>
-          first.setModEnabled({
-            protocolVersion: KernelProtocolVersion,
-            id: 'pack',
-            enabled: true,
-          }),
-        () =>
-          first.installModFromDirectory({
-            protocolVersion: KernelProtocolVersion,
-            directory: 'pack',
-          }),
         () => first.subscribe('test.lifecycle', () => undefined),
       ]
       const outcomes = await Promise.allSettled(sends.map((send) => send()))
@@ -677,78 +662,34 @@ describe('InProcessKernelTransport lifecycle', () => {
     }
   })
 
-  test('close ends health and mod observations while their real port work settles later', async () => {
+  test('close ends health observation while real health work settles later', async () => {
     const healthEntered = deferred()
-    const setEntered = deferred()
-    const installEntered = deferred()
     const healthWork = deferred<KernelModuleHealth>()
-    const setWork = deferred<Awaited<ReturnType<KernelModCatalog['setEnabled']>>>()
-    const installWork = deferred<Awaited<ReturnType<KernelModCatalog['installFromDirectory']>>>()
     const healthCompleted = deferred()
-    const setCompleted = deferred()
-    const installCompleted = deferred()
-    let completions = 0
-    const installed = {
-      pack: {
-        id: 'late-pack',
-        kind: 'user' as const,
-        version: '1.0.0',
-        enabled: true,
-        provides: [],
-        specifier: 'late-pack/index.mjs',
-      },
-      reloadRequired: true,
-    }
+    let completed = false
     const { service } = lifecycleService({
       health: () => {
         healthEntered.resolve()
         return healthWork.promise.finally(() => {
-          completions += 1
+          completed = true
           healthCompleted.resolve()
         })
-      },
-      modCatalog: {
-        list: () => [],
-        setEnabled: () => {
-          setEntered.resolve()
-          return setWork.promise.finally(() => {
-            completions += 1
-            setCompleted.resolve()
-          })
-        },
-        installFromDirectory: () => {
-          installEntered.resolve()
-          return installWork.promise.finally(() => {
-            completions += 1
-            installCompleted.resolve()
-          })
-        },
       },
     })
     const client = new KernelClient(new InProcessKernelTransport(service))
     try {
       await service.start()
-      const outcomes = Promise.allSettled([
-        client.health(),
-        client.setModEnabled('pack', true),
-        client.installModFromDirectory('late-pack'),
-      ])
-      await Promise.all([healthEntered.promise, setEntered.promise, installEntered.promise])
+      const observation = client.health()
+      await healthEntered.promise
       await client.dispose()
-      for (const outcome of await outcomes)
-        expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'TRANSPORT_CLOSED' } })
-      expect(completions).toBe(0)
+      await expect(observation).rejects.toMatchObject({ code: 'TRANSPORT_CLOSED' })
+      expect(completed).toBe(false)
       expect(service.getStatus()).toBe('started')
       healthWork.resolve({ status: 'healthy' })
-      setWork.reject(new AppError('UNAVAILABLE', 'late real mod failure'))
-      installWork.resolve(installed)
-      await Promise.all([healthCompleted.promise, setCompleted.promise, installCompleted.promise])
-      expect(completions).toBe(3)
+      await healthCompleted.promise
       expect(service.getStatus()).toBe('started')
     } finally {
       healthWork.resolve({ status: 'healthy' })
-      setWork.resolve({ ok: false, reloadRequired: false })
-      installWork.resolve(installed)
       await client.dispose()
       await service.dispose()
     }

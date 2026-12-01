@@ -40,7 +40,7 @@ export interface SandboxOperationsApi {
    * @AgentView
    * 把一个目录镜像到临时区，脚本先在镜像里跑：落回之前源目录一个字节都没变，镜像随便糟蹋，用完 discard。
    * 回执里的 id 是后面四个操作要的那个；镜像里的命令写不出镜像根，所以脚本里算错的路径在这里只会报错。
-   * gitignore 忽略的目录缺省链接到真实目录（能读，写不进），要在镜像里重新构建就把 ignored 传成 copy。
+   * gitignore 忽略的目录缺省链接到真实目录，不能通过沙箱命令写入；要读取 Windows 上的忽略目录或在镜像里重新构建，把 ignored 传成 copy。
    * @OperationEffect write
    */
   create(input: SandboxCreateInput, ctx: SandboxOperationContext): Promise<SandboxRecord>

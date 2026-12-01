@@ -74,10 +74,7 @@ test('INV-13 store 写入投影与模板一致', () =>
   ))
 
 test('整理材料目录和正文使用精确类型，模板可直接通过脚本检查', () =>
-  verifyModule(
-    { create: (host) => contextModule.create(host)[0] },
-    new URL('../context-materials-template.js', import.meta.url)
-  ))
+  verifyModule(contextModule, new URL('../context-materials-template.js', import.meta.url)))
 
 import { goalModule } from '../../../dist/act/system/impl/GoalModule.js'
 test('INV-19 goal 的实际合同、声明和模板一致', () =>

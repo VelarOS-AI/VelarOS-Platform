@@ -1,8 +1,7 @@
 /**
  * Kernel wire 协议主版本号，等于 `KernelVersionAxes.protocol`。
  *
- * 版本常量独立于握手与能力 schema，免得两者互相 import。协议 v2 移除了内建的具体能力动词，
- * 改成通用的能力模块发现与调用信封。
+ * 版本常量与握手和能力 schema 分开，避免循环依赖。
  */
 import { KernelVersionAxes } from '../../contract/constants'
 

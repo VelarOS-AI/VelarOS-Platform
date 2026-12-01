@@ -141,12 +141,6 @@ import type {
   CapabilitySessionOpenRequest,
   CapabilitySessionOpenResponse,
   KernelHandshake,
-  ModsInstallFromDirectoryRequest,
-  ModsInstallFromDirectoryResponse,
-  ModsListRequest,
-  ModsListResponse,
-  ModsSetEnabledRequest,
-  ModsSetEnabledResponse,
 } from '../types/wire.js'
 
 import type { KernelEventSubscription, KernelModuleActivateContext } from './provides.js'
@@ -306,16 +300,6 @@ export interface KernelClientTransport {
   /** 在一条已开的会话上调一次能力；`signal` 中止时以 AbortError 结束并往对端发取消帧。 */
   call(request: CapabilityCallRequest, signal?: AbortSignal): Promise<CapabilityCallResponse>
 
-  // --- mod 仓库线（RPC：mods.*）---
-  /** 列出对端已知的全部 mod 与它们的启停状态。 */
-  listMods(request: ModsListRequest): Promise<ModsListResponse>
-  /** 启用或停用一个 mod；对端不认这个 id 时回应是失败信封。 */
-  setModEnabled(request: ModsSetEnabledRequest): Promise<ModsSetEnabledResponse>
-  /** 从一个本机目录安装 mod；目录不合法时回应是失败信封。 */
-  installModFromDirectory(
-    request: ModsInstallFromDirectoryRequest
-  ): Promise<ModsInstallFromDirectoryResponse>
-
   // --- 事件 ---
   /** 订阅一类内核事件，返回可关闭的句柄；断线重连后由传输自己把订阅补回来。 */
   subscribe(eventType: string, handler: KernelClientEventHandler): Promise<KernelEventSubscription>
@@ -361,15 +345,6 @@ export interface KernelArtifactSignatureVerifier {
   /** 校验 `context` 里那份制品的签名；返回结论，校验不了也要给出 `verified: false` 与原因。 */
   verify(context: KernelArtifactSignatureContext): Promise<KernelArtifactSignatureResult>
 }
-
-/**
- * 装第三方 mod pack 时用的模块导入函数：起守护进程的宿主给，装 installed pack 时必须。
- *
- * 「按运行期才知道的路径加载代码」静态依赖图表达不了，所以包内一条动态 `import()` 都不留，
- * 由 `bin/velaros-kernel-daemon.mjs` 这类在 `src` 之外的可执行文件交进来。不给它时，
- * 随包编译的 bundled pack 照常装，installed pack 逐个登记成装载失败，守护进程仍然起得来。
- */
-export type KernelModuleImporter = (url: string) => Promise<Record<string, unknown>>
 
 // ── 守护进程的客户端准入（`./serve`）────────────────────────────────────
 /**

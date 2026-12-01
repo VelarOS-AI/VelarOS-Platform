@@ -75,7 +75,7 @@ appendFileSync('../../order.log', ${JSON.stringify(`${name}\n`)});
     workers,
     run,
     lock: join(root, '.velaros-workspace/package-build.lock'),
-    cache: join(root, '.velaros-workspace/package-build-cache-v1.json'),
+    cache: join(root, '.velaros-workspace/package-build-cache-v2.json'),
     order: async () => (await readFile(join(root, 'order.log'), 'utf8')).trim().split('\n'),
     verify: (consume = async (proof) => proof) => withVerifiedPackageBuilds(['app'], consume),
   }
@@ -411,6 +411,18 @@ test('incremental cache accepts only the complete current map and fingerprint sh
     ['array packages', { ...original, packages: [] }],
     ['null entry', { ...original, packages: { '@velaros-ai/app': null } }],
     ['array entry', { ...original, packages: { '@velaros-ai/app': [] } }],
+    [
+      'missing file stamps',
+      {
+        ...original,
+        packages: {
+          '@velaros-ai/app': {
+            inputFingerprint: entry.inputFingerprint,
+            outputFingerprint: entry.outputFingerprint,
+          },
+        },
+      },
+    ],
     [
       'invalid fingerprint',
       { ...original, packages: { '@velaros-ai/app': { ...entry, inputFingerprint: 1 } } },

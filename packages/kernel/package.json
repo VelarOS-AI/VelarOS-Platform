@@ -1,8 +1,8 @@
 {
   "name": "@velaros-ai/kernel",
-  "version": "0.7.2",
+  "version": "1.0.0",
   "velaros": {
-    "platform": "0.7"
+    "platform": "1.0"
   },
   "description": "VelarOS library-first microkernel: contracts, in-process runtime, thin client, and optional serve deployment.",
   "license": "Apache-2.0",
@@ -45,7 +45,7 @@
   ],
   "scripts": {
     "clean": "rm -rf dist",
-    "build": "bun run clean && tsc -p tsconfig.build.json && node ../../scripts/kernel/build/fix-esm-extensions.mjs dist && node ../../scripts/build/normalize-package-declarations.mjs && bun run generate:schema-snapshot",
+    "build": "bun run clean && tsc -p tsconfig.build.json && node ../../scripts/build/fix-esm-extensions.mjs dist && node ../../scripts/build/normalize-package-declarations.mjs && bun run generate:schema-snapshot",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test test spec/acceptance.test.ts spec/model-continuation.test.ts spec/operation-diagnostics.test.ts spec/operation-lifecycle.test.ts",
     "prepack": "node ../../scripts/build/buildPackageTopology.mjs --for @velaros-ai/kernel",

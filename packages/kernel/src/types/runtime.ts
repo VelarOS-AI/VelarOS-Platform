@@ -79,8 +79,8 @@ export interface KernelCapabilityCall {
   /**
    * 调用方归属：这次调用是「代谁」发起的，只有宿主给得出。
    *
-   * `moduleId` 是能力的**提供方**，回答不了「授权账本该记在谁头上」：mod A 调模块 B 提供的
-   * 能力时，授权会记到 B 名下，之后每个调 B 的 mod 都被静默放行。宿主认得出调用方时把它写在
+   * `moduleId` 是能力的**提供方**，回答不了「授权账本该记在谁头上」：模块 A 调模块 B 提供的
+   * 能力时，授权会记到 B 名下，之后其他调用方也会复用这笔授权。宿主认得出调用方时把它写在
    * 这里，调用器原样交给宿主的授权判定。模块自己永远填不了这一项。
    */
   readonly attribution?: { readonly callerModuleId: string }

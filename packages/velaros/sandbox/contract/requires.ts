@@ -66,7 +66,7 @@ export interface SandboxOperationContext {
 export interface LocalSandboxHostOptions {
   /** 镜像里的命令按哪个平台跑；缺省是当前进程的平台。 */
   platform?: NodeJS.Platform
-  /** 约束后端；平台没有内置后端（Windows）时靠它，缺了就建不出沙箱。 */
+  /** 可覆盖系统默认后端；默认使用当前平台支持的进程隔离。 */
   confinementProvider?: ShellProcessConfinementProvider
   /** 沙箱基目录；缺省是临时区下的 velaros-sandbox。 */
   baseDir?: string

@@ -10,7 +10,7 @@ import type {
   KernelServiceHealth,
   KernelServiceModuleHealth,
 } from '../../types/kernel'
-import type { KernelModCatalog, KernelServiceStatus } from '../../types/serve'
+import type { KernelServiceStatus } from '../../types/serve'
 import { KernelError, notStartedFailure, startFailedFailure } from '../../utils/errors'
 import {
   capabilityCallFailure,
@@ -36,7 +36,7 @@ import type { KernelModuleHostApi } from '../runtime/KernelModuleHost'
 import { DenyAllKernelClientAccessBroker } from './DenyAllKernelClientAccessBroker'
 const log = Log.tag('KernelService')
 
-/** 建一个服务面要交进来的东西：宿主、版本号，以及两个可选的注入点。 */
+/** 建一个服务面要交进来的东西：宿主、版本号和可选的准入策略。 */
 export interface KernelServiceOptions {
   /** 这个服务面对外代理的模块宿主。 */
   readonly host: KernelModuleHostApi
@@ -44,8 +44,6 @@ export interface KernelServiceOptions {
   readonly kernelVersion: string
   /** 谁来判 `capability.session.open`；不给就是 deny-all。 */
   readonly clientAccessBroker?: KernelClientAccessBroker
-  /** `mods.*` 一族 RPC 接到哪个 ModStore；不给就是「本 Kernel 没有接 ModStore」。 */
-  readonly modCatalog?: KernelModCatalog
 }
 
 /**
@@ -83,12 +81,6 @@ export interface KernelServiceApi {
   handleCapabilityCall(input: unknown, signal?: AbortSignal): Promise<CapabilityCallResponse>
   /** 订阅一类内核事件，返回退订句柄；没启动或事件类型为空时抛错。 */
   subscribe<TPayload>(type: string, handler: KernelEventHandler<TPayload>): KernelRegistration
-  /** 列出 mod pack；没启动或没接 ModStore 时抛带码的错误。 */
-  listMods(): ReturnType<KernelModCatalog['list']>
-  /** 开关一个 mod pack；没启动或没接 ModStore 时抛带码的错误。 */
-  setModEnabled(id: string, enabled: boolean): ReturnType<KernelModCatalog['setEnabled']>
-  /** 从目录装一个 mod pack；失败原因随带码的错误回到调用方，不只进日志。 */
-  installModFromDirectory(directory: string): ReturnType<KernelModCatalog['installFromDirectory']>
 }
 
 /** 与产品无关的内核服务面。 */
@@ -190,10 +182,7 @@ export class KernelService implements KernelServiceApi {
   > {
     const parsed = CapabilitySessionOpenRequestSchema.safeParse(input)
     if (!parsed.success)
-      return capabilitySessionOpenFailure(
-        'INVALID_REQUEST',
-        '打开能力会话的请求不符合 Kernel 协议 v2'
-      )
+      return capabilitySessionOpenFailure('INVALID_REQUEST', '打开能力会话的请求不符合 Kernel 协议')
 
     const request = parsed.data
     if (this.status !== 'started')
@@ -248,7 +237,7 @@ export class KernelService implements KernelServiceApi {
       return capabilityCallFailure(
         readCapabilityCallId(input),
         'INVALID_REQUEST',
-        '能力调用请求不符合 Kernel 协议 v2'
+        '能力调用请求不符合 Kernel 协议'
       )
 
     const request = parsed.data
@@ -372,52 +361,6 @@ export class KernelService implements KernelServiceApi {
       throw new AppError('VALIDATION', '内核事件类型不能为空')
     }
     return this.options.host.subscribe(type, handler)
-  }
-
-  public listMods(): ReturnType<KernelModCatalog['list']> {
-    this.assertStarted()
-    return this.requireModCatalog().list()
-  }
-
-  public setModEnabled(id: string, enabled: boolean): ReturnType<KernelModCatalog['setEnabled']> {
-    this.assertStarted()
-    return this.requireModCatalog().setEnabled(id, enabled)
-  }
-
-  /**
-   * 从目录安装一个 mod pack。
-   *
-   * 失败原因（目录不存在、`velaros.mod.json` 不合法、入口导不出模块定义……）必须随错误一起
-   * 回到调用方：原来它是一个无码的普通错误，RPC 那侧统一投影成「INTERNAL_ERROR，可重试」，
-   * 真正的原因只进了守护进程日志。
-   */
-  public async installModFromDirectory(
-    directory: string
-  ): ReturnType<KernelModCatalog['installFromDirectory']> {
-    this.assertStarted()
-    try {
-      return await this.requireModCatalog().installFromDirectory(directory)
-    } catch (error) {
-      if (error instanceof KernelError) throw error
-      const reason = error instanceof Error ? error.message : String(error)
-      log.warn('mod pack 安装失败', { directory, error })
-      throw new KernelError(
-        KernelErrorCodes.modInstallFailed,
-        `从目录安装 mod pack 失败：${reason}`,
-        { directory, reason },
-        { cause: error }
-      )
-    }
-  }
-
-  private requireModCatalog(): KernelModCatalog {
-    if (isUndefined(this.options.modCatalog)) {
-      throw new KernelError(
-        KernelErrorCodes.modsUnavailable,
-        '本 Kernel 没有接 ModStore，mods.* 不可用'
-      )
-    }
-    return this.options.modCatalog
   }
 
   private assertStarted(): void {

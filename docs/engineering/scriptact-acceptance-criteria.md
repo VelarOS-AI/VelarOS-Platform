@@ -4,10 +4,8 @@
 
 ## 入口
 
-- `bun run eval:act --model-config /absolute/model.json --output /absolute/results`：Agent Lab 驱动正式 Runtime，归档观测并独立核验结果。配置里的 `apiKeyEnv` 指向凭据环境变量。
-- `bun run test:act-eval`：评测接缝、证据检查点与 Harbor 记录的确定性回归。
+- `bun run test:evaluation` 运行 Harbor 的执行、轨迹导出与请求身份回归。
 - [长任务运行器](../../scripts/agent/long-tasks/README.md)：冻结候选、隔离任务资源、独立验收、完整计量与恢复。
-- [Agent Lab 接入](../agent-lab/integration.md)与[测量方法](../agent-lab/methodology.md)：驱动、验证器、归档、统计和可复现性。
 
 这些命令依赖当前包构建；执行付费模型前固定源码身份、工作树状态、模型和推理设置、供应商、依赖、任务版本、资源、验证器与计费口径。
 

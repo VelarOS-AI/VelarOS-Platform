@@ -17,3 +17,5 @@ __pycache__/
 *.py[cod]
 .velaros-workspace
 .idea
+/packages/velaros/execution/native/win32-x64/
+/packages/velaros/execution/native/win32-arm64/

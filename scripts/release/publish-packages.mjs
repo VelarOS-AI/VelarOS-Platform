@@ -65,7 +65,11 @@ import {
 } from './releaseTopology.mjs'
 import { safePackPackage } from './safe-package-pack.mjs'
 import { normalizeTarEntryPaths } from './tar-entry-paths.mjs'
-import { platformModules, platformReleaseAssetUrl } from './platform-distributions.mjs'
+import {
+  platformModules,
+  platformReleaseAssetUrl,
+  windowsProcessHostFiles,
+} from './platform-distributions.mjs'
 import { validatePlatformRelease } from './validate-platform-release.mjs'
 import { validateSessionTraceArchive } from './validate-session-trace-archive.mjs'
 
@@ -222,7 +226,6 @@ if (!dryRun && skipBuild) {
     '--skip-build is a dry-run shortcut; a real publish must pack freshly built output'
   )
 }
-
 console.info(`${dryRun ? 'dry-run' : 'release'} ${releaseTag} from ${sourceSha}`)
 if (!dryRun)
   console.info(
@@ -427,6 +430,13 @@ for (const item of selected) {
     )
     if (!tarballEntries.includes('package/package.json')) {
       throw new Error(`${item.manifest.name} tarball is missing package/package.json`)
+    }
+    if (item === basePackage && !dryRun) {
+      for (const file of windowsProcessHostFiles)
+        assert(
+          tarballEntries.includes(`package/${file}`),
+          `发布包缺少 Windows 原生进程宿主：${file}`
+        )
     }
     // 工作树清单应继续用 workspace:* 保证单仓一致性；注册表清单则必须是普通版本号。
     // 这道门检查真正将要发布的 tarball，防止有人绕过 bun 的 workspace 重写或换回目录发布，

@@ -24,7 +24,6 @@ packages declare a shared `velaros.platform` generation for cross-package compat
 | Shared primitives | `@velaros-ai/core` (base primitives, plus the `platform`, `text-files` and `path-rules` units) |
 | Shared capability foundations | `@velaros-ai/script`, `@velaros-ai/context`, `@velaros-ai/velaros` |
 | Model providers | `@velaros-ai/model` |
-| Evaluation | `@velaros-ai/agent-lab` |
 
 Language services are part of `@velaros-ai/velaros/project`. The `velaros` CLI is maintained in VelarOS-Termel; UI and component-library in VelarOS-UI; document-renderer in VelarOS-Desktop.
 
@@ -50,9 +49,9 @@ bun run test
 bun run check
 ```
 
-`bun run check` is the merge gate. It builds all packages, type-checks, lints, runs tests, validates architectural boundaries, and checks public-release invariants.
+`bun run check` is the fast merge gate. It runs the workspace build and type check, lint, targeted tests, and selected repository gates. Run `bun run check:full` for the complete test suites and gates.
 
-Start with the [documentation index](docs/readme.md) for architecture, package boundaries, and developer guides.
+Start with the [documentation index](docs/readme.md) for architecture and package boundaries, or the [script index](scripts/README.md) for repository commands.
 The independently installable VelarOS Termel product owns its Host composition and native release lifecycle. Shared remote-node transport belongs to Kernel.
 
 ## Start here
@@ -70,7 +69,7 @@ Official package tarballs and hash manifests are distributed through public GitH
 
 [Testing and platform support](docs/engineering/testing.md) explains the test runners, Windows limitations and targeted checks. Bun is the repository tool and TypeScript test runner; the application execution engine is Node.js. A Bun test failure is not automatically a failure in the Node host, and a passing type check is not runtime verification.
 
-The dependency-security gate verifies installed patch bytes before applying its documented audit exceptions. See the [dependency policy](docs/engineering/dependency-security.md). CI and official package releases run on GitHub Actions with the pinned toolchain and complete quality gates. Release tarballs and their source/hash manifest are publicly downloadable from GitHub Releases; see the [release procedure](docs/engineering/local-package-release.md).
+The dependency-security gate verifies installed patch bytes before applying its documented audit exceptions. See the [dependency policy](docs/engineering/dependency-security.md). CI and official package releases run on GitHub Actions with the pinned toolchain. The release workflow also verifies the tagged source and package archives. Public tarballs and their source and hash manifest are available from GitHub Releases. See the [release procedure](docs/engineering/local-package-release.md).
 
 ## Contributing and security
 

@@ -17,8 +17,6 @@ const platformCodeStyle = definePlugin({
       scanRoots: ['packages'],
       // 全部包的 src 都算运行时业务代码；非 src 目录已被下面的 excludePatterns 挡掉。
       runtimeRoots: ['packages/'],
-      // Agent Lab 独立消费，沿用 arch-guard 的可移植库规则档。
-      portableLibraryPrefixes: ['packages/agent-lab/'],
     },
     perCheck: {
       'code-style/forbid-console': {

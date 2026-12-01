@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// 用途:Kernel 架构边界哨兵。基线=零违规。
+// 检查 Kernel 架构边界，发现任何违规都失败。
 //
 // Kernel 域只占一个包,src 下是仓库标准的五目录,职责由 impl / utils 的域子目录表达:
 //   packages/kernel/src/contract、types    对外合同与类型(不认识任何实现)
@@ -20,18 +20,14 @@
 //  ⑥ Kernel 不得依赖任何具体能力实现(browser / workspace / memory / model 等由产品装配根注入)。
 //  ⑦ 发布必须绑定精确 source/ref/tag 和同一已验明 tarball。
 //  ⑧ 单内核运行语义:进程内 Kernel 与 serve 装配共用一条 capability invoker;module ABI 版本只认常量。
-//
-// 有意的基线变化:VELAROS_ARCH_BASELINE_UPDATE=1 bun scripts/check-arch-boundaries.mjs 重生成基线,
-// 并在提交信息里说明差异。
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const RepoRoot = resolve(HERE, '../..')
-const BaselinePath = join(RepoRoot, 'baselines', 'kernel', 'arch-boundaries-baseline.json')
-const UpdateBaseline = process.env.VELAROS_ARCH_BASELINE_UPDATE === '1'
 
 const SourceExtensions = new Set(['.ts', '.tsx'])
 
@@ -224,14 +220,12 @@ function scanPackageSet() {
   if (unexpected.length > 0) {
     violations.push({
       rule: 'kernel-package-set',
-      fingerprint: `kernel-package-set::unexpected::${unexpected.join(',')}`,
       message: `Kernel 域只应包含 packages/kernel,发现额外包:${unexpected.join(', ')}。内部职责请收进 @velaros-ai/kernel 的五个入口。`,
     })
   }
   if (missing.length > 0) {
     violations.push({
       rule: 'kernel-package-set',
-      fingerprint: `kernel-package-set::missing::${missing.join(',')}`,
       message: `Kernel 域唯一包缺失:${missing.join(', ')}。`,
     })
   }
@@ -245,7 +239,6 @@ function scanHostNeutrality() {
     (line) => ForbiddenHostImportPattern.test(line),
     (file, line) => ({
       rule: 'kernel-host-neutrality',
-      fingerprint: `kernel-host-neutrality::${file}:${line}`,
       message: `${file}:${line}: Kernel 必须 host 无关,禁止 import electron/@electron 或 Desktop 传输与 renderer/main 路径。`,
     })
   )
@@ -287,7 +280,6 @@ export function scanKernelImportBoundaries(repositoryRoot) {
       },
       (file, line) => ({
         rule: 'contracts-dependency-direction',
-        fingerprint: `contracts-dependency-direction::${file}:${line}`,
         message: `${file}:${line}: Kernel 的 contract 与 types 不得依赖 impl 与 utils。`,
       })
     ),
@@ -300,7 +292,6 @@ export function scanKernelImportBoundaries(repositoryRoot) {
         importsKernelSlice(specifier, file, ['impl/runtime', 'impl/serve']),
       (file, line) => ({
         rule: 'client-dependency-direction',
-        fingerprint: `client-dependency-direction::${file}:${line}`,
         message: `${file}:${line}: Kernel 瘦客户端只能依赖合同与 utils，不得依赖进程内内核或 serve。`,
       })
     ),
@@ -324,7 +315,6 @@ function scanDependencyDirection() {
       (line) => importsPackage(line, ['@velaros-ai/kernel']),
       (file, line) => ({
         rule: 'core-kernel-independence',
-        fingerprint: `core-kernel-independence::${file}:${line}`,
         message: `${file}:${line}: Core 是共享 primitives,不得依赖 Kernel。`,
       })
     )
@@ -345,7 +335,6 @@ function scanDependencyDirection() {
         ),
       (file, line) => ({
         rule: 'runtime-dependency-direction',
-        fingerprint: `runtime-dependency-direction::${file}:${line}`,
         message: `${file}:${line}: Kernel 的进程内内核不得依赖 client、serve、updater 或远程节点两端。`,
       })
     )
@@ -366,7 +355,6 @@ function scanDependencyDirection() {
         ]),
       (file, line) => ({
         rule: 'updater-dependency-direction',
-        fingerprint: `updater-dependency-direction::${file}:${line}`,
         message: `${file}:${line}: Kernel updater 不得依赖别的实现切片。`,
       })
     )
@@ -386,7 +374,6 @@ function scanDependencyDirection() {
           ).test(line),
         (file, line) => ({
           rule: 'remote-sides-independence',
-          fingerprint: `remote-sides-independence::${file}:${line}`,
           message: `${file}:${line}: 远程节点两端互不引用,共用的放 utils/remote/。`,
         })
       )
@@ -404,7 +391,6 @@ function scanDependencyDirection() {
         if (!banned.includes(dependencyName)) continue
         violations.push({
           rule: 'package-dependency-direction',
-          fingerprint: `package-dependency-direction::packages/${packageName}/package.json::${section}::${dependencyName}`,
           message: `packages/${packageName}/package.json: ${section} 不得声明 ${dependencyName}(依赖方向反了)。`,
         })
       }
@@ -422,7 +408,6 @@ function scanProtocolSingleSource() {
   if (!existsSync(protocolHome)) {
     violations.push({
       rule: 'protocol-single-source',
-      fingerprint: 'protocol-single-source::missing-home',
       message: `wire 协议实现目录 ${KernelLibraryRoot}/utils/wire 不存在;协议必须有唯一实现处。`,
     })
     return violations
@@ -439,7 +424,6 @@ function scanProtocolSingleSource() {
       if (!wireSchemaDefinition.test(line)) return
       violations.push({
         rule: 'protocol-single-source',
-        fingerprint: `protocol-single-source::duplicate::${relativeFile}:${index + 1}`,
         message: `${relativeFile}:${index + 1}: wire schema 只能定义在 ${KernelLibraryRoot}/utils/wire。`,
       })
     })
@@ -455,7 +439,6 @@ function scanApprovalPort() {
     (line) => ApprovalVerbOnExecutionPattern.exec(line),
     (file, line, match) => ({
       rule: 'require-approval-port',
-      fingerprint: `require-approval-port::${file}:${line}::${match[1]}`,
       message: `${file}:${line}: 审批动词 \`${match[1]}\` 写在 \`ctx.execution\` 接收面上;审批必须经 \`ctx.approval.${match[1]}(...)\`(宪章 §4 ApprovalPort 默认 deny)。`,
     })
   )
@@ -468,7 +451,6 @@ function scanConcreteCapabilityDirection() {
     (line) => ConcreteCapabilityImportPattern.test(line),
     (file, line) => ({
       rule: 'concrete-capability-direction',
-      fingerprint: `concrete-capability-direction::${file}:${line}`,
       message: `${file}:${line}: Kernel 不得 import 具体能力实现;请由能力包反向依赖 Kernel 并在产品装配根注入。`,
     })
   )
@@ -487,7 +469,6 @@ function scanConcreteCapabilityDirection() {
         if (!ConcreteCapabilityImportPattern.test(`from '${dependencyName}'`)) continue
         violations.push({
           rule: 'concrete-capability-direction',
-          fingerprint: `concrete-capability-direction::packages/${packageName}/package.json::${section}::${dependencyName}`,
           message: `packages/${packageName}/package.json: Kernel 不得在 ${section} 声明具体能力 ${dependencyName}。`,
         })
       }
@@ -519,7 +500,6 @@ function scanReleaseIdentityBoundary() {
   if (JSON.stringify(actualWorkflowFiles) !== JSON.stringify(expectedWorkflowFiles)) {
     violations.push({
       rule: 'release-artifact-identity',
-      fingerprint: `release-artifact-identity::workflow-allowlist::${actualWorkflowFiles.join(',')}`,
       message: `.github/workflows: 只允许已审查的工作流 ${expectedWorkflowFiles.join(', ')}；实际为 ${actualWorkflowFiles.join(', ') || '空'}。`,
     })
   }
@@ -532,7 +512,6 @@ function scanReleaseIdentityBoundary() {
     if (triggerDeclarations.length === 1 && triggerDeclarations[0] === expectedTrigger) continue
     violations.push({
       rule: 'release-artifact-identity',
-      fingerprint: `release-artifact-identity::workflow-trigger::${workflowFile}`,
       message: `.github/workflows/${workflowFile}: 必须且只能声明 ${expectedTrigger}。`,
     })
   }
@@ -693,7 +672,6 @@ function scanReleaseIdentityBoundary() {
     if (!existsSync(contractPath)) {
       violations.push({
         rule: 'release-artifact-identity',
-        fingerprint: `release-artifact-identity::missing::${contract.file}`,
         message: `${contract.file}: 发布身份门文件缺失。`,
       })
       continue
@@ -709,7 +687,6 @@ function scanReleaseIdentityBoundary() {
     if (missing.length === 0 && forbidden.length === 0) continue
     violations.push({
       rule: 'release-artifact-identity',
-      fingerprint: `release-artifact-identity::${contract.file}`,
       message: `${contract.file}: 发布策略门不完整，缺失=${missing.join(', ') || '无'}，禁用标记=${forbidden.join(', ') || '无'}。`,
     })
   }
@@ -735,7 +712,6 @@ function scanRuntimeSinglePath() {
     if (/new\s+KernelModuleHost\s*\(/u.test(source) && !allowedHostConstructors.has(relativeFile)) {
       violations.push({
         rule: 'kernel-runtime-single-path',
-        fingerprint: `kernel-runtime-single-path::host-constructor::${relativeFile}`,
         message: `${relativeFile}: KernelModuleHost 只能由公共 Kernel 或 serve 组合根构造。`,
       })
     }
@@ -756,7 +732,6 @@ function scanRuntimeSinglePath() {
     if (source.includes(contract.marker)) continue
     violations.push({
       rule: 'kernel-runtime-single-path',
-      fingerprint: `kernel-runtime-single-path::missing-invoker::${contract.file}`,
       message: `${contract.file}: 进程内与 serve 调用面必须复用 KernelCapabilityInvoker。`,
     })
   }
@@ -767,19 +742,12 @@ function scanRuntimeSinglePath() {
       (line) => /\bapiVersion\s*:\s*1\b/u.test(line),
       (file, line) => ({
         rule: 'kernel-module-api-version-single-source',
-        fingerprint: `kernel-module-api-version-single-source::${file}:${line}`,
         message: `${file}:${line}: module apiVersion 必须引用 KernelVersionAxes.moduleApi,禁止复制数字版本。`,
       })
     )
   )
 
   return violations
-}
-
-function loadBaseline() {
-  if (!existsSync(BaselinePath)) return new Set()
-  const parsed = JSON.parse(readFileSync(BaselinePath, 'utf8'))
-  return new Set(parsed.fingerprints ?? [])
 }
 
 function main() {
@@ -793,44 +761,13 @@ function main() {
     ...scanReleaseIdentityBoundary(),
     ...scanRuntimeSinglePath(),
   ]
-  const currentFingerprints = violations.map((v) => v.fingerprint).sort()
-
-  if (UpdateBaseline) {
-    writeFileSync(
-      BaselinePath,
-      `${JSON.stringify(
-        {
-          version: 2,
-          purpose:
-            'Kernel 单包子路径边界(package set + host neutrality + dependency direction + protocol single source + approval port + concrete capability injection + release identity + runtime single path);基线必须保持零。',
-          generatedAt: new Date().toISOString(),
-          fingerprints: currentFingerprints,
-        },
-        null,
-        2
-      )}\n`
-    )
-    console.log(`[arch-boundaries] baseline 已重生成:${currentFingerprints.length} 条冻结指纹。`)
+  if (violations.length === 0) {
+    console.log('[arch-boundaries] 通过，0 条违规。')
     return
   }
 
-  const baseline = loadBaseline()
-  const fresh = violations.filter((v) => !baseline.has(v.fingerprint))
-  if (fresh.length === 0) {
-    const exempt = currentFingerprints.length
-    console.log(
-      `[arch-boundaries] 通过。包集合 + host 无关 + 依赖方向 + 协议单一事实来源 + 审批端口 + 能力注入 + 发布身份 + 单内核运行语义:0 条新违规${
-        exempt > 0 ? `(${exempt} 条存量入基线冻结)` : '(现状零违规)'
-      }。`
-    )
-    return
-  }
-
-  console.error(`[arch-boundaries] 失败:${fresh.length} 条新违规(基线只减不增):`)
-  for (const v of fresh) console.error(`  [${v.rule}] ${v.message}`)
-  console.error(
-    '\n若为有意的架构变化,修复违规;确需入基线时 VELAROS_ARCH_BASELINE_UPDATE=1 bun scripts/check-arch-boundaries.mjs 重生成并在提交信息说明。'
-  )
+  console.error(`[arch-boundaries] 失败，共 ${violations.length} 条违规。`)
+  for (const { rule, message } of violations) console.error(`  [${rule}] ${message}`)
   process.exit(1)
 }
 

@@ -2,6 +2,18 @@
 
 宿主显式注入端口时从 `@velaros-ai/velaros` 导入 `createRuntime`；普通 Node 从 `@velaros-ai/velaros/node` 导入 `createNodeRuntime`。打开会话后用 `session.submit` 提交当前用户输入，消费运行事件。可直接使用的装配示例和完整注入面见 [Runtime README](../../packages/velaros/act/runtime/README.md)。
 
+## Act Runtime
+
+Runtime 组合 Agent、Model、Context、Script 和 Kernel，负责会话资源、能力投影、模型协议以及回合编排。[Runtime 不变量](../../packages/velaros/act/runtime/invariants.md)定义接纳、执行、收尾及恢复边界。[各组件设计](runtime-components.md)说明它们自己的状态和职责。
+
+宿主在会话初始化时按种类、语言和推理深度选择工作流，可以扩展或替换默认流程。模型看见的路径由当前授权的真实操作、阶段规则与宿主动态路由组成。把选路与授权分开，使各产品能定制引导，同时复用同一执行和持久化机制。后续以冻结任务比较定制方案的验收、无效调用与修改范围。见[工作流合同](configurable-workflows.md)。
+
+装配成功后，Runtime 接管传入的存储连接和明确移交的资源。产品注入且未移交的宿主由产品在实际收束后释放。Node 环境用真实目录与执行策略派生绑定，重启时同时核对授权范围和模块实例。可单独通过 [会话控制 lease](../decisions/0029-session-control-lease.md)读取空闲会话。
+
+空闲笔记使用按键或页选择的持久记录，按当前身份与重置边界读取，避免单条读取扫描全部笔记。目标控制继续通过版本核对。
+
+调试应使用实际事件、持久请求审计与已发布帧引用来区分未消费输入、完整响应和真实执行终态。审计只持久化有界请求元数据，排查完整供应商请求仍需要执行时证据。会话恢复和空闲控制分别验证资源绑定与存储租约。
+
 ## 执行与协议
 
 标准 Node 环境从 `/node` 的 `createNodeExecutionEnvironment` 装配，宿主提供工作目录、进程资源和授权策略。普通代码使用 Node.js ESM、标准库、工作区依赖和环境中安装的 npm 包；应用能力从 `$VELAROS_HOST_DIR/index.json` 发现，通过包名与按操作生成的声明使用。
@@ -32,7 +44,7 @@
 
 ## 完成与计量
 
-`done` 提交完成声明及依据。Runtime 检查在途工作和必需材料缺口，Context 核对任务所有权与当前视图；活动目标的完成通过同一次存储 CAS 发布。取消、任务变化或目标冲突不能提前标成完成。模型的完成声明不能代替真实产物、执行回执或外部测试。
+`done` 提交完成声明及依据。Runtime 检查在途工作和必需材料缺口，Context 核对任务所有权与当前视图；活动目标的完成通过同一次存储 CAS 发布。取消、任务变化或目标冲突会阻止完成发布。普通非空正文可以进入日常答复流程，尚有后台工作时先作为进度保留；活动目标仍需要明确完成依据。专用内部模型工具使用各自的交付合同。交付结果以真实产物、执行回执与实际验收为据。
 
 每次真实模型请求都有独立身份和用量记录，包括业务调用、整理、搜索、子任务、协议修复与失败响应，均计入所属任务预算。未报告的用量保持未知。取消后先收束请求和计量，再关闭存储；具体限额由 [Runtime 合同](../../packages/velaros/act/runtime/README.md) 与常量定义。
 
@@ -52,6 +64,6 @@
 
 ## 验证入口
 
-`bun run eval:act --model-config /absolute/model.json --output /absolute/results` 通过 Agent Lab 驱动正式 Runtime，保存原始回合并独立核验文件和操作回执。模型配置使用环境变量引用凭据。方法与运行入口见 [评测规范](../engineering/scriptact-acceptance-criteria.md)。
+长任务评测按冻结配置运行正式 Runtime，保存执行记录、核对交付物并独立验收。运行入口与计量口径见 [评测规范](../engineering/scriptact-acceptance-criteria.md)。
 
 运行与专项发行边界、确切删除项、会话恢复和资源所有权见 [ADR 0028](../decisions/0028-runtime-foundation-and-capability-distributions.md)。

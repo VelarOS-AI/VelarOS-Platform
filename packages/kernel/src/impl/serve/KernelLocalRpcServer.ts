@@ -42,11 +42,6 @@ import {
   type CapabilitySessionCloseResponse,
   type CapabilitySessionOpenResponse,
 } from '../../utils/wire/capability'
-import {
-  ModsInstallFromDirectoryRequestSchema,
-  ModsListRequestSchema,
-  ModsSetEnabledRequestSchema,
-} from '../../utils/wire/mods'
 import { KernelProtocolVersion } from '../../utils/wire/version'
 
 import { CapabilitySessionLedger } from './CapabilitySessionLedger'
@@ -212,7 +207,11 @@ export class KernelLocalRpcServer implements KernelLocalRpcServerApi {
 
   /** 按换行切帧；单帧或缓冲超过上限就断开这条连接。 */
   private read(context: KernelLocalRpcServerConnection, chunk: string): void {
-    const { lines, tail, tooLarge } = readKernelRpcChunk(chunk, context.frameTail, this.maxFrameBytes)
+    const { lines, tail, tooLarge } = readKernelRpcChunk(
+      chunk,
+      context.frameTail,
+      this.maxFrameBytes
+    )
     context.frameTail = tail
     for (const line of lines) void this.handleLine(context, line)
     if (tooLarge) this.rejectOversizedFrame(context)
@@ -305,7 +304,7 @@ export class KernelLocalRpcServer implements KernelLocalRpcServerApi {
         if (!parsed.success) {
           throw new KernelClientError({
             code: 'INVALID_PARAMS',
-            message: '关闭能力会话的请求不符合 Kernel 协议 v2',
+            message: '关闭能力会话的请求不符合 Kernel 协议',
           })
         }
         return {
@@ -334,63 +333,6 @@ export class KernelLocalRpcServer implements KernelLocalRpcServerApi {
         context.subscriptions.delete(subscriptionId)
         return true
       }
-      case 'mods.list':
-        return this.listMods(request.params)
-      case 'mods.setEnabled':
-        return this.setModEnabled(request.params)
-      case 'mods.installFromDirectory':
-        return this.installModFromDirectory(request.params)
-    }
-  }
-
-  /** `mods.list`：校验入参后列出仓库里的 pack。 */
-  private listMods(params: unknown) {
-    const parsed = ModsListRequestSchema.safeParse(
-      params ?? {
-        protocolVersion: KernelProtocolVersion,
-      }
-    )
-    if (!parsed.success) {
-      throw new KernelClientError({
-        code: 'INVALID_PARAMS',
-        message: 'mods.list 请求不符合 Kernel 协议 v2',
-      })
-    }
-    return {
-      protocolVersion: KernelProtocolVersion,
-      packs: this.options.service.listMods(),
-    }
-  }
-
-  /** `mods.setEnabled`：校验入参后开关一个 pack。 */
-  private async setModEnabled(params: unknown) {
-    const parsed = ModsSetEnabledRequestSchema.safeParse(params)
-    if (!parsed.success) {
-      throw new KernelClientError({
-        code: 'INVALID_PARAMS',
-        message: 'mods.setEnabled 请求不符合 Kernel 协议 v2',
-      })
-    }
-    const result = await this.options.service.setModEnabled(parsed.data.id, parsed.data.enabled)
-    return {
-      protocolVersion: KernelProtocolVersion,
-      ...result,
-    }
-  }
-
-  /** `mods.installFromDirectory`：校验入参后从目录装一个 pack。 */
-  private async installModFromDirectory(params: unknown) {
-    const parsed = ModsInstallFromDirectoryRequestSchema.safeParse(params)
-    if (!parsed.success) {
-      throw new KernelClientError({
-        code: 'INVALID_PARAMS',
-        message: 'mods.installFromDirectory 请求不符合 Kernel 协议 v2',
-      })
-    }
-    const result = await this.options.service.installModFromDirectory(parsed.data.directory)
-    return {
-      protocolVersion: KernelProtocolVersion,
-      ...result,
     }
   }
 
@@ -421,7 +363,7 @@ export class KernelLocalRpcServer implements KernelLocalRpcServerApi {
       return capabilityCallFailure(
         readCapabilityCallId(params),
         'INVALID_REQUEST',
-        '能力调用请求不符合 Kernel 协议 v2'
+        '能力调用请求不符合 Kernel 协议'
       )
     if (!context.sessions.covers(parsed.data))
       return capabilityCallFailure(

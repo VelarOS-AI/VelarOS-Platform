@@ -14,14 +14,6 @@ import type {
   CapabilitySessionOpenResponse,
 } from '../../utils/wire/capability'
 import type { KernelHandshake } from '../../utils/wire/handshake'
-import type {
-  ModsInstallFromDirectoryRequest,
-  ModsInstallFromDirectoryResponse,
-  ModsListRequest,
-  ModsListResponse,
-  ModsSetEnabledRequest,
-  ModsSetEnabledResponse,
-} from '../../utils/wire/mods'
 import { KernelProtocolVersion } from '../../utils/wire/version'
 
 import { CapabilitySessionLedger } from './CapabilitySessionLedger'
@@ -43,15 +35,6 @@ export interface InProcessKernelTransportService {
   handleCapabilityCall(request: unknown, signal?: AbortSignal): Promise<CapabilityCallResponse>
   /** 订阅一类内核事件，返回退订句柄；服务面没启动时抛错。 */
   subscribe(type: string, handler: KernelClientEventHandler): KernelRegistration
-  /** 列出 mod pack；没接 ModStore 时抛 `MODS_UNAVAILABLE`。 */
-  listMods(): ReadonlyArray<ModsListResponse['packs'][number]>
-  /** 开关一个 mod pack；没接 ModStore 时抛 `MODS_UNAVAILABLE`。 */
-  setModEnabled(id: string, enabled: boolean): Promise<{ ok: boolean; reloadRequired: boolean }>
-  /** 从目录装一个 mod pack；没接 ModStore 时抛 `MODS_UNAVAILABLE`。 */
-  installModFromDirectory(directory: string): Promise<{
-    pack: ModsListResponse['packs'][number]
-    reloadRequired: boolean
-  }>
 }
 
 /**
@@ -74,14 +57,6 @@ export interface InProcessKernelTransportApi extends KernelClientTransport {
   ): Promise<CapabilitySessionCloseResponse>
   /** 发一次能力调用；没绑在会话上的调用当场回 `CAPABILITY_NOT_GRANTED`，不进服务端。 */
   call(request: CapabilityCallRequest, signal?: AbortSignal): Promise<CapabilityCallResponse>
-  /** 列出 mod pack；服务端没接 ModStore 时抛 `MODS_UNAVAILABLE`。 */
-  listMods(request: ModsListRequest): Promise<ModsListResponse>
-  /** 开关一个 mod pack；服务端没接 ModStore 时抛 `MODS_UNAVAILABLE`。 */
-  setModEnabled(request: ModsSetEnabledRequest): Promise<ModsSetEnabledResponse>
-  /** 从目录装一个 mod pack；服务端没接 ModStore 时抛 `MODS_UNAVAILABLE`。 */
-  installModFromDirectory(
-    request: ModsInstallFromDirectoryRequest
-  ): Promise<ModsInstallFromDirectoryResponse>
   /** 订阅一类内核事件，返回退订句柄。 */
   subscribe(eventType: string, handler: KernelClientEventHandler): Promise<KernelEventSubscription>
   /** 关闭本连接的准入、会话、订阅和请求观察；已进入 Service 的工作仍按真实 Promise 收尾。 */
@@ -151,38 +126,6 @@ export class InProcessKernelTransport implements InProcessKernelTransportApi {
         }
       return this.service.handleCapabilityCall(request, requestSignal)
     }, signal)
-  }
-
-  public listMods(request: ModsListRequest): Promise<ModsListResponse> {
-    void request
-    return this.request(() => ({
-      protocolVersion: KernelProtocolVersion,
-      packs: [...this.service.listMods()],
-    }))
-  }
-
-  public setModEnabled(request: ModsSetEnabledRequest): Promise<ModsSetEnabledResponse> {
-    return this.request(async () => {
-      const result = await this.service.setModEnabled(request.id, request.enabled)
-      return {
-        protocolVersion: KernelProtocolVersion,
-        ok: result.ok,
-        reloadRequired: result.reloadRequired,
-      }
-    })
-  }
-
-  public installModFromDirectory(
-    request: ModsInstallFromDirectoryRequest
-  ): Promise<ModsInstallFromDirectoryResponse> {
-    return this.request(async () => {
-      const result = await this.service.installModFromDirectory(request.directory)
-      return {
-        protocolVersion: KernelProtocolVersion,
-        pack: result.pack,
-        reloadRequired: result.reloadRequired,
-      }
-    })
   }
 
   public subscribe(

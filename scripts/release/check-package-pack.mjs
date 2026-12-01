@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -11,6 +12,7 @@ import {
   distributionForVelarosPath,
   platformDistributions,
   sharedDeclarationSupport,
+  windowsProcessHostFiles,
 } from './platform-distributions.mjs'
 
 const repositoryRoot = path.resolve(import.meta.dirname, '../..')
@@ -52,6 +54,9 @@ const requiredPackageFiles = new Map([
   [
     'velaros',
     [
+      ...windowsProcessHostFiles
+        .filter((file) => existsSync(path.join(packageDirectory, file)))
+        .map((file) => `package/${file}`),
       ...new Set(
         CodeSurfaces.filter(
           (surface) =>

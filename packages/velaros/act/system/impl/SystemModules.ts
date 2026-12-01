@@ -37,7 +37,7 @@ class SystemModules implements SystemModulesApi {
       goalModule.create(host),
       memoryModule.create(host, 'materials'),
       ...(host.longTermMemory ? [memoryModule.create(host, 'memory')] : []),
-      ...(host.maintenance ? contextModule.create(host.maintenance) : []),
+      ...(host.maintenance ? [contextModule.create(host.maintenance)] : []),
     ]
   }
 

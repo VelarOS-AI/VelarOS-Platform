@@ -8,8 +8,6 @@ export const AgentsLimits = Object.freeze({
   waitTargets: 32,
 })
 
-/** 模块稳定身份。 */
-export const WidgetModuleId = 'velaros:widget' as const
 /** 小部件对外约定的容量；高度超出上下限时按边界算，不报错。 */
 export const WidgetLimits = Object.freeze({
   /** 标题最多多少字符。 */
@@ -26,8 +24,6 @@ export const WidgetLimits = Object.freeze({
   defaultHeight: 400,
 })
 
-/** 模块稳定身份。 */
-export const InteractionModuleId = 'velaros:interaction' as const
 /** 交互请求对外约定的容量。 */
 export const InteractionLimits = Object.freeze({
   /** 一次请求的说明最多多少字符。 */

@@ -25,13 +25,15 @@ import { ShellTuning } from './tuning.js'
 /** 找到 Windows 原生进程宿主的可执行文件：先看显式配置，再看应用资源目录，最后看包里的 native 目录；非 Windows 或找不到返回 null。 */
 export function getProcessHostPath(options: ShellProcessHostOptions = {}): Nullable<string> {
   if ((options.platform ?? process.platform) !== 'win32') return null
-  const configured =
-    options.hostPath ?? options.env?.VELAROS_PROCESS_HOST ?? process.env.VELAROS_PROCESS_HOST
+  const configured = options.env?.VELAROS_PROCESS_HOST ?? process.env.VELAROS_PROCESS_HOST
   const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  const bundled = bundledProcessHostPath()
   const candidates = [
+    options.hostPath,
+    ...(options.preferBundled ? [bundled] : []),
     configured,
     resources ? join(resources, 'windows-execution', 'velaros-process-host.exe') : undefined,
-    bundledProcessHostPath(),
+    ...(!options.preferBundled ? [bundled] : []),
   ]
   const probe = options.isFile ?? existsSync
   return toNullable(
@@ -53,7 +55,13 @@ function bundledProcessHostPath(): Optional<string> {
     if (parent === directory) return undefined
     directory = parent
   }
-  return join(directory, 'execution', 'native', `win32-${process.arch}`, 'velaros-process-host.exe')
+  return join(
+    directory,
+    'execution',
+    'native',
+    `win32-${process.arch}`,
+    'velaros-process-host.exe'
+  ).replace(/app\.asar([\\/])/u, 'app.asar.unpacked$1')
 }
 
 /** 有原生宿主时把命令包进宿主启动，让子进程随父进程一起退出；没有时原样返回，并说明只能按进程树清理。 */
@@ -80,6 +88,13 @@ export function buildOwnedProcessSpec(
       args: [
         '--parent-pid',
         String(options.parentPid ?? process.pid),
+        ...(options.rehearsal
+          ? [
+              '--rehearsal',
+              options.rehearsal.profile,
+              options.rehearsal.network ? 'online' : 'offline',
+            ]
+          : []),
         ...(spec.windowsVerbatimArguments ? ['--verbatim-arguments'] : []),
         '--',
         spec.file,

@@ -1,6 +1,6 @@
 # 系统代理接入与故障记录
 
-## 2026-12-01 Workbench 获取远端超时
+## Workbench 获取远端超时
 
 Windows 已启用系统代理，Workbench 获取 VelarOS-Platform 远端时仍在连接 `github.com:443` 阶段超时。用 Electron 系统会话解析 GitHub，返回了 `PROXY 127.0.0.1:7897`，HTTP 请求成功。给 Git 单次传入同一个代理后，`git ls-remote` 成功。Workbench 的模型、账号等请求已有 Chromium 传输入口，Git 是单独的进程，启动时只继承了应用或登录 shell 的环境。桌面端使用的近似 HTTP 封装也收到了 Core 的同一实现。
 

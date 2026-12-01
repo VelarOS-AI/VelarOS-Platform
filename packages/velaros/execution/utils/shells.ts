@@ -336,7 +336,7 @@ export function buildNativeCommandSpec(
     ].join(' ')
     return {
       file: win32.join(root, 'System32', 'cmd.exe'),
-      args: ['/d', '/s', '/v:off', '/c', `"chcp 65001 >nul & ${command}"`],
+      args: ['/d', '/s', '/v:off', '/c', `"chcp 65001 >nul 2>&1 & ${command}"`],
       env,
       windowsVerbatimArguments: true,
     }

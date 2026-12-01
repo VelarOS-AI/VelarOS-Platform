@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -14,18 +14,12 @@ import { kernelModules } from '../../../src/impl/runtime/KernelModuleKit'
 import { AllowLoadedKernelClientAccessBroker } from '../../../src/impl/serve/AllowLoadedKernelClientAccessBroker'
 import { InProcessKernelTransport } from '../../../src/impl/serve/InProcessKernelTransport'
 import { KernelLocalRpcServer } from '../../../src/impl/serve/KernelLocalRpcServer'
-import { KernelModLoader } from '../../../src/impl/serve/KernelModLoader'
-import { KernelModStore } from '../../../src/impl/serve/KernelModStore'
 import { KernelService } from '../../../src/impl/serve/KernelService'
 import type { ScopeRef } from '../../../src/utils/wire/capability'
 import { KernelProtocolVersion } from '../../../src/utils/wire/version'
 
 const Token = kernelModules.token('test.grants')
 const AuthToken = 'grant-auth-token-0123456789-abcdefgh'
-/** 测试里的模块导入函数；生产里由 `bin/velaros-kernel-daemon.mjs` 注入。 */
-const importModule = (url: string): Promise<Record<string, unknown>> =>
-  import(url) as Promise<Record<string, unknown>>
-
 const temporaryDirectories: string[] = []
 
 afterEach(async () => {
@@ -344,53 +338,5 @@ describe('capability session bind', () => {
     ).rejects.toMatchObject({ code: 'CAPABILITY_BIND_DENIED' })
 
     await service.dispose()
-  })
-
-  test('ModStore installs user packs and ModLoader loads them', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'velaros-modstore-'))
-    temporaryDirectories.push(directory)
-    const packDir = join(directory, 'echo-pack')
-    await mkdir(packDir)
-    await writeFile(
-      join(packDir, 'index.mjs'),
-      `
-export default {
-  manifest: {
-    id: 'module.user-echo',
-    version: '1.0.0',
-    apiVersion: 1,
-    provides: [{ id: 'test.user.echo', version: '1.0.0' }],
-    requires: [],
-    optionalRequires: [],
-    permissions: [],
-    isolation: 'in-process',
-  },
-  activate() {},
-}
-`
-    )
-    // Sectioned single-file manifest: the Kernel reads `module` and nothing else.
-    await writeFile(
-      join(packDir, 'velaros.mod.json'),
-      JSON.stringify({
-        module: {
-          id: 'user.echo',
-          version: '1.0.0',
-          apiVersion: 1,
-          entry: './index.mjs',
-          provides: [{ id: 'test.user.echo', version: '1.0.0' }],
-        },
-        agent: { id: 'user.echo', manifestSchemaVersion: 1 },
-      })
-    )
-
-    const store = new KernelModStore(directory)
-    const pack = await store.installFromDirectory(packDir)
-    expect(pack.id).toBe('user.echo')
-    expect(store.listEnabled()).toHaveLength(1)
-
-    const loaded = await new KernelModLoader(store, importModule).loadEnabled()
-    expect(loaded.modules).toHaveLength(1)
-    expect(loaded.modules[0]?.manifest.id).toBe('module.user-echo')
   })
 })

@@ -29,9 +29,23 @@ test('looks for the packaged native host under execution/native of the package r
       return false
     },
   })
-  expect(probed).toContain(
-    join(packageRoot, 'execution', 'native', `win32-${process.arch}`, 'velaros-process-host.exe')
+  const packaged = join(
+    packageRoot,
+    'execution',
+    'native',
+    `win32-${process.arch}`,
+    'velaros-process-host.exe'
   )
+  expect(probed).toContain(packaged)
+  const legacy = join(packageRoot, 'custom-process-host.exe')
+  expect(
+    getProcessHostPath({
+      platform: 'win32',
+      env: { VELAROS_PROCESS_HOST: legacy },
+      preferBundled: true,
+      isFile: (path) => path === legacy || path === packaged,
+    })
+  ).toBe(packaged)
 })
 
 test('process ownership fallback reports its actual cleanup capability', () => {

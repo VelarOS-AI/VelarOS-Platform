@@ -39,6 +39,7 @@
 //   layers          实现文件的分层（文件名），从上到下；上层可以引下层与同层，下层不许引上层；每个实现文件都要登记在某一层
 //   toolDefiner     定义工具的函数名；它只许在工具文件里被调用，保证工具定义一个不漏都在那里
 //   （模块说明不用登记：就是模块根目录的 README.md，见 docs/architecture/module-readme.md）
+//   design          现行设计章节，仓库相对 Markdown 路径及稳定标题锚点
 //   invariants      不变量登记表
 //   acceptance      验收测试文件；每条「测试」档不变量都要在这里有以编号开头的用例
 export const GovernedModules = [
@@ -46,6 +47,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'features',
     name: '@velaros-ai/velaros/features',
+    design: 'docs/architecture/product-capabilities.md#features',
     contract: 'features/contract',
     types: 'features/types',
     impl: 'features/impl',
@@ -62,6 +64,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'act/bridge',
     name: '@velaros-ai/velaros/act/bridge',
+    design: 'docs/architecture/runtime-components.md#act-bridge',
     contract: 'act/bridge/contract',
     types: 'act/bridge/types.ts',
     impl: 'act/bridge/impl',
@@ -75,6 +78,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'skills',
     name: '@velaros-ai/velaros/skills',
+    design: 'docs/architecture/product-capabilities.md#skills',
     contract: 'skills/contract',
     types: 'skills/types',
     impl: 'skills/impl',
@@ -99,6 +103,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'act/runtime',
     name: '@velaros-ai/velaros/act/runtime',
+    design: 'docs/architecture/platform-runtime.md#act-runtime',
     contract: 'act/runtime/contract',
     types: 'act/runtime/types',
     impl: 'act/runtime/impl',
@@ -149,6 +154,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'act/system',
     name: '@velaros-ai/velaros/act/system',
+    design: 'docs/architecture/product-capabilities.md#act-system',
     contract: 'act/system/contract',
     types: 'act/system/types',
     impl: 'act/system/impl',
@@ -198,6 +204,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'act/search',
     name: '@velaros-ai/velaros/act/search',
+    design: 'docs/architecture/product-capabilities.md#act-search',
     contract: 'act/search/contract',
     types: 'act/search/types.ts',
     impl: 'act/search/impl',
@@ -215,6 +222,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'act/agents',
     name: '@velaros-ai/velaros/act/agents',
+    design: 'docs/architecture/runtime-components.md#act-agents',
     contract: 'act/agents/contract',
     types: 'act/agents/types',
     impl: 'act/agents/impl',
@@ -239,6 +247,7 @@ export const GovernedModules = [
   {
     directory: 'context',
     name: '@velaros-ai/context',
+    design: 'docs/architecture/runtime-components.md#context',
     contract: 'src/contract',
     types: 'src/types',
     impl: 'src/impl',
@@ -263,6 +272,7 @@ export const GovernedModules = [
   {
     directory: 'agent',
     name: '@velaros-ai/agent',
+    design: 'docs/architecture/runtime-components.md#agent',
     contract: 'src/contract',
     types: 'src/types',
     impl: 'src/impl',
@@ -280,6 +290,7 @@ export const GovernedModules = [
   {
     directory: 'core',
     name: '@velaros-ai/core',
+    design: 'docs/architecture/core-and-storage.md#core',
     contract: 'src/contract',
     types: 'src/types',
     impl: 'src/impl',
@@ -331,6 +342,7 @@ export const GovernedModules = [
     unit: 'logger',
     root: 'src/logger',
     name: '@velaros-ai/core/logger',
+    design: 'docs/architecture/core-and-storage.md#core-logger',
     contract: 'src/logger/contract',
     types: 'src/logger/types',
     impl: 'src/logger/impl',
@@ -353,6 +365,7 @@ export const GovernedModules = [
     unit: 'platform',
     root: 'src/platform',
     name: '@velaros-ai/core/platform',
+    design: 'docs/architecture/core-and-storage.md#core-platform',
     // 没有工具：不登记 toolsFile、toolDefiner、hostPort
     contract: 'src/platform/contract',
     types: 'src/platform/types',
@@ -373,6 +386,7 @@ export const GovernedModules = [
     unit: 'text-files',
     root: 'src/text-files',
     name: '@velaros-ai/core/text-files',
+    design: 'docs/architecture/core-and-storage.md#core-text-files',
     // 没有工具：不登记 toolsFile、toolDefiner、hostPort
     contract: 'src/text-files/contract',
     types: 'src/text-files/types',
@@ -400,6 +414,7 @@ export const GovernedModules = [
     unit: 'path-rules',
     root: 'src/path-rules',
     name: '@velaros-ai/core/path-rules',
+    design: 'docs/architecture/core-and-storage.md#core-path-rules',
     // 没有工具：不登记 toolsFile、toolDefiner、hostPort
     contract: 'src/path-rules/contract',
     types: 'src/path-rules/types',
@@ -424,6 +439,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'images',
     name: '@velaros-ai/velaros/images',
+    design: 'docs/architecture/product-capabilities.md#images',
     contract: 'images/contract',
     types: 'images/types',
     portable: 'images.ts',
@@ -447,6 +463,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'execution',
     name: '@velaros-ai/velaros/execution',
+    design: 'docs/architecture/workspace-execution.md#execution',
     contract: 'execution/contract',
     types: 'execution/types',
     portable: 'shell-command.ts',
@@ -473,6 +490,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'sandbox',
     name: '@velaros-ai/velaros/sandbox',
+    design: 'docs/architecture/workspace-execution.md#sandbox',
     contract: 'sandbox/contract',
     types: 'sandbox/types',
     portable: 'rehearsal-sandbox.ts',
@@ -500,6 +518,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'project',
     name: '@velaros-ai/velaros/project',
+    design: 'docs/architecture/workspace-execution.md#project',
     contract: 'project/contract',
     types: 'project/types',
     portable: 'project.ts',
@@ -538,6 +557,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'computer',
     name: '@velaros-ai/velaros/computer',
+    design: 'docs/architecture/product-capabilities.md#computer',
     contract: 'computer/contract',
     types: 'computer/types',
     portable: 'computer.ts',
@@ -569,6 +589,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'memory',
     name: '@velaros-ai/velaros/memory',
+    design: 'docs/architecture/core-and-storage.md#memory',
     contract: 'memory/contract',
     types: 'memory/types',
     portable: 'memory.ts',
@@ -598,6 +619,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'office',
     name: '@velaros-ai/velaros/office',
+    design: 'docs/architecture/product-capabilities.md#office',
     contract: 'office/contract',
     types: 'office/types',
     portable: 'office.ts',
@@ -652,6 +674,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'browser',
     name: '@velaros-ai/velaros/browser',
+    design: 'docs/architecture/product-capabilities.md#browser',
     contract: 'browser/contract',
     types: 'browser/types',
     portable: 'browser.ts',
@@ -700,6 +723,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'web',
     name: '@velaros-ai/velaros/web',
+    design: 'docs/architecture/product-capabilities.md#web',
     contract: 'web/contract',
     types: 'web/types',
     portable: 'web.ts',
@@ -725,6 +749,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'sessions',
     name: '@velaros-ai/velaros/sessions',
+    design: 'docs/architecture/product-capabilities.md#sessions',
     contract: 'sessions/contract',
     types: 'sessions/types',
     portable: 'sessions.ts',
@@ -747,6 +772,7 @@ export const GovernedModules = [
     directory: 'script',
     environmentTable: 'NodeEnvironmentVariables',
     name: '@velaros-ai/script',
+    design: 'docs/architecture/runtime-components.md#script',
     // Script 执行引擎：检查、精确编辑、隔离执行与 Kernel 能力桥；模型入口由 Velaros 装配
     contract: 'src/contract',
     types: 'src/types',
@@ -780,45 +806,9 @@ export const GovernedModules = [
     acceptance: 'spec/acceptance.test.ts',
   },
   {
-    directory: 'agent-lab',
-    name: '@velaros-ai/agent-lab',
-    // 没有模型面工具：本包是评测基础设施，不给 agent 挂工具，所以不登记 toolsFile、toolDefiner、hostPort
-    contract: 'src/contract',
-    types: 'src/types',
-    portable: 'agent-lab.ts',
-    impl: 'src/impl',
-    utils: 'src/utils',
-    tuning: 'tuning.ts',
-    // 根入口读写归档、拉起命令行，只给 Node；渲染进程与第三方工具链只能加载可移植数据
-    browserSafeEntries: ['contracts.ts'],
-    // 不读任何环境变量：地址、凭据、驱动全部由宿主从注入面塞进来，所以不登记环境变量表
-    layers: [
-      // 命令行：六条命令，只把参数折成对下面几件能力的调用
-      ['AgentLabCli.ts'],
-      // 跑与存：一条旅程走完落成归档，归档读写与真实任务落盘
-      ['JourneyRunner.ts', 'LabArchives.ts'],
-      // 各件能力与两个注册处；驱动装配在上、轮询驱动本体在下
-      [
-        'LabDrivers.ts',
-        'LabWire.ts',
-        'LabReports.ts',
-        'LabStatistics.ts',
-        'LabCertification.ts',
-        'RealTaskWorkload.ts',
-        'AdaptiveCampaign.ts',
-        'DetectorRegistry.ts',
-        'VerifierRegistry.ts',
-        'BudgetLedger.ts',
-      ],
-      // 通用轮询驱动：唯一一个内置驱动，认协议的驱动由宿主注册
-      ['PollingDriver.ts'],
-    ],
-    invariants: 'spec/invariants.md',
-    acceptance: 'spec/acceptance.test.ts',
-  },
-  {
     directory: 'kernel',
     name: '@velaros-ai/kernel',
+    design: 'docs/architecture/runtime-components.md#kernel',
     // 没有模型面工具：不登记 toolsFile、toolDefiner、hostPort（同 platform）
     contract: 'src/contract',
     types: 'src/types',
@@ -830,11 +820,11 @@ export const GovernedModules = [
     browserSafeEntries: ['index.ts', 'contracts.ts'],
     environmentTable: 'KernelEnvironmentVariables',
     layers: [
-      // 进程侧装配：协议服务面、守护进程、本机 RPC、mod 仓库与装载、进程内传输、启动器
+      // 进程侧装配：协议服务面、守护进程、本机 RPC、进程内传输、启动器
       ['serve/'],
       // 部署件：瘦客户端、更新器、远程节点两端，互不依赖
       ['client/', 'updater/', 'remote-client/', 'remote-node/'],
-      // 进程内内核：模块宿主、唯一调用路径、模块 SDK、mod 信封解析；不碰 Node 模块
+      // 进程内内核：模块宿主、唯一调用路径、模块 SDK；不碰 Node 模块
       ['runtime/'],
     ],
     invariants: 'spec/invariants.md',
@@ -843,6 +833,7 @@ export const GovernedModules = [
   {
     directory: 'model',
     name: '@velaros-ai/model',
+    design: 'docs/architecture/runtime-components.md#model',
     // 没有模型面工具：不登记 toolsFile、toolDefiner、hostPort（同 platform、kernel）。
     // 内核只有一个可调用操作 supports_provider，它的定义跟着组合层的内核能力类走。
     contract: 'src/contract',

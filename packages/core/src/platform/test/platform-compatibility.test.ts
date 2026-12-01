@@ -123,7 +123,7 @@ describe('PlatformCompatibility', () => {
           SystemRoot: 'D:\\CustomWindows',
         },
       }).getShellCommandSpec('echo ready').args
-    ).toEqual(['/d', '/s', '/v:off', '/c', '"chcp 65001 >nul & echo ready"'])
+    ).toEqual(['/d', '/s', '/v:off', '/c', '"chcp 65001 >nul 2>&1 & echo ready"'])
     expect(
       createPlatform({
         platform: 'win32',

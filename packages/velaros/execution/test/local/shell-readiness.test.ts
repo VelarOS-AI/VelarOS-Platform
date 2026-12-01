@@ -102,12 +102,12 @@ describe('Windows shell readiness and fallback', () => {
     )
     expect(platform.getShellCommandSpec('echo %TEMP%', { shellPath: cmd })).toEqual({
       file: cmd,
-      args: ['/d', '/s', '/v:off', '/c', '"chcp 65001 >nul & echo %TEMP%"'],
+      args: ['/d', '/s', '/v:off', '/c', '"chcp 65001 >nul 2>&1 & echo %TEMP%"'],
       windowsVerbatimArguments: true,
     })
     const quotedCommand = '"C:\\工具 目录\\node.exe" "C:\\中文 项目\\argv.cjs" "中文 空格"'
     const quotedSpec = platform.getShellCommandSpec(quotedCommand, { shellPath: cmd })
-    expect(quotedSpec.args.at(-1)).toBe(`"chcp 65001 >nul & ${quotedCommand}"`)
+    expect(quotedSpec.args.at(-1)).toBe(`"chcp 65001 >nul 2>&1 & ${quotedCommand}"`)
     expect(quotedSpec.windowsVerbatimArguments).toBe(true)
     expect(() => platform.quoteShellArg('%PATH%', { kind: 'cmd' })).toThrow('原生 file + argv')
   })

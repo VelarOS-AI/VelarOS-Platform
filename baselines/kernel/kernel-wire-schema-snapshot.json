@@ -1,6 +1,6 @@
 {
   "package": "@velaros-ai/kernel",
-  "protocolVersion": 2,
+  "protocolVersion": 3,
   "schemas": {
     "CapabilityCallError": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -45,7 +45,7 @@
       "properties": {
         "protocolVersion": {
           "type": "number",
-          "const": 2
+          "const": 3
         },
         "callId": {
           "type": "string",
@@ -106,7 +106,7 @@
       "properties": {
         "protocolVersion": {
           "type": "number",
-          "const": 2
+          "const": 3
         },
         "callId": {
           "type": "string",
@@ -182,7 +182,7 @@
           "properties": {
             "protocolVersion": {
               "type": "number",
-              "const": 2
+              "const": 3
             },
             "callId": {
               "type": "string",
@@ -207,7 +207,7 @@
           "properties": {
             "protocolVersion": {
               "type": "number",
-              "const": 2
+              "const": 3
             },
             "callId": {
               "type": "string",
@@ -270,7 +270,7 @@
       "properties": {
         "protocolVersion": {
           "type": "number",
-          "const": 2
+          "const": 3
         },
         "callId": {
           "type": "string",
@@ -398,7 +398,7 @@
       "properties": {
         "protocolVersion": {
           "type": "number",
-          "const": 2
+          "const": 3
         },
         "sessionId": {
           "type": "string",
@@ -417,7 +417,7 @@
       "properties": {
         "protocolVersion": {
           "type": "number",
-          "const": 2
+          "const": 3
         },
         "closed": {
           "type": "boolean"
@@ -435,7 +435,7 @@
       "properties": {
         "protocolVersion": {
           "type": "number",
-          "const": 2
+          "const": 3
         },
         "status": {
           "type": "string",
@@ -491,7 +491,7 @@
       "properties": {
         "protocolVersion": {
           "type": "number",
-          "const": 2
+          "const": 3
         },
         "requires": {
           "minItems": 1,
@@ -578,7 +578,7 @@
           "properties": {
             "protocolVersion": {
               "type": "number",
-              "const": 2
+              "const": 3
             },
             "status": {
               "type": "string",
@@ -671,7 +671,7 @@
           "properties": {
             "protocolVersion": {
               "type": "number",
-              "const": 2
+              "const": 3
             },
             "status": {
               "type": "string",
@@ -729,7 +729,7 @@
       "properties": {
         "protocolVersion": {
           "type": "number",
-          "const": 2
+          "const": 3
         },
         "status": {
           "type": "string",
@@ -985,60 +985,6 @@
       ],
       "additionalProperties": false
     },
-    "KernelModPackDescriptor": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "system",
-            "user",
-            "contrib"
-          ]
-        },
-        "version": {
-          "type": "string",
-          "minLength": 1
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "provides": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "specifier": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "id",
-        "kind",
-        "version",
-        "enabled",
-        "provides",
-        "specifier"
-      ],
-      "additionalProperties": false
-    },
-    "KernelModPackKind": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "string",
-      "enum": [
-        "system",
-        "user",
-        "contrib"
-      ]
-    },
     "KernelModuleDescriptor": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1163,209 +1109,6 @@
         "permissions",
         "isolation",
         "catalogRevision"
-      ],
-      "additionalProperties": false
-    },
-    "ModsInstallFromDirectoryRequest": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "protocolVersion": {
-          "type": "number",
-          "const": 2
-        },
-        "directory": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "protocolVersion",
-        "directory"
-      ],
-      "additionalProperties": false
-    },
-    "ModsInstallFromDirectoryResponse": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "protocolVersion": {
-          "type": "number",
-          "const": 2
-        },
-        "pack": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "system",
-                "user",
-                "contrib"
-              ]
-            },
-            "version": {
-              "type": "string",
-              "minLength": 1
-            },
-            "enabled": {
-              "type": "boolean"
-            },
-            "provides": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "specifier": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required": [
-            "id",
-            "kind",
-            "version",
-            "enabled",
-            "provides",
-            "specifier"
-          ],
-          "additionalProperties": false
-        },
-        "reloadRequired": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "protocolVersion",
-        "pack",
-        "reloadRequired"
-      ],
-      "additionalProperties": false
-    },
-    "ModsListRequest": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "protocolVersion": {
-          "type": "number",
-          "const": 2
-        }
-      },
-      "required": [
-        "protocolVersion"
-      ],
-      "additionalProperties": false
-    },
-    "ModsListResponse": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "protocolVersion": {
-          "type": "number",
-          "const": 2
-        },
-        "packs": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "system",
-                  "user",
-                  "contrib"
-                ]
-              },
-              "version": {
-                "type": "string",
-                "minLength": 1
-              },
-              "enabled": {
-                "type": "boolean"
-              },
-              "provides": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "specifier": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "id",
-              "kind",
-              "version",
-              "enabled",
-              "provides",
-              "specifier"
-            ],
-            "additionalProperties": false
-          }
-        }
-      },
-      "required": [
-        "protocolVersion",
-        "packs"
-      ],
-      "additionalProperties": false
-    },
-    "ModsSetEnabledRequest": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "protocolVersion": {
-          "type": "number",
-          "const": 2
-        },
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "enabled": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "protocolVersion",
-        "id",
-        "enabled"
-      ],
-      "additionalProperties": false
-    },
-    "ModsSetEnabledResponse": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "protocolVersion": {
-          "type": "number",
-          "const": 2
-        },
-        "ok": {
-          "type": "boolean"
-        },
-        "reloadRequired": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "protocolVersion",
-        "ok",
-        "reloadRequired"
       ],
       "additionalProperties": false
     },
@@ -3339,295 +3082,6 @@
         "id",
         "ownerModuleId",
         "kind"
-      ],
-      "additionalProperties": false
-    },
-    "VelarosModCapabilityRequirement": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "versionRange": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "additionalProperties": false
-    },
-    "VelarosModCapabilityToken": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "version": {
-          "default": "1.0.0",
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "id",
-        "version"
-      ],
-      "additionalProperties": false
-    },
-    "VelarosModEnvelope": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "module": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "version": {
-              "type": "string",
-              "minLength": 1
-            },
-            "apiVersion": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            },
-            "provides": {
-              "default": [],
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "version": {
-                    "default": "1.0.0",
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "id",
-                  "version"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "requires": {
-              "default": [],
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "versionRange": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "id"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "optionalRequires": {
-              "default": [],
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "versionRange": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "id"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "permissions": {
-              "default": [],
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "isolation": {
-              "default": "in-process",
-              "type": "string",
-              "enum": [
-                "in-process",
-                "worker",
-                "remote"
-              ]
-            },
-            "entry": {
-              "type": "string",
-              "minLength": 1
-            },
-            "exportName": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required": [
-            "id",
-            "version",
-            "apiVersion",
-            "provides",
-            "requires",
-            "optionalRequires",
-            "permissions",
-            "isolation"
-          ],
-          "additionalProperties": false
-        },
-        "agent": {},
-        "ui": {}
-      },
-      "required": [
-        "module"
-      ],
-      "additionalProperties": false
-    },
-    "VelarosModModuleSection": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "version": {
-          "type": "string",
-          "minLength": 1
-        },
-        "apiVersion": {
-          "type": "integer",
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991
-        },
-        "provides": {
-          "default": [],
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "version": {
-                "default": "1.0.0",
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "id",
-              "version"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "requires": {
-          "default": [],
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "versionRange": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "id"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "optionalRequires": {
-          "default": [],
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "versionRange": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "id"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "permissions": {
-          "default": [],
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "isolation": {
-          "default": "in-process",
-          "type": "string",
-          "enum": [
-            "in-process",
-            "worker",
-            "remote"
-          ]
-        },
-        "entry": {
-          "type": "string",
-          "minLength": 1
-        },
-        "exportName": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "id",
-        "version",
-        "apiVersion",
-        "provides",
-        "requires",
-        "optionalRequires",
-        "permissions",
-        "isolation"
       ],
       "additionalProperties": false
     }

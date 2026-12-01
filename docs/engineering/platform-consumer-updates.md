@@ -1,25 +1,7 @@
 # Platform 消费仓升级
 
-Platform 正式归档由 GitHub Actions 完整检查后发布到 GitHub Releases，不自动修改消费仓。消费仓按 release-manifest.json 固定 tag、sourceSha、包版本、大小、SHA-256 与 SHA-512，再验证下载的同一归档。Desktop 使用 resources/runtime-snapshot.json 与 bun.lock 保存这些身份；UI 的独立来源仍由该快照记录。产品所需的源码迁移、安装验证和原生发布由对应仓库负责。
+正式归档从 GitHub Releases 获取。核对清单中的 tag、sourceSha、版本、大小、SHA-256 与 SHA-512。组合基础和能力的产品在普通依赖中更新同 tag 的两个官方 URL，再刷新锁文件并执行冻结安装。仅依赖基础的产品只更新基础入口。
 
-## 旧 GitHub Packages 消费方式
+用真实安装验证包身份和声明解析。组合产品检查能力与宿主共享同一基础实例，并按产品入口验证受影响的恢复、授权、项目或浏览器路径。需要原生 helper 的产品还应核对它实际打包并启动的资产。源码迁移和原生发行由消费仓负责。
 
-以下定向升级器仅适用于仍从 GitHub Packages 注册表消费的仓库，不适用于 Release tarball 快照。GitHub Release 发布成功不代表同版本已上传注册表；不要将两种来源或摘要混用。
-
-正式消费仓清单位于 `scripts/release/platform-consumers.json`，当前包含 Desktop、Workbench、Termel 和 VelarOS Labs。`scripts/release/sync-platform-consumer.mjs` 是保持的定向升级器，可在 Platform checkout 中显式运行：
-
-```sh
-NODE_AUTH_TOKEN="$(gh auth token)" bun scripts/release/sync-platform-consumer.mjs \
-  --consumer /absolute/path/to/consumer \
-  --release-ref v0.6.26 \
-  --only agent,agent-lab,memory,model,project,system,ui
-```
-
-单包 tag 已决定唯一升级范围，不再传 `--only`。升级器会：
-
-1. 按发布 tag 和可选 `--only` 还原实际发布的包。
-2. 从 GitHub Packages 验证目标版本可读；注册表尚未可见时不修改消费仓。
-3. 只替换消费仓清单中的对应直连依赖，保留 `^`、`~` 或 exact 的原有范围意图。
-4. 用 Bun 定向刷新锁文件，并拒绝 `file:`、`link:`、`portal:`、`workspace:` 或非 `https://npm.pkg.github.com/download/` 的 Platform 解析。
-
-升级后由维护者在消费仓运行冻结安装和该仓完整质量门，审查清单、锁文件及必要兼容迁移，再精确暂存、提交和推送。升级器本身不建分支、不创建 PR、不写主分支，也不读取 Actions secret。凭据只通过当前进程的 `NODE_AUTH_TOKEN` 提供，权限应限于 GitHub Packages read；不得写入仓库或日志。
+安装与发布的当前边界见 [基础与能力发行](../architecture/unified-platform-release.md) 和 [GitHub 发布](local-package-release.md)。

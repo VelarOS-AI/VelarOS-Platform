@@ -14,7 +14,6 @@ VelarOS Desktop is the first shipping product, desktop shell, validation product
 | VelarOS UI | Shared UI components, HTML artifacts and the component-library product |
 | Product hosts | Native process integration, product composition, user-facing policy, account/session adapters, packaging, and product-specific persistence roots |
 | Cloud services | Accounts, entitlements, organization policy, remote service state, and service-side enforcement |
-| Mods | Declared contributions behind the versioned mod envelope and the permissions granted by a host |
 
 Product hosts depend on Platform packages through published APIs. Platform packages do not import product source code, private product prompts, host UI, product configuration files, or product-only persistence.
 VelarOS Terminal is one such product host and owns its final Host composition. Host-neutral remote-node
@@ -67,11 +66,9 @@ contracts -> runtime -> client or serve -> product adapter
 
 Long-term memory is a Markdown store scoped by the host, implemented by `packages/velaros/memory`. The host binds a scope through `createRuntime({ memory: sessionId => scope, ... })`; the main model uses `memory.recall/save/remove` from `velaros:system`. Working notes, input recall and result retention use the same system member, backed by ContextStorage. Shared structured objects and durable messages use `system.store`. See [system space](act-system-space.md) and [storage](storage.md).
 
-## Mods and UI
+## Capability composition and UI
 
-Kernel owns the versioned Mod envelope and Kernel module loading. `module` is validated by Kernel; `agent` and `ui` are optional opaque sections requiring a domain or host owner. Act capabilities are explicitly supplied as OperationModuleDefinition instances through Runtime options. See [Mod integration](../mod-dev/README.md).
-
-Products own installation UX, UI extension contracts and native shell integration. VelarOS UI owns shared presentation components.
+Hosts pass Kernel module definitions to `createKernel()` or `bootKernelDaemon({ modules })`. Act capabilities enter through `createRuntime({ modules })` as operation definitions. Products own UI extension contracts and native shell integration. VelarOS UI owns shared presentation components. See [Kernel usage](../../packages/kernel/README.md) and [Act Runtime usage](../../packages/velaros/act/runtime/README.md).
 
 ## Changing a boundary
 

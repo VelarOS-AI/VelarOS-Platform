@@ -224,7 +224,7 @@ export function buildShellCommandSpec(command: string, file: string, kind: Shell
     return {
       file,
       // /c 后面的字符串由 CMD 自己解析，按 CRT 规则转义会弄坏里面的引号。
-      args: ['/d', '/s', '/v:off', '/c', `"chcp 65001 >nul & ${command}"`],
+      args: ['/d', '/s', '/v:off', '/c', `"chcp 65001 >nul 2>&1 & ${command}"`],
       windowsVerbatimArguments: true,
     }
   return {

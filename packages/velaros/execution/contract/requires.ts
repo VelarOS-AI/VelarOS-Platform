@@ -163,7 +163,7 @@ export interface ConfinedShellRunnerOptions {
   network: boolean
   /** 按哪个平台跑；缺省是当前进程的平台。 */
   platform?: NodeJS.Platform
-  /** 约束后端；平台没有内置后端（Windows）时靠它，缺了就建不出。 */
+  /** 可覆盖演练沙箱的系统默认后端。 */
   confinementProvider?: ShellProcessConfinementProvider
 }
 

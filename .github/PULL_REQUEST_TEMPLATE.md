@@ -10,6 +10,10 @@
 
 <!-- Note permission, data, credential, protocol, dependency, package, or release consequences. -->
 
+## Documentation impact
+
+<!-- Link affected design sections and contracts. Identify changed INV-* commitments and their checks, or explain why behavior is preserved. -->
+
 ## Validation
 
 <!-- List the exact checks and tests run. Separate changed-chain evidence from unrelated baseline failures. -->

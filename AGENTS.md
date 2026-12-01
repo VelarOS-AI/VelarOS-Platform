@@ -3,6 +3,11 @@
 - 禁止在仓库根目录创建或追加日志文件，命令重定向和脚本写入也遵守这条规则。
 - 默认将命令输出留在终端。需要保存临时日志时，写入 `.velaros-workspace/` 下的子目录或系统临时目录。
 
+# 仓库脚本
+
+- 按 [脚本索引](scripts/README.md) 维护正式入口。新增、改名或退役入口时，同步更新调用方和索引。
+- 一次性迁移、诊断或验证脚本放到 `.velaros-workspace/scripts/<任务>/`。需要长期复用或复现时，随负责模块或评测套件入库。
+
 # 仓库打包规则
 
 - 临时核验 workspace tarball 时，使用 `bun run check:package-pack -- <包目录名>`，例如 `bun run check:package-pack -- browser`。
@@ -26,7 +31,14 @@
 
 - 产品代码里抛的错都从 core 造（`@velaros-ai/core/error`）：`new AppError(code, message)`；要挂 `effect` 这类调用方直接读的字段用 `AppError.withFields(code, message, fields)`；取消与超时用 `createAbortError` / `createTimeoutError`。不直接 `new Error`，`check:error-construction` 按语法树核对。
 - 错误码先用通用码（VALIDATION、NOT_FOUND、CONFLICT、CLOSED、UNAVAILABLE、CANCELLED、TIMEOUT、LIMIT、PROTOCOL、PERMISSION、INVARIANT），领域要让程序分支时再给专属码。
-- 例外只有检查脚本里登记的几处（core 的错误模块、不依赖 core 的 agent-lab、整段注入 Node 子进程的 output-capture），每条写明理由。
+- 例外包括 Core 的错误模块和整段注入 Node 子进程的 output-capture，理由登记在检查脚本里。
+
+# 架构文档
+
+从 [文档索引](docs/readme.md) 或 [模块设计索引](docs/architecture/modules.md) 查找涉及的设计章节。改代码前读该模块的设计、公开合同与不变量；影响跨模块边界时，沿设计页的链接核对调用方。维护规则及命名见 [架构文档治理](docs/architecture/documentation.md)。
+
+- 本地运行 `bun run check:docs --base HEAD` 定位受影响章节及验收。公开入口、模型操作边界或不变量承诺变化时，同步更新对应现行设计。
+- 设计变更的取舍、兼容性和验收写进现行设计与差量说明。被现行说明替代的阶段稿直接清理，并修正入链。
 
 # 模块结构与所有权
 

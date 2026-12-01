@@ -128,8 +128,12 @@ export interface ShellProcessHostOptions {
   env?: NodeJS.ProcessEnv
   /** 显式指定原生宿主的路径，优先于环境变量和默认位置。 */
   hostPath?: string
+  /** 需要与当前包同版本的功能时先找随包宿主。 */
+  preferBundled?: boolean
   /** 子进程要跟随的父进程 pid；缺省是当前进程。 */
   parentPid?: number
+  /** Windows 演练根已准备好的 AppContainer 身份与网络策略。 */
+  rehearsal?: { profile: string; network: boolean }
   /** 判断文件存在的方式；缺省用真实文件系统，测试时可以换。 */
   isFile?: (path: string) => boolean
 }

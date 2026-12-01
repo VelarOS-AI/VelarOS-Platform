@@ -1,10 +1,9 @@
 #!/usr/bin/env bun
-// 用途:Kernel wire 协议的形状保形检查。
+// 对照已审快照核验 Kernel wire 协议形状。
 //
-// 协议 schema 的唯一实现住在 packages/kernel/src/contracts/protocol。
-// 本脚本消费 @velaros-ai/kernel 构建出的快照产物,与审核基线逐 schema 比对。
+// 协议 schema 实现在 packages/kernel/src/utils/wire，当前快照由 Kernel 构建生成。
 //
-// 有意的协议变化:SCHEMA_BASELINE_UPDATE=1 bun scripts/check-schemas.mjs 重生成基线,并在提交信息里说明差异。
+// 有意更新快照时设置 SCHEMA_BASELINE_UPDATE=1 并运行 bun run check:kernel-schemas。
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +12,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const RepoRoot = resolve(HERE, '../..')
 const BaselinePath = join(RepoRoot, 'baselines', 'kernel', 'kernel-wire-schema-snapshot.json')
 const SnapshotPath = join(RepoRoot, 'packages', 'kernel', 'dist', 'schema-snapshot.json')
+const UpdateInstructions =
+  '审核协议形状后，设置 SCHEMA_BASELINE_UPDATE=1，运行 bun run check:kernel-schemas，并在提交中说明差异。'
 
 function stableStringify(value) {
   return JSON.stringify(value, (_key, val) => {
@@ -31,11 +32,17 @@ if (!existsSync(SnapshotPath)) {
 
 const currentSnapshot = JSON.parse(readFileSync(SnapshotPath, 'utf8'))
 
-if (process.env.SCHEMA_BASELINE_UPDATE === '1' || !existsSync(BaselinePath)) {
+if (process.env.SCHEMA_BASELINE_UPDATE === '1') {
   const existed = existsSync(BaselinePath)
   writeFileSync(BaselinePath, `${JSON.stringify(currentSnapshot, null, 2)}\n`)
   console.info(`✓ 基线已${existed ? '更新' : '生成'}:${BaselinePath}`)
   process.exit(0)
+}
+
+if (!existsSync(BaselinePath)) {
+  console.error(`❌ Kernel wire schema 的已审快照缺失（${BaselinePath}）。`)
+  console.error(UpdateInstructions)
+  process.exit(1)
 }
 
 const baselineSnapshot = JSON.parse(readFileSync(BaselinePath, 'utf8'))
@@ -57,9 +64,7 @@ for (const name of new Set([...Object.keys(currentSchemas), ...Object.keys(basel
 
 if (drift.length > 0) {
   console.error(`❌ Kernel wire schema 快照与基线不一致:${drift.join(', ')}`)
-  console.error(
-    '   协议形状变更请 SCHEMA_BASELINE_UPDATE=1 bun scripts/check-schemas.mjs 重生成并在提交里说明。'
-  )
+  console.error(UpdateInstructions)
   process.exit(1)
 }
 

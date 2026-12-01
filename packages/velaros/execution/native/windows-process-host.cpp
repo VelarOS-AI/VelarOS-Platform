@@ -1,12 +1,15 @@
-// Each invocation owns one process tree. No privileges or filesystem access are granted here.
+// Each invocation owns one process tree. Rehearsal launches additionally carry an AppContainer token.
 #define WIN32_LEAN_AND_MEAN
+#ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
+#endif
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
 #include <string>
 #include <vector>
+#include "windows-rehearsal.h"
 
 class Handle {
 public:
@@ -43,9 +46,32 @@ int wmain(int argc, wchar_t** argv) {
     std::puts("velaros-process-host 1");
     return 0;
   }
+  if (argc == 5 && std::wstring(argv[1]) == L"--prepare-rehearsal") {
+    const DWORD result = prepareRehearsal(argv[2], argv[3], argv[4]);
+    if (result == ERROR_SUCCESS) return 0;
+    SetLastError(result);
+    return failure("prepare rehearsal");
+  }
+  if (argc == 3 && std::wstring(argv[1]) == L"--dispose-rehearsal") {
+    const DWORD result = disposeRehearsal(argv[2]);
+    if (result == ERROR_SUCCESS) return 0;
+    SetLastError(result);
+    return failure("dispose rehearsal");
+  }
   if (argc < 5 || std::wstring(argv[1]) != L"--parent-pid") return 125;
-  const bool verbatim = std::wstring(argv[3]) == L"--verbatim-arguments";
-  const int executableIndex = verbatim ? 5 : 4;
+  int option = 3;
+  const wchar_t* rehearsal = nullptr;
+  bool network = false;
+  if (std::wstring(argv[option]) == L"--rehearsal") {
+    if (argc < 8) return 125;
+    rehearsal = argv[++option];
+    const std::wstring networkOption = argv[++option];
+    if (networkOption != L"offline" && networkOption != L"online") return 125;
+    network = networkOption == L"online";
+    ++option;
+  }
+  const bool verbatim = option < argc && std::wstring(argv[option]) == L"--verbatim-arguments";
+  const int executableIndex = option + (verbatim ? 2 : 1);
   if (argc <= executableIndex || std::wstring(argv[executableIndex - 1]) != L"--") return 125;
   wchar_t* end = nullptr;
   const unsigned long parentId = std::wcstoul(argv[2], &end, 10);
@@ -62,10 +88,12 @@ int wmain(int argc, wchar_t** argv) {
                               &limits, sizeof(limits))) return failure("configure job");
 
   SIZE_T attributeBytes = 0;
-  InitializeProcThreadAttributeList(nullptr, 2, 0, &attributeBytes);
+  const DWORD attributeCount = rehearsal ? 4 : 2;
+  RehearsalToken rehearsalToken;
+  InitializeProcThreadAttributeList(nullptr, attributeCount, 0, &attributeBytes);
   std::vector<unsigned char> storage(attributeBytes);
   auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-  if (!InitializeProcThreadAttributeList(attributes, 2, 0, &attributeBytes))
+  if (!InitializeProcThreadAttributeList(attributes, attributeCount, 0, &attributeBytes))
     return failure("initialize attributes");
   struct AttributeCleanup {
     LPPROC_THREAD_ATTRIBUTE_LIST value;
@@ -74,6 +102,8 @@ int wmain(int argc, wchar_t** argv) {
   if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
                                  &job.value, sizeof(job.value), nullptr, nullptr))
     return failure("assign job at creation");
+  if (rehearsal && !rehearsalToken.configure(attributes, rehearsal, network))
+    return failure("configure rehearsal token");
 
   // Inherit only stdio. In particular, the child must never inherit the Job handle.
   HANDLE standardHandles[3]{};
@@ -116,10 +146,15 @@ int wmain(int argc, wchar_t** argv) {
     command += verbatim && index > executableIndex ? std::wstring(argv[index]) : quote(argv[index]);
   }
   PROCESS_INFORMATION information{};
-  if (!CreateProcessW(executable.data(), command.data(), nullptr, nullptr, TRUE,
-                      EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-                      nullptr, nullptr, &startup.StartupInfo, &information))
-    return failure("create child");
+  // Preserve the requested environment, including the rehearsal's own TMP.
+  LPWCH environment = rehearsal ? GetEnvironmentStringsW() : nullptr;
+  if (rehearsal && !environment) return failure("read rehearsal environment");
+  const BOOL launched = CreateProcessW(executable.data(), command.data(), nullptr, nullptr, TRUE,
+    EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, environment, nullptr,
+    &startup.StartupInfo, &information);
+  const DWORD launchError = launched ? ERROR_SUCCESS : GetLastError();
+  if (environment) FreeEnvironmentStringsW(environment);
+  if (!launched) { SetLastError(launchError); return failure("create child"); }
   Handle child(information.hProcess), thread(information.hThread);
   HANDLE watched[] = {parent.value, child.value};
   const DWORD completed = WaitForMultipleObjects(2, watched, FALSE, INFINITE);

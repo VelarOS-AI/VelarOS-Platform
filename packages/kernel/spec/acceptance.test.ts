@@ -32,6 +32,7 @@ import { createKernel, kernelModules } from '../src/index'
 import type { KernelModulePermissionRequest } from '../src/types/kernel'
 import { createDefaultKernelDaemonPaths } from '../src/utils/rpc/descriptor'
 import { negotiateKernelProtocol } from '../src/utils/wire/negotiation'
+import { KernelProtocolVersion } from '../src/utils/wire/version'
 import { artifactOf, createFakeFetch, manifestOf } from '../test/serve/updater/support'
 
 const temporaryDirectories: string[] = []
@@ -434,7 +435,7 @@ describe('会话与守护进程', () => {
     })
 
     const granted = await session.call({
-      protocolVersion: 2,
+      protocolVersion: KernelProtocolVersion,
       callId: 'spec-call-1',
       capabilityId: ProbeCapability.id,
       operation: 'read',
@@ -444,7 +445,7 @@ describe('会话与守护进程', () => {
     expect(granted).toMatchObject({ status: 'ok', output: 'probe' })
 
     const denied = await session.call({
-      protocolVersion: 2,
+      protocolVersion: KernelProtocolVersion,
       callId: 'spec-call-2',
       capabilityId: OtherCapability.id,
       operation: 'read',
@@ -507,9 +508,10 @@ describe('会话与守护进程', () => {
 
 describe('协议协商', () => {
   test('INV-13 协议只接受完全相同的版本，异版本给出升级方向', () => {
-    expect(negotiateKernelProtocol({ protocolVersion: 2 }, 2).status).toBe('accepted')
-    const older = negotiateKernelProtocol({ protocolVersion: 1 }, 2)
-    const newer = negotiateKernelProtocol({ protocolVersion: 3 }, 2)
+    const current = KernelProtocolVersion
+    expect(negotiateKernelProtocol({ protocolVersion: current }, current).status).toBe('accepted')
+    const older = negotiateKernelProtocol({ protocolVersion: current - 1 }, current)
+    const newer = negotiateKernelProtocol({ protocolVersion: current + 1 }, current)
     expect(older).toMatchObject({ status: 'rejected', reason: 'peer-too-old' })
     expect(newer).toMatchObject({ status: 'rejected', reason: 'peer-too-new' })
   })

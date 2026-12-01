@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checkMarkdownLinks } from './markdown-links.mjs'
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const packageRoot = join(repositoryRoot, 'packages')
@@ -312,38 +313,14 @@ function checkTextHygiene() {
   for (const failure of collectTextHygieneFailures()) fail(failure)
 }
 
-function resolveMarkdownTarget(markdownPath, rawTarget) {
-  const target = rawTarget.trim().replace(/^<|>$/g, '').split('#', 1)[0].split('?', 1)[0]
-  if (!target || /^(?:[a-z]+:|\/)/i.test(target)) return undefined
-  try {
-    return resolve(dirname(markdownPath), decodeURIComponent(target))
-  } catch {
-    return resolve(dirname(markdownPath), target)
-  }
-}
-
-function checkMarkdownLinks() {
-  for (const markdownPath of walk(repositoryRoot).filter((file) => extname(file) === '.md')) {
-    const content = readFileSync(markdownPath, 'utf8')
-    const scannableContent = content.replace(/```[\s\S]*?```/g, (block) =>
-      block.replace(/[^\n]/g, ' ')
-    )
-    for (const match of scannableContent.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
-      const target = resolveMarkdownTarget(markdownPath, match[1])
-      if (!target || existsSync(target)) continue
-      const line = content.slice(0, match.index).split('\n').length
-      fail(`${relative(repositoryRoot, markdownPath)}:${line}: broken relative link (${match[1]})`)
-    }
-  }
-}
-
 function run() {
   checkRootFiles()
   checkLicenseFilesOnlyAtRoot()
   checkPackageMetadata()
   checkRuntimeDependencyOwnership()
   checkTextHygiene()
-  checkMarkdownLinks()
+  const markdownFiles = walk(repositoryRoot).filter((file) => extname(file) === '.md')
+  for (const failure of checkMarkdownLinks(repositoryRoot, markdownFiles)) fail(failure)
 
   if (failures.length) {
     console.error(`Public-readiness check failed with ${failures.length} issue(s):`)

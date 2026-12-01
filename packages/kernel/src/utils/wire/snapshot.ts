@@ -21,22 +21,6 @@ import {
 } from './capability'
 import { KernelHandshakeSchema } from './handshake'
 import {
-  VelarosModCapabilityRequirementSchema,
-  VelarosModCapabilityTokenSchema,
-  VelarosModEnvelopeSchema,
-  VelarosModModuleSectionSchema,
-} from './mod-envelope'
-import {
-  KernelModPackDescriptorSchema,
-  KernelModPackKindSchema,
-  ModsInstallFromDirectoryRequestSchema,
-  ModsInstallFromDirectoryResponseSchema,
-  ModsListRequestSchema,
-  ModsListResponseSchema,
-  ModsSetEnabledRequestSchema,
-  ModsSetEnabledResponseSchema,
-} from './mods'
-import {
   RemoteNodeAuthenticateSchema,
   RemoteNodeCancelSchema,
   RemoteNodeCapabilityDescriptorSchema,
@@ -88,21 +72,6 @@ const capabilityWireSchemas = {
   CapabilitySessionCloseResponse: CapabilitySessionCloseResponseSchema,
 }
 
-const modsWireSchemas = {
-  VelarosModCapabilityToken: VelarosModCapabilityTokenSchema,
-  VelarosModCapabilityRequirement: VelarosModCapabilityRequirementSchema,
-  VelarosModModuleSection: VelarosModModuleSectionSchema,
-  VelarosModEnvelope: VelarosModEnvelopeSchema,
-  KernelModPackKind: KernelModPackKindSchema,
-  KernelModPackDescriptor: KernelModPackDescriptorSchema,
-  ModsListRequest: ModsListRequestSchema,
-  ModsListResponse: ModsListResponseSchema,
-  ModsSetEnabledRequest: ModsSetEnabledRequestSchema,
-  ModsSetEnabledResponse: ModsSetEnabledResponseSchema,
-  ModsInstallFromDirectoryRequest: ModsInstallFromDirectoryRequestSchema,
-  ModsInstallFromDirectoryResponse: ModsInstallFromDirectoryResponseSchema,
-}
-
 // 远程能力节点 transport 绑定域(宪章 §15 原则一 isolation:'remote')。
 const remoteNodeWireSchemas = {
   RemoteNodeIdentity: RemoteNodeIdentitySchema,
@@ -137,6 +106,5 @@ const remoteNodeWireSchemas = {
 export const KernelProtocolWireSchemas = {
   ...handshakeWireSchemas,
   ...capabilityWireSchemas,
-  ...modsWireSchemas,
   ...remoteNodeWireSchemas,
 }

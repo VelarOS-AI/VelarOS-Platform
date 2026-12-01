@@ -21,7 +21,7 @@ flowchart LR
 
 ## 公开合同
 
-桥单元位于 `packages/velaros/act/bridge`，公开入口为 `@velaros-ai/velaros/act/bridge` 与 `@velaros-ai/velaros/act/bridge/contracts`。
+桥单元在源码工作区由 Velaros 装配，在正式归档由能力包发布。从 [Bridge README](../../packages/velaros/act/bridge/README.md)进入实际接口，正式安装身份见[发行设计](unified-platform-release.md)。
 
 | 公开面                                 | 原因与影响                                                             |
 | -------------------------------------- | ---------------------------------------------------------------------- |
@@ -46,7 +46,7 @@ flowchart LR
 
 Extension CLI 监听 loopback，管理短期配对、设备令牌、进程 epoch、当前页面通道、提交收据、事件恢复、Skill 租约与进程回收。标准 Runtime 不把 inputId 当成去重键，因此 Host 在派发前持久化 submitId 的收据。
 
-日常环境默认执行目录为用户家目录，使用标准 Node 系统环境，Skill 按用户选择加载，看图实现按首次操作加载。当前轻量入口使用空 residentModules 并控制额外后台服务。状态目录独立持久化，同一目录通过 SQLite 锁排他运行。
+日常环境默认执行目录为用户家目录，使用标准 Node 系统环境，Skill 按用户选择加载，看图实现按首次操作加载。宿主根据会话显式选择装配的模块与后台服务。状态目录独立持久化，同一目录通过 SQLite 锁排他运行。
 
 标准档将本地源码和 Skill 管理权限请求转换成真实 session confirmation，扩展自有批准卡回答具体 runId / id；完全访问由 Host 自动批准。审批属于产品授权策略，本地执行使用启动用户的系统权限。
 
@@ -54,7 +54,7 @@ Extension CLI 监听 loopback，管理短期配对、设备令牌、进程 epoch
 
 ## 体积与系统支持
 
-CLI 复用系统 Node.js 24+，发布目录含运行闭包与标准基础包。依赖单份存储，由启动壳按系统重建目录链接：Unix 相对目录链接，Windows junction。浏览器 ZIP 与 Host 归档分别发布。扩展内只有浏览器资产。
+CLI 以当前 Platform 根清单的 Node 版本为准，发布目录含运行闭包与标准基础包。依赖单份存储，由启动壳按系统重建目录链接：Unix 相对目录链接，Windows junction。浏览器 ZIP 与 Host 归档分别发布。扩展内只有浏览器资产。
 
 包采集只从公开 exports 加载当前实现和按需入口；分发验证实际运行裁剪目录里的 Runtime，执行文件写入并看图。开发目录可以消费同级构建产物，发布目录必须独立通过同样的执行验证。
 

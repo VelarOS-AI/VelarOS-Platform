@@ -28,12 +28,18 @@ test('Kernel dependency boundaries follow syntax across line breaks', async (t) 
     await writeFile(target, text)
   }
 
-  assert.deepEqual(
-    scanKernelImportBoundaries(repositoryRoot).map(({ fingerprint }) => fingerprint),
-    [
-      `contracts-dependency-direction::${sourceRoot}/contract/requires.ts:1`,
-      `client-dependency-direction::${sourceRoot}/impl/client/client.ts:2`,
-      `client-dependency-direction::${sourceRoot}/impl/client/client.ts:4`,
-    ]
-  )
+  assert.deepEqual(scanKernelImportBoundaries(repositoryRoot), [
+    {
+      rule: 'contracts-dependency-direction',
+      message: `${sourceRoot}/contract/requires.ts:1: Kernel 的 contract 与 types 不得依赖 impl 与 utils。`,
+    },
+    {
+      rule: 'client-dependency-direction',
+      message: `${sourceRoot}/impl/client/client.ts:2: Kernel 瘦客户端只能依赖合同与 utils，不得依赖进程内内核或 serve。`,
+    },
+    {
+      rule: 'client-dependency-direction',
+      message: `${sourceRoot}/impl/client/client.ts:4: Kernel 瘦客户端只能依赖合同与 utils，不得依赖进程内内核或 serve。`,
+    },
+  ])
 })

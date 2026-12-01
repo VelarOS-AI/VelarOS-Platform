@@ -1,6 +1,6 @@
 {
   "name": "velaros-platform",
-  "version": "0.7.39",
+  "version": "1.0.0",
   "private": true,
   "description": "The shared Kernel and reusable platform packages for the VelarOS personal AI operating system ecosystem.",
   "license": "Apache-2.0",
@@ -13,11 +13,10 @@
     "packages/*"
   ],
   "velaros": {
-    "trainVersion": "0.12.20",
-    "trainNote": "根 version 是火车版本号,只用来给整列发车的 tag 命名;各包版本独立走 semver,见 README「版本方案」。",
+    "trainNote": "根 version 用于整列发布的 tag。各包版本独立遵循 SemVer。",
     "//platform": "平台代:同一代内各包互相兼容,跨代才是整体破坏性升级。每个包在自己的 velaros.platform 里声明同一个值,随包发布,消费者装完也读得到;releaseTopology 的不变量④机械核对一致性。",
     "//domainPackages": "各域的包目录单源。域架构门(check:*-arch)据此把「包集合冻结」收敛到本域,新增包必须同时登记此处与该域的 owners 表。",
-    "platform": "0.7",
+    "platform": "1.0",
     "domainPackages": {
       "kernel": [
         "kernel"
@@ -35,9 +34,6 @@
       ],
       "model": [
         "model"
-      ],
-      "evaluation": [
-        "agent-lab"
       ]
     }
   },
@@ -45,7 +41,6 @@
     "build": "node scripts/build/buildPackageTopology.mjs",
     "build:incremental": "node scripts/build/buildPackageTopology.mjs --incremental",
     "generate:package-catalog": "node scripts/build/generatePackageCatalog.mjs",
-    "mod": "bun scripts/mod/velaros-mod.mjs",
     "check:package-catalog": "node scripts/build/generatePackageCatalog.mjs --check",
     "//package-pack": "临时 tarball 核验必须走安全入口；它按包目录切换 cwd，并限制目标目录、运行时长与子进程组。",
     "check:package-pack": "node scripts/release/check-package-pack.mjs",
@@ -53,9 +48,8 @@
     "check:package-pack-safety": "bun run check:package-pack-boundary && node --test scripts/release/safe-package-pack.test.mjs scripts/build/buildPackageTopology.test.mjs",
     "build:devtools-performance-engine": "bun scripts/browser/buildDevtoolsPerformanceEngine.mjs",
     "typecheck": "node scripts/run-workspace-script.mjs typecheck",
-    "test": "node scripts/run-workspace-script.mjs test && bun run test:act-eval",
-    "test:act-eval": "node --test scripts/agent/act-eval.test.mjs scripts/agent/workflow-metrics.test.mjs scripts/agent/evidence-checkpoints.test.mjs scripts/agent/harbor/harbor.test.mjs scripts/agent/harbor/trace-export.test.mjs scripts/agent/harbor/request-identity.test.mjs",
-    "eval:act": "node scripts/agent/run-act-eval.mjs",
+    "test": "node scripts/run-workspace-script.mjs test && bun run test:evaluation",
+    "test:evaluation": "node --test scripts/agent/harbor/harbor.test.mjs scripts/agent/harbor/trace-export.test.mjs scripts/agent/harbor/request-identity.test.mjs",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "fix:line-endings": "node scripts/quality/fix-line-endings.mjs",
@@ -78,10 +72,12 @@
     "check:code-style:report": "arch-guard run --no-baseline",
     "check:code-style:fix": "arch-guard run --fix --no-baseline",
     "check:project-arch": "node scripts/velaros/check-project-architecture.mjs",
-    "check:agent-lab-package": "bun run --cwd packages/agent-lab check",
     "check:dependency-licenses": "node scripts/quality/check-dependency-licenses.mjs",
     "check:dependency-security": "node --test scripts/security/dependency-probes.test.mjs && node scripts/security/checkPatchedDependencies.mjs && bun audit --ignore GHSA-w5hq-g745-h8pq --ignore GHSA-vfj7-8cjw-p6xm",
     "check:devtools-performance-engine": "bun scripts/browser/buildDevtoolsPerformanceEngine.mjs --check",
+    "generate:docs-index": "node scripts/ownership/check-doc-architecture.mjs --write",
+    "check:docs": "node scripts/ownership/check-doc-architecture.mjs",
+    "test:docs": "node --test scripts/ownership/check-doc-architecture.test.mjs",
     "check:readme-examples": "node scripts/ownership/check-readme-examples.mjs",
     "check:error-construction": "node --test scripts/quality/check-error-construction.test.mjs && node scripts/quality/check-error-construction.mjs",
     "check:public-readiness": "node --test scripts/quality/check-public-readiness.test.mjs && node scripts/quality/check-public-readiness.mjs",
@@ -102,10 +98,10 @@
     "check:script": "node --test scripts/script/operation-contracts.test.mjs scripts/script/generate-declarations.test.mjs && node scripts/script/generate-declarations.mjs",
     "generate:act-catalog": "node scripts/script/act-catalog.mjs --write",
     "check:act-catalog": "node scripts/script/act-catalog.mjs",
-    "test:built": "node scripts/run-workspace-script.mjs test:built && bun run test:act-eval",
+    "test:built": "node scripts/run-workspace-script.mjs test:built && bun run test:evaluation",
     "check:environment": "node scripts/check-environment.mjs",
     "release:preflight": "bun run check:lockfile-consistency && bun run check:project-arch && bun run check:platform-generation && bun run check:package-catalog && bun run check:format",
-    "check:gates:remaining": "bun run check:prompts && bun run check:host-contract-consumer && bun run check:release-source && bun run check:package-pack-safety && bun run check:kernel-schemas && bun run check:kernel-arch && bun run check:core-semantic-vocabulary && bun run check:agent-schemas && bun run check:agent-arch && bun run check:agent-public-api && bun run check:agent-browser && bun run check:conversation-semantics && bun run check:capabilities-arch && bun run check:module-ownership && bun run check:readme-examples && bun run check:model-arch && bun run check:code-style && bun run check:error-construction && bun run check:agent-lab-package && bun run check:dependency-licenses && bun run check:dependency-security && bun run check:devtools-performance-engine && bun run check:public-readiness && bun run check:script && bun run check:act-catalog",
+    "check:gates:remaining": "bun run test:docs && bun run check:docs && bun run check:prompts && bun run check:host-contract-consumer && bun run check:release-source && bun run check:package-pack-safety && bun run check:kernel-schemas && bun run check:kernel-arch && bun run check:core-semantic-vocabulary && bun run check:agent-schemas && bun run check:agent-arch && bun run check:agent-public-api && bun run check:agent-browser && bun run check:conversation-semantics && bun run check:capabilities-arch && bun run check:module-ownership && bun run check:readme-examples && bun run check:model-arch && bun run check:code-style && bun run check:error-construction && bun run check:dependency-licenses && bun run check:dependency-security && bun run check:devtools-performance-engine && bun run check:public-readiness && bun run check:script && bun run check:act-catalog",
     "release:check": "bun run check",
     "test:unified-platform": "node --test scripts/release/unified-platform-package.test.mjs",
     "check:unified-platform": "node scripts/release/check-unified-platform.mjs",
@@ -122,7 +118,6 @@
     "brace-expansion": "1.1.21",
     "chrome-devtools-frontend": "1.0.1652307",
     "electron": "42.11.16",
-    "jszip": "^3.10.1",
     "nanoid": "3.3.18",
     "typescript": "^5.9.3",
     "vite": "^6.4.5"
@@ -144,7 +139,6 @@
     "zod": "4.6.6"
   },
   "dependencies": {
-    "@velaros-ai/agent-lab": "workspace:*",
     "@velaros-ai/agent": "workspace:*",
     "@velaros-ai/core": "workspace:*",
     "@velaros-ai/kernel": "workspace:*",

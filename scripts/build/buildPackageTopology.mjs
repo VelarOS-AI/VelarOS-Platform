@@ -27,9 +27,12 @@ const ROOT_DIR = resolve(SCRIPT_DIR, '../..')
 const PACKAGES_DIR = resolve(ROOT_DIR, 'packages')
 const VELAROS_SCOPE = '@velaros-ai/'
 const BUILD_STATE_DIR = resolve(ROOT_DIR, '.velaros-workspace')
-const BUILD_CACHE_PATH = resolve(BUILD_STATE_DIR, 'package-build-cache-v1.json')
+const BUILD_CACHE_SCHEMA_VERSION = 2
+const BUILD_CACHE_PATH = resolve(
+  BUILD_STATE_DIR,
+  `package-build-cache-v${BUILD_CACHE_SCHEMA_VERSION}.json`
+)
 const BUILD_LOCK_PATH = resolve(BUILD_STATE_DIR, 'package-build.lock')
-const BUILD_CACHE_SCHEMA_VERSION = 1
 const IgnoredInputDirectoryNames = new Set([
   '.cache',
   '.turbo',
@@ -128,7 +131,11 @@ function buildFileStamp(files, facts = []) {
     if (kind === 'missing') return [kind, displayPath]
     if (kind === 'link') return [kind, displayPath, readlinkSync(absolutePath)]
     const info = statSync(absolutePath, { bigint: true })
-    return [kind, displayPath, `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`]
+    return [
+      kind,
+      displayPath,
+      `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`,
+    ]
   })
   return JSON.stringify([facts, paths])
 }
@@ -178,12 +185,11 @@ function isBuildCache(value) {
       ([name, entry]) =>
         name.trim() !== '' &&
         isRecord(entry) &&
-        (Object.keys(entry).length === 2 ||
-          (Object.keys(entry).length === 3 &&
-            isRecord(entry.stamps) &&
-            Object.keys(entry.stamps).length === 2 &&
-            typeof entry.stamps.input === 'string' &&
-            typeof entry.stamps.output === 'string')) &&
+        Object.keys(entry).length === 3 &&
+        isRecord(entry.stamps) &&
+        Object.keys(entry.stamps).length === 2 &&
+        typeof entry.stamps.input === 'string' &&
+        typeof entry.stamps.output === 'string' &&
         typeof entry.inputFingerprint === 'string' &&
         /^[a-f0-9]{64}$/u.test(entry.inputFingerprint) &&
         typeof entry.outputFingerprint === 'string' &&
@@ -615,7 +621,7 @@ async function main() {
         process.version,
         ...dependencyFingerprints,
       ])
-      const sameInput = cached?.stamps?.input === input
+      const sameInput = cached?.stamps.input === input
       const inputFingerprint = sameInput
         ? cached.inputFingerprint
         : computePackageInputFingerprint(node, dependencyFingerprints, files)
@@ -623,8 +629,11 @@ async function main() {
         const outputs = packageOutputFiles(node)
         if (outputs) {
           const output = buildFileStamp(outputs)
-          const sameOutput = cached.stamps?.output === output
-          if (sameOutput || computeBuildOutputFingerprint(node, outputs) === cached.outputFingerprint) {
+          const sameOutput = cached.stamps.output === output
+          if (
+            sameOutput ||
+            computeBuildOutputFingerprint(node, outputs) === cached.outputFingerprint
+          ) {
             if (!sameInput || !sameOutput) {
               cached.stamps = { input, output }
               cacheNeedsRefresh = true

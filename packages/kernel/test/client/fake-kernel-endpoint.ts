@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { KernelDaemonEndpointDescriptor, KernelDaemonPaths } from '../../src/types/kernel'
 import type { KernelRpcEndpoint } from '../../src/types/kernel.js'
 import type { KernelRpcServerFrame } from '../../src/types/wire'
+import { KernelProtocolVersion } from '../../src/utils/wire/version'
 
 export interface ReceivedRequest {
   readonly requestId: string
@@ -131,7 +132,7 @@ export function descriptorFor(
   return {
     authToken: 'fake-auth-token-0123456789-abcdefgh',
     instanceId: 'fake-instance',
-    protocolVersion: 2,
+    protocolVersion: KernelProtocolVersion,
     kernelVersion: '0.3.0',
     pid: process.pid,
     startedAt: 1,

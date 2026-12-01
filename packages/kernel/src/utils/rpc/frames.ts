@@ -133,9 +133,7 @@ export function readRequiredKernelRpcId(params: unknown, field: string): string 
 /**
  * 把内核侧的错误投影成 wire 失败帧。
  *
- * 带码的错误一律按自己的码投影：原来只认三个错误类，`mods.*` 那条线的失败（没接 ModStore、
- * 目录安装失败）全被吞成「INTERNAL_ERROR，可重试」，真正的原因只进守护进程日志，调用方
- * 重试多少次都一样。
+ * 已知的客户端和内核错误保留原码。
  */
 export function toKernelRpcFailure(requestId: string, error: unknown): KernelRpcFailure {
   if (error instanceof KernelClientError) return rpcFailure(requestId, error.code, error.message)

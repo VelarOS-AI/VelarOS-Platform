@@ -1,0 +1,63 @@
+# 产品能力、发现与协作
+
+能力单元各自声明模型操作和宿主端口。宿主选择装配的能力实例，Runtime 将有效权限和当前会话投影给模型。实际声明和示例从 [Act 目录](../../packages/velaros/act/README.md) 与生成合同读取。
+
+## Features
+
+Features 向模型提供产品能力发现和按需加载。默认引用影响初始展示，已安装能力仍可按需发现。安装和卸载由宿主授权并负责真正发布，取消在副作用边界生效。[Features 不变量](../../packages/velaros/features/spec/invariants.md)
+
+分发来源和安装成本由宿主决定。扩展目录时应验证取消后的迟到结果、初始上下文和显式加载使用同一身份。
+
+## Skills
+
+Skills 从安装目录登记包及其依赖，按会话激活，按程序租约固定依赖视图。可以共享包合同，各会话的活动选择、授权和 Node 环境保持独立。减少重复包读取和环境写入时，需保住安装代次、取消及关闭后的失效语义。[Skill 运行](skill-runtime.md) · [Skills 不变量](../../packages/velaros/skills/spec/invariants.md)
+
+包安装和重载可能跨进程。性能改进要分别测共享目录中的冷读取、并发加载以及旧租约在版本变化后的行为。
+
+## Sessions
+
+Sessions 通过宿主目录寻址已有会话。ask 和 tell 交给宿主核验目标权限；tell 的 queued 表示目标已接纳 guidance。空闲会话的笔记、目标和只读追踪则通过带身份核对的控制 lease 处理。[Sessions 不变量](../../packages/velaros/sessions/spec/invariants.md) · [存储控制 lease](../decisions/0029-session-control-lease.md)
+
+跨产品目标发现和排队均依赖宿主。新增接入应验证自身与其他会话的边界、空闲目标和取消后的迟到响应。
+
+## Images
+
+Images 把图片内容和编辑请求通过显式宿主端口交付，文件定位、授权、真实产物的发布各有自己的证据。模型输入的预算预览仍须能定位原图；操作返回值只描述实际交付的资料和效果。[Images 不变量](../../packages/velaros/images/spec/invariants.md)
+
+不同后端的格式和大小限制需要在入口公开。优化应以图片顺序、取消后结果和实际产物路径的验收为准。
+
+## Office
+
+Office 在空间根内读写、预览和转换文档。转换器通过宿主的原生参数接口调用，读写结果按已知事实记录效果。预览明确实际范围和截断，HTML 由受限规则净化。近期限制了 Markdown 预览开销，并补齐 PDF 提取取消。[Office 不变量](../../packages/velaros/office/spec/invariants.md)
+
+转换器和编解码支持随宿主而变。结构可解析和实际版式是两项验证，大文件优化要分别验证取消、截断说明、部分产物及输出安全。
+
+## Computer
+
+Computer 把输入、窗口、语义控件、截图和有界录像统一委托给用户实际桌面的 helper。坐标绑定图像和窗口空间，按住操作有释放租约。helper 代次隔离旧请求，sidecar 响应按帧装配；取消信号在动作派发与结果发布的边界传递。[Computer 不变量](../../packages/velaros/computer/spec/invariants.md)
+
+能力依平台和实际后端报告。系统强杀后输入释放、受遮挡窗口捕获及 Linux 会话类型都有局限。原生功能按 Windows、macOS 或实际 X11 环境分别验证。
+
+## Browser
+
+Browser 通过宿主的已有站点资源操作页面。动作按会话串行，超期未收束时隔离资源；模型诊断和 CDP 会话与宿主各自持有生命周期，离站时清除模型的设置。截图按实际页面、区域与交图通道交付。[Browser 不变量](../../packages/velaros/browser/spec/invariants.md) · [Browser 与 Bridge](browser-scriptact-bridge.md)
+
+DOM 行为、完整页面截图和 CDP 隔离依赖真实 Electron。实现测试与真机验收分别记录，新增页面操作优先验证资源归属、截图坐标和取消。
+
+## Web
+
+Web 负责 HTTP 取证与搜索，按实际响应预算读取并保留来源。最近补了搜索服务响应上限和取消后的发布边界，避免不受控读取进入模型投影。[Web 不变量](../../packages/velaros/web/spec/invariants.md)
+
+供应商结果质量和页面可读性相互独立。优化时应验证大响应、取消、内容缺失和出处的可追溯性。
+
+## Act System
+
+Act System 按当前权限暴露模块发现、笔记和共享 store。运行期引用、正文版本、当前投影和持久所有权分别维护，模型按需读取合同而无需把所有模板放进基础上下文。[自管理空间](act-system-space.md) · [Act System 不变量](../../packages/velaros/act/system/spec/invariants.md)
+
+扩大共享或通知能力前，验收应覆盖范围撤销、版本冲突、跨会话通知和重启后重读。
+
+## Act Search
+
+Act Search 在有界预算内启动检索分支，回传可定位的证据。续查沿已有父身份和权限，搜索成本计入真实运行账本。[检索链路](advanced-search.md) · [Act Search 不变量](../../packages/velaros/act/search/spec/invariants.md)
+
+缺失证据应显式反馈。后续优化用同一冻结数据比较证据覆盖、重复召回与续查成本。

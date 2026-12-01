@@ -36,6 +36,8 @@ import { SearchTuning } from '../utils/tuning.js'
 
 /** 当前搜索的宿主控制状态。 */
 export interface SearchActivationApi extends ModelDriver {
+  /** 搜索驱动自行统计底层派发。 */
+  readonly dispatchAware: boolean
   /** 当前报告已通过结构与证据引用校验。 */
   deliveryReady(): boolean
   /** 沿用底层驱动的原生工具能力。 */

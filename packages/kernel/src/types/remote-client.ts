@@ -13,8 +13,6 @@ export type { RemoteNodeClientCredentialStore as RemoteNodeCredentialStore } fro
 // 值得读两遍的只有 `resultUnknown`:它把「没执行」与「可能已半执行」分成两档。跨机调用里
 // 构建、代码签名这类动作一旦落在后者,重试就不是无害动作——把两者混成一个"失败"上抛,
 // 等于让调用方在不知情的情况下做第二次签名。
-import type { RemoteNodeClientErrorCode } from '../contract/constants'
-
 import type { ScopeRef } from './kernel.js'
 import type {
   RemoteNodeError,
@@ -81,16 +79,6 @@ export interface RemoteNodeInvokeRequest {
   readonly input: unknown
   readonly deadlineMs?: number
   readonly onProgress?: RemoteNodeProgressListener
-}
-
-export interface RemoteNodeClientErrorInit {
-  readonly code: RemoteNodeClientErrorCode
-  readonly message: string
-  readonly retryable: boolean
-  /** 调用已上过线但拿不到终态:重试可能造成第二次副作用。 */
-  readonly resultUnknown: boolean
-  readonly nodeError?: LooseOptional<RemoteNodeError>
-  readonly cause?: unknown
 }
 
 /** 建一份客户端凭据存储要的东西;三项都不给时落在缺省目录下。 */

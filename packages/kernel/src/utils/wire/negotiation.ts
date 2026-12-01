@@ -6,8 +6,6 @@ import type { KernelHandshake, KernelProtocolNegotiation } from '../../types/wir
 
 import { KernelProtocolVersion } from './version'
 
-export type { KernelProtocolNegotiation } from '../../types/wire'
-
 /**
  * 只有与本端完全相同的协议版本才接受。
  *
@@ -36,12 +34,4 @@ export function negotiateKernelProtocol(
       guidance: `对端协议 v${peerVersion} 高于本端 v${localVersion}，请升级本端 VelarOS。`,
     }
   return { status: 'accepted', localVersion, peerVersion }
-}
-
-/** 便捷判定：对端握手是否与本端版本精确一致。 */
-export function isKernelProtocolAccepted(
-  handshake: Pick<KernelHandshake, 'protocolVersion'>,
-  localVersion: number = KernelProtocolVersion
-): boolean {
-  return negotiateKernelProtocol(handshake, localVersion).status === 'accepted'
 }

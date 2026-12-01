@@ -1,12 +1,12 @@
 # 模块结构与所有权
 
-模块登记在 `scripts/ownership/governed-modules.mjs`。该表决定源码根、布局、模型能力入口、实现层级、运行环境、资产和验收位置；包清单决定真实宿主导出。`check-module-ownership.mjs` 对全部登记模块执行同一套结构、分层与合同检查。新增或修改模块时，先读该模块登记与 README.md，再修改其责任范围。
+模块登记在 `scripts/ownership/governed-modules.mjs`。该表决定源码根、布局、模型能力入口、实现层级、运行环境、资产、验收位置和现行设计章节；包清单决定真实宿主导出。`check-module-ownership.mjs` 对全部登记模块执行同一套结构、分层与合同检查。新增或修改模块时，先读该模块登记与 README.md，再修改其责任范围。
 
 ## 源码根与统一布局
 
 | 模块 | 源码根 | 布局 |
 | --- | --- | --- |
-| 普通治理包，如 Core、Agent、Context、Kernel、Model、Script、Agent Lab | `packages/<包>/src/` | contract / types / impl / utils |
+| 普通治理包，如 Core、Agent、Context、Kernel、Model、Script | `packages/<包>/src/` | contract / types / impl / utils |
 | Velaros 能力单元 | `packages/<包>/<unit>/` | contract / types / impl / utils |
 | Core 底层单元 | `packages/core/src/<unit>/`（登记 `root`） | contract / types / impl / utils |
 | Act 主干与职责组 | `packages/velaros/act/{runtime,system,search,agents}/` | contract / types / impl / utils |
@@ -96,4 +96,4 @@ Core 已发布的基础函数和构造器、Logger 已发布的日志构造器�
 
 修改 provides/requires、公开常量、模型操作或模板时，差量报告逐项写明理由、影响和验证。改变既有验收承诺必须解释，不能通过删测让门禁变绿。文档更新也应说明更新范围与仍待完成的行为。
 
-最低结构检查是 `bun run check:module-ownership`；根据修改范围补充生成声明、模板目录、类型、构建与行为测试。历史设计、差量报告和评测快照保留其当时的证据，当前接入以本规范、模块 README、真实导出和可执行验收为准。
+最低结构检查是 `bun run check:module-ownership`；根据修改范围补充生成声明、模板目录、类型、构建与行为测试。架构文档入口、变化检查和旧页清理见 [架构文档治理](documentation.md)。

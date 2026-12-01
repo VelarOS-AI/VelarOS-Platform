@@ -81,6 +81,7 @@ import type { ShellEnvironmentApi } from './ShellEnvironment.js'
 import type { ManagedShellProcess } from './ShellManagedProcess.js'
 import { ShellOutputDecoder } from './ShellOutputDecoder.js'
 import type { ShellProcessManagerApi } from './ShellProcessManager.js'
+import type { WindowsRehearsalApi } from './WindowsRehearsal.js'
 import type { ShellResolverApi } from './ShellResolver.js'
 
 const log = Log.tag('ShellCommandRunner')
@@ -160,8 +161,10 @@ export interface ShellCommandRunnerOptions {
   platformTools: PlatformCompatibilityApi
   /** 进程约束策略：模式、工作区根、额外写根、是否断网。 */
   confinement: ShellProcessConfinementPolicy
-  /** 宿主注入的约束后端；没有内置后端的平台（Windows）靠它，缺了就在受约束模式下失败。 */
+  /** 宿主注入的通用约束后端；缺少可用约束时拒绝执行。 */
   confinementProvider?: ShellProcessConfinementProvider
+  /** Windows 演练执行器已准备好的 AppContainer。 */
+  windowsRehearsal?: WindowsRehearsalApi
   /** 选 shell 用。 */
   shells: ShellResolverApi
   /** 登记和管理子进程用。 */
@@ -636,6 +639,15 @@ export class ShellCommandRunner implements ShellCommandRunnerApi {
       ? buildNativeCommandSpec(nativeCommand, shell)
       : { ...platformTools.getShellCommandSpec(command, shell), env: shell.env }
     const env = { ...commandSpec.env, ...extraEnv, ...processEnvironment }
+    if (this.options.windowsRehearsal) {
+      const sandboxEnv = await this.options.windowsRehearsal.environment(env)
+      signal?.throwIfAborted()
+      return {
+        ...this.options.windowsRehearsal.confine(commandSpec),
+        env: sandboxEnv,
+        shell: toShellDescriptor(shell),
+      }
+    }
     const confined = buildConfinedSpawnSpec(
       { spec: commandSpec, policy: { ...confinement, ipcSocket, outputFile } },
       { platform, env, provider: confinementProvider, tempDir: confinementTempDir ?? tmpdir() }

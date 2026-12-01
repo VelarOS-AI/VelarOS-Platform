@@ -38,6 +38,8 @@ try {
 
 执行授权发生在 Node 启动之前；操作系统权限覆盖该进程及其子进程。能力 RPC 另外使用领域授权。约束结果报告实际覆盖范围：macOS 文件写约束为 partial，缺少约束后端时拒绝启动。源码中的 Execa 调用遵循其原生 API。
 
+演练沙箱在 Windows 上使用随包发布的原生进程宿主，通过 AppContainer 限制镜像内的命令和子进程，沿用 Job 回收。x64 和 ARM64 的可执行文件在 Windows 发布流程中构建。macOS 和 Linux 分别使用系统 Seatbelt 和 bubblewrap。
+
 共享登录环境由应用创建并负责关闭，工作区宿主借用它。执行结束或取消时回收所属进程树；Windows 使用 Job Object，交互终端由 PTY 提供者管理。输出按字节接收后解码 UTF-8，并如实保留退出、截断和清理状态。
 
 Windows 环境读取和刷新只合并系统与用户环境变量，供原生程序与 PTY 使用。需要经过自检的 shell 时，调用方通过 `resolveShell()` 选择并缓存当前环境代次的可用 shell。

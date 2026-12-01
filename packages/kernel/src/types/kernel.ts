@@ -139,8 +139,8 @@ export interface KernelPermissionRequest {
   /**
    * 这次调用是「代谁」发起的——宿主认得出调用方时才填。
    *
-   * 只看 `moduleId` 回答不了「授权账本该记在谁头上」：它是能力的提供方，于是 mod A 调模块 B
-   * 提供的能力时授权记在 B 名下，之后每个调 B 的 mod 都被静默放行。宿主专用字段，
+   * 只看 `moduleId` 回答不了「授权账本该记在谁头上」：它是能力的提供方，于是 模块 A 调模块 B
+   * 提供的能力时授权记在 B 名下，之后其他调用方也会复用这笔授权。宿主专用字段，
    * 刻意不出现在 {@link KernelModulePermissionRequest} 里：模块永远不能指名自己以外的调用方。
    */
   readonly callerModuleId?: string

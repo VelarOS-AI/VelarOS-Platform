@@ -28,8 +28,7 @@ export const UserImageLimits = Object.freeze({
 /**
  * 四根独立演进的版本轴。
  *
- * - `kernel`：完整内核宿主对 mod 清单自报的版本，即 `engines.velaros` 那一轴；
- *   刻意与 npm 包版本、wire 协议版本分开。
+ * - `kernel`：内核在握手中自报的版本，与 npm 包版本和 wire 协议版本独立。
  * - `moduleApi`：模块清单 ABI，内核宿主只认这一个数。
  * - `protocol`：本机 RPC 的 wire 协议主版本；每个版本只接受完全相同的 wire 版本，
  *   协议一变直接提版本，旧数据不在运行时迁移。
@@ -40,7 +39,7 @@ export const KernelVersionAxes = Object.freeze({
   /** 模块清单 ABI 版本；清单里 `apiVersion` 不等于它的模块一律拒绝注册。 */
   moduleApi: 1,
   /** 本机 RPC 的 wire 协议主版本；两端必须完全相同，不做滑动兼容。 */
-  protocol: 2,
+  protocol: 3,
   /** 远程节点帧协议版本；两端必须完全相同，与本机 RPC 各走各的。 */
   remoteNodeTransport: 1,
 })
@@ -49,8 +48,7 @@ export const KernelVersionAxes = Object.freeze({
  * 部署决策的唯一表达位（宪章 §15 原则一 / Ring 0 第 9 项）。
  *
  * 默认 `in-process`，装配者选，内核不预设；`remote` 表示 provider 住在另一台机器上，
- * 由宿主注入的隔离适配器负责传输与生命周期映射。descriptor 校验、wire schema 与 mod
- * 信封都读这一份，谁也不许再抄一遍字面量数组。
+ * 由宿主注入的隔离适配器负责传输与生命周期映射。descriptor 校验和 wire schema 共享这份定义。
  */
 export const KernelModuleIsolations = Object.freeze({
   inProcess: 'in-process',
@@ -69,9 +67,6 @@ export const KernelModuleIsolationValues = Object.freeze([
   'worker',
   'remote',
 ] as const)
-
-/** mod 清单在包里的固定文件名；打包、导入、市场三条路都按它找清单。 */
-export const VelarosModManifestFileName = 'velaros.mod.json' as const
 
 /** 模块宿主自己抛出的失败；外面按码判断，文字只给人看。 */
 export const KernelErrorCodes = Object.freeze({
@@ -113,12 +108,6 @@ export const KernelErrorCodes = Object.freeze({
   kernelNotStarted: 'KERNEL_NOT_STARTED',
   /** 之前已经启动失败过，同一个内核不会再试。 */
   kernelStartFailed: 'KERNEL_START_FAILED',
-  /** 本内核没有接 ModStore，`mods.*` 无从谈起。 */
-  modsUnavailable: 'MODS_UNAVAILABLE',
-  /** 从目录安装 mod 失败：目录不在、清单不合法、入口导不出模块定义。 */
-  modInstallFailed: 'MOD_INSTALL_FAILED',
-  /** 启停一个不在索引里的 mod pack。 */
-  modNotFound: 'MOD_NOT_FOUND',
 })
 
 /**
@@ -197,8 +186,6 @@ export const KernelClientErrorCodes = Object.freeze({
   unauthorized: 'UNAUTHORIZED',
   /** 单帧超过上限。 */
   frameTooLarge: 'FRAME_TOO_LARGE',
-  /** 内核没有接 ModStore。 */
-  modsUnavailable: 'MODS_UNAVAILABLE',
   /** 服务端没说原因的失败。 */
   internalError: 'INTERNAL_ERROR',
 })
@@ -340,9 +327,6 @@ export const KernelRpcMethods = Object.freeze([
   'capability.cancel',
   'events.subscribe',
   'events.unsubscribe',
-  'mods.list',
-  'mods.setEnabled',
-  'mods.installFromDirectory',
 ] as const)
 
 /**
@@ -391,8 +375,7 @@ export const KernelRpcLimits = Object.freeze({
 /**
  * 内核读的环境变量表。
  *
- * `input` 的四个只给守护进程可执行文件；`VELAROS_KERNEL_RUNTIME_DIR` 与
- * `VELAROS_KERNEL_HOME` 任何宿主都可以设。家目录一律走 `os.homedir()`，不直接读 `HOME`。
+ * 守护进程的版本由可执行文件读取，运行目录与安装根可由宿主设置。家目录通过 `os.homedir()` 获取。
  */
 export const KernelEnvironmentVariables = Object.freeze({
   runtimeDirectory: {
@@ -410,21 +393,6 @@ export const KernelEnvironmentVariables = Object.freeze({
     name: 'VELAROS_KERNEL_VERSION',
     direction: 'input',
     description: '守护进程可执行文件自报的内核版本，只给 `bin/velaros-kernel-daemon.mjs` 用。',
-  },
-  userMods: {
-    name: 'VELAROS_KERNEL_USER_MODS',
-    direction: 'input',
-    description: '用户 mod 目录；守护进程启动时从这里装载用户 pack。',
-  },
-  installPack: {
-    name: 'VELAROS_KERNEL_INSTALL_PACK',
-    direction: 'input',
-    description: '守护进程启动时先从这个目录安装一个 mod pack，装完再进正常装载流程。',
-  },
-  systemPacks: {
-    name: 'VELAROS_KERNEL_SYSTEM_PACKS',
-    direction: 'input',
-    description: '以 JSON 数组交进来的系统 pack 清单；数组每项是一个 pack 目录。',
   },
 })
 

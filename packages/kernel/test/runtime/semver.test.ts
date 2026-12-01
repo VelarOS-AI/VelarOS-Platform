@@ -14,7 +14,6 @@ import {
   parseKernelVersion,
   satisfiesKernelVersionRange,
 } from '../../src/utils/updater/version'
-import { parseVelarosModEnvelope } from '../../src/utils/wire/mod-envelope'
 
 describe('语义化版本口径', () => {
   test('宿主与更新器使用同一范围口径，build 不参与匹配或排序', () => {
@@ -58,7 +57,7 @@ describe('语义化版本口径', () => {
     expect(compareSemanticVersions('1.0.0-alpha.1', '1.0.0-alpha.1.0')).toBeLessThan(0)
   })
 
-  test('版本解析、更新器与 Mod 边界一致拒绝非法版本', () => {
+  test('版本解析与更新器一致拒绝非法版本', () => {
     for (const version of [
       '1.0',
       '01.2.3',
@@ -92,20 +91,10 @@ describe('语义化版本口径', () => {
           details: { version },
         })
       )
-      expect(
-        parseVelarosModEnvelope({
-          module: { id: 'velaros.probe', version, apiVersion: 1 },
-        }).ok
-      ).toBe(false)
     }
     for (const version of ['1.2.3-0', '1.2.3-01a', '1.2.3+01', '1.2.3+build.1']) {
       expect(isSemanticVersion(version)).toBe(true)
       expect(isKernelVersion(version)).toBe(true)
-      expect(
-        parseVelarosModEnvelope({
-          module: { id: 'velaros.probe', version, apiVersion: 1 },
-        }).ok
-      ).toBe(true)
     }
   })
 

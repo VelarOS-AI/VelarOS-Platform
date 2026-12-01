@@ -38,17 +38,6 @@ import {
   CapabilitySessionOpenResponseSchema,
 } from '../../utils/wire/capability'
 import { type KernelHandshake, KernelHandshakeSchema } from '../../utils/wire/handshake'
-import {
-  type ModsInstallFromDirectoryRequest,
-  type ModsInstallFromDirectoryResponse,
-  ModsInstallFromDirectoryResponseSchema,
-  type ModsListRequest,
-  type ModsListResponse,
-  ModsListResponseSchema,
-  type ModsSetEnabledRequest,
-  type ModsSetEnabledResponse,
-  ModsSetEnabledResponseSchema,
-} from '../../utils/wire/mods'
 
 const log = Log.tag('SocketKernelTransport')
 
@@ -118,22 +107,6 @@ export class SocketKernelTransport implements KernelClientTransport {
   ): Promise<CapabilityCallResponse> {
     return CapabilityCallResponseSchema.parse(
       await this.request('capability.call', request, signal)
-    )
-  }
-
-  public async listMods(request: ModsListRequest): Promise<ModsListResponse> {
-    return ModsListResponseSchema.parse(await this.request('mods.list', request))
-  }
-
-  public async setModEnabled(request: ModsSetEnabledRequest): Promise<ModsSetEnabledResponse> {
-    return ModsSetEnabledResponseSchema.parse(await this.request('mods.setEnabled', request))
-  }
-
-  public async installModFromDirectory(
-    request: ModsInstallFromDirectoryRequest
-  ): Promise<ModsInstallFromDirectoryResponse> {
-    return ModsInstallFromDirectoryResponseSchema.parse(
-      await this.request('mods.installFromDirectory', request)
     )
   }
 

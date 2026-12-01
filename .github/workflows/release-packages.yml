@@ -16,8 +16,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows-process-host:
+    if: github.repository == 'VelarOS-AI/VelarOS-Platform' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.0"
+      - name: Build the Windows process host
+        id: native-source
+        shell: pwsh
+        env:
+          VELAROS_NATIVE_ARCH: ${{ matrix.arch }}
+        run: |
+          $sha = git rev-parse --verify HEAD
+          if ($LASTEXITCODE -ne 0 -or $sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid native source commit' }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$installation) { throw 'Visual Studio C++ tools are unavailable' }
+          $target = if ($env:VELAROS_NATIVE_ARCH -eq 'x64') { 'amd64' } else { 'arm64' }
+          & (Join-Path $installation 'Common7/Tools/Launch-VsDevShell.ps1') -SkipAutomaticLocation -Arch $target -HostArch amd64
+          node packages/velaros/execution/native/build.mjs "packages/velaros/execution/native/win32-$env:VELAROS_NATIVE_ARCH"
+      - if: matrix.arch == 'x64'
+        uses: ./.github/actions/setup-bun
+      - if: matrix.arch == 'x64'
+        run: bun install --frozen-lockfile
+      - if: matrix.arch == 'x64'
+        run: bun run build -- --for @velaros-ai/velaros
+      - if: matrix.arch == 'x64'
+        name: Exercise Windows rehearsal before packing
+        run: bun test packages/velaros/sandbox/spec/acceptance.test.ts --test-name-pattern 'INV-9 演练可运行'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-process-host-${{ matrix.arch }}-${{ steps.native-source.outputs.sha }}
+          path: packages/velaros/execution/native/win32-${{ matrix.arch }}/velaros-process-host.exe
+          if-no-files-found: error
+
   release:
     if: github.repository == 'VelarOS-AI/VelarOS-Platform' && github.ref == 'refs/heads/main'
+    needs: windows-process-host
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     permissions:
@@ -28,11 +74,25 @@ jobs:
           ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Identify the checked-out release source
+        id: release-source
+        run: |
+          sha=$(git rev-parse --verify HEAD)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.0"
       - uses: ./.github/actions/setup-bun
       - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-process-host-x64-${{ steps.release-source.outputs.sha }}
+          path: packages/velaros/execution/native/win32-x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-process-host-arm64-${{ steps.release-source.outputs.sha }}
+          path: packages/velaros/execution/native/win32-arm64
       - name: Build, smoke-check, pack and publish GitHub release
         env:
           RELEASE_TAG: ${{ inputs.tag }}

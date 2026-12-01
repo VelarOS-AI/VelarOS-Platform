@@ -17,7 +17,6 @@ export type { KernelStateStore } from '../impl/runtime/NamespacedKernelStateStor
 export type { KernelModuleEventBus } from '../impl/runtime/ScopedKernelEventBus.js'
 export type { KernelModulePermissionBroker } from '../impl/runtime/ScopedKernelPermissionBroker.js'
 export type { KernelServiceResolver } from '../impl/runtime/ScopedKernelServiceResolver.js'
-export type { VelarosModEnvelopeApi } from '../impl/runtime/VelarosModEnvelopeParser.js'
 
 // ── serve 部署组合（`./serve`）──────────────────────────────────────────
 export type {
@@ -34,7 +33,6 @@ export type {
   KernelLauncherResult,
 } from '../impl/serve/KernelLauncher.js'
 export type { KernelLocalDaemonApi } from '../impl/serve/KernelLocalDaemon.js'
-export type { KernelModStoreApi } from '../impl/serve/KernelModStore.js'
 export type { KernelServiceApi } from '../impl/serve/KernelService.js'
 export type { KernelUpdaterApi } from '../impl/updater/KernelUpdater.js'
 

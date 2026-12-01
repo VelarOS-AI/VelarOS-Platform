@@ -10,6 +10,8 @@
 
 /** 本机跑命令的可调参数，按用途分组。 */
 export const ShellTuning = Object.freeze({
+  /** Windows 原生宿主准备与回收 AppContainer 的等待上限。 */
+  nativeHostControlTimeoutMs: 5_000,
   /** 跑命令与后台任务：ShellCommandRunner、LocalShellHost、命令回执。 */
   command: Object.freeze({
     /** 命令没给 timeoutMs 时的超时，毫秒；上限是 `execution 宿主` 的 ShellLimits.timeoutMs。 */

@@ -1,8 +1,8 @@
 # ScriptAct / Harbor 实测入口
 
-把正式 `createRuntime`、Project 与 Shell 接到 [Harbor](https://docs.harborframework.com/core-concepts/agents/custom-agents) 的任务容器。模型、并发、资源和预算由冻结清单约束，当前配置见 [ScriptAct 状态](CURRENT.md)。输出完整原始 trace、ATIF 1.8 轨迹、官方 verifier 结果和请求费用账。
+把正式 `createRuntime`、Project 与 Shell 接到 [Harbor](https://docs.harborframework.com/core-concepts/agents/custom-agents) 的任务容器。模型、并发、资源和预算由冻结清单约束。输出完整原始 trace、ATIF 1.8 轨迹、官方 verifier 结果和请求费用账。
 
-当前工作以 [ScriptAct 状态](CURRENT.md) 与 [历史执行回顾](RETROSPECTIVE.md) 为准：分析已有记录、修复遗漏并完成本地回归。下文保留评测入口的安装与协议说明。
+任务身份与验收规则见 [ScriptAct 验收规范](../../../docs/engineering/scriptact-acceptance-criteria.md)。
 
 ## 环境与版本
 
@@ -205,7 +205,7 @@ NodeBB 官方镜像原有三个未跟踪的 Redis 数据文件。初始状态回
 
 宿主工具预探测按项目配置选择命令，覆盖根目录与嵌套目录中的 Go、JS 包管理器、Python、Rust、Maven/Gradle 配置。发现最多进入 32 个目录、处理 2048 个条目、深入 3 层；跳过依赖/构建目录和符号链接，不读取或执行配置正文。实际 PATH 命令探测结果连同 `commandDiscovery` 范围一并交付模型。该清单始终是局部发现，未列出的命令保持未知，需要时在执行相关检查的同一脚本中核实项目工具链。刷新 Shell 环境时重新发现；发现代码参与候选包指纹。
 
-当前比较对象为 ScriptAct 与冻结 Codex 0.158.0，均使用 GPT‑6 Sol high，先修复产品缺陷，再运行必要的同题验证。当前冻结清单、实测结果与下一步见 [CURRENT.md](CURRENT.md)。每个新任务在双方派发前封存候选与协议，产品修复另外建立版本记录。修复验证使用事前固定的同题 Codex 原始结果；独立仓库验证沿用原冻结题组，结果按候选版本分别报告。执行协议固定原二十份执行代码、依赖版本、模型档位、CPU/内存、任务时限、官方任务文件与镜像身份。安装预检独立记录且不能调用模型。Docker 29 containerd 存储的 image ID 为 manifest digest，清单同时保存该身份与独立 config digest。
+比较前固定模型与推理配置、候选、工具链、依赖、资源、超时、任务文件、环境镜像和官方验证器。安装预检独立记录。可恢复的双执行体流程见 [并行评测](parallel-evaluation.md)。
 
 `repository_images.py --manifest <冻结清单> --task <任务 ID> --name <独立证据目录名> --gateway-directory <本批网关目录> --gateway-url <本批本地网关地址>` 从宿主通过正常 TLS 获取清单规定的 GHCR 原始内容，校验压缩 blob、配置及解压层摘要，按 [OCI image layout](https://github.com/opencontainers/image-spec/blob/main/image-layout.md) 保留原始 manifest 与内容后导入专用 Docker。下载使用 curl 的 90 秒总时限、进程级兜底、四次重试和精确续传；持续零星收包也会按总时限结束并保留已下载前缀。认证经标准输入传给 curl，默认 TLS 校验，凭证及重定向 URL 不进入参数或错误日志；内容通过完整摘要后才发布到缓存。证据保存下载记录、归档摘要和实际导入身份。运行前及导入前用显式指定的同一网关地址和目录核对活跃及排队请求，要求整个专用 VM 无容器，并检查磁盘余量，成功后回收本次派生归档。此流程只准备原始任务镜像，不修改官方环境或任务文件。`repository_images_test.py` 验证字节级身份保持、损坏/解压摘要不符拒绝、真实本地 HTTP 续传及服务器忽略 Range、持续收包总超时和凭证隔离；真实后续镜像导入结果另记。
 
@@ -265,8 +265,8 @@ PYTHONPATH=.:scripts/agent/harbor .velaros-workspace/bench/venv/bin/python -m un
 测试覆盖输出、退出码、管道、提前取消、忽略 TERM 的子进程回收与独立服务保留。旧任务的执行文件摘要仍对应原版本；此本地修复的证据见历史回顾台账。
 
 
-## 当前本地修复
+## 轨迹导出
 
-[第 49 轮修复说明](LOCAL-FIXES.md)记录 ABI、增量轨迹、展示范围、编辑候选、工具环境与多目标统计的改动和验收。运行中诊断使用 `trace-progress.jsonl`（provisional），结束时生成 `traces.json` 和完整 `trajectory.json`。新的 [v2 轨迹产物](TRACE-ARTIFACTS.md)把重复调用证据无损保存在同目录 `trace-invocations.jsonl`，通过 JS/Python reader 还原全部原字段；旧原始格式仍可读取。`status.json.traceExport` 统计实体、增量记录及最终快照的累计写入量，`finalSnapshots` 给出完整物化次数；采集计时不直接作为任务加速结论。
+运行中诊断使用 `trace-progress.jsonl`（provisional），结束时生成 `traces.json` 和完整 `trajectory.json`。新的 [v2 轨迹产物](trace-export.md)把重复调用证据无损保存在同目录 `trace-invocations.jsonl`，通过 JS/Python reader 还原全部原字段；旧原始格式仍可读取。`status.json.traceExport` 统计实体、增量记录及最终快照的累计写入量，`finalSnapshots` 给出完整物化次数；采集计时不直接作为任务加速结论。
 
 musl 容器使用 `prepare-environment.py --libc musl`、`prepare-linux.py --bundle <新目录> --libc musl`、`prepare-codex.py --libc musl` 准备对应产物。新执行清单需冻结 `runtime_artifacts.py`；安装器在请求模型之前校验任务 libc 与归档元数据。Codex 私有 Node 仅用于启动 CLI，项目工具链由任务本身提供。

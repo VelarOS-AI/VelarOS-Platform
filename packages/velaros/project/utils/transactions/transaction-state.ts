@@ -47,8 +47,7 @@ export function assertTransactionStateSize(bytes: number): void {
 
 /** 核对是字符串且 UTF-8 字节数不超过 maximum，否则按 label 判损坏。 */
 function boundedString(value: unknown, maximum: number, label: string): asserts value is string {
-  if (!isString(value) || Buffer.byteLength(value, 'utf8') > maximum)
-    invalidTransactionState(label)
+  if (!isString(value) || Buffer.byteLength(value, 'utf8') > maximum) invalidTransactionState(label)
 }
 
 /** 可以缺席；在的话同 boundedString。 */

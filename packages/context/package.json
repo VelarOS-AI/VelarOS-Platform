@@ -1,11 +1,11 @@
 {
   "name": "@velaros-ai/context",
-  "version": "0.12.1",
+  "version": "1.0.0",
   "type": "module",
   "license": "Apache-2.0",
   "sideEffects": false,
   "velaros": {
-    "platform": "0.7"
+    "platform": "1.0"
   },
   "engines": {
     "node": ">=22.13.0"

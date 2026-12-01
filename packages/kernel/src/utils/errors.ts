@@ -16,7 +16,7 @@ import type { KernelErrorDetails, KernelUpdaterErrorDetails } from '../types/run
 import type { RemoteNodeError } from './wire/remote-node'
 
 /**
- * 内核侧的统一失败：模块宿主、能力调用、服务面、mod 目录都抛它。
+ * 内核侧的统一失败：供模块宿主、能力调用和服务面使用。
  *
  * 错误类不出包，外面一律按 `code` 判断（`contract/constants.ts` 的 `KernelErrorCodes` 与
  * `KernelCallErrorCodes` 两张表）；`message` 只给人看，随时可能改写法。

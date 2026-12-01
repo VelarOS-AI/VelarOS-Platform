@@ -236,7 +236,7 @@ export async function collectReleasePackages(root, { includeDistributions = true
  *
  * 为什么单包 tag 要带版本:tag 是这次发布的**身份**,不是一个开关。写死版本以后,
  * 「tag 指向的提交里那个包是什么版本」和「tag 自己说发什么版本」对不上就当场红,
- * 而不是发完才发现发的是上一版。@ 之前允许写全名(@velaros-ai/agent-lab)或目录名(agent-lab)。
+ * 而不是发完才发现发的是上一版。@ 之前允许写全名（@velaros-ai/agent）或目录名（agent）。
  *
  * 调用方只信 kind:'train' / 'package';unknown 一律拒发,不做「大概是想发这个吧」的补全。
  */
@@ -246,7 +246,7 @@ export function resolveReleaseSelection(rootManifest, ordered, refName) {
     return { kind: 'train', tag: trainTag, packages: ordered }
   }
   const separator = refName?.lastIndexOf('@') ?? -1
-  // lastIndexOf 而不是 split('@'):全名本身以 @ 开头(@velaros-ai/agent-lab@0.1.0)。
+  // lastIndexOf 而不是 split('@')，因为全名以 @ 开头，例如 @velaros-ai/agent@0.12.0。
   if (refName && separator > 0) {
     const identifier = refName.slice(0, separator)
     const version = refName.slice(separator + 1)

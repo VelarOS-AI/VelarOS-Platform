@@ -32,7 +32,7 @@ Observability cannot alter authority. Debug snapshots and traces may contain use
 reason, and effective writable roots.
 
 VelarOS currently provides a Seatbelt backend on macOS and a bubblewrap backend on Linux. Hosts may inject
-a stronger provider such as a Windows restricted-token or container implementation. If a confined mode is
+an enforcement provider for other scopes. The Windows rehearsal implementation is documented with its verification boundary in [Sandbox](workspace-execution.md#sandbox). If a confined mode is
 requested and neither a built-in backend nor an injected provider is available, execution fails closed with
 `SHELL_CONFINEMENT_UNAVAILABLE`; it never silently falls back to a bare process. The local shell host's
 (`createLocalShellHost`, `@velaros-ai/velaros/execution/local`) default for ordinary commands is explicit `danger-full-access`, which reports

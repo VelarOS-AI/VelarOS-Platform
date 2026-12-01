@@ -22,10 +22,43 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.0"
       - uses: ./.github/actions/setup-bun
       - run: bun install --frozen-lockfile
+      - name: Check documentation impact
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bun run check:docs --base "$BASE_SHA"
       - name: Five minute quality gate
         run: bun run check
+
+  rehearsal:
+    name: Rehearsal sandbox (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.0"
+      - uses: ./.github/actions/setup-bun
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+      - if: runner.os == 'macOS'
+        run: test -x /usr/bin/sandbox-exec
+      - run: bun install --frozen-lockfile
+      - run: bun run build -- --for @velaros-ai/velaros
+      - name: Exercise the isolated project build
+        run: bun test packages/velaros/sandbox/spec/acceptance.test.ts --test-name-pattern 'INV-9 演练可运行'

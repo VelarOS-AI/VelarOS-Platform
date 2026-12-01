@@ -10,30 +10,28 @@ import { contextMaterialsOperations } from './ContextMaterialsOperations.js'
 /** 整理会话的只读父快照能力。 */
 export interface ContextModuleApi {
   /** 只生成固定快照的 list/read 与交补丁的 submit。 */
-  create(host: ContextMaintenanceHost): readonly OperationModuleDefinition[]
+  create(host: ContextMaintenanceHost): OperationModuleDefinition
 }
 
 class ContextModule implements ContextModuleApi {
-  public create(host: ContextMaintenanceHost): readonly OperationModuleDefinition[] {
-    return [
-      capabilityModules.create({
-        surface: VelarContextMaterialsModule,
-        implementation: contextMaterialsOperations,
-        instanceId: `standard:${ContextMaterialsModuleId}`,
-        generation: SystemContract.generation,
-        context: (call) => {
-          const sessionId = call.invocation.sessionId
-          return {
-            materials: {
-              list: (query, signal) => host.listMaterials(sessionId, query, signal),
-              read: (input, signal) => host.readMaterial(sessionId, input, signal),
-              submit: (patch, signal) => host.submitPatch(sessionId, patch, signal),
-            },
-            abortSignal: call.signal,
-          }
-        },
-      }),
-    ]
+  public create(host: ContextMaintenanceHost): OperationModuleDefinition {
+    return capabilityModules.create({
+      surface: VelarContextMaterialsModule,
+      implementation: contextMaterialsOperations,
+      instanceId: `standard:${ContextMaterialsModuleId}`,
+      generation: SystemContract.generation,
+      context: (call) => {
+        const sessionId = call.invocation.sessionId
+        return {
+          materials: {
+            list: (query, signal) => host.listMaterials(sessionId, query, signal),
+            read: (input, signal) => host.readMaterial(sessionId, input, signal),
+            submit: (patch, signal) => host.submitPatch(sessionId, patch, signal),
+          },
+          abortSignal: call.signal,
+        }
+      },
+    })
   }
 }
 

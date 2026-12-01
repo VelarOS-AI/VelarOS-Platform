@@ -401,7 +401,7 @@ export async function mirrorTree(
           if (options.ignored === 'skip') continue
           if (options.ignored === 'link') {
             countEntry(0)
-            await symlink(sourcePath, mirrorPath, 'dir')
+            await symlink(sourcePath, mirrorPath, process.platform === 'win32' ? 'junction' : 'dir')
             mirror[relativePath] = stampOfEntry(await lstat(mirrorPath), sourcePath)
             linkedDirectories.push(relativePath)
             continue

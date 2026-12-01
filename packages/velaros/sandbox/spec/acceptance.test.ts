@@ -475,6 +475,71 @@ describe('代码模版', () => {
 })
 
 describe('本机演练沙箱：镜像里的命令一律受约束', () => {
+  test.skipIf(process.platform !== 'win32' && !canConfine)(
+    'INV-9 演练可运行项目 npm 脚本，应用前保持源文件原样',
+    async () => {
+      const source = await makeSource()
+      const base = await makeScratch('base')
+      const host = createLocalSandboxHost({ baseDir: base })
+      try {
+        await mkdir(join(source, 'node_modules', 'rehearsal-dependency'), { recursive: true })
+        await writeFile(join(source, '.gitignore'), 'node_modules/\n')
+        await writeFile(
+          join(source, 'node_modules', 'rehearsal-dependency', 'index.js'),
+          "module.exports = 'working'\n"
+        )
+        await writeFile(
+          join(source, 'package.json'),
+          JSON.stringify({ scripts: { build: 'node build.cjs' } })
+        )
+        await writeFile(
+          join(source, 'build.cjs'),
+          [
+            "const fs = require('node:fs')",
+            "if (!fs.readdirSync('.').includes('a.txt')) process.exit(12)",
+            "if (fs.readFileSync('a.txt','utf8') !== 'alpha\\n') process.exit(13)",
+            "fs.writeFileSync('built.txt',require('rehearsal-dependency'))",
+          ].join('\n')
+        )
+        const sandbox = await host.createSandbox({ source, ignored: 'copy' })
+        const build = await host.runInSandbox({
+          sandboxId: sandbox.id,
+          command: 'npm run build',
+        })
+        expect(build.success, build.stderr).toBe(true)
+        expect(await readFile(join(sandbox.root, 'built.txt'), 'utf8')).toBe('working')
+        const sourceFile = join(source, 'a.txt')
+        const denied = await host.runInSandbox({
+          sandboxId: sandbox.id,
+          command:
+            process.platform === 'win32'
+              ? `echo cannot-write>"${sourceFile}"`
+              : `printf cannot-write > "${sourceFile}"`,
+        })
+        expect(denied.success).toBe(false)
+        expect(await readFile(join(source, 'a.txt'), 'utf8')).toBe('alpha\n')
+        expect(existsSync(join(source, 'built.txt'))).toBe(false)
+
+        const diff = await host.diffSandbox({ sandboxId: sandbox.id })
+        expect(diff.created).toEqual(['built.txt'])
+        const applied = await host.applySandbox({
+          sandboxId: sandbox.id,
+          paths: ['built.txt'],
+          fingerprint: diff.fingerprint,
+        })
+        expect(applied.created).toEqual(['built.txt'])
+        expect(await readFile(join(source, 'built.txt'), 'utf8')).toBe('working')
+        expect(await host.discardSandbox(sandbox.id)).toMatchObject({ removed: true })
+        expect(existsSync(sandbox.root)).toBe(false)
+      } finally {
+        await discardAll(host)
+        await removeScratch(base)
+        await removeScratch(source)
+      }
+    },
+    60_000
+  )
+
   test.skipIf(!canConfine)(
     'INV-9 run 的命令钉在镜像根：写到镜像外失败、源目录一个字节不变，写镜像里照常',
     async () => {

@@ -15,7 +15,7 @@
 | 依赖 | `package.json` |
 | 不变量与条数 | `spec/invariants.md` |
 | 内部类名、调用链细节 | 代码与注释 |
-| 为什么这样改、改造过程 | `docs/engineering` 下的差量文档 |
+| 设计取舍与当前限制 | [现行设计](modules.md) 与生效的决策 |
 
 ## 结构
 

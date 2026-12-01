@@ -45,7 +45,7 @@ export interface KernelOptions extends Omit<KernelModuleHostOptions, 'apiVersion
  * 实例由 `createKernel()` 给，产品不自己 new。
  */
 export interface KernelApi {
-  /** 本内核自报的版本；mod 清单的 `engines.velaros` 按它判。 */
+  /** 本内核自报的版本。 */
   readonly version: string
   /** 当前生命周期状态。 */
   getStatus(): KernelStatus
@@ -71,7 +71,7 @@ export interface KernelApi {
    * 单独求一次能力权限（不执行调用）。
    *
    * `attribution` 说明这次是「代谁」发起的——只有认证过调用方的宿主才填；不填的话授权会记在
-   * 能力提供方名下，之后每个调同一提供方的 mod 都被静默放行。
+   * 能力提供方名下，之后其他调用方也会复用这笔授权。
    */
   requestCapabilityPermission(
     capabilityId: string,

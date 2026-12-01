@@ -42,6 +42,8 @@ const bun = process.platform === 'win32' ? 'bun.exe' : 'bun'
 const node = process.execPath
 
 // 这些检查互补且便宜；继续执行可在一次本地运行里汇总格式、静态和声明错误。
+run('documentation tests', bun, ['run', 'test:docs'])
+run('documentation', bun, ['run', 'check:docs'])
 run('format', bun, ['run', 'check:format'])
 run('lint', bun, ['run', 'lint'])
 run('code style', bun, ['run', 'check:code-style'])
@@ -82,9 +84,10 @@ if (built) {
     'packages/velaros/act/runtime/test/node-runtime.test.mjs',
     'packages/velaros/act/runtime/test/text-runtime.test.mjs',
   ])
-  run('project commit and recovery', bun, [
+  run('project commit, recovery, and execution drain', bun, [
     'test',
     './packages/velaros/project/test/commit.test.ts',
+    './packages/velaros/execution/test/local/foreground-drain.test.ts',
     './packages/script/test/project-commit-client.test.ts',
   ])
   run('session coordination and visible browser capture', bun, [

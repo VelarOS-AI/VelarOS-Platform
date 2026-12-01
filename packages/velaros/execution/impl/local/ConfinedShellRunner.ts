@@ -13,6 +13,7 @@ import type { ShellCommandRunnerApi } from './ShellCommandRunner.js'
 import { ShellCommandRunner } from './ShellCommandRunner.js'
 import { shellProcessManager } from './ShellProcessManager.js'
 import { shellResolver } from './ShellResolver.js'
+import { WindowsRehearsal, type WindowsRehearsalApi } from './WindowsRehearsal.js'
 
 /** 按配置建一个受约束执行器；这台宿主没有约束后端就在这里抛 `SHELL_CONFINEMENT_UNAVAILABLE`，一条命令都不让它裸跑。 */
 export function createConfinedShellRunner(
@@ -47,26 +48,31 @@ export interface ConfinedShellRunnerApi {
 export class ConfinedShellRunner implements ConfinedShellRunnerApi {
   public readonly root: string
   private readonly runner: ShellCommandRunnerApi
+  private readonly windowsRehearsal?: WindowsRehearsalApi
 
   constructor(options: ConfinedShellRunnerOptions) {
     const platform = options.platform ?? process.platform
     const policy = confinedRootPolicy(options.root, options.tempDir, options.network)
     // 先探测约束后端：没有就在这里拒绝，不给调用方留一个会裸跑的执行器。
-    buildConfinedSpawnSpec(
-      { spec: { file: 'true', args: [] }, policy },
-      {
-        platform,
-        env: process.env,
-        provider: options.confinementProvider,
-        tempDir: options.tempDir,
-      }
-    )
+    if (platform === 'win32' && !options.confinementProvider)
+      this.windowsRehearsal = new WindowsRehearsal(options.root, options.tempDir, options.network)
+    else
+      buildConfinedSpawnSpec(
+        { spec: { file: 'true', args: [] }, policy },
+        {
+          platform,
+          env: process.env,
+          provider: options.confinementProvider,
+          tempDir: options.tempDir,
+        }
+      )
     this.root = options.root
     this.runner = new ShellCommandRunner({
       platform,
       platformTools: createPlatform({ platform, env: process.env }),
       confinement: policy,
       confinementProvider: options.confinementProvider,
+      windowsRehearsal: this.windowsRehearsal,
       confinementTempDir: options.tempDir,
       extraEnv: {
         TMPDIR: options.tempDir,
@@ -87,12 +93,18 @@ export class ConfinedShellRunner implements ConfinedShellRunnerApi {
     return this.runner.run(
       command,
       this.root,
-      { ...options, background: false, interactive: false },
+      {
+        ...options,
+        shell: options.shell ?? (this.windowsRehearsal ? 'cmd' : undefined),
+        background: false,
+        interactive: false,
+      },
       abortSignal
     )
   }
 
-  public dispose(): Promise<void> {
-    return this.runner.dispose()
+  public async dispose(): Promise<void> {
+    await this.runner.dispose()
+    await this.windowsRehearsal?.dispose()
   }
 }

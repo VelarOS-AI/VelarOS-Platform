@@ -1,8 +1,8 @@
 # Repository topology
 
-VelarOS Platform is a flat Bun workspace with nine published packages. `velaros.domainPackages` in the root manifest owns package identity; `docs/generated/package-catalog.json` is its generated projection.
+VelarOS Platform is a flat Bun workspace with source packages and separate distribution targets. `velaros.domainPackages` in the root manifest owns package identity; `docs/generated/package-catalog.json` is its generated projection.
 
-## Packages and dependencies
+## Source package responsibilities
 
 | Package               | Responsibility                                                                                       |
 | --------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -13,7 +13,6 @@ VelarOS Platform is a flat Bun workspace with nine published packages. `velaros.
 | `packages/context`    | Immutable inputs and evidence, task state, context projections, storage ports and the SQLite adapter |
 | `packages/agent`      | ActLoop, durable ActRunService and bounded AgentSupervisor                                           |
 | `packages/velaros`    | Runtime assembly, model tools, system operations and domain capability implementations               |
-| `packages/agent-lab`  | Deterministic and real-model evaluation infrastructure                                               |
 
 Velaros composes Agent, Context, Script, Model and Kernel through their public contracts. Agent consumes Model, Context and Kernel contracts; protocol decoding, execution and context preparation enter through its injected ports. These lower layers do not import Velaros. Core remains below domain runtimes.
 
@@ -23,7 +22,7 @@ Governed modules use `contract/types/impl/utils`. Ordinary packages use `src/`; 
 
 Velaros keeps the complete implementation of a domain together: images, execution, sandbox, project, computer, memory, office, browser, web, sessions and skills. Project owns file transactions, language services and code queries; execution owns process and shell infrastructure. A domain may expose several model modules, such as `velaros:project` / `velaros:code` or `velaros:browser` / `velaros:devtools`.
 
-Act has four responsibility groups: `act/runtime` composes sessions and requests; `act/system` supplies model self-management through `velaros:system`; `act/search` implements bounded search; `act/agents` exposes child tasks and interaction. The generated [Act catalog](../../packages/velaros/act/README.md) lists actual operations, effects and templates.
+Act has four responsibility groups: `act/runtime` composes sessions and requests; `act/system` supplies model self-management through `velaros:system`; `act/search` implements bounded search; `act/agents` exposes child tasks and interaction. The separate act/bridge unit connects externally hosted model drivers. The generated [Act catalog](../../packages/velaros/act/README.md) lists actual operations, effects and templates.
 
 Host package subpaths and model import names have different consumers. For example, a host imports `createRuntime` from `@velaros-ai/velaros`; a model script imports `memory` from `velaros:system`. Runtime determines the currently discoverable and callable projection.
 
@@ -42,7 +41,9 @@ VelarOS UI owns shared components, HTML artifacts and its component catalog. Vel
 | `scripts/<domain>/`, `tests/<domain>/` | Domain checks and cross-package tests                                |
 | `baselines/<domain>/`                  | Reviewed compatibility and gate baselines                            |
 | `biome.json`                           | Shared formatter and lint configuration                              |
-| `docs/`                                | Current guides, architecture decisions and dated validation records  |
+| `docs/`                                | Current architecture, integration, validation and release guides  |
+
+See the generated [module design index](modules.md) for code ownership and executable verification, and the [distribution design](unified-platform-release.md) for installed package identities.
 
 ## Changing topology
 

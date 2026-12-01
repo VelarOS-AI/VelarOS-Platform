@@ -47,10 +47,6 @@ const Exemptions = [
     reason: 'core 的错误模块本身：AppError 与具名错误就在这里造',
   },
   {
-    pattern: /^packages\/agent-lab\//,
-    reason: 'agent-lab 是可独立消费的包，刻意不依赖 @velaros-ai/core',
-  },
-  {
     pattern: /^packages\/script\/src\/utils\/output-capture\.ts$/,
     file: true,
     reason: '整段经 toString() 注入 Node 子进程，生成的模块不依赖宿主 core 安装位置',
