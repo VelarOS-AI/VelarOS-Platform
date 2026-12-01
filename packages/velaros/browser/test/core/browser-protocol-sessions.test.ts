@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events'
 import { describe, setSystemTime, test } from 'bun:test'
 
 import { BrowserProtocolLimits } from '../../contract/constants.js'
-import type { BrowserProtocolChannel } from '../../contract/requires.js'
+import type { BrowserPageDriver, BrowserProtocolChannel } from '../../contract/requires.js'
 import { ElectronBrowserRuntime } from '../../impl/electron/ElectronBrowserRuntime.js'
 import { BrowserProtocolSessions } from '../../impl/session/BrowserProtocolSessions.js'
 import { type BrowserTargetRefStore } from '../../impl/session/BrowserTargetRefStore.js'
@@ -95,17 +95,35 @@ void describe('模型的 CDP 会话', () => {
     await sessions.dispose()
   })
 
-  void test('缓冲满了挤掉最早的，挤掉的条数记在 dropped', async () => {
+  void test('缓冲重复覆盖最早事件后保持到达顺序、游标与丢弃数', async () => {
     const sessions = new BrowserProtocolSessions()
     const fake = createChannel()
     const open = async () => fake.channel
     await sessions.read('s1', open, {})
-    for (let index = 0; index < BrowserProtocolLimits.bufferedEvents + 3; index += 1)
-      fake.emit('Log.entryAdded', { index })
+    const other = createChannel()
+    await sessions.read('s2', async () => other.channel, {})
+    const capacity = BrowserProtocolLimits.bufferedEvents
+    const total = 2 * capacity + 3
+    for (let index = 0; index < total; index += 1) {
+      fake.emit(index % 2 === 0 ? 'Network.dataReceived' : 'Log.entryAdded', { index })
+      if (index % 3 === 0) other.emit('Page.loadEventFired', {})
+    }
     const read = await sessions.read('s1', open, {})
-    assert.equal(read.events.length, BrowserProtocolLimits.bufferedEvents)
-    assert.equal(read.dropped, 3)
-    assert.deepEqual(read.events[0]!.params, { index: 3 })
+    assert.equal(read.events.length, capacity)
+    assert.equal(read.dropped, capacity + 3)
+    assert.deepEqual(
+      read.events.map((event) => event.params.index),
+      Array.from({ length: capacity }, (_, index) => index + capacity + 3)
+    )
+    const tail = await sessions.read('s1', open, {
+      after: read.events.at(-7)!.seq,
+      method: 'Network.',
+    })
+    assert.deepEqual(
+      tail.events.map((event) => event.params.index),
+      [total - 5, total - 3, total - 1]
+    )
+    assert.deepEqual((await sessions.read('s1', open, { after: read.last })).events, [])
     await sessions.dispose()
   })
 
@@ -215,6 +233,42 @@ void test('protocol sessions can be used again after closing all sessions', asyn
   assert.equal(second.closedTimes(), 0)
   await sessions.dispose()
   assert.equal(second.closedTimes(), 1)
+})
+
+void test('a protocol detach rejection during closeAllSessions does not escape runtime cleanup', async () => {
+  const runtime = new ElectronBrowserRuntime()
+  const context = { url: 'https://example.test/', workspaceRoot: '/unused' }
+  const first = createChannel()
+  const next = createChannel()
+  const driver = (channel: BrowserProtocolChannel) =>
+    ({
+      isDestroyed: () => false,
+      getURL: () => context.url,
+      getTitle: () => '',
+      openProtocolChannel: async () => channel,
+    }) as BrowserPageDriver
+  try {
+    runtime.attachExternalPageDriver(
+      'session',
+      driver({
+        ...first.channel,
+        close: async () => {
+          await first.channel.close()
+          throw new Error('test detach failure')
+        },
+      })
+    )
+    await runtime.sendProtocolCommand('session', context, { method: 'Runtime.enable' })
+
+    runtime.closeAllSessions()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(first.closedTimes(), 1)
+    runtime.attachExternalPageDriver('session', driver(next.channel))
+    await runtime.sendProtocolCommand('session', context, { method: 'Page.enable' })
+    assert.equal(next.sent[0]!.method, 'Page.enable')
+  } finally {
+    runtime.dispose()
+  }
 })
 
 void test('replacing an embedded page retires its model channel and refs without destroying the host page', async () => {

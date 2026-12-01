@@ -1255,7 +1255,11 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
   /** 关闭当前窗口的全部页面会话，保留 runtime 供重开窗口后继续使用。 */
   public closeAllSessions(): void {
     this.actionQueue.clearAll()
-    void this.protocolSessions.dispose()
+    void this.protocolSessions.dispose().catch((error: unknown) => {
+      this.log.warn('关闭浏览器会话时模型协议连接未完全收束', {
+        error: AppError.getMessage(error),
+      })
+    })
     this.interaction.dispose()
     this.targetRefs.clearAll()
     this.latestPresentationTargets.clear()

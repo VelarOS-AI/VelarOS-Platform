@@ -59,7 +59,7 @@ export interface BrowserPageConditionPollOptions {
 /** 等模型那条 CDP 会话来一条事件的入参：什么方法、从哪个序号之后、等多久、取消信号与读事件缓冲的口子。 */
 export interface BrowserProtocolEventWaitOptions {
   method: string
-  after: number
+  after?: number
   timeoutMs: number
   abortSignal: AbortSignal
   readEvents: (query: CdpEventsInput) => Promise<BrowserProtocolEvents>

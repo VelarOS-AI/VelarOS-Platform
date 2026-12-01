@@ -7,7 +7,14 @@ import { describe, test } from 'bun:test'
 import { AppError } from '@velaros-ai/core/error'
 
 import { BrowserErrorCodes } from '../../contract/constants.js'
-import type { BrowserScriptOutcome } from '../../types/browser.js'
+import { browserOperations } from '../../impl/BrowserOperations.js'
+import { cdpOperations } from '../../impl/CdpOperations.js'
+import { createHarness } from '../../spec/support.js'
+import type {
+  BrowserPendingEventsResult,
+  BrowserProtocolEvents,
+  BrowserScriptOutcome,
+} from '../../types/browser.js'
 import { pollPageCondition, waitForPendingEvent, waitForProtocolEvent } from '../../utils/waits.js'
 
 /** 一拍的结局：值按 JSON 交回。 */
@@ -128,5 +135,46 @@ void describe('宿主轮询的等待', () => {
     })
     assert.equal(found.seq, 10)
     assert.deepEqual(reads, [7, 9])
+  })
+
+  void test('挂起事件读取尚未完成时可以取消，也不会再发起读取', async () => {
+    const harness = createHarness()
+    const controller = new AbortController()
+    const cancelled = new AppError('CANCELLED', '用户停止等待')
+    const reply = Promise.withResolvers<BrowserPendingEventsResult>()
+    let reads = 0
+    harness.context.abortSignal = controller.signal
+    harness.port.listPendingEvents = () => {
+      reads++
+      return reply.promise
+    }
+    const result = browserOperations.waitForEvent({ kind: 'download' }, harness.context)
+    assert.equal(reads, 1)
+    controller.abort(cancelled)
+    await assert.rejects(result, (error) => error === cancelled)
+    reply.resolve({ pending: [], capturedAt: 0 })
+    await reply.promise
+    assert.equal(reads, 1)
+  })
+
+  void test('CDP 在读取起始游标时也受总时限约束，迟到结果不启动轮询', async () => {
+    const harness = createHarness()
+    const reply = Promise.withResolvers<BrowserProtocolEvents>()
+    let reads = 0
+    harness.port.readProtocolEvents = () => {
+      reads++
+      return reply.promise
+    }
+    const result = cdpOperations.waitForEvent(
+      { method: 'Network.responseReceived', timeoutMs: 30 },
+      harness.context
+    )
+    await assert.rejects(result, {
+      code: 'TIMEOUT',
+      message: /还没取得起始序号/u,
+    })
+    reply.resolve({ events: [], last: 7, dropped: 0 })
+    await reply.promise
+    assert.equal(reads, 1)
   })
 })

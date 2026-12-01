@@ -89,10 +89,17 @@ export class BrowserProtocolSessions implements BrowserProtocolSessionsApi {
   ): Promise<BrowserProtocolEvents> {
     const state = await this.ensure(sessionId, open)
     const after = query.after ?? 0
+    const events: BrowserProtocolEvents['events'] = []
+    const count = state.events.length
+    const head = state.dropped % BrowserProtocolLimits.bufferedEvents
+    // 等待方通常已读到队尾；从最新事件向前找到游标，再恢复到达顺序。
+    for (let index = count - 1; index >= 0; index -= 1) {
+      const event = state.events[(head + index) % count]!
+      if (event.seq <= after) break
+      if (protocolMethodMatches(event.method, query.method)) events.push(event)
+    }
     return {
-      events: state.events.filter(
-        (event) => event.seq > after && protocolMethodMatches(event.method, query.method)
-      ),
+      events: events.reverse(),
       last: this.lastSeq,
       dropped: state.dropped,
     }
@@ -188,11 +195,11 @@ export class BrowserProtocolSessions implements BrowserProtocolSessionsApi {
     session: Optional<string>
   ): void {
     this.lastSeq += 1
-    state.events.push({ seq: this.lastSeq, method, params, session: toNullable(session) })
-    if (state.events.length > BrowserProtocolLimits.bufferedEvents) {
-      state.events.shift()
+    const event = { seq: this.lastSeq, method, params, session: toNullable(session) }
+    if (state.events.length === BrowserProtocolLimits.bufferedEvents) {
+      state.events[state.dropped % BrowserProtocolLimits.bufferedEvents] = event
       state.dropped += 1
-    }
+    } else state.events.push(event)
     if (method === 'Fetch.requestPaused' && isPlainObject(params) && isString(params.requestId)) {
       state.paused.set(pausedRequestKey(params.requestId, session), {
         requestId: params.requestId,

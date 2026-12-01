@@ -1,6 +1,7 @@
 /** 宿主这一侧的轮询等待：等挂起事件出现、等页面判定式成立、等 CDP 事件到来。等不到一律抛 `TIMEOUT`，message 说等了什么、最后看到什么。 */
 
-import { AppError } from '@velaros-ai/core/error'
+import { waitWithSignal } from '@velaros-ai/core'
+import { AppError, createTimeoutError } from '@velaros-ai/core/error'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
 import { BrowserErrorCodes } from '../contract/constants.js'
@@ -18,22 +19,22 @@ import { BrowserTuning } from './tuning.js'
 export async function waitForPendingEvent(
   options: BrowserPendingEventWaitOptions
 ): Promise<BrowserPendingEventSummary> {
-  const startedAt = Date.now()
-  let pending: BrowserPendingEventSummary[] = []
-  while (Date.now() - startedAt <= options.timeoutMs) {
-    options.abortSignal.throwIfAborted()
-    pending = (await options.listPendingEvents()).pending
-    const event = pending.find((candidate) => candidate.kind === options.kind)
-    if (event) return event
-    await TimerScope.sleep(BrowserTuning.session.pendingEventPollIntervalMs, {
+  let pending: BrowserPendingEventSummary[] | undefined
+  return pollBrowserEvent(
+    {
+      timeoutMs: options.timeoutMs,
+      abortSignal: options.abortSignal,
+      intervalMs: BrowserTuning.session.pendingEventPollIntervalMs,
       label: 'browser.waitForPendingEvent',
-      signal: options.abortSignal,
-    })
-  }
-  const waiting = pending.map((event) => event.kind).join('、') || '没有'
-  throw new AppError(
-    'TIMEOUT',
-    `等了 ${options.timeoutMs} 毫秒，没有等到 ${options.kind} 事件；此刻挂着的事件：${waiting}。`
+    },
+    async () => {
+      pending = (await options.listPendingEvents()).pending
+      return pending.find((candidate) => candidate.kind === options.kind)
+    },
+    () => {
+      const waiting = pending ? pending.map((event) => event.kind).join('、') || '没有' : '尚未取得'
+      return `等了 ${options.timeoutMs} 毫秒，没有等到 ${options.kind} 事件；最后读取的挂起事件：${waiting}。`
+    }
   )
 }
 
@@ -77,21 +78,55 @@ export async function pollPageCondition(
 export async function waitForProtocolEvent(
   options: BrowserProtocolEventWaitOptions
 ): Promise<BrowserProtocolEvent> {
-  const startedAt = Date.now()
-  let cursor = options.after
-  while (Date.now() - startedAt <= options.timeoutMs) {
-    options.abortSignal.throwIfAborted()
-    const read = await options.readEvents({ method: options.method, after: cursor })
-    const event = read.events.at(0)
-    if (event) return event
-    cursor = Math.max(cursor, read.last)
-    await TimerScope.sleep(BrowserTuning.protocol.eventPollIntervalMs, {
+  let start = options.after
+  let cursor = start
+  return pollBrowserEvent(
+    {
+      timeoutMs: options.timeoutMs,
+      abortSignal: options.abortSignal,
+      intervalMs: BrowserTuning.protocol.eventPollIntervalMs,
       label: 'browser.waitForProtocolEvent',
-      signal: options.abortSignal,
-    })
-  }
-  throw new AppError(
-    'TIMEOUT',
-    `等了 ${options.timeoutMs} 毫秒，没有等到 ${options.method} 事件（从序号 ${options.after} 之后算起）。`
+    },
+    async (signal) => {
+      if (cursor === undefined) {
+        start = (await options.readEvents({ method: options.method })).last
+        signal.throwIfAborted()
+        cursor = start
+      }
+      const read = await options.readEvents({ method: options.method, after: cursor })
+      cursor = Math.max(cursor, read.last)
+      return read.events.at(0)
+    },
+    () => {
+      const source = start === undefined ? '还没取得起始序号' : `从序号 ${start} 之后算起`
+      return `等了 ${options.timeoutMs} 毫秒，没有等到 ${options.method} 事件（${source}）。`
+    }
   )
+}
+
+/** 等待读取和轮询间隔共用同一个期限；结束后不再安排下一轮。 */
+async function pollBrowserEvent<T>(
+  options: { timeoutMs: number; intervalMs: number; abortSignal: AbortSignal; label: string },
+  read: (signal: AbortSignal) => Promise<T | undefined>,
+  timeoutMessage: () => string
+): Promise<T> {
+  const timers = new TimerScope({ name: options.label })
+  const deadline = new AbortController()
+  const signal = AbortSignal.any([options.abortSignal, deadline.signal])
+  timers.after(options.timeoutMs, () => {
+    deadline.abort(AppError.from(createTimeoutError(timeoutMessage())))
+  })
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const event = await waitWithSignal(read(signal), signal)
+      if (event !== undefined) return event
+      await timers.sleep(options.intervalMs, { signal })
+    }
+  } catch (error) {
+    signal.throwIfAborted()
+    throw error
+  } finally {
+    timers.dispose()
+  }
 }

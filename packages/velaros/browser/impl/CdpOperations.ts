@@ -91,12 +91,9 @@ export class CdpOperations implements CdpOperationsApi {
     ctx.abortSignal.throwIfAborted()
     const options = protocolWaitInput(input)
     requireOpenSite(ctx)
-    // 不给 after 就从现在起等新来的：先记下此刻的最后一个序号。
-    const after =
-      options.after ?? (await ctx.browser.readProtocolEvents({ method: options.method })).last
     return waitForProtocolEvent({
       method: options.method,
-      after,
+      after: options.after,
       timeoutMs: options.timeoutMs ?? BrowserWaitLimits.defaultMs,
       abortSignal: ctx.abortSignal,
       readEvents: (query) => ctx.browser.readProtocolEvents(query),
