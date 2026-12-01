@@ -85,6 +85,8 @@ class RuntimeBootstrap implements RuntimeBootstrapApi {
       throw new AppError('VALIDATION', 'executionDepth 必须为 low、medium、high、xhigh 或 max')
     if (!isUndefined(options.promptLanguage) && !['en', 'zh'].includes(options.promptLanguage))
       throw new AppError('VALIDATION', 'promptLanguage 必须为 en 或 zh')
+    if (!isUndefined(options.workflow) && !isFunction(options.workflow))
+      throw new AppError('VALIDATION', 'workflow 必须是工作流选择函数')
     if (!isUndefined(options.instructions) && !isString(options.instructions))
       throw new AppError('VALIDATION', 'instructions 必须是宿主提供的文本')
     if (

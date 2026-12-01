@@ -94,7 +94,7 @@ import type {
   VelarosRuntimeOptions,
 } from '../contract/requires.js'
 import type { InstructionAudience, RuntimeInstructionManifest } from '../types/instructions.js'
-import type { RuntimeInventory, WorkflowBranch } from '../types/inventory.js'
+import type { RuntimeInventory, WorkflowBranch, WorkflowCustomization } from '../types/inventory.js'
 import type {
   RuntimeCompletedTask,
   RuntimeNoteContent,
@@ -242,6 +242,8 @@ export interface RuntimeSessionDependencies {
   readHistory<T>(read: () => Promise<T>): Promise<T>
   /** 业务执行深度；专项模型不注入通用任务策略。 */
   readonly executionDepth?: VelarosRuntimeOptions['executionDepth']
+  /** 该会话固定的宿主工作流。 */
+  readonly workflowCustomization?: WorkflowCustomization
   /** 指令接收方身份；子任务显式指定，专项模型默认 auxiliary。 */
   readonly audience?: InstructionAudience
   /** 显式授权的标准业务执行环境。 */
@@ -715,6 +717,9 @@ export class RuntimeSession implements VelarosSession {
         text: `\n${[
           prompt(this.promptLanguage, 'runtime.workflow.tree'),
           ...WorkflowStages.flatMap((stage) => {
+            const configured = dependencies.workflowCustomization?.stages?.[stage]
+            if (!isUndefined(configured) || dependencies.workflowCustomization?.mode === 'replace')
+              return configured ? [configured] : []
             const rules = [prompt(this.promptLanguage, `runtime.workflow.${stage}`)]
             const step = steps[stage]
             if (step) rules.push(step)
@@ -1162,7 +1167,9 @@ export class RuntimeSession implements VelarosSession {
         }
       }
     }
-    const registered = await this.dependencies.workflow?.(signal)
+    const custom = this.dependencies.workflowCustomization
+    const replacing = custom?.mode === 'replace'
+    const registered = replacing ? [] : await this.dependencies.workflow?.(signal)
     const allowedModules = this.dependencies.allowedModules()
     const execute = this.config.allowed.includes('execute')
     const observe =
@@ -1176,12 +1183,21 @@ export class RuntimeSession implements VelarosSession {
       modes
     )
     const depth = this.dependencies.tool ? undefined : this.dependencies.executionDepth
-    const builtins = platformWorkflow(this.promptLanguage, packages, { execute, observe }, depth)
-    const liveBranches = visibleWorkflow(registered ?? [], capabilities)
-    const branches = [
-      ...visibleWorkflow(builtins, capabilities),
-      ...liveBranches.map((branch) => ({ ...branch, live: true as const })),
-    ]
+    const routes = new Map<string, WorkflowBranch & { live?: true }>()
+    if (!replacing) {
+      for (const branch of platformWorkflow(
+        this.promptLanguage,
+        packages,
+        { execute, observe },
+        depth
+      ))
+        routes.set(branch.id, branch)
+      for (const branch of registered ?? []) routes.set(branch.id, { ...branch, live: true })
+    }
+    for (const id of custom?.omitBranches ?? []) routes.delete(id)
+    for (const branch of custom?.branches ?? []) routes.set(branch.id, branch)
+    const branches = visibleWorkflow([...routes.values()], capabilities)
+    const liveBranches = branches.filter((branch) => branch.live)
     return {
       capabilities,
       packages,

@@ -35,8 +35,10 @@ import {
   ContextMaintenanceLimits,
   ContextMaintenanceReadLimits,
   VelarosRunLimits,
+  WorkflowStages,
 } from '../contract/constants.js'
 import type { ContextMaintenanceOptions } from '../contract/requires.js'
+import type { WorkflowCustomization } from '../types/inventory.js'
 import type { ContextMaintenanceProfile } from '../types/model-tools.js'
 import {
   contextEvidenceGuidance,
@@ -54,6 +56,8 @@ import type { RuntimeSessionModelTool, VelarosSession } from './RuntimeSession.j
 
 /** 整理工具只借用现有模型、会话工厂和存储。 */
 export interface ContextMaintenanceDependencies {
+  /** 使用原生数据协议时读取本次工作流。 */
+  dataWorkflow?(id: string): Optional<WorkflowCustomization>
   /** 当前会话使用的内置模型提示词语言，缺省为英文。 */
   readonly promptLanguage?: 'en' | 'zh'
 
@@ -374,6 +378,8 @@ export class ContextMaintenance implements ContextMaintenanceApi {
     let history: ModelHistoryMessage[] = []
     let pending: ContextContent[] = []
     let finalizationRetried = false
+    const stages = this.dependencies.dataWorkflow?.(id)?.stages
+    const guidance = WorkflowStages.flatMap((stage) => stages?.[stage] ?? []).join('\n')
     const names = ['list', 'read', 'submit'] as const
     let projectionChars = this.profile.projectionChars
     for (let turn = 1; turn <= this.profile.modelCalls; turn++) {
@@ -388,15 +394,20 @@ export class ContextMaintenance implements ContextMaintenanceApi {
         createProviderRequestCompiler().compileModelTurn(
           {
             promptLanguage: this.dependencies.promptLanguage,
-            instructions: prompt(
-              this.dependencies.promptLanguage,
-              'maintenance.worker.native',
-              contextEvidenceGuidance(this.dependencies.promptLanguage),
-              control.finalizing()
-                ? prompt(this.dependencies.promptLanguage, 'maintenance.worker.native-final')
-                : '',
-              VelarContextMaterialsModule.declarations
-            ),
+            instructions: [
+              prompt(
+                this.dependencies.promptLanguage,
+                'maintenance.worker.native',
+                contextEvidenceGuidance(this.dependencies.promptLanguage),
+                control.finalizing()
+                  ? prompt(this.dependencies.promptLanguage, 'maintenance.worker.native-final')
+                  : '',
+                VelarContextMaterialsModule.declarations
+              ),
+              guidance,
+            ]
+              .filter(Boolean)
+              .join('\n'),
             history,
             materials: [{ ref: id, origin: 'context-maintenance', text, totalChars: text.length }],
             compiledPrompt: contextMaterialPrompt(text, this.dependencies.promptLanguage),

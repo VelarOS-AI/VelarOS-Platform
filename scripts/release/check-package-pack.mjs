@@ -96,7 +96,7 @@ try {
     cwd: repositoryRoot,
     operation: `List ${manifest.name ?? directoryName} package tarball`,
   })
-  const entries = new Set(stdout.split('\n').filter(Boolean))
+  const entries = new Set(stdout.split(/\r?\n/u).filter(Boolean))
   if (distribution) {
     for (const entry of entries) {
       const relative = entry.replace(/^package\//u, '')

@@ -39,13 +39,19 @@ import type { StoreSessionApi } from '../../system/impl/StoreSession.js'
 import { StoreSession } from '../../system/impl/StoreSession.js'
 import { systemModules } from '../../system/impl/SystemModules.js'
 import {
+  DefaultWorkflowDepth,
   ModelToolLimits,
   VelarosAgentBudget,
   VelarosAgentRunLimits,
   VelarosRunLimits,
 } from '../contract/constants.js'
 import type { RuntimeSessionContext, VelarosRuntimeOptions } from '../contract/requires.js'
-import type { WorkflowBranch, WorkflowProvider } from '../types/inventory.js'
+import type {
+  WorkflowBranch,
+  WorkflowCustomization,
+  WorkflowKind,
+  WorkflowProvider,
+} from '../types/inventory.js'
 import type { ActTracePage, ActTraceQuery } from '../types/trace.js'
 import { systemPackage } from '../utils/inventory.js'
 import { withPackageEnvironment } from '../utils/package-environment.js'
@@ -168,11 +174,13 @@ class ComposedRuntime implements VelarosRuntime {
         tools: this.tools,
         options: options.context?.maintenance,
         model: (id) => this.taskModels.get(id),
+        dataWorkflow: (id) => this.selectWorkflow(id, 'maintenance'),
         open: async (id, model, tool, profile) => {
           const rootSessionId = this.tools.rootSessionId(id)
           this.scopes.set(id, { kind: 'context' })
           const materials = this.kernel.describe(ContextMaterialsModuleId)
           const session = new RuntimeSession(id, {
+            workflowCustomization: this.selectWorkflow(id, 'maintenance'),
             promptLanguage: options.promptLanguage,
             readHistory: (read) => this.readHistory(rootSessionId, read),
             environment: options.environment,
@@ -267,6 +275,7 @@ class ComposedRuntime implements VelarosRuntime {
           this.scopes.set(id, { kind: 'search' })
           const evidence = this.kernel.describe(EvidenceModuleId)
           const session = new RuntimeSession(id, {
+            workflowCustomization: this.selectWorkflow(id, 'search'),
             promptLanguage: options.promptLanguage,
             readHistory: (read) => this.readHistory(rootSessionId, read),
             environment: options.environment,
@@ -445,6 +454,16 @@ class ComposedRuntime implements VelarosRuntime {
     }
   }
 
+  private selectWorkflow(sessionId: string, kind: WorkflowKind): Optional<WorkflowCustomization> {
+    const selected = this.options.workflow?.({
+      sessionId,
+      kind,
+      depth: this.options.executionDepth ?? DefaultWorkflowDepth,
+      language: this.options.promptLanguage ?? 'en',
+    })
+    return selected && structuredClone(selected)
+  }
+
   private async workflow(sessionId: string, signal: AbortSignal): Promise<WorkflowBranch[]> {
     const kind = this.scopes.get(sessionId)?.kind
     if (kind !== 'main' && kind !== 'agent') return []
@@ -607,6 +626,7 @@ class ComposedRuntime implements VelarosRuntime {
             : undefined,
         stores: this.stores.get(job.sessionId),
         packages: (modules) => [systemPackage(modules)],
+        workflowCustomization: this.selectWorkflow(job.sessionId, 'worker'),
         workflow: (signal) => this.workflow(job.sessionId, signal),
         allowedModules: () => this.allowedModuleIds(job.sessionId),
         agents: this.agents,
@@ -910,6 +930,7 @@ class ComposedRuntime implements VelarosRuntime {
               : undefined,
           stores: this.stores.get(id),
           packages: (modules) => [systemPackage(modules)],
+          workflowCustomization: this.selectWorkflow(id, 'main'),
           workflow: (signal) => this.workflow(id, signal),
           allowedModules: () => this.allowedModuleIds(id),
           agents: this.agents,

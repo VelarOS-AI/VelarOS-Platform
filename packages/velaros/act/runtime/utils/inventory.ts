@@ -160,10 +160,10 @@ export function systemPackage(modules: readonly string[]): ScriptPackageDefiniti
 }
 
 /** 分支引用公共入口；隐藏未挂载的操作及其全部宿主数据。 */
-export function visibleWorkflow(
-  branches: readonly WorkflowBranch[],
+export function visibleWorkflow<Branch extends WorkflowBranch>(
+  branches: readonly Branch[],
   capabilities: readonly RuntimeCapabilityHint[]
-): WorkflowBranch[] {
+): Branch[] {
   return branches.filter(
     ({ use }) =>
       !use ||

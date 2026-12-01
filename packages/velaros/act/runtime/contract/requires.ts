@@ -21,6 +21,7 @@ import type { MemoryScopePort } from '@velaros-ai/velaros/memory'
 
 import type { McpClientConnectionApi } from '../impl/McpClientConnection.js'
 import type { VelarosSession } from '../impl/RuntimeSession.js'
+import type { WorkflowDepth, WorkflowHook } from '../types/inventory.js'
 import type { McpToolDescriptor, McpTransportKind } from '../types/mcp.js'
 import type { ContextMemoryPolicy, RuntimeCompletedTask } from '../types/memory.js'
 import type { ModelToolPolicy } from '../types/model-tools.js'
@@ -170,7 +171,9 @@ export interface VelarosRuntimeOptions {
     signal: AbortSignal
   ): Promise<RuntimeSessionContext>
   /** 主会话和业务子任务的工作树深度，省略为 high，独立于供应商推理参数回退。 */
-  readonly executionDepth?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  readonly executionDepth?: WorkflowDepth
+  /** 选择各类会话的工作流指引，不改变能力授权和执行合同。 */
+  readonly workflow?: WorkflowHook
   /** 宿主可信的主会话产品指令；追加到运行协议说明，参与真实请求预算，不传给专项模型工具。 */
   readonly instructions?: string
   /**

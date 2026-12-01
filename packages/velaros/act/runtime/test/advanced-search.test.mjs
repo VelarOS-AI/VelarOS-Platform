@@ -296,11 +296,27 @@ test('typed history discovery recalls results through the same ScriptAct scope w
 })
 
 test('INV-29 search reuses ScriptAct, ordered history, shared storage and parent model accounting', async (t) => {
-  const f = await fixture(t, researcher)
+  const f = await fixture(t, researcher, {
+    executionDepth: 'medium',
+    workflow: ({ kind, depth }) => {
+      if (kind === 'search') {
+        assert.equal(depth, 'medium')
+        return {
+          mode: 'replace',
+          stages: { investigate: 'Read current sources before reporting.' },
+        }
+      }
+    },
+  })
   const report = await search(f)
   assert.equal(report.status, 'completed', JSON.stringify(report))
   assert.equal(report.evidence.length, 1)
   assert.equal(f.calls, 2)
+  assert(
+    f.frames.every(({ instructions }) =>
+      instructions.includes('Read current sources before reporting.')
+    )
+  )
   assert.equal(f.reads, 1)
   assert(f.frames[1].history.some((message) => message.role === 'assistant'))
   assert.equal(f.frames[1].contextStatus.mode, 'partitioned')

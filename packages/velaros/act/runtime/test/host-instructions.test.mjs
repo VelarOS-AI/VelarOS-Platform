@@ -140,6 +140,12 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
   const f = await fixture(t, {
     modules: [office],
     executionDepth: 'max',
+    workflow: ({ kind, depth }) => {
+      if (kind === 'worker') {
+        assert.equal(depth, 'max')
+        return { stages: { verify: 'Check the assigned evidence.' } }
+      }
+    },
     agents: {
       concurrency: 1,
       maxChildren: 1,
@@ -173,6 +179,8 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
     inventory(parentFrames[0]).capabilities.some((item) => item.module === 'velaros:office')
   )
   assert.ok(childFrames.length > 0)
+  assert.match(childFrames[0].instructions, /Check the assigned evidence/)
+  assert.doesNotMatch(parentFrames[0].instructions, /Check the assigned evidence/)
   for (const frame of [parentFrames[0], childFrames[0]]) {
     assert.match(frame.instructions, /investigate：[^\n]+\n改动前先盘查现状/)
   }
@@ -1763,5 +1771,64 @@ test('Platform prompt language also applies to native tool descriptions and repa
       repaired.protocol,
       zh ? /options 必须是 JSON 对象/ : /options must be a JSON object/
     )
+  }
+})
+
+test('workflow customization extends and replaces the request without widening capabilities', async (t) => {
+  for (const mode of ['extend', 'replace']) {
+    await t.test(mode, async (t) => {
+      const seen = []
+      const frames = []
+      const loaded = []
+      const f = await fixture(t, {
+        promptLanguage: 'en',
+        executionDepth: 'medium',
+        workflow(selection) {
+          seen.push(selection)
+          return {
+            mode,
+            stages: { investigate: 'Read the authoritative file first.', verify: null },
+            omitBranches: ['desktop/guide'],
+            branches: [
+              {
+                id: 'fixture/guide',
+                stage: 'investigate',
+                when: 'The authoritative file is available.',
+              },
+              {
+                id: 'fixture/hidden',
+                stage: 'execute',
+                when: 'Private operation',
+                use: { module: 'private:module', operation: 'write' },
+              },
+            ],
+          }
+        },
+        model: driver(async function* (request) {
+          frames.push(request)
+          yield* done(request)
+        }),
+      })
+      f.runtime.registerWorkflow('desktop', () => {
+        loaded.push(true)
+        return [
+          { id: 'guide', stage: 'orient', when: 'Remove this route' },
+          { id: 'assets', stage: 'orient', when: 'Keep this route in extend mode' },
+        ]
+      })
+      for await (const event of f.session.submit('Summarize the plan.'))
+        assert.notEqual(event.type, 'error')
+      assert.deepEqual(seen, [{ sessionId: 'main', kind: 'main', depth: 'medium', language: 'en' }])
+      const manifest = f.session.instructionManifest()
+      const workflow = manifest.blocks.find((block) => block.id === 'platform.runtime.workflow')
+      assert.match(workflow.text, /Read the authoritative file first/)
+      assert.doesNotMatch(workflow.text, /verify:/)
+      assert.equal(workflow.text.includes('orient:'), mode === 'extend')
+      const serialized = JSON.stringify(frames[0])
+      assert.match(serialized, /fixture\/guide/)
+      assert.doesNotMatch(serialized, /fixture\/hidden|desktop\/guide/)
+      assert.equal(serialized.includes('desktop/assets'), mode === 'extend')
+      assert.equal(loaded.length > 0, mode === 'extend')
+    })
   }
 })

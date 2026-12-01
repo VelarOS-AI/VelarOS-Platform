@@ -69,10 +69,15 @@ export type {
 } from './types/instructions.js'
 export type {
   WorkflowBranch,
+  WorkflowCustomization,
+  WorkflowDepth,
+  WorkflowHook,
+  WorkflowKind,
   WorkflowOperation,
   WorkflowProvider,
   WorkflowRequest,
   WorkflowResource,
+  WorkflowSelection,
   WorkflowStage,
 } from './types/inventory.js'
 export type {

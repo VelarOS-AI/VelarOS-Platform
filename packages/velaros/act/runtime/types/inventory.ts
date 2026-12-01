@@ -29,6 +29,35 @@ export interface WorkflowBranch {
   readonly resources?: readonly WorkflowResource[]
 }
 
+/** 默认工作流使用的执行深度。 */
+export type WorkflowDepth = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+/** 选择工作流时的运行角色。 */
+export type WorkflowKind = 'main' | 'worker' | 'search' | 'maintenance'
+
+/** 宿主选择该会话工作流所需的条件。 */
+export interface WorkflowSelection {
+  readonly sessionId: string
+  readonly kind: WorkflowKind
+  readonly depth: WorkflowDepth
+  readonly language: 'en' | 'zh'
+}
+
+/** 按阶段修改工作引导和按授权展示的操作分支。 */
+export interface WorkflowCustomization {
+  /** 默认扩展内置树；替换时只用宿主管理的指引和分支。 */
+  readonly mode?: 'extend' | 'replace'
+  /** 指引设为 null 可移除该阶段的默认指引。 */
+  readonly stages?: Readonly<Partial<Record<WorkflowStage, Nullable<string>>>>
+  /** 使用内置 ID 或注册方的命名空间 ID 移除分支。 */
+  readonly omitBranches?: readonly string[]
+  /** 同名分支覆盖原定义；操作必须在本会话中实际授权。 */
+  readonly branches?: readonly WorkflowBranch[]
+}
+
+/** 会话开始时同步决定工作流，返回 undefined 使用默认值。 */
+export type WorkflowHook = (selection: WorkflowSelection) => Optional<WorkflowCustomization>
+
 /** 宿主按当前会话读取适用资源，每个工作帧重新求值。 */
 export interface WorkflowRequest {
   readonly sessionId: string

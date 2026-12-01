@@ -124,6 +124,11 @@ test('native data maintenance recompiles its reserved delivery turn when ordinar
     async *stream(request) {
       dispatched++
       assert.match(request.instructions, /最后交付轮/)
+      assert.match(request.instructions, /保留已核对的版本/)
+      assert.deepEqual(
+        request.response.tools.map(({ name }) => name),
+        ['list', 'read', 'submit']
+      )
       yield tool('submit', candidate(facts(request).snapshot.baseRevision))
       yield complete
     },
@@ -131,6 +136,7 @@ test('native data maintenance recompiles its reserved delivery turn when ordinar
   const f = await dataFixture(t, async function* () {}, {
     model: () => model,
     promptLanguage: 'zh',
+    dataWorkflow: () => ({ mode: 'replace', stages: { verify: '保留已核对的版本。' } }),
     options: {
       execution: 'data',
       profile: { modelTokens: 20000, finalizationTokens: 10000, outputTokens: 2000 },
