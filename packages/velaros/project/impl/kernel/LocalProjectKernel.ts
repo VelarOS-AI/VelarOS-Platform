@@ -427,9 +427,11 @@ class LocalProjectKernel implements ProjectKernel, ProjectPluginContext, LocalPr
 
   private persistTransactionState(): void {
     this.capTransactionHistoryBytes()
-    this.transactionState?.commit({
-      transactions: this.transactionStateValues(),
-      bytePlans: this.transactionRecovery.persistedBytePlans(this.transactionStateValues()),
+    if (!this.transactionState) return
+    const transactions = this.transactionStateValues()
+    this.transactionState.commit({
+      transactions,
+      bytePlans: this.transactionRecovery.persistedBytePlans(transactions),
       projections: this.transactionProjectionValues(),
       pendings: [...this.durablePending.values()],
     })

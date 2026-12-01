@@ -14,7 +14,6 @@ import {
   openSync,
   readFileSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -106,10 +105,10 @@ export class FileProjectTransactionStateStore implements FileProjectTransactionS
     const metadata = lstatSync(this.path)
     if (!metadata.isFile() || metadata.isSymbolicLink())
       invalidTransactionState('state path must be a regular file')
-    assertTransactionStateSize(statSync(this.path).size)
+    assertTransactionStateSize(metadata.size)
     const parsed: unknown = JSON.parse(readFileSync(this.path, 'utf8'))
     assertTransactionStateSnapshot(parsed, this.root)
-    return cloneTransactionState(parsed)
+    return parsed
   }
 
   public snapshot(): ProjectTransactionStateSnapshot {
@@ -133,12 +132,13 @@ export class FileProjectTransactionStateStore implements FileProjectTransactionS
       bytePlans: input.bytePlans,
     }
     const source = JSON.stringify(next)
-    assertTransactionStateSize(new TextEncoder().encode(source).byteLength)
+    assertTransactionStateSize(Buffer.byteLength(source, 'utf8'))
     const parsed: unknown = JSON.parse(source)
     assertTransactionStateSnapshot(parsed, this.root)
     this.writeAtomic(source)
-    this.current = cloneTransactionState(parsed)
-    return this.snapshot()
+    this.current = parsed
+    // 从已经序列化的状态生成独立回执，避免再序列化一次整个历史。
+    return JSON.parse(source) as ProjectTransactionStateSnapshot
   }
 
   private writeAtomic(source: string): void {

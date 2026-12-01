@@ -101,4 +101,28 @@ describe('FileProjectTransactionStateStore lifecycle validation', () => {
       await rm(directory, { recursive: true, force: true })
     }
   })
+
+  test('commit receipts and input objects stay independent of the stored state', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'velaros-project-state-isolation-'))
+    const root = join(directory, 'project')
+    try {
+      await mkdir(root)
+      const path = await writeSnapshot(directory, root, 'initial', {
+        status: 'applied',
+        appliedAt: 2,
+      })
+      const store = new FileProjectTransactionStateStore({ path, root })
+      const input = store.snapshot()
+      const receipt = store.commit(input)
+      input.transactions[0]!.status = 'prepared'
+      receipt.transactions[0]!.status = 'rolled_back'
+
+      const current = store.snapshot()
+      expect(current.revision).toBe(2)
+      expect(current.transactions[0]?.status).toBe('applied')
+      expect(new FileProjectTransactionStateStore({ path, root }).snapshot()).toEqual(current)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
 })
