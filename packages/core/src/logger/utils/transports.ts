@@ -1,11 +1,13 @@
+import type { LogTransport } from '../contract/requires.js'
+import { LoggerTuning } from './tuning.js'
 import type {
   CallbackTransportOptions,
   LogRecord,
-  LogTransport,
   MemoryTransport,
   MemoryTransportOptions,
-} from './types.js'
+} from '../types/logging.js'
 
+/** 把宿主回调装配为日志输出端。 */
 export function createCallbackTransport(options: CallbackTransportOptions): LogTransport {
   return {
     id: options.id ?? 'callback',
@@ -18,9 +20,10 @@ export function createCallbackTransport(options: CallbackTransportOptions): LogT
   }
 }
 
+/** 建立保留有限记录的内存日志输出端。 */
 export function createMemoryTransport(options: MemoryTransportOptions = {}): MemoryTransport {
   const records: LogRecord[] = []
-  const limit = options.limit ?? 500
+  const limit = options.limit ?? LoggerTuning.memoryLogEntries
 
   return {
     id: options.id ?? 'memory',

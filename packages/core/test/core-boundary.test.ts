@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 const CoreRoot = resolve(import.meta.dir, '..')
 
 describe('@velaros-ai/core boundary', () => {
-  test('does not ship concrete capability contract files', () => {
+  test('INV-1 does not ship concrete capability contract files', () => {
     const forbiddenFiles = [
       'src/types/workspace.ts',
       'src/types/knowledge.ts',

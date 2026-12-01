@@ -10,6 +10,7 @@ import { readGitignoreContent } from '../utils/discovery.js'
 import {
   buildGitignorePatterns,
   compileGitignorePattern,
+  gitignorePathBytes,
   normalizeGitignorePath,
   trimGitignoreLine,
 } from '../utils/gitignore.js'
@@ -18,7 +19,7 @@ import {
  * .gitignore 的解析与判定，实例是 `gitignoreRules`：取反（`!`）、锚定（`/` 开头或中间有 `/`）、目录限定（`/` 结尾）、
  * `**`、字符类、转义都认；同一批规则里后面的覆盖前面的。目录被忽略时它下面的一切跟着被忽略。
  *
- * 判定一律区分大小写——git 自己就是这么判的，跟盘区不区分大小写无关。
+ * 本地判定区分大小写；宿主接入 Git 时，仓库配置由 Git 自己解释。
  */
 export interface GitignoreRulesApi {
   /** 解析一份 .gitignore 的正文；`baseRelativePath` 是以 `/` 分隔的所在目录相对规则根路径（在根上给空串）。 */
@@ -39,7 +40,7 @@ export class GitignoreRules implements GitignoreRulesApi {
     const rules: GitignoreRule[] = []
     const base = normalizeGitignorePath(baseRelativePath)
 
-    for (const rawLine of content.split('\n')) {
+    for (const rawLine of content.replace(/^\uFEFF/u, '').split('\n')) {
       let line = trimGitignoreLine(rawLine)
       if (!line || line.startsWith('#')) continue
 
@@ -89,7 +90,7 @@ export class GitignoreRules implements GitignoreRulesApi {
     rules: readonly GitignoreRule[],
     isDirectory: boolean
   ): boolean {
-    const target = normalizeGitignorePath(relativePath)
+    const target = gitignorePathBytes(normalizeGitignorePath(relativePath))
     if (!target) return false
     const segments = target.split('/')
     for (let depth = 1; depth < segments.length; depth++)

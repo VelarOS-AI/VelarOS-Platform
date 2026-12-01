@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 
 import { expect, test } from 'bun:test'
 
-import { TimerScope } from '../src/utils/TimerScope'
+import { TimerScope } from '../src/utils/TimerScope.js'
 
 function createTimerHost() {
   const callbacks = new Map<number, () => void>()

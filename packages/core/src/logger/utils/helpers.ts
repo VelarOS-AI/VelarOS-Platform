@@ -1,5 +1,8 @@
-import { isFunction, isObject, isPresent, isString } from '../typeGuards.js'
-import { isEmpty } from '../utils/array.js'
+import type { LogTransport } from '../contract/requires.js'
+import type { ImportMetaEnv, LogRuntimeOptions, RuntimeState } from '../types/logging.js'
+import { isFunction, isObject, isPresent, isString } from '../../utils/data/typeGuards.js'
+
+import { isEmpty } from '../../utils/data/array.js'
 
 import type {
   LogContext,
@@ -9,8 +12,7 @@ import type {
   LogMessageRecord,
   LogPlatform,
   LogRecord,
-  LogTransport,
-} from './types.js'
+} from '../types/logging.js'
 
 export const LEVEL_TO_NUMERIC: Record<LogLevel, number> = {
   trace: 0,
@@ -55,12 +57,7 @@ const LEVEL_TO_ANSI_COLOR: Record<LogLevel, string> = {
   fatal: '\u001B[35m',
 }
 
-type ImportMetaEnv = {
-  DEV?: boolean
-  PROD?: boolean
-  MODE?: string
-}
-
+/** 根据运行时信息判断日志环境。 */
 export function detectEnvironment(): LogEnvironment {
   const metaEnv = (import.meta as ImportMeta & { env?: ImportMetaEnv }).env
   const mode = isString(metaEnv?.MODE) ? metaEnv.MODE : undefined
@@ -71,6 +68,7 @@ export function detectEnvironment(): LogEnvironment {
   return 'development'
 }
 
+/** 根据宿主信息判断日志平台。 */
 export function detectPlatform(): LogPlatform {
   const processRef = getGlobalProcess()
   const globalRef = globalThis as {
@@ -87,10 +85,12 @@ export function detectPlatform(): LogPlatform {
   return 'unknown'
 }
 
+/** 按运行环境选择默认日志级别。 */
 export function detectLevel(environment: LogEnvironment): LogLevel {
   return environment === 'development' ? 'debug' : 'info'
 }
 
+/** 判断输出端是否接收这条记录。 */
 export function shouldDispatch(record: LogRecord, transport: LogTransport): boolean {
   if (Object.is(transport.enabled, false)) return false
   if (transport.accepts && !transport.accepts(record)) return false
@@ -99,10 +99,12 @@ export function shouldDispatch(record: LogRecord, transport: LogTransport): bool
   return true
 }
 
+/** 按顺序合并分域上下文。 */
 export function mergeContext(...parts: Array<LogContext | undefined>): LogContext {
   return Object.assign({}, ...filterDefined(parts))
 }
 
+/** 把分域上下文合并进错误选项。 */
 export function mergeErrorOptions(
   baseContext: LogContext,
   options: LogErrorOptions
@@ -113,6 +115,7 @@ export function mergeErrorOptions(
   }
 }
 
+/** 组装控制台调用的参数。 */
 export function buildConsolePayload(record: LogMessageRecord): unknown[] {
   const payload: unknown[] = [record.message]
 
@@ -131,10 +134,12 @@ export function buildConsolePayload(record: LogMessageRecord): unknown[] {
   return payload
 }
 
+/** 格式化面向控制台的时间。 */
 export function formatTimestamp(date: Date): string {
   return date.toTimeString().slice(0, 8)
 }
 
+/** 组装控制台的级别、时间与分域标签。 */
 export function formatConsoleTag(level: LogLevel, timestamp: Date, scope: string): string {
   return [
     colorizeMuted(formatTimestamp(timestamp)),
@@ -143,23 +148,29 @@ export function formatConsoleTag(level: LogLevel, timestamp: Date, scope: string
   ].join(' ')
 }
 
+/** 为控制台级别添加颜色。 */
 function colorizeLevel(level: LogLevel, value: string): string {
   return colorize(value, LEVEL_TO_ANSI_COLOR[level])
 }
 
+/** 用弱化颜色显示时间和分域。 */
 function colorizeMuted(value: string): string {
   return colorize(value, ANSI_MUTED)
 }
 
+/** 按控制台能力添加颜色。 */
 function colorize(value: string, color: string): string {
   return `${color}${value}${ANSI_RESET}`
 }
 
-export function getGlobalProcess(): LooseOptional<{
-  env?: Record<string, string>
-  versions?: Record<string, string>
-  type?: string
-}> {
+/** 读取存在时的宿主进程信息。 */
+export function getGlobalProcess():
+  | {
+      env?: Record<string, string>
+      versions?: Record<string, string>
+      type?: string
+    }
+  | undefined {
   return (
     globalThis as {
       process?: {
@@ -171,10 +182,27 @@ export function getGlobalProcess(): LooseOptional<{
   ).process
 }
 
+/** 识别输出端返回的异步操作。 */
 export function isPromiseLike(value: unknown): value is PromiseLike<void> {
   return isObject(value) && isFunction((value as PromiseLike<void>).then)
 }
 
+/** 过滤未定义项。 */
 export function filterDefined<T>(values: Array<T | undefined>): T[] {
   return values.filter((value): value is T => isPresent(value))
+}
+
+/** 归并宿主配置与日志默认值。 */
+export function resolveState(options: LogRuntimeOptions): RuntimeState {
+  const environment = options.environment ?? detectEnvironment()
+
+  return {
+    appName: options.appName,
+    serviceName: options.serviceName,
+    environment,
+    platform: options.platform ?? detectPlatform(),
+    level: options.level ?? detectLevel(environment),
+    consoleEnabled: options.consoleEnabled ?? true,
+    staticContext: options.staticContext ? { ...options.staticContext } : {},
+  }
 }

@@ -3,8 +3,6 @@
  * 这里只测对外承诺的行为，不测实现细节；实现细节的测试在 test/ 目录。
  */
 
-import { join } from 'node:path'
-
 import { describe, expect, test } from 'bun:test'
 
 import { createPlatform, currentPlatform } from '../index'
@@ -66,16 +64,35 @@ describe('共享资源目录', () => {
     ).toBe('/portable/VelarOS')
     expect(
       velarosSharedResources.resourcesRoot({ platform: 'linux', env, homeDirectory: '/ignored' })
-    ).toBe(join('/portable/VelarOS', 'shared', 'resources'))
+    ).toBe('/portable/VelarOS/shared/resources')
     expect(
-      velarosSharedResources.accountRoot({ platform: 'win32', env, homeDirectory: 'C:\\ignored' })
-    ).toBe(join('/portable/VelarOS', 'shared', 'account', 'v1'))
+      velarosSharedResources.accountRoot({
+        platform: 'win32',
+        env: { VELAROS_SHARED_DATA_ROOT: 'D:\\portable\\VelarOS' },
+        homeDirectory: 'C:\\ignored',
+      })
+    ).toBe('D:\\portable\\VelarOS\\shared\\account\\v1')
     expect(
       velarosSharedResources.dataRoot({
         platform: 'linux',
         env: {},
         homeDirectory: '/home/example',
       })
-    ).toBe(join('/home/example', '.local', 'share', 'VelarOS'))
+    ).toBe('/home/example/.local/share/VelarOS')
+  })
+
+  test('INV-3 拒绝依赖调用进程工作目录或当前盘符的覆盖路径', () => {
+    expect(() =>
+      velarosSharedResources.resourcesRoot({
+        platform: 'linux',
+        env: { VELAROS_SHARED_DATA_ROOT: './portable' },
+      })
+    ).toThrow(expect.objectContaining({ code: 'VALIDATION' }))
+    expect(() =>
+      velarosSharedResources.resourcesRoot({
+        platform: 'win32',
+        env: { VELAROS_SHARED_DATA_ROOT: '\\portable' },
+      })
+    ).toThrow(expect.objectContaining({ code: 'VALIDATION' }))
   })
 })

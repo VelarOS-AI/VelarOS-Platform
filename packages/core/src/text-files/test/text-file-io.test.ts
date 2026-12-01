@@ -1,10 +1,11 @@
 /** 文件读写的实现细节测试：对外承诺在 spec/acceptance.test.ts，这里补读文件头、新文件的编码与权限、改名前的第二次核对。 */
 
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
 import { textCodec, TextFileErrorCodes, textFileIo } from '../index'
 import { replaceFileAtomically } from '../utils/file-io'
@@ -75,6 +76,52 @@ describe('改名前的第二次核对', () => {
     ).rejects.toMatchObject({ code: TextFileErrorCodes.externalEdit })
     expect(await readFile(path, 'utf8')).toBe('external')
     expect(await readdir(root)).toEqual(['target.txt'])
+  })
+})
+
+describe('同一目标的竞争写入', () => {
+  test('INV-4 独占创建成功后发布完整内容并清理临时文件', async () => {
+    const path = join(root, 'target.txt')
+    await textFileIo.writeBytes(path, Buffer.from('new content'), { expected: { exists: false } })
+    expect(await readFile(path, 'utf8')).toBe('new content')
+    expect((await stat(path)).nlink).toBe(1)
+    expect(await readdir(root)).toEqual(['target.txt'])
+  })
+
+  test('INV-4 两次更新使用相同旧内容时只提交一次', async () => {
+    const path = join(root, 'target.txt')
+    await writeFile(path, 'original')
+    const expected = { exists: true, bytes: Buffer.from('original') }
+    const candidates = ['first', 'second']
+    const results = await Promise.allSettled(
+      candidates.map((value) => textFileIo.writeBytes(path, Buffer.from(value), { expected }))
+    )
+    const winner = results.findIndex((result) => result.status === 'fulfilled')
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results[1 - winner]).toMatchObject({
+      status: 'rejected',
+      reason: { code: TextFileErrorCodes.externalEdit },
+    })
+    expect(await readFile(path, 'utf8')).toBe(candidates[winner]!)
+    expect(await readdir(root)).toEqual(['target.txt'])
+  })
+
+  test('INV-4 目标在最后一次核对后创建时保留先发布的文件', async () => {
+    const path = join(root, 'target.txt')
+    const originalLink = fs.link
+    const link = spyOn(fs, 'link').mockImplementation(async (source, destination) => {
+      if (destination === path) await writeFile(path, 'external', { flag: 'wx' })
+      return originalLink(source, destination)
+    })
+    try {
+      await expect(
+        textFileIo.writeBytes(path, Buffer.from('mine'), { expected: { exists: false } })
+      ).rejects.toMatchObject({ code: TextFileErrorCodes.externalEdit })
+      expect(await readFile(path, 'utf8')).toBe('external')
+      expect(await readdir(root)).toEqual(['target.txt'])
+    } finally {
+      link.mockRestore()
+    }
   })
 })
 

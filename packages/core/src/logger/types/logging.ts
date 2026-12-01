@@ -1,6 +1,7 @@
-import type { AppErrorOptions } from '../error'
+import type { LogTransport } from '../contract/requires.js'
+import type { AppErrorOptions } from '@velaros-ai/core/error'
 
-import type { Logger } from './Logger'
+import type { Logger } from '@velaros-ai/core/logger'
 
 export type LogLevel = 'trace' | 'debug' | 'info' | 'success' | 'warn' | 'error' | 'fatal'
 
@@ -53,34 +54,6 @@ export interface LogEventRecord {
 
 export type LogRecord = LogMessageRecord | LogEventRecord
 
-export interface LogTransport {
-  id: string
-  enabled?: boolean
-  minLevel?: LogLevel
-  accepts?: (record: LogRecord) => boolean
-  write: (record: LogRecord) => void | Promise<void>
-  flush?: () => void | Promise<void>
-  dispose?: () => void | Promise<void>
-}
-
-export interface ScopedLog {
-  readonly scope: string
-  child(scope: string, context?: LogContext): ScopedLog
-  withContext(context: LogContext): ScopedLog
-  trace(message: string, ...args: unknown[]): void
-  debug(message: string, ...args: unknown[]): void
-  info(message: string, ...args: unknown[]): void
-  success(message: string, ...args: unknown[]): void
-  warn(message: string, ...args: unknown[]): void
-  error(message: string, ...args: unknown[]): void
-  fatal(message: string, ...args: unknown[]): void
-  caught(message: string, error: unknown, ...args: unknown[]): void
-  event(name: string, payload?: LogContext): void
-  check(condition: unknown, message: string, options?: LogErrorOptions): void
-  ensure<T>(value: T, message: string, options?: LogErrorOptions): NonNullable<T>
-  fail(message: string, options?: LogErrorOptions): never
-}
-
 export interface GlobalLog {
   configure(options: Partial<LogRuntimeOptions>): void
   setLevel(level: LogLevel): void
@@ -119,4 +92,59 @@ export interface MemoryTransportOptions {
   limit?: number
   accepts?: LogTransport['accepts']
   minLevel?: LogLevel
+}
+
+export type ConsoleMethod = 'log' | 'info' | 'warn' | 'error'
+
+export interface GuardedConsoleStream {
+  destroyed?: boolean
+  writableEnded?: boolean
+  on?: (event: 'error', listener: (error: unknown) => void) => unknown
+}
+
+export interface ConsoleStreamState {
+  faulted: boolean
+}
+
+export type RuntimeState = {
+  appName?: string
+  serviceName?: string
+  environment: LogEnvironment
+  platform: LogPlatform
+  level: LogLevel
+  consoleEnabled: boolean
+  staticContext: LogContext
+}
+
+export type WriteMessageOptions = {
+  level: LogLevel
+  scope: string
+  message: string
+  args: unknown[]
+  context: LogContext
+  error?: unknown
+}
+
+export type WriteEventOptions = {
+  scope: string
+  name: string
+  payload: LogContext
+  context: LogContext
+}
+
+export interface FileLogTransportOptions {
+  /** 运行时中的唯一 transport 标识。 */
+  id?: string
+  /** 文件基名；写入时按记录的本地日期加后缀。 */
+  filePath: string
+  /** 最低日志级别，由日志运行时过滤。 */
+  minLevel?: LogLevel
+  /** 宿主对记录的额外筛选。 */
+  accepts?: LogTransport['accepts']
+}
+
+export type ImportMetaEnv = {
+  DEV?: boolean
+  PROD?: boolean
+  MODE?: string
 }

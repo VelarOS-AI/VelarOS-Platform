@@ -4,10 +4,10 @@
 
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { type FileHandle, lstat, open, realpath, rename, rm } from 'node:fs/promises'
+import { type FileHandle, link, lstat, open, realpath, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { isPlainObject, isPresent, isString, isUndefined } from '@velaros-ai/core'
+import { isFalse, isPlainObject, isPresent, isString, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { TextFileErrorCodes } from '../contract/constants.js'
@@ -139,7 +139,7 @@ export async function assertBytesOnDisk(
  * 原子替换一个文件的全部字节：沿符号链接找到真正的文件（链接本身不动），已有的只接受普通文件、拒绝多硬链接的（替换会把它和其余链接拆开）；
  * prepare 在建临时文件之前算出要写的字节，它抛错时磁盘一个字节都不动；在同目录写完整临时文件、fsync、改名覆盖，再 fsync 目录（Windows 不做这一步）。
  * 已有文件精确恢复它的权限位，新文件用 mode 并精确设上（不给就由 umask 定）；给了 expected 时，写前与改名前各核对一次磁盘上的字节。
- * rename 是可见提交点；之后目录 fsync 或收尾失败仍抛错，不回滚已发布的目标，也不把失败解释为尚未写入。
+ * 要求目标不存在时以硬链接发布，避免覆盖临时文件写完后出现的目标。发布后目录 fsync 或收尾失败仍抛错，调用方须核对实际内容。
  */
 export async function replaceFileAtomically(
   path: string,
@@ -185,12 +185,22 @@ export async function replaceFileAtomically(
     if (options.expected) await assertBytesOnDisk(target, options.expected, WriteMismatchMessage)
     // 全部异步准备（包括最后一次版本核对）已经完成，紧贴真正提交再检查取消。
     options.signal?.throwIfAborted()
-    await rename(temporary, target)
-    if (process.platform !== 'win32') await syncDirectory(dirname(target))
+    if (isFalse(options.expected?.exists)) {
+      try {
+        await link(temporary, target)
+      } catch (error) {
+        if (errnoOf(error) === 'EEXIST')
+          throw new AppError(TextFileErrorCodes.externalEdit, WriteMismatchMessage, error, { path })
+        throw error
+      }
+    } else {
+      await rename(temporary, target)
+    }
   } finally {
     await handle.close()
     await rm(temporary, { force: true })
   }
+  if (process.platform !== 'win32') await syncDirectory(dirname(target))
 }
 
 /** fsync 一个目录，让刚才的改名在断电之后也算数。 */

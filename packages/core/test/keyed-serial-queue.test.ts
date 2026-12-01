@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { createKeyedSerialQueue } from '../src/utils/KeyedSerialQueue'
+import { createKeyedSerialQueue } from '../src/utils/KeyedSerialQueue.js'
 
 test('same-key work is FIFO while other keys run independently', async () => {
   const queue = createKeyedSerialQueue()

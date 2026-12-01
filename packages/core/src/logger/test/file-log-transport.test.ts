@@ -4,9 +4,9 @@ import { join } from 'node:path'
 
 import { afterEach, expect, test } from 'bun:test'
 
-import { AppError } from '../src/error'
-import { createFileLogTransport, resolveDatedLogFilePath } from '../src/logger/node'
-import type { LogRecord } from '../src/logger/types'
+import { AppError } from '@velaros-ai/core/error'
+import { createFileLogTransport, resolveDatedLogFilePath } from '../node.js'
+import type { LogRecord } from '../types/logging.js'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -135,7 +135,7 @@ test('closing rejects new writes and shares a receipt for accepted records', asy
 
 test('browser logger entry stays independent from Node file logging', async () => {
   const result = await Bun.build({
-    entrypoints: [join(import.meta.dir, '../src/logger/index.ts')],
+    entrypoints: [join(import.meta.dir, '../index.ts')],
     target: 'browser',
   })
   expect(result.success).toBe(true)

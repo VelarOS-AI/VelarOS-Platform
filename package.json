@@ -60,6 +60,7 @@
     "//lint": "lint 只报告 error；各包使用所属域的规则。",
     "lint": "eslint . --quiet",
     "format": "prettier --write .",
+    "fix:line-endings": "node scripts/quality/fix-line-endings.mjs",
     "check:format": "prettier --check .",
     "check:kernel-schemas": "bun scripts/kernel/check-schemas.mjs",
     "check:kernel-arch": "bun scripts/kernel/check-arch-boundaries.mjs",

@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 import { expect, spyOn, test } from 'bun:test'
 
-import { writeFileAtomically, writeFileOnce } from '../src/utils/FilePersistence'
+import { writeFileAtomically, writeFileOnce } from '../src/utils/FilePersistence.js'
 
 async function removeScratch(dir: string): Promise<void> {
   const target = resolve(dir)

@@ -75,6 +75,11 @@ describe('.gitignore 判定', () => {
     ['foo\\*', 'foo*', false, true],
     ['foo\\*', 'fooX', false, false],
     ['*.log', 'deep/inside/x.log', false, true],
+    ['?', '中', false, false],
+    ['??', 'é', false, true],
+    ['???.log', '中.log', false, true],
+    ['资料/*.log', '资料/中文.log', false, true],
+    ['\uFEFF/first.tmp\n/second.tmp', 'first.tmp', false, true],
   ])('INV-2 规则 %j 对 %j 的结论跟 git 一致', (rule, path, isDirectory, expected) => {
     expect(ignored(rule, path, isDirectory)).toBe(expected)
   })

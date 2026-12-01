@@ -1,3 +1,6 @@
+# Keep source and documentation on LF on every platform.
+* text=auto eol=lf
+
 # Preserve reviewed third-party distribution bytes exactly; its header contains mixed line endings.
 packages/velaros/office/vendor/pptxgenjs/pptxgen.es.js binary
 # Unified diff context lines retain their required single-space prefix.

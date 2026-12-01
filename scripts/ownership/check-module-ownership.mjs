@@ -407,6 +407,12 @@ for (const module of selectedModules) {
   // 单元目录一般在包根（velaros 的能力单元）；core 的底层单元住在 src/ 下，登记 root 指明源码根
   const unitRoot = unit ? (module.root ?? unit) : null
   const srcRoot = unitRoot ? join(packageRoot, unitRoot) : join(packageRoot, 'src')
+  const childUnits = unit
+    ? []
+    : GovernedModules.filter((peer) => peer.directory === module.directory && peer.unit)
+  const childUnitRoots = childUnits.map((peer) => join(packageRoot, peer.root ?? peer.unit))
+  const ownedByChild = (file) =>
+    childUnitRoots.some((root) => file === root || file.startsWith(`${root}/`))
   const toolsFilePath = module.toolsFile ? join(packageRoot, module.toolsFile) : null
   // 端口可达性从「模型面的入口」出发。工具时代那个入口是工具文件，代码面时代是操作表。
   // 模型面入口可以是几个文件（一个单元出两件能力、各有自己的操作类时）；没登记就是工具文件。
@@ -428,19 +434,24 @@ for (const module of selectedModules) {
   const manifestSubpaths = Object.keys(manifest.exports ?? {}).filter((subpath) =>
     module.packageEntry
       ? manifest.exports[subpath]?.import?.startsWith(`./dist/${unit}/`)
-      : !unit || subpath === unitSubpath || subpath.startsWith(`${unitSubpath}/`)
+      : unit
+        ? subpath === unitSubpath || subpath.startsWith(`${unitSubpath}/`)
+        : !childUnits.some(
+            (peer) => subpath === `./${peer.unit}` || subpath.startsWith(`./${peer.unit}/`)
+          )
   )
+  const declaredEntryNames = new Set(manifestSubpaths.map(subpathName))
   const entryDirectories = new Set(
-    manifestSubpaths
-      .map(subpathName)
-      .filter((name) => name.includes('/'))
-      .map((name) => name.split('/')[0])
+    [...declaredEntryNames].filter((name) => name.includes('/')).map((name) => name.split('/')[0])
   )
   const entryNameOf = (file) => relative(srcRoot, file).replace(/\.ts$/u, '')
   const isEntryFile = (file) =>
     file !== typesRoot &&
     file !== utilsRoot &&
-    (dirname(file) === srcRoot || entryDirectories.has(relative(srcRoot, file).split('/')[0]))
+    (dirname(file) === srcRoot ||
+      (file.startsWith(`${utilsRoot}/`)
+        ? declaredEntryNames.has(entryNameOf(file))
+        : entryDirectories.has(relative(srcRoot, file).split('/')[0])))
   const providesPath = join(contractRoot, 'provides.ts')
   const requiresPath = join(contractRoot, 'requires.ts')
   const constantsPath = join(contractRoot, 'constants.ts')
@@ -453,7 +464,6 @@ for (const module of selectedModules) {
     GovernedModules.some(
       (peer) =>
         peer.directory === module.directory &&
-        peer.unit &&
         peer.unit !== module.unit &&
         peer[layer] &&
         inside(file, join(packageRoot, peer[layer]))
@@ -483,7 +493,9 @@ for (const module of selectedModules) {
       )
   }
   const sourceFiles = walkSources(srcRoot).filter(
-    (file) => !unit || !UnitCompanions.includes(relative(srcRoot, file).split('/')[0])
+    (file) =>
+      !ownedByChild(file) &&
+      (!unit || !UnitCompanions.includes(relative(srcRoot, file).split('/')[0]))
   )
 
   const program = ts.createProgram(sourceFiles, {
@@ -700,6 +712,8 @@ for (const module of selectedModules) {
   }
   if (!existsSync(providesPath)) fail(`${label}: 缺少产品面文件 ${shortPath(providesPath)}`)
   const providesRegistered = new Map() // 类上方接口的声明 → 登记它的名字
+  const primitiveExports = new Set()
+  const primitiveTypes = new Set()
   const contractImports = [] // 合同文件从 contract、types 以外的地方 import 的语句，登记表建完再核对
   for (const file of publicInterfacePaths) {
     const sourceFile = parse(file)
@@ -714,6 +728,30 @@ for (const module of selectedModules) {
           statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)
             ? resolveRelativeImport(file, statement.moduleSpecifier.text)
             : null
+        if (
+          module.primitiveSurface &&
+          file === providesPath &&
+          target &&
+          (statement.isTypeOnly
+            ? inside(target, typesRoot)
+            : inside(target, implRoot) || inside(target, utilsRoot)) &&
+          statement.exportClause &&
+          ts.isNamedExports(statement.exportClause)
+        ) {
+          const checkedSource = program.getSourceFile(file)
+          const checkedModule = checkedSource && checker.getSymbolAtLocation(checkedSource)
+          const symbols = checkedModule ? checker.getExportsOfModule(checkedModule) : []
+          for (const element of statement.exportClause.elements) {
+            const symbol = symbols.find(({ name }) => name === element.name.text)
+            const binding = symbol && checker.getAliasedSymbol(symbol)
+            const declaration = binding?.declarations?.[0]
+            const flags = statement.isTypeOnly ? ts.SymbolFlags.Type : ts.SymbolFlags.Value
+            if (!declaration || !(binding.flags & flags))
+              fail(`${label}: provides.ts 的基础原语 ${element.name.text} 没有指向对应声明`)
+            else (statement.isTypeOnly ? primitiveTypes : primitiveExports).add(declaration)
+          }
+          continue
+        }
         if (
           !statement.isTypeOnly ||
           !target ||
@@ -1106,6 +1144,7 @@ for (const module of selectedModules) {
           continue
         }
         if (flags & ts.ModifierFlags.Static) {
+          if (module.legacyStaticMembers?.includes(`${className}.${memberName}`)) continue
           fail(
             `${label}: ${shortPath(file)} 的 ${className}.${memberName} 是公开静态成员；类对外只经它的接口，工厂写成对外入口里的模块级函数`
           )
@@ -1122,7 +1161,7 @@ for (const module of selectedModules) {
 
   // ── 5. utils ───────────────────────────────────────────────────────────
   checkSubdirectories(utilsRoot, '工具函数')
-  for (const file of sourceFiles.filter((path) => inside(path, utilsRoot))) {
+  for (const file of sourceFiles.filter((path) => inside(path, utilsRoot) && !isEntryFile(path))) {
     const sourceFile = parse(file)
     const documentedFunctions = new Set()
     const functionNames = new Set()
@@ -1147,6 +1186,20 @@ for (const module of selectedModules) {
           `${label}: ${shortPath(file)} 里有枚举 ${statement.name.text}；常量表放进 ${module.contract}/constants.ts`
         )
       } else if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) {
+        // 同名类型和值共用公开符号时，允许在原语值旁转发 types 中的类型。
+        if (
+          ts.isTypeAliasDeclaration(statement) &&
+          ts.isTypeReferenceNode(statement.type) &&
+          [...primitiveExports].some(
+            (declared) =>
+              ts.isTypeAliasDeclaration(declared) &&
+              declared.getSourceFile().fileName === file &&
+              declared.name.text === statement.name.text &&
+              ts.isTypeReferenceNode(declared.type) &&
+              inside(declarationOf(declared.type.typeName)?.file ?? '', typesRoot)
+          )
+        )
+          continue
         fail(
           `${label}: ${shortPath(file)} 里声明了类型 ${statement.name.text}；类型放进 ${module.types}/，utils 只放函数和常量`
         )
@@ -1459,6 +1512,11 @@ for (const module of selectedModules) {
       exported.set(declaration, record)
     }
   }
+  for (const declaration of [...primitiveExports, ...primitiveTypes]) {
+    if (!isPubliclyExported(exported.get(declaration)))
+      fail(`${label}: provides.ts 登记的基础原语 ${declaration.name?.getText()} 没有从公开入口导出`)
+  }
+  const isPrimitive = (declaration) => primitiveExports.has(declaration)
   const allowedTypeSource = (file, declaration, name) =>
     isPublicInterfaceFile(file) ||
     file === constantsPath ||
@@ -1467,7 +1525,7 @@ for (const module of selectedModules) {
   const rootReferences = [] // 公开面的根：公开接口声明 + 导出值的类型标注
   for (const [declaration, record] of exported) {
     const file = declaration.getSourceFile().fileName
-    if (!inside(file, srcRoot)) continue
+    if (!inside(file, srcRoot) || ownedByChild(file)) continue
     if (!record.isValue) {
       if (!allowedTypeSource(file, declaration, record.name)) {
         fail(
@@ -1476,6 +1534,7 @@ for (const module of selectedModules) {
       }
       continue
     }
+    if (isPrimitive(declaration)) continue
     if (ts.isClassDeclaration(declaration)) {
       fail(`${label}: 对外导出了类 ${record.name}；类不出包，导出按公开接口标注类型的实例或工厂`)
       continue
@@ -1570,7 +1629,9 @@ for (const module of selectedModules) {
         const resolved = declarationOf(ts.isQualifiedName(nameNode) ? nameNode.left : nameNode)
         if (resolved && !ts.isTypeParameterDeclaration(resolved.declaration)) {
           const top = topLevelOf(resolved.declaration)
-          if (inside(resolved.file, implRoot) && registeredStatements.has(top)) {
+          if (isPrimitive(resolved.declaration)) {
+            return
+          } else if (inside(resolved.file, implRoot) && registeredStatements.has(top)) {
             if (!visitedDeclarations.has(top)) {
               visitedDeclarations.add(top)
               queue.push({ node: top, owner })
@@ -1610,7 +1671,7 @@ for (const module of selectedModules) {
   for (const [declaration, record] of exported) {
     const file = declaration.getSourceFile().fileName
     if (!inside(file, typesRoot) || file === portablePath || record.isValue) continue
-    if (!closure.has(topLevelOf(declaration))) {
+    if (!closure.has(topLevelOf(declaration)) && !primitiveTypes.has(declaration)) {
       fail(
         `${label}: 对外导出了 ${shortPath(file)} 的 ${record.name}，但没有任何公开接口用到它；不是公开签名需要的数据不出包`
       )
@@ -1841,6 +1902,7 @@ for (const module of selectedModules) {
     if (
       governedDirectories.includes(directory) ||
       entryDirectories.has(directory) ||
+      ownedByChild(join(srcRoot, directory)) ||
       (unit && UnitCompanions.includes(directory))
     )
       continue
@@ -1886,6 +1948,7 @@ for (const module of selectedModules) {
     join(moduleRoot, 'CHANGELOG.md'),
   ]
   for (const document of walkDocuments(moduleRoot, module.assets ?? [])) {
+    if (ownedByChild(document)) continue
     if (!allowedDocuments.includes(document))
       fail(
         `${label}: ${shortPath(document)} 不该有；模块说明只写模块根目录的 README.md（MODULE.md 已取消，子目录不放说明文档）`

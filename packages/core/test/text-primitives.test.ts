@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
-import { AppError } from '../src/error'
-import { LogAssertionError, LogError } from '../src/logger'
-import { isString } from '../src/typeGuards'
-import { readErrnoCode } from '../src/utils/errors'
-import { stableStringify } from '../src/utils/json'
-import { optionalWhen } from '../src/utils/optionalWhen'
-import { clampToCodePointBoundary, takeTail, truncate } from '../src/utils/string'
+import { AppError, createAbortError, createTimeoutError } from '../src/error.js'
+import { Result } from '../src/result.js'
+import { isString } from '../src/utils/data/typeGuards.js'
+import { readErrnoCode } from '../src/utils/errors.js'
+import { stableStringify } from '../src/utils/json.js'
+import { optionalWhen } from '../src/utils/optionalWhen.js'
+import { clampToCodePointBoundary, takeTail, truncate } from '../src/utils/string.js'
 
 /** 是否含孤立代理项（`String.prototype.isWellFormed` 要 ES2024 的 lib，这里就地判定）。 */
 function hasLoneSurrogate(text: string): boolean {
@@ -86,24 +86,12 @@ describe('AppError 的字符串化截断', () => {
     expect(AppError.getMessage({ apiKey: 'sk-secret', other: 1 })).toContain('[redacted]')
   })
 
-  test('AppError 保留真实子类和跨副本身份；未登记的自定义守卫返回 VALIDATION', () => {
-    const base = new AppError('UNAVAILABLE', '语言服务没就绪')
-    expect(base.code).toBe('UNAVAILABLE')
-    const cause = new Error('original cause')
-    const log = new LogError('Settings', '读取失败', { cause })
-    expect(log).toBeInstanceOf(AppError)
-    expect(AppError.from(log)).toBe(log)
-    expect(AppError.from(log).cause).toBe(cause)
-    expect(log.scope).toBe('Settings')
-    const assertion = new LogAssertionError('Settings', '缺少设置', { cause })
-    expect(assertion).toBeInstanceOf(LogError)
-    expect(AppError.from(assertion)).toBe(assertion)
-    expect(base).not.toBeInstanceOf(LogError)
-    expect(log).not.toBeInstanceOf(LogAssertionError)
+  test('AppError 保留跨副本身份；未登记的自定义守卫返回 VALIDATION', () => {
     const foreign = Object.assign(new Error('other copy'), {
       name: 'AppError',
       code: 'CONFLICT',
       context: {},
+      toJSON: AppError.prototype.toJSON,
     })
     expect(foreign).toBeInstanceOf(AppError)
     expect(AppError.from(foreign) === foreign).toBe(true)
@@ -117,6 +105,37 @@ describe('AppError 的字符串化截断', () => {
     }
     expect(failure).toBeInstanceOf(AppError)
     expect(failure).toMatchObject({ code: 'VALIDATION' })
+  })
+})
+
+describe('Result 的错误传输', () => {
+  test('普通错误带有 AppError 名称和错误码时也能序列化', () => {
+    const error = Object.assign(new Error('external failure'), {
+      name: 'AppError',
+      code: 'CONFLICT',
+    })
+    expect(
+      Result.wrapSync(() => {
+        throw error
+      })
+    ).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: 'external failure' } })
+  })
+
+  test('取消与超时跨边界后保留原来的分类', () => {
+    expect(Result.fail(createAbortError())).toMatchObject({
+      ok: false,
+      error: { code: 'CANCELLED' },
+    })
+    expect(Result.fail(createTimeoutError('deadline'))).toMatchObject({
+      ok: false,
+      error: { code: 'TIMEOUT', message: 'deadline' },
+    })
+  })
+
+  test('原生系统错误保留原始异常，显式指定错误码时沿用调用方的分类', () => {
+    const error = Object.assign(new Error('missing file'), { code: 'ENOENT' })
+    expect(AppError.from(error)).toMatchObject({ code: 'ENOENT', cause: error })
+    expect(AppError.from(error, 'NOT_FOUND')).toMatchObject({ code: 'NOT_FOUND', cause: error })
   })
 })
 

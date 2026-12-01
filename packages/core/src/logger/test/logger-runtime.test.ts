@@ -1,3 +1,4 @@
+import { LogAssertionError, LogError } from '../index.js'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,11 +7,11 @@ import { pathToFileURL } from 'node:url'
 
 import { expect, spyOn, test } from 'bun:test'
 
-import { AppError } from '../src/error'
-import { createFileLogTransport } from '../src/logger/node'
-import { LogRuntime } from '../src/logger/runtime'
+import { AppError } from '@velaros-ai/core/error'
+import { createFileLogTransport } from '../node.js'
+import { LogRuntime } from '../impl/LogRuntime.js'
 
-const CoreRoot = resolve(import.meta.dir, '..')
+const LoggerRoot = resolve(import.meta.dir, '..')
 
 function gate() {
   let open!: () => void
@@ -261,7 +262,7 @@ test('runtime flush preserves a real file transport write failure', async () => 
 })
 
 test('a closed console pipe cannot crash the logging runtime', async () => {
-  const runtimeUrl = pathToFileURL(resolve(CoreRoot, 'src/logger/runtime.ts')).href
+  const runtimeUrl = pathToFileURL(resolve(LoggerRoot, 'impl/LogRuntime.ts')).href
   const script = `
     import { LogRuntime } from ${JSON.stringify(runtimeUrl)}
     const runtime = new LogRuntime({ consoleEnabled: true, level: 'debug' })
@@ -274,7 +275,7 @@ test('a closed console pipe cannot crash the logging runtime', async () => {
     }, 250)
   `
   const child = spawn(process.execPath, ['--eval', script], {
-    cwd: CoreRoot,
+    cwd: LoggerRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   await new Promise<void>((done, reject) => {
@@ -289,4 +290,20 @@ test('a closed console pipe cannot crash the logging runtime', async () => {
     child.once('close', (code, signal) => done({ code, signal }))
   )
   expect(exit).toEqual({ code: 0, signal: null })
+})
+
+test('INV-2 日志错误保留 Core 的 AppError 身份和原因', () => {
+  const base = new AppError('UNAVAILABLE', '语言服务没就绪')
+  expect(base.code).toBe('UNAVAILABLE')
+  const cause = new Error('original cause')
+  const log = new LogError('Settings', '读取失败', { cause })
+  expect(log).toBeInstanceOf(AppError)
+  expect(AppError.from(log)).toBe(log)
+  expect(AppError.from(log).cause).toBe(cause)
+  expect(log.scope).toBe('Settings')
+  const assertion = new LogAssertionError('Settings', '缺少设置', { cause })
+  expect(assertion).toBeInstanceOf(LogError)
+  expect(AppError.from(assertion)).toBe(assertion)
+  expect(base).not.toBeInstanceOf(LogError)
+  expect(log).not.toBeInstanceOf(LogAssertionError)
 })

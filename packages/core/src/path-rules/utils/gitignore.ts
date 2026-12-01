@@ -3,11 +3,17 @@
  */
 
 import picomatch from 'picomatch'
+import { isUndefined } from '@velaros-ai/core'
 
 /** 规则使用 `/` 分隔的相对路径；只去包装分隔符，POSIX 文件名里的反斜杠保留为字面字符。 */
 export function normalizeGitignorePath(path: string): string {
   const normalized = path.replace(/^\.\//u, '').replace(/\/$/u, '')
   return normalized === '.' ? '' : normalized
+}
+
+/** Git 按路径字节匹配。用一个码元表示一个 UTF-8 字节，让模式与目标共用这套表示。 */
+export function gitignorePathBytes(path: string): string {
+  return Buffer.from(path, 'utf8').toString('latin1')
 }
 
 /** 去掉行尾 CR 与未转义的尾随空格；前导空格和转义保留，供后续按 Git 规则解释。 */
@@ -48,14 +54,15 @@ export function buildGitignorePatterns(pattern: string, baseRelativePath: string
 }
 
 /** 编译 Git 的完整路径模式：保留 fnmatch 通配，字面引号、括号等不参与 shell/glob 扩展。 */
-export function compileGitignorePattern(pattern: string): (path: string) => boolean {
+export function compileGitignorePattern(pattern: string): (pathBytes: string) => boolean {
+  const bytes = gitignorePathBytes(pattern)
   let glob = ''
-  for (let index = 0; index < pattern.length; index++) {
-    const character = pattern[index]!
+  for (let index = 0; index < bytes.length; index++) {
+    const character = bytes[index]!
     if (character === '\\') {
-      const literal = pattern[++index]
+      const literal = bytes[++index]
       // Git 中结尾的孤立反斜杠是无效模式，不能偷偷改成匹配字面反斜杠。
-      if (literal === undefined) return () => false
+      if (isUndefined(literal)) return () => false
       glob += escapeGlobLiteral(literal)
     } else {
       glob += /["(){}|+]/u.test(character) ? `\\${character}` : character

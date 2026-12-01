@@ -26,21 +26,81 @@
       "types": "./dist/error.d.ts",
       "import": "./dist/error.js"
     },
-    "./logger": {
-      "types": "./dist/logger/index.d.ts",
-      "import": "./dist/logger/index.js"
-    },
-    "./logger/node": {
-      "types": "./dist/logger/node.d.ts",
-      "import": "./dist/logger/node.js"
-    },
     "./result": {
       "types": "./dist/result.d.ts",
       "import": "./dist/result.js"
     },
-    "./utils/*": {
-      "types": "./dist/utils/*.d.ts",
-      "import": "./dist/utils/*.js"
+    "./utils/ExclusiveSqliteLock": {
+      "types": "./dist/utils/ExclusiveSqliteLock.d.ts",
+      "import": "./dist/utils/ExclusiveSqliteLock.js"
+    },
+    "./utils/FilePersistence": {
+      "types": "./dist/utils/FilePersistence.d.ts",
+      "import": "./dist/utils/FilePersistence.js"
+    },
+    "./utils/FileSecretBox": {
+      "types": "./dist/utils/FileSecretBox.d.ts",
+      "import": "./dist/utils/FileSecretBox.js"
+    },
+    "./utils/KeyedSerialQueue": {
+      "types": "./dist/utils/KeyedSerialQueue.d.ts",
+      "import": "./dist/utils/KeyedSerialQueue.js"
+    },
+    "./utils/RealPath": {
+      "types": "./dist/utils/RealPath.d.ts",
+      "import": "./dist/utils/RealPath.js"
+    },
+    "./utils/TimerScope": {
+      "types": "./dist/utils/TimerScope.d.ts",
+      "import": "./dist/utils/TimerScope.js"
+    },
+    "./utils/array": {
+      "types": "./dist/utils/array.d.ts",
+      "import": "./dist/utils/array.js"
+    },
+    "./utils/errors": {
+      "types": "./dist/utils/errors.d.ts",
+      "import": "./dist/utils/errors.js"
+    },
+    "./utils/fetchWithTimeout": {
+      "types": "./dist/utils/fetchWithTimeout.d.ts",
+      "import": "./dist/utils/fetchWithTimeout.js"
+    },
+    "./utils/json": {
+      "types": "./dist/utils/json.d.ts",
+      "import": "./dist/utils/json.js"
+    },
+    "./utils/mapDefined": {
+      "types": "./dist/utils/mapDefined.d.ts",
+      "import": "./dist/utils/mapDefined.js"
+    },
+    "./utils/nullish": {
+      "types": "./dist/utils/nullish.d.ts",
+      "import": "./dist/utils/nullish.js"
+    },
+    "./utils/number": {
+      "types": "./dist/utils/number.d.ts",
+      "import": "./dist/utils/number.js"
+    },
+    "./utils/optionalWhen": {
+      "types": "./dist/utils/optionalWhen.d.ts",
+      "import": "./dist/utils/optionalWhen.js"
+    },
+    "./utils/shortReferenceId": {
+      "types": "./dist/utils/shortReferenceId.d.ts",
+      "import": "./dist/utils/shortReferenceId.js"
+    },
+    "./utils/string": {
+      "types": "./dist/utils/string.d.ts",
+      "import": "./dist/utils/string.js"
+    },
+    "./utils/textDiff": {
+      "types": "./dist/utils/textDiff.d.ts",
+      "import": "./dist/utils/textDiff.js"
+    },
+    "./utils/unknownJsonRecord": {
+      "types": "./dist/utils/unknownJsonRecord.d.ts",
+      "import": "./dist/utils/unknownJsonRecord.js"
     },
     "./platform": {
       "types": "./dist/platform/index.d.ts",
@@ -69,6 +129,14 @@
     "./path-rules/contracts": {
       "types": "./dist/path-rules/contracts.d.ts",
       "import": "./dist/path-rules/contracts.js"
+    },
+    "./logger": {
+      "types": "./dist/logger/index.d.ts",
+      "import": "./dist/logger/index.js"
+    },
+    "./logger/node": {
+      "types": "./dist/logger/node.d.ts",
+      "import": "./dist/logger/node.js"
     }
   },
   "files": [
@@ -79,9 +147,9 @@
     "clean": "rm -rf dist",
     "build": "bun run clean && tsc -p tsconfig.build.json && node ../../scripts/core/build/fix-esm-extensions.mjs dist && node ../../scripts/build/normalize-package-declarations.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "bun test test src/platform/spec/acceptance.test.ts src/platform/test src/text-files/spec/acceptance.test.ts src/text-files/test/text-file-io.test.ts src/text-files/test src/path-rules/spec/acceptance.test.ts src/path-rules/test",
+    "test": "bun test test src/platform/spec/acceptance.test.ts src/platform/test src/text-files/spec/acceptance.test.ts src/text-files/test/text-file-io.test.ts src/text-files/test src/path-rules/spec/acceptance.test.ts src/path-rules/test src/logger/test",
     "prepack": "node ../../scripts/build/buildPackageTopology.mjs --for @velaros-ai/core",
-    "test:built": "bun test test src/platform/spec/acceptance.test.ts src/platform/test src/text-files/spec/acceptance.test.ts src/text-files/test/text-file-io.test.ts src/text-files/test src/path-rules/spec/acceptance.test.ts src/path-rules/test"
+    "test:built": "bun test test src/platform/spec/acceptance.test.ts src/platform/test src/text-files/spec/acceptance.test.ts src/text-files/test/text-file-io.test.ts src/text-files/test src/path-rules/spec/acceptance.test.ts src/path-rules/test src/logger/test"
   },
   "dependencies": {
     "diff": "^8.0.4",

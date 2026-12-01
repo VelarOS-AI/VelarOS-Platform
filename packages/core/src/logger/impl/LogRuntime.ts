@@ -1,111 +1,51 @@
-import { AppError } from '../error.js'
-import { isPresent } from '../typeGuards.js'
-import { isEmpty } from '../utils/array.js'
+import type { LogTransport } from '../contract/requires.js'
+import { consoleStreamGuard } from './ConsoleStreamGuard.js'
+import { resolveState } from '../utils/helpers.js'
+import { AppError } from '@velaros-ai/core/error'
+import { isPresent } from '../../utils/data/typeGuards.js'
 
-import { LogAssertionError, LogError } from './errors.js'
+import { isEmpty } from '../../utils/data/array.js'
+
+import { LogAssertionError } from './LogAssertionError.js'
+import { LogError } from './LogError.js'
 import {
   buildConsolePayload,
-  detectEnvironment,
-  detectLevel,
-  detectPlatform,
   formatConsoleTag,
   isPromiseLike,
   LEVEL_TO_CONSOLE_METHOD,
   LEVEL_TO_NUMERIC,
   mergeContext,
   shouldDispatch,
-} from './helpers.js'
+} from '../utils/helpers.js'
 import { Logger } from './Logger.js'
 import type {
   GlobalLog,
   LogContext,
-  LogEnvironment,
   LogErrorOptions,
   LogEventRecord,
   LogLevel,
   LogMessageRecord,
-  LogPlatform,
   LogRecord,
   LogRuntimeOptions,
-  LogTransport,
-} from './types.js'
+  RuntimeState,
+  WriteEventOptions,
+  WriteMessageOptions,
+} from '../types/logging.js'
 
-const INTERNAL_CONSOLE_TRANSPORT_ID = '__console__'
-
-type ConsoleMethod = 'log' | 'info' | 'warn' | 'error'
-
-interface GuardedConsoleStream {
-  destroyed?: boolean
-  writableEnded?: boolean
-  on?: (event: 'error', listener: (error: unknown) => void) => unknown
+/** 日志运行时与分域日志之间的调用面。 */
+export interface LogRuntimeApi extends GlobalLog {
+  /** 构造带分域的断言错误。 */
+  createAssertionError(scope: string, message: string, options?: LogErrorOptions): LogAssertionError
+  /** 构造带分域的业务错误。 */
+  createFailureError(scope: string, message: string, options?: LogErrorOptions): LogError
+  /** 接收分域消息和上下文。 */
+  writeMessage(options: WriteMessageOptions): void
+  /** 接收分域事件和载荷。 */
+  writeEvent(options: WriteEventOptions): void
 }
 
-interface ConsoleStreamState {
-  faulted: boolean
-}
-
-const consoleStreamStates = new WeakMap<object, ConsoleStreamState>()
-
-function resolveConsoleStream(method: ConsoleMethod): GuardedConsoleStream | null {
-  const runtimeProcess = (
-    globalThis as typeof globalThis & {
-      process?: { stdout?: GuardedConsoleStream; stderr?: GuardedConsoleStream }
-    }
-  ).process
-  return method === 'warn' || method === 'error'
-    ? (runtimeProcess?.stderr ?? null)
-    : (runtimeProcess?.stdout ?? null)
-}
-
-function prepareConsoleStream(method: ConsoleMethod): boolean {
-  const stream = resolveConsoleStream(method)
-  if (!stream || typeof stream !== 'object') return true
-  let state = consoleStreamStates.get(stream)
-  if (!state) {
-    state = { faulted: false }
-    consoleStreamStates.set(stream, state)
-    stream.on?.('error', () => {
-      state!.faulted = true
-    })
-  }
-  return !state.faulted && stream.destroyed !== true && stream.writableEnded !== true
-}
-
-function markConsoleStreamFaulted(method: ConsoleMethod): void {
-  const stream = resolveConsoleStream(method)
-  if (!stream || typeof stream !== 'object') return
-  const state = consoleStreamStates.get(stream) ?? { faulted: false }
-  state.faulted = true
-  consoleStreamStates.set(stream, state)
-}
-
-type RuntimeState = {
-  appName?: string
-  serviceName?: string
-  environment: LogEnvironment
-  platform: LogPlatform
-  level: LogLevel
-  consoleEnabled: boolean
-  staticContext: LogContext
-}
-
-type WriteMessageOptions = {
-  level: LogLevel
-  scope: string
-  message: string
-  args: unknown[]
-  context: LogContext
-  error?: unknown
-}
-
-type WriteEventOptions = {
-  scope: string
-  name: string
-  payload: LogContext
-  context: LogContext
-}
-
-export class LogRuntime implements GlobalLog {
+export class LogRuntime implements LogRuntimeApi {
+  private static readonly ConsoleTransportId = '__console__'
   private readonly transports = new Map<string, LogTransport>()
   private readonly pendingTasks = new Set<Promise<void>>()
   private pausedRecords: LogRecord[] = []
@@ -115,7 +55,7 @@ export class LogRuntime implements GlobalLog {
   constructor(options: LogRuntimeOptions = {}) {
     this.state = resolveState(options)
     this.addTransport({
-      id: INTERNAL_CONSOLE_TRANSPORT_ID,
+      id: LogRuntime.ConsoleTransportId,
       write: (record) => this.writeToConsole(record),
     })
   }
@@ -289,7 +229,7 @@ export class LogRuntime implements GlobalLog {
     try {
       this.track(operation(), transportId)
     } catch (error) {
-      this.reportTransportFailure(transportId, error)
+      consoleStreamGuard.reportFailure(transportId, error)
     }
   }
 
@@ -311,55 +251,39 @@ export class LogRuntime implements GlobalLog {
     if (!this.state.consoleEnabled || record.kind !== 'message') return
 
     const method = LEVEL_TO_CONSOLE_METHOD[record.level]
-    if (!prepareConsoleStream(method)) return
+    if (!consoleStreamGuard.prepare(method)) return
     const tag = formatConsoleTag(record.level, record.timestamp, record.scope)
     const payload = buildConsolePayload(record)
 
     try {
       console[method](tag, ...payload)
     } catch {
-      markConsoleStreamFaulted(method)
+      consoleStreamGuard.markFaulted(method)
       // stdout/stderr 写入失败（EIO/EPIPE，如父进程关闭了管道、终端断开、dev 启动进程退出）
       // 时静默丢弃这条日志。异步 error 由 prepareConsoleStream 注册的流级监听隔离；同步异常
       // 在这里隔离。一次控制台写入失败绝不能冒泡成 uncaughtException 把主进程拖崩。
     }
   }
 
-  private track(task: void | Promise<void>, transportId = INTERNAL_CONSOLE_TRANSPORT_ID): void {
+  private track(task: void | Promise<void>, transportId = LogRuntime.ConsoleTransportId): void {
     if (!isPromiseLike(task)) return
 
     const pending = Promise.resolve(task)
     this.pendingTasks.add(pending)
     pending
       .catch((error) => {
-        this.reportTransportFailure(transportId, error)
+        consoleStreamGuard.reportFailure(transportId, error)
       })
       .finally(() => {
         this.pendingTasks.delete(pending)
       })
   }
-
-  private reportTransportFailure(transportId: string, error: unknown): void {
-    if (!prepareConsoleStream('error')) return
-    try {
-      console.error('[ERR] [LogRuntime] transport failed', { transportId, error })
-    } catch {
-      markConsoleStreamFaulted('error')
-      // 同 writeToConsole：控制台写入失败（EIO/EPIPE）不再向上抛。
-    }
-  }
 }
 
-function resolveState(options: LogRuntimeOptions): RuntimeState {
-  const environment = options.environment ?? detectEnvironment()
+export const logRuntime: LogRuntime = new LogRuntime()
 
-  return {
-    appName: options.appName,
-    serviceName: options.serviceName,
-    environment,
-    platform: options.platform ?? detectPlatform(),
-    level: options.level ?? detectLevel(environment),
-    consoleEnabled: options.consoleEnabled ?? true,
-    staticContext: options.staticContext ? { ...options.staticContext } : {},
-  }
+export const LoggerFactory: { create(scope: string, context?: LogContext): Logger } = {
+  create(scope: string, context: LogContext = {}): Logger {
+    return logRuntime.tag(scope, context)
+  },
 }

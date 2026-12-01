@@ -12,9 +12,15 @@
 
 # 代码格式
 
-- 代码格式由 Prettier 统一，配置与 Desktop 相同（`.prettierrc`）。改完代码运行 `bun run format`；`bun run check` 里的 `check:format` 会拦下没格式化的文件。
+- 文本文件统一使用 LF，由 `.gitattributes` 和 Prettier 固定。运行 `bun run fix:line-endings` 批量整理工作区中的换行符。要限定范围时用 `bun run fix:line-endings -- <路径>`；二进制和标记为原样保存的文件由 Git 属性排除。
+- 代码格式由 Prettier 统一，见 `.prettierrc`。改完代码运行 `bun run format`；`bun run check` 里的 `check:format` 会拦下没格式化的文件。
 - 生成物（`contract/surface.ts`、`baselines/`）、模型面代码模版、vendor、测试夹具、`docs/` 与 Markdown 不参与格式化，见 `.prettierignore`；生成物的版式由生成器决定。
 - 检查脚本与 lint 指令不能依赖源码排版：判断 import、类型等结构用语法树，`eslint-disable-next-line` 紧贴它要管的那一行。
+
+# 避免过度防御
+
+- 设计、编码和审查时，优先处理正常使用中可触发的问题，以及虽少见但可能造成数据丢失等严重后果的问题。判断是否值得修时，结合当前调用链、触发条件和实际影响。
+- 只在假设中成立、实际很少触发且后果轻微的情况，默认保持现有实现。只有现有公开合同或可验证的使用场景需要时，才增加校验、回退、重试、兼容分支或测试。尽量复用现有机制，让常用路径保持简单。
 
 # 错误
 
@@ -33,7 +39,7 @@
 - 模型能力按当前 ScriptAct 链路维护。给模型的合同一律由 TS 操作接口生成，不手写 schema：领域能力与 Act 各职责组都在登记的 surfaceFile（操作接口所在的 `impl/*Operations.ts`）上用 `@AgentView` 写模型文档、`@OperationEffect` 写效果、`@OperationModes execute` 标只能在 execute 里用的写操作，由 `scripts/script/surfaces.mjs` 和生成器写出 `contract/surface.ts`（声明、派生 schema、版本号与模板）；`impl/*Module.ts` 只把生成的模型面与实现绑成 Kernel 模块（宿主上下文、读取登记、效果核对），由 Runtime 装配。标准模块 `velaros`、`velaros:program` 同样由 script 包的 TS 接口生成。若模块登记 toolsFile/toolDefiner，则遵守该模块的集中定义检查。
 - 自管理能力集中在 `packages/velaros/act/system`，模型经 `velaros:system` 使用 modules/memory/store；运行装配在 act/runtime，搜索在 act/search，子任务与交互在 act/agents。业务能力在 project、browser 等同级能力单元；进程与终端基础设施在 execution。目录、宿主包子路径与模型 import 名称分别按实际映射说明。
 - 模型可调用操作必须有生成的声明、效果声明、发现内容和使用模板。入参的数值上限写进 `@AgentView` 文档，数字取自所属单元的常量表，入参核对引用同一份常量，验收核对两边一致；派生 schema 只管形状。领域模板在能力单元根，Act 模板在职责组根；生成物不能手改。相应修改运行 `generate:script` / `check:script`、`generate:act-catalog` / `check:act-catalog`，需要读取构建结果的命令先构建所属包。
-- 入口文件只转发，与 package.json 的 exports 及 dist 目标对应；普通包、能力单元和登记为 packageEntry 的根入口按各自映射处理。公开面由合同控制，实现类、内部接口和 utils 不作为公开 API。新增子路径必须有能力边界或运行环境边界依据，不增加同一职责的重复入口。
+- 入口文件只转发，与 package.json 的 exports 及 dist 目标对应；普通包、能力单元和登记为 packageEntry 的根入口按各自映射处理。公开面由合同控制，Core 和 Logger 已发布的基础函数和构造器在各自的 provides 中逐项登记。其余实现类、内部接口和 utils 不作为公开 API。新增子路径必须有能力边界或运行环境边界依据，不增加同一职责的重复入口。
 - 注入集中在 requires.ts。环境变量按所属模块的常量表和 environmentPrefixes 登记。依赖优先使用文件头静态导入，不用内联 import 类型；源码动态 import 仅允许登记的 lazyImports 目标及加载文件，bin 启动壳按自己的运行边界处理。
 - browserSafeEntries 的完整值依赖链不得加载 Node 内置模块。能力单元的 spec/test 和登记的 assets 按各自用途管理；不要把非源码资产混进实现分层。
 - 每个模块只有模块根目录的一份 README.md（规范见 `docs/architecture/module-readme.md`）：标题下一两句、`## 用法`（能照抄的最小示例，`check:readme-examples` 按真实类型检查）、`## 入口`（列全公开子路径）、可选 `## 约定`；导出清单、目录结构、依赖、不变量条数不写进文档。

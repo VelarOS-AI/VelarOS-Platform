@@ -59,5 +59,5 @@ await walk('/work/repo', createIgnorePolicy('/work/repo', { rulesFrom: 'reposito
 - 本包不抛自己的错：`.gitignore` 读不了当作没有规则；规则根自己和根外的条目一律不跳，`unrestricted` 什么都不跳，`rulesFrom: 'repository'` 找不到版本库根、或给的根自己被忽略时整次不跳。
 - git 执行口返回 `null` 之后这份策略不再问 git，改按本地规则判；执行口自己抛的错、picomatch 对写坏的 pattern 抛的错都原样透出。
 - 本地规则只认规则根到父目录的各级 `.gitignore`；`.git/info/exclude`、全局 `core.excludesFile` 只有 git 认得，要完整语义就注入执行口。
-- `.gitignore` 按 Git 的模式解释，保留前导空格和反斜杠转义；目标与规则所在目录用 `/` 分隔，POSIX 文件名里的反斜杠仍是字面字符。`dir/**` 只匹配目录内部，`dir/` 排除目录及后代，子文件的 `!` 不能救回仍被排除目录里的文件。产品 `pathMatcher` 的目录前缀与扩展 glob 语义独立保留。
+- `.gitignore` 忽略文件开头的 UTF-8 BOM，保留前导空格和反斜杠转义。`?` 匹配一个 UTF-8 字节。路径用 `/` 分隔，POSIX 文件名里的反斜杠是字面字符。`dir/**` 只匹配目录内部，`dir/` 排除目录及后代，子文件的 `!` 不能救回仍被排除目录里的文件。产品 `pathMatcher` 的目录前缀与扩展 glob 语义独立保留。
 - `DiscoverySkippedDirectoryNames` 是按名字一刀切的那层，跟 .gitignore 无关，由遍历方自己套；根内约束、拒读拒写这些归调用方。

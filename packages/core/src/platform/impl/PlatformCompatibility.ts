@@ -15,6 +15,7 @@ import type {
   DirectorySymlinkType,
   EditorCommandDefinition,
   PathTextSeparator,
+  PlatformEnvironment,
   RuntimePlatform,
   ShellKind,
 } from '../types/platform.js'
@@ -90,19 +91,19 @@ export interface PlatformCompatibilityApi {
   // 可执行文件与 shell
 
   /** 读出 PATH 里的各个目录：Windows 按 `;` 切，其他平台按 `:` 切。 */
-  getPathEntries(env?: NodeJS.ProcessEnv): string[]
+  getPathEntries(env?: PlatformEnvironment): string[]
   /** 列出一个命令名可能对应的文件名：Windows 按 PATHEXT 补上 `.EXE`、`.CMD` 等后缀，其他平台就是它自己。 */
-  buildExecutableCandidates(commandName: string, env?: NodeJS.ProcessEnv): string[]
+  buildExecutableCandidates(commandName: string, env?: PlatformEnvironment): string[]
   /** 生成「用某个 shell 执行一段命令」的启动规格：按 shell 种类（PowerShell / CMD / Git Bash / POSIX）拼参数，统一 UTF-8 输出。没指定 shell 时用默认 shell。 */
   getShellCommandSpec(command: string, options?: ShellCommandSpecOptions): CommandSpec
   /** 根据 shell 可执行文件的路径判断它是哪种 shell：pwsh、powershell、cmd、git-bash 或 posix。 */
   getShellKind(shellPath: string): ShellKind
   /** 默认用哪个 shell：POSIX 取 SHELL（没有时 macOS 用 zsh、其他用 sh）；Windows 依次看 VELAROS_SHELL_PATH、VELAROS_GIT_BASH，最后是系统的 cmd.exe。 */
-  getPreferredShellPath(env?: NodeJS.ProcessEnv): string
+  getPreferredShellPath(env?: PlatformEnvironment): string
   /** 以交互方式启动 shell 时带的参数，终端面板用。 */
   getInteractiveShellArgs(options?: ShellCommandSpecOptions): string[]
   /** 登录 shell 的候选：SHELL、zsh、bash，去重；Windows 返回空列表。 */
-  getLoginShellCandidates(env?: NodeJS.ProcessEnv): string[]
+  getLoginShellCandidates(env?: PlatformEnvironment): string[]
   /** 按 shell 的规则给一个参数加引号；CMD 下带换行、`%` 这类无法安全转义的字符时抛错，要求改用原生 argv 执行。 */
   quoteShellArg(value: string, options?: ShellCommandSpecOptions): string
   /** 环境检查默认要看的命令：git、gh、rg、python3、pip、node，再加上本平台的包管理器。 */
@@ -121,7 +122,7 @@ export interface PlatformCompatibilityApi {
     options?: ShellCommandSpecOptions
   ): Nullable<string>
   /** Windows 上终止整棵进程树的 taskkill 启动规格；不是 Windows 或 pid 不合法时返回 null。 */
-  getProcessTreeKillCommandSpec(pid: number, signal: NodeJS.Signals): Nullable<CommandSpec>
+  getProcessTreeKillCommandSpec(pid: number, signal: string): Nullable<CommandSpec>
 
   // 读系统信息用的平台命令
 
@@ -162,7 +163,7 @@ export class PlatformCompatibility implements PlatformCompatibilityApi {
   private static readonly UnicodeSpacesPattern = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g
 
   private readonly platform: RuntimePlatform
-  private readonly env: NodeJS.ProcessEnv
+  private readonly env: PlatformEnvironment
 
   constructor(options: PlatformCompatibilityOptions = {}) {
     const currentProcess = readCurrentProcess()
@@ -280,7 +281,7 @@ export class PlatformCompatibility implements PlatformCompatibilityApi {
     return normalizedPath
   }
 
-  public getPathEntries(env: NodeJS.ProcessEnv = this.env): string[] {
+  public getPathEntries(env: PlatformEnvironment = this.env): string[] {
     const delimiter = this.isWindows() ? ';' : ':'
     return readPathEnvironmentValue(env)
       .split(delimiter)
@@ -290,7 +291,7 @@ export class PlatformCompatibility implements PlatformCompatibilityApi {
 
   public buildExecutableCandidates(
     commandName: string,
-    env: NodeJS.ProcessEnv = this.env
+    env: PlatformEnvironment = this.env
   ): string[] {
     return this.isWindows()
       ? buildWindowsExecutableCandidates(commandName, env.PATHEXT)
@@ -306,7 +307,7 @@ export class PlatformCompatibility implements PlatformCompatibilityApi {
     return getShellKind(shellPath)
   }
 
-  public getPreferredShellPath(env: NodeJS.ProcessEnv = this.env): string {
+  public getPreferredShellPath(env: PlatformEnvironment = this.env): string {
     if (!this.isWindows()) return preferredPosixShellPath(this.platform, env)
     return (
       Object.entries(env).find(([key]) => key.toUpperCase() === 'VELAROS_SHELL_PATH')?.[1] ||
@@ -323,7 +324,7 @@ export class PlatformCompatibility implements PlatformCompatibilityApi {
     return kind === 'cmd' ? ['/d', '/v:off'] : ['-l']
   }
 
-  public getLoginShellCandidates(env: NodeJS.ProcessEnv = this.env): string[] {
+  public getLoginShellCandidates(env: PlatformEnvironment = this.env): string[] {
     if (this.isWindows()) return []
     return [env.SHELL, '/bin/zsh', '/bin/bash'].filter(
       (value, index, values): value is string => !!value && values.indexOf(value) === index
@@ -368,7 +369,7 @@ export class PlatformCompatibility implements PlatformCompatibilityApi {
     return force ? `kill -KILL ${pid}` : `kill -TERM ${pid}`
   }
 
-  public getProcessTreeKillCommandSpec(pid: number, signal: NodeJS.Signals): Nullable<CommandSpec> {
+  public getProcessTreeKillCommandSpec(pid: number, signal: string): Nullable<CommandSpec> {
     if (!this.isWindows() || !Number.isInteger(pid) || pid <= 0) return null
     return {
       file: 'taskkill',

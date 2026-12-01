@@ -1,3 +1,8 @@
+import { VelarosRuntimeTypeGuardNames } from '../../contract/constants.js'
+import type {
+  BrandedTypeGuardFunction,
+  VelarosRuntimeTypeGuardName,
+} from '../../types/type-guards.js'
 /**
  * 集中实现常用运行时类型判断（含 null / undefined 与 **boolean / string / number / function / bigint / symbol / object / 数组**）。
  *
@@ -9,37 +14,12 @@
  * **`isRecord`**：`typeof value === 'object'` 且非 `null`、非数组（常用于 JSON/Record 形态）；**`isPlainObject`** 为同实现别名；**`isObject`**：含数组、`Date` 等一切非 null 的 object。
  * **`isFiniteNumber`**：`typeof value === 'number' && Number.isFinite(value)`（排除 `NaN` / `±Infinity`）。
  */
-import { isEmpty } from './utils/array.js'
+import { isEmpty } from './array.js'
+/** 识别非数组的对象记录。 */
 const isRecordGuard = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 export const VelarosTypeGuardName = Symbol.for('velaros.typeGuard.name')
-
-export const VelarosRuntimeTypeGuardNames = [
-  'isNull',
-  'isNotNull',
-  'isUndefined',
-  'isNotUndefined',
-  'isPresent',
-  'isBoolean',
-  'isTrue',
-  'isFalse',
-  'isString',
-  'isNonBlankString',
-  'isNumber',
-  'isPositiveNumber',
-  'isFiniteNumber',
-  'isFunction',
-  'isBigInt',
-  'isSymbol',
-  'isObject',
-  'isRecord',
-  'isPlainObject',
-  'isArray',
-  'isNonEmptyArray',
-] as const
-
-export type VelarosRuntimeTypeGuardName = (typeof VelarosRuntimeTypeGuardNames)[number]
 
 export const TypeGuards = {
   isNull(value: unknown): value is null {
@@ -143,10 +123,6 @@ export const TypeGuards = {
   },
 } as const
 
-type BrandedTypeGuardFunction = Function & {
-  [VelarosTypeGuardName]?: VelarosRuntimeTypeGuardName
-}
-
 for (const name of VelarosRuntimeTypeGuardNames) {
   const guard = TypeGuards[name] as BrandedTypeGuardFunction
   if (VelarosTypeGuardName in guard) continue
@@ -182,5 +158,3 @@ export const {
   isArray,
   isNonEmptyArray,
 } = TypeGuards
-
-export type VelarTypeGuards = typeof TypeGuards

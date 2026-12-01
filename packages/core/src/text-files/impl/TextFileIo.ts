@@ -6,6 +6,8 @@
 import type { FileHandle } from 'node:fs/promises'
 
 import { AppError } from '@velaros-ai/core/error'
+import { createKeyedSerialQueue } from '@velaros-ai/core/utils/KeyedSerialQueue'
+import { resolveRealPath } from '@velaros-ai/core/utils/RealPath'
 
 import { TextFileErrorCodes } from '../contract/constants.js'
 import type { ExpectedBytes, TextChunk, TextEncoding } from '../types/text-files.js'
@@ -24,15 +26,14 @@ import { textCodec } from './TextCodec.js'
 
 /**
  * 磁盘文本的读写，实例是 `textFileIo`：原子替换写入、按原编码写文本、有界读、读文件头、流式读正文、核对原字节。
- * 写入一律是同目录临时文件加改名的原子替换：写完 fsync、改名后 fsync 目录，已有文件的权限位精确恢复，符号链接写到它指向的普通文件、链接本身不动，多硬链接的文件拒写。
+ * 写入以同目录临时文件原子发布：写完 fsync、发布后 fsync 目录，已有文件的权限位精确恢复，符号链接写到它指向的普通文件、链接本身不动，多硬链接的文件拒写。
  * 失败抛 `AppError`，code 是 `TextFileErrorCodes` 里的码；文件系统自己的 errno 错误原样抛出。
  */
 export interface TextFileIoApi {
   /**
-   * 原子替换一个文件的全部字节，路径是符号链接时写到它指向的普通文件：同目录临时文件 → 写完 fsync → 改名覆盖 → fsync 目录（Windows 不做最后一步）。
-   * 已有文件精确恢复它的权限位；新文件用 mode 并精确设上，不给就由 umask 定。给了 expected 时写前、改名前各核对一次磁盘上的字节，对不上抛 externalEdit、什么都不写。
-   * signal 在开始准备及最终 rename 前核对；rename 已完成时保留真实成功，不因迟到取消推翻提交。
-   * rename 后的新内容已经可见；随后目录 fsync 或资源收尾失败仍原样抛错，拒绝回执不表示目标未改动，事务调用方应核对实际内容。
+   * 原子写入文件的全部字节。路径是符号链接时写到它指向的普通文件。新文件用 mode 并精确设上，不给就由 umask 定；已有文件精确恢复权限位。
+   * 经同一个实例写同一真实路径时串行。expected 要求目标不存在时，以硬链接独占发布。expected 指定旧字节时在准备前和替换前核对；外部进程仍可能在最后一次核对之后写入。
+   * signal 在开始准备及最终发布前核对；发布完成后新内容已经可见，随后目录 fsync 或资源收尾失败仍原样抛错，事务调用方应核对实际内容。Windows 不做目录 fsync。
    * 已有的不是普通文件或有多个硬链接抛 notRegular；mode 不在 0–0777 抛 invalidMode；上级目录不存在、没有权限这类文件系统错误原样抛出。
    */
   writeBytes(
@@ -68,6 +69,7 @@ export class TextFileIo implements TextFileIoApi {
   /** assertUnchanged 对不上时的说明。 */
   private static readonly UnchangedMismatch = '文件的字节与预期不一致，已被外部修改。'
   private readonly codec: TextCodecApi
+  private readonly writes = createKeyedSerialQueue()
 
   constructor(codec: TextCodecApi) {
     this.codec = codec
@@ -78,7 +80,10 @@ export class TextFileIo implements TextFileIoApi {
     bytes: Uint8Array,
     options: { mode?: number; expected?: ExpectedBytes; signal?: AbortSignal } = {}
   ): Promise<void> {
-    await replaceFileAtomically(path, () => bytes, options)
+    options.signal?.throwIfAborted()
+    await this.writes.run(await resolveRealPath(path), () =>
+      replaceFileAtomically(path, () => bytes, options)
+    )
   }
 
   public async writeText(
@@ -86,14 +91,17 @@ export class TextFileIo implements TextFileIoApi {
     content: string,
     options: { fallbackEncoding?: TextEncoding; mode?: number; signal?: AbortSignal } = {}
   ): Promise<void> {
-    await replaceFileAtomically(
-      path,
-      async (target, exists) =>
-        this.codec.encode(
-          content,
-          exists ? await this.existingEncoding(target) : (options.fallbackEncoding ?? 'utf8')
-        ),
-      { mode: options.mode, signal: options.signal }
+    options.signal?.throwIfAborted()
+    await this.writes.run(await resolveRealPath(path), () =>
+      replaceFileAtomically(
+        path,
+        async (target, exists) =>
+          this.codec.encode(
+            content,
+            exists ? await this.existingEncoding(target) : (options.fallbackEncoding ?? 'utf8')
+          ),
+        { mode: options.mode, signal: options.signal }
+      )
     )
   }
 

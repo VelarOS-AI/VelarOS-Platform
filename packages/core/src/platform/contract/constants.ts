@@ -19,7 +19,7 @@ export const PlatformEnvironmentVariables = Object.freeze({
   sharedDataRoot: {
     name: 'VELAROS_SHARED_DATA_ROOT',
     direction: 'input',
-    description: 'VelarOS 产品家族共享数据的根目录，覆盖按平台算出的默认位置。',
+    description: 'VelarOS 产品家族共享数据的完整绝对路径，覆盖按平台算出的默认位置。',
   },
 } as const)
 

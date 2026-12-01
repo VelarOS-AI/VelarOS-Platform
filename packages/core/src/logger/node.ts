@@ -1,2 +1,2 @@
-export type { FileLogTransportOptions } from './FileLogTransport'
-export { createFileLogTransport, resolveDatedLogFilePath } from './FileLogTransport'
+export type { FileLogTransportOptions } from './types/logging.js'
+export { createFileLogTransport, resolveDatedLogFilePath } from './utils/file-transport.js'

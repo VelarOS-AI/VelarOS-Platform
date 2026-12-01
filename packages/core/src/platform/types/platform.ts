@@ -1,7 +1,10 @@
 /**
  * 平台数据（可移植）：运行平台、shell 种类、命令启动规格、路径分隔符、目录符号链接类型、编辑器命令定义。
- * 只放类型；带进程环境变量类型的选项在 `options.ts`，常量表在 `contract/constants.ts`。不 import 任何东西、不用 Node 专属类型，整个文件随 `./contracts` 入口出包。
+ * 只放类型；选项在 `options.ts`，常量表在 `contract/constants.ts`。整个文件随 `./contracts` 入口出包。
  */
+
+/** 用于计算平台约定的环境变量。 */
+export type PlatformEnvironment = Readonly<Record<string, string | undefined>>
 
 /** 运行平台，取值同 Node 的 `process.platform`。 */
 export type RuntimePlatform =

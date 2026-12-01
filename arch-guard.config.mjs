@@ -40,15 +40,18 @@ const platformCodeStyle = definePlugin({
       portableLibraryPrefixes: ['packages/agent-lab/'],
       // 语义扩展 / 守卫 / 缺席值 helper 的实现本体不能套用自身 autofix。
       skipPatterns: [
-        '^packages/core/src/typeGuards\\.ts$',
+        '^packages/core/src/utils/data/typeGuards\\.ts$',
         '^packages/core/src/logger/',
-        '^packages/core/src/utils/optionalWhen\\.ts$',
-        '^packages/core/src/utils/mapDefined\\.ts$',
+        '^packages/core/src/utils/data/optionalWhen\\.ts$',
+        '^packages/core/src/utils/data/mapDefined\\.ts$',
       ],
     },
     perCheck: {
       'code-style/forbid-raw-timers': {
-        allowFiles: ['packages/core/src/utils/TimerScope.ts'],
+        allowFiles: [
+          'packages/core/src/impl/TimerScope.ts',
+          'packages/core/src/utils/io/timer-host.ts',
+        ],
       },
     },
   }),

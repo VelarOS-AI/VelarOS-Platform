@@ -21,7 +21,10 @@ function fixture(t) {
     mkdirSync(dirname(absolute), { recursive: true })
     writeFileSync(absolute, source)
   }
-  write('packages/core/src/error.ts', 'export const original = new Error("core owns errors")')
+  write(
+    'packages/core/src/utils/data/named-error.ts',
+    'export const original = new Error("core owns errors")'
+  )
   write(
     'packages/script/src/utils/output-capture.ts',
     'export const isolated = new Error("injected")'

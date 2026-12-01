@@ -1,8 +1,42 @@
-import { isPresent } from '../typeGuards.js'
+import { isPresent } from '../../utils/data/typeGuards.js'
 
-import { mergeContext, mergeErrorOptions } from './helpers.js'
-import type { LogRuntime } from './runtime.js'
-import type { LogContext, LogErrorOptions, LogLevel, ScopedLog } from './types.js'
+import { mergeContext, mergeErrorOptions } from '../utils/helpers.js'
+import type { LogRuntime } from './LogRuntime.js'
+import type { LogContext, LogErrorOptions, LogLevel } from '../types/logging.js'
+
+/** 分域日志的实例操作。 */
+export interface ScopedLog {
+  /** 当前分域名。 */
+  readonly scope: string
+  /** 创建继承上下文的子分域。 */
+  child(scope: string, context?: LogContext): ScopedLog
+  /** 创建追加上下文的日志实例。 */
+  withContext(context: LogContext): ScopedLog
+  /** 写入跟踪消息。 */
+  trace(message: string, ...args: unknown[]): void
+  /** 写入调试消息。 */
+  debug(message: string, ...args: unknown[]): void
+  /** 写入信息消息。 */
+  info(message: string, ...args: unknown[]): void
+  /** 写入成功消息。 */
+  success(message: string, ...args: unknown[]): void
+  /** 写入警告消息。 */
+  warn(message: string, ...args: unknown[]): void
+  /** 写入错误消息。 */
+  error(message: string, ...args: unknown[]): void
+  /** 写入致命错误消息。 */
+  fatal(message: string, ...args: unknown[]): void
+  /** 记录捕获的异常。 */
+  caught(message: string, error: unknown, ...args: unknown[]): void
+  /** 记录一个结构化事件。 */
+  event(name: string, payload?: LogContext): void
+  /** 断言条件成立。 */
+  check(condition: unknown, message: string, options?: LogErrorOptions): void
+  /** 断言取到非空值并返回。 */
+  ensure<T>(value: T, message: string, options?: LogErrorOptions): NonNullable<T>
+  /** 抛出带分域的错误。 */
+  fail(message: string, options?: LogErrorOptions): never
+}
 
 export class Logger implements ScopedLog {
   constructor(

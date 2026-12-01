@@ -4,8 +4,8 @@ import { join, resolve } from 'node:path'
 
 import { expect, test } from 'bun:test'
 
-import { writeFileOnceSync } from '../src/utils/FilePersistence'
-import { createFileSecretBox } from '../src/utils/FileSecretBox'
+import { writeFileOnceSync } from '../src/utils/FilePersistence.js'
+import { createFileSecretBox } from '../src/utils/FileSecretBox.js'
 
 test('one-time publication never overwrites a target or leaves a partial file on write failure', () => {
   const root = mkdtempSync(join(tmpdir(), 'velaros-file-once-'))

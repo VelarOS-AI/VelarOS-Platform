@@ -6,7 +6,12 @@
 import { isEmpty, toNullable } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
-import type { CommandSpec, RuntimePlatform, ShellKind } from '../types/platform.js'
+import type {
+  CommandSpec,
+  PlatformEnvironment,
+  RuntimePlatform,
+  ShellKind,
+} from '../types/platform.js'
 
 /** Windows 上可信的默认 CMD 路径，不信任 PATH 或 ComSpec 里的值。 */
 export const WindowsCommandShellPath = 'C:\\Windows\\System32\\cmd.exe'
@@ -33,11 +38,11 @@ export function isPathTextSeparator(character: LooseOptional<string>): boolean {
 /** 读取当前运行环境的 process 对象；浏览器里没有时返回 null。 */
 export function readCurrentProcess(): Nullable<{
   platform?: RuntimePlatform
-  env?: NodeJS.ProcessEnv
+  env?: PlatformEnvironment
 }> {
   const currentProcess = (
     globalThis as typeof globalThis & {
-      process?: { platform?: RuntimePlatform; env?: NodeJS.ProcessEnv }
+      process?: { platform?: RuntimePlatform; env?: PlatformEnvironment }
     }
   ).process
 
@@ -101,7 +106,7 @@ export function stripWrappingPathSeparators(path: string): string {
 }
 
 /** 读取 PATH 环境变量的值，兼容 Windows 上 `Path`、`path` 的写法；没有时返回空串。 */
-export function readPathEnvironmentValue(env: NodeJS.ProcessEnv): string {
+export function readPathEnvironmentValue(env: PlatformEnvironment): string {
   return env.PATH ?? env.Path ?? env.path ?? ''
 }
 
@@ -193,7 +198,10 @@ export function quotePosixSingle(value: string): string {
 }
 
 /** 取 POSIX 平台的默认 shell：优先 SHELL 环境变量，没有时 macOS 用 zsh、其他用 sh。 */
-export function preferredPosixShellPath(platform: RuntimePlatform, env: NodeJS.ProcessEnv): string {
+export function preferredPosixShellPath(
+  platform: RuntimePlatform,
+  env: PlatformEnvironment
+): string {
   return env.SHELL || (platform === 'darwin' ? '/bin/zsh' : '/bin/sh')
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import { AppError } from '../src/error'
-import { createExclusiveSqliteLock } from '../src/utils/ExclusiveSqliteLock'
+import { AppError } from '../src/error.js'
+import { createExclusiveSqliteLock } from '../src/utils/ExclusiveSqliteLock.js'
 
 describe('exclusive SQLite lock lifecycle', () => {
   test('holds one connection until release, then permits reacquisition', () => {

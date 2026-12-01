@@ -1,21 +1,13 @@
+import type { LogTransport } from '../contract/requires.js'
 import { appendFile, mkdir } from 'node:fs/promises'
 import { dirname, extname } from 'node:path'
 
-import { AppError } from '../error'
+import { AppError } from '@velaros-ai/core/error'
+import { FileLogTransportClosedMessage } from '../contract/constants.js'
 
-import type { LogLevel, LogRecord, LogTransport } from './types'
+import type { FileLogTransportOptions, LogRecord } from '../types/logging.js'
 
 /** Node 文件日志：宿主决定路径、级别与记录范围。 */
-export interface FileLogTransportOptions {
-  /** 运行时中的唯一 transport 标识。 */
-  id?: string
-  /** 文件基名；写入时按记录的本地日期加后缀。 */
-  filePath: string
-  /** 最低日志级别，由日志运行时过滤。 */
-  minLevel?: LogLevel
-  /** 宿主对记录的额外筛选。 */
-  accepts?: LogTransport['accepts']
-}
 
 /** 在扩展名前加记录的本地日期，跨日记录自动分文件。 */
 export function resolveDatedLogFilePath(filePath: string, timestamp = new Date()): string {
@@ -115,7 +107,7 @@ export function createFileLogTransport(options: FileLogTransportOptions): LogTra
     minLevel: options.minLevel,
     accepts: options.accepts,
     write(record): Promise<void> {
-      if (closed) return Promise.reject(new AppError('CLOSED', 'File log transport is closed.'))
+      if (closed) return Promise.reject(new AppError('CLOSED', FileLogTransportClosedMessage))
       // 调用时固定内容，排队期间调用方修改上下文不会改变已经提交的日志。
       let write: () => Promise<void>
       try {

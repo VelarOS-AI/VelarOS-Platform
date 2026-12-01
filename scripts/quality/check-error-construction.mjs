@@ -42,7 +42,7 @@ const NotProductCode =
 // 只有这些地方可以直接构造原生 Error，每条写明为什么绕不开。
 const Exemptions = [
   {
-    pattern: /^packages\/core\/src\/error\.ts$/,
+    pattern: /^packages\/core\/src\/utils\/data\/named-error\.ts$/,
     file: true,
     reason: 'core 的错误模块本身：AppError 与具名错误就在这里造',
   },

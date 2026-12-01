@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
-import { resolveRealPath } from '../src/utils/RealPath'
+import { resolveRealPath } from '../src/utils/RealPath.js'
 
 let root = ''
 
