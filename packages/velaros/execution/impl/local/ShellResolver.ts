@@ -395,10 +395,10 @@ class ShellResolver implements ShellResolverApi {
     child.stdout.setEncoding('utf8')
     child.stderr.setEncoding('utf8')
     child.stdout.on('data', (value: string) => {
-      stdout = (stdout + value).slice(0, ShellTuning.shell.captureStdoutChars)
+      stdout += value.slice(0, ShellTuning.shell.captureStdoutChars - stdout.length)
     })
     child.stderr.on('data', (value: string) => {
-      stderr = (stderr + value).slice(0, ShellTuning.shell.captureStderrChars)
+      stderr += value.slice(0, ShellTuning.shell.captureStderrChars - stderr.length)
     })
     const result = await managed.completion
     return {

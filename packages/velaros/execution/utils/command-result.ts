@@ -2,7 +2,7 @@
  * 命令结果：把一次执行整理成对外的回执、摘出失败输出。
  */
 
-import { isNull } from '@velaros-ai/core'
+import { isNull, takeTail } from '@velaros-ai/core'
 
 import type {
   ShellCommandOutputCapture,
@@ -12,7 +12,6 @@ import type {
   ShellProcessOwnership,
 } from '../types/shell-command.js'
 
-import { takeUnicodeSafeTail } from './output.js'
 import { ShellTuning } from './tuning.js'
 
 /** 从失败命令的 stdout 与 stderr 各取末尾一段，作为验证摘要里的问题描述。 */
@@ -22,7 +21,7 @@ export function summarizeFailureOutput(stdout: string, stderr: string): string[]
     if (!output) return []
     const prefix = `${stream}:\n`
     return [
-      `${prefix}${takeUnicodeSafeTail(output, ShellTuning.command.verificationIssueChars - prefix.length)}`,
+      `${prefix}${takeTail(output, ShellTuning.command.verificationIssueChars - prefix.length)}`,
     ]
   })
 }

@@ -2,27 +2,16 @@
  * 文本：按字符截取输出、把终端输出整成纯文本，都是纯字符串处理。
  */
 
+import { takeTail } from '@velaros-ai/core'
+
 /** 终端控制序列：CSI（ESC [ … 终止字节）、OSC（ESC ] … BEL 或 ESC \）、选字符集，以及其余两字节的 ESC 序列（ESC 7、ESC = 这类）。 */
 const TerminalControlSequence =
   // 终端转义序列的语法本身包含 ESC 和 BEL 控制字符。
   /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[()#][0-9A-Za-z]|\u001b[0-~]/gu
 
-/** 取文本末尾最多 maxChars 个字符，不把代理对拆成两半。 */
-export function takeUnicodeSafeTail(value: string, maxChars: number): string {
-  if (value.length <= maxChars) return value
-  let start = value.length - maxChars
-  const startsInsideSurrogatePair =
-    value.charCodeAt(start) >= 0xdc00 &&
-    value.charCodeAt(start) <= 0xdfff &&
-    value.charCodeAt(start - 1) >= 0xd800 &&
-    value.charCodeAt(start - 1) <= 0xdbff
-  if (startsInsideSurrogatePair) start += 1
-  return value.slice(start)
-}
-
 /** 把新输出接到旧输出后面，只保留末尾 maxChars 个字符。 */
 export function appendBoundedOutput(previous: string, next: string, maxChars: number): string {
-  return takeUnicodeSafeTail(previous + next, maxChars)
+  return takeTail(previous + next, maxChars)
 }
 
 /**

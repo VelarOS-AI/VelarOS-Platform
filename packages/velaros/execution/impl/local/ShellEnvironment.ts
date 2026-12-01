@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 
-import { isUndefined, Log } from '@velaros-ai/core'
+import { isUndefined, Log, waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { createPlatform } from '@velaros-ai/core/platform'
 
 import type { ShellEnvironmentOptions } from '../../contract/requires.js'
 import type { ResolvedShell, ShellEnvironmentSnapshot } from '../../types/local.js'
 import { parseLoginEnvironment } from '../../utils/environment.js'
+import { appendBoundedOutput } from '../../utils/output.js'
 import { replaceEnvironment } from '../../utils/shells.js'
 import { ShellTuning } from '../../utils/tuning.js'
 
@@ -75,7 +76,10 @@ export class ShellEnvironment implements ShellEnvironmentApi {
         })
       this.inflight = this.track(loading)
     }
-    return { ...(await this.waitForEnvironment(this.inflight, signal)) }
+    this.controller.signal.throwIfAborted()
+    // 取消只结束当前调用者的等待，共用的加载仍由这个环境实例持有。
+    const env = await (signal ? waitWithSignal(this.inflight, signal) : this.inflight)
+    return { ...env }
   }
 
   public getShellPath(env?: NodeJS.ProcessEnv): string {
@@ -172,33 +176,6 @@ export class ShellEnvironment implements ShellEnvironmentApi {
     })
   }
 
-  /** 单次命令可以及时停止等待，应用持有的共享加载仍供其他调用者使用。 */
-  private waitForEnvironment(
-    operation: Promise<NodeJS.ProcessEnv>,
-    signal?: AbortSignal
-  ): Promise<NodeJS.ProcessEnv> {
-    this.controller.signal.throwIfAborted()
-    if (!signal) return operation
-    signal.throwIfAborted()
-    return new Promise((resolve, reject) => {
-      const abort = (): void => {
-        signal.removeEventListener('abort', abort)
-        reject(signal.reason)
-      }
-      signal.addEventListener('abort', abort, { once: true })
-      operation.then(
-        (env) => {
-          signal.removeEventListener('abort', abort)
-          resolve(env)
-        },
-        (error) => {
-          signal.removeEventListener('abort', abort)
-          reject(error)
-        }
-      )
-    })
-  }
-
   /** 读取宿主原始环境时就复制，刷新过程不修改宿主全局环境。 */
   private baseEnvironment(): NodeJS.ProcessEnv {
     return { ...(this.options.env?.() ?? process.env) }
@@ -260,7 +237,7 @@ export class ShellEnvironment implements ShellEnvironmentApi {
     })
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk: string) => {
-      stderr = (stderr + chunk).slice(-ShellTuning.shell.captureStderrChars)
+      stderr = appendBoundedOutput(stderr, chunk, ShellTuning.shell.captureStderrChars)
     })
     const result = await managed.completion
     if (result.cleanupIncomplete)

@@ -16,6 +16,7 @@ import type {
 import type { LocalShellHostApi } from '../../impl/local/LocalShellHost.js'
 import { createLocalShellHost } from '../../impl/local/LocalShellHost.js'
 import { ShellCommandRunner } from '../../impl/local/ShellCommandRunner.js'
+import { ShellOutputDecoder } from '../../impl/local/ShellOutputDecoder.js'
 import { shellProcessManager } from '../../impl/local/ShellProcessManager.js'
 import type { ShellResolverApi } from '../../impl/local/ShellResolver.js'
 import type {
@@ -467,6 +468,19 @@ setInterval(() => {}, 1000)
     expect(plainTerminalText('\u001b]0;标题\u0007$ ls\u001b[K\r\n')).toBe('$ ls\n')
     expect(plainTerminalText('ab\b \bc\u0007')).toBe('ac')
     expect(plainTerminalText('\u001b(B\u001b=中文')).toBe('中文')
+  })
+
+  test('管道解码保留真实替换字符，并区分跨块字符和非法字节', () => {
+    const decoder = new ShellOutputDecoder()
+    expect(decoder.write(Buffer.from('输出 �'))).toBe('输出 �')
+    expect(decoder.write(Buffer.from([0xf0, 0x9f]))).toBe('')
+    expect(decoder.write(Buffer.from([0x99, 0x82]))).toBe('🙂')
+    expect(decoder.decodeErrors).toBe(0)
+    expect(decoder.write(Buffer.from([0xff, 0x61]))).toBe('�a')
+    expect(decoder.decodeErrors).toBe(1)
+    expect(decoder.write(Buffer.from([0xe4, 0xb8]))).toBe('')
+    expect(decoder.end()).toBe('�')
+    expect(decoder.decodeErrors).toBe(2)
   })
 
   test.skipIf(process.platform === 'win32')(

@@ -3,6 +3,7 @@
  * stdout、stderr 各用一个，由命令执行器创建。
  */
 
+import { isUtf8 } from 'node:buffer'
 import { StringDecoder } from 'node:string_decoder'
 
 /**
@@ -32,6 +33,9 @@ export class ShellOutputDecoder implements ShellOutputDecoderApi {
   }
 
   public write(chunk: Buffer): string {
+    // 完整的合法块直接交给原生解码；只有跨块或非法序列才逐字节统计错误。
+    if (this.remaining === 0 && isUtf8(chunk)) return this.decoder.write(chunk)
+
     for (let index = 0; index < chunk.length; index += 1) {
       const byte = chunk[index]!
       if (this.remaining > 0) {
