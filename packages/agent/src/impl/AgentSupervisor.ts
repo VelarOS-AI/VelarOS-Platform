@@ -1,5 +1,5 @@
 import { createContextReference, createContextRuntime } from '@velaros-ai/context'
-import { isUndefined } from '@velaros-ai/core'
+import { isUndefined, waitWithSignal } from '@velaros-ai/core'
 import { Log } from '@velaros-ai/core'
 import { isEmpty, isString } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
@@ -14,7 +14,6 @@ import {
   appendChildEvent,
   guidanceUnavailable,
 } from '../utils/delegation.js'
-import { boundedModelOperation } from '../utils/model-stream.js'
 
 /** 并发子运行的唯一调度面，父身份必须由宿主提供。 */
 export interface AgentSupervisorApi {
@@ -218,7 +217,7 @@ class AgentSupervisor implements AgentSupervisorApi {
     const waiting = signal
       ? AbortSignal.any([signal, live.controller.signal])
       : live.controller.signal
-    await boundedModelOperation(live.ready, waiting)
+    await waitWithSignal(live.ready, waiting)
     waiting.throwIfAborted()
     if (!live.accepting || !live.session || this.active.get(job.sessionId) !== live)
       throw guidanceUnavailable(await this.status(parent, id))
@@ -454,7 +453,7 @@ class AgentSupervisor implements AgentSupervisorApi {
     this.listeners.set(parent, listeners)
     try {
       if ((this.revisions.get(parent) ?? 0) !== revision) return
-      await boundedModelOperation(changed, signal)
+      await waitWithSignal(changed, signal)
     } finally {
       listeners.delete(wake)
       if (!listeners.size) this.listeners.delete(parent)

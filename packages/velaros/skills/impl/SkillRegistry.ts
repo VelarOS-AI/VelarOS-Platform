@@ -11,7 +11,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
-import { isEmpty, isObject, Log } from '@velaros-ai/core'
+import { isEmpty, Log, readErrnoCode } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { writeJsonFileAtomically } from '@velaros-ai/core/utils/FilePersistence'
 import { createKeyedSerialQueue } from '@velaros-ai/core/utils/KeyedSerialQueue'
@@ -219,7 +219,7 @@ class SkillRegistry implements SkillRegistryApi {
         try {
           await symlink(pkg.path, target, 'junction')
         } catch (error) {
-          if (!isObject(error) || !('code' in error) || error.code !== 'EEXIST') throw error
+          if (readErrnoCode(error) !== 'EEXIST') throw error
           if ((await realpath(target)) !== (await realpath(pkg.path)))
             throw new AppError('CONFLICT', `Skill 环境包目标已被修改：${pkg.name}`)
         }
@@ -290,13 +290,12 @@ class SkillRegistry implements SkillRegistryApi {
         try {
           process.kill(lease.pid, 0)
         } catch (error) {
-          if (isObject(error) && 'code' in error) {
-            if (error.code === 'ESRCH') {
-              await rm(file)
-              continue
-            }
-            if (error.code !== 'EPERM') throw error
-          } else throw error
+          const code = readErrnoCode(error)
+          if (code === 'ESRCH') {
+            await rm(file)
+            continue
+          }
+          if (code !== 'EPERM') throw error
         }
         for (const generation of lease.generations) used.add(generation)
         environments.add(lease.environment)
@@ -373,8 +372,7 @@ class SkillRegistry implements SkillRegistryApi {
     try {
       content = await readFile(join(this.root, 'index.json'), 'utf8')
     } catch (error) {
-      if (isObject(error) && 'code' in error && error.code === 'ENOENT')
-        return { version: 2, revision: 0, skills: [] }
+      if (readErrnoCode(error) === 'ENOENT') return { version: 2, revision: 0, skills: [] }
       throw error
     }
     const index = parseSkillIndex(JSON.parse(content))

@@ -4,7 +4,7 @@ import { join, relative, resolve, sep } from 'node:path'
 
 import { satisfies } from 'semver'
 
-import { isObject, isString, stringifyPretty } from '@velaros-ai/core'
+import { isString, readErrnoCode, stringifyPretty } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { scriptContractCompiler } from '@velaros-ai/script'
 
@@ -63,7 +63,7 @@ export class SkillPackageFiles implements SkillPackageFilesApi {
     try {
       value = JSON.parse(await readSkillText(join(directory, 'package.json')))
     } catch (error) {
-      if (!isObject(error) || !('code' in error) || error.code !== 'ENOENT') throw error
+      if (readErrnoCode(error) !== 'ENOENT') throw error
       value = skillInstructionsManifest(await readSkillText(join(directory, 'SKILL.md')))
       if (materialize)
         await writeFile(join(directory, 'package.json'), stringifyPretty(value), {
@@ -121,7 +121,7 @@ export class SkillPackageFiles implements SkillPackageFilesApi {
       try {
         content = await readSkillText(join(path, 'package.json'))
       } catch (error) {
-        if (isObject(error) && 'code' in error && error.code === 'ENOENT') continue
+        if (readErrnoCode(error) === 'ENOENT') continue
         throw error
       }
       const pkg = JSON.parse(content)

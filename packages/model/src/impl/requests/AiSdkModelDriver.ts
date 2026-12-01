@@ -1,7 +1,7 @@
 import { APICallError } from '@ai-sdk/provider'
 import { jsonSchema, Output, streamText } from 'ai'
 
-import { Log } from '@velaros-ai/core'
+import { Log, waitWithSignal } from '@velaros-ai/core'
 import { isEmpty, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
@@ -25,7 +25,6 @@ import {
 } from '../../utils/wire/continuation.js'
 import { withPromptCacheKey } from '../../utils/wire/prompt-cache.js'
 import { readChatCompletionReasoning } from '../../utils/wire/reasoning.js'
-import { awaitModelStreamValue } from '../../utils/wire/stream-cancel.js'
 import {
   responseTerminalFailure,
   responseTerminalKind,
@@ -164,7 +163,7 @@ class AiSdkModelDriver implements ModelDriver {
       const parts = result.fullStream[Symbol.asyncIterator]()
       iterator = parts
       for (;;) {
-        const next = await awaitModelStreamValue(parts.next(), signal)
+        const next = await waitWithSignal(parts.next(), signal)
         if (next.done) break
         const part = next.value
         // 先保存已到达的供应商事实；取消不能抹掉终端里明确报告的用量。
@@ -288,7 +287,7 @@ class AiSdkModelDriver implements ModelDriver {
       signal.throwIfAborted()
       if (!finish) throw new AppError('PROTOCOL', '供应商没有返回完整结束标记')
       if (finish.reason === 'stop' && format.type === 'json') {
-        const value = await awaitModelStreamValue(result.output, signal)
+        const value = await waitWithSignal(result.output, signal)
         signal.throwIfAborted()
         yield { type: 'output', value }
       }
@@ -297,7 +296,7 @@ class AiSdkModelDriver implements ModelDriver {
         format.type !== 'json' &&
         usesResponseContinuation(this.options.model)
       ) {
-        const response = await awaitModelStreamValue(result.response, signal)
+        const response = await waitWithSignal(result.response, signal)
         signal.throwIfAborted()
         const value = responseContinuation(
           this.options.model,
@@ -305,7 +304,7 @@ class AiSdkModelDriver implements ModelDriver {
           response.messages,
           received,
           continuationTokens,
-          (await awaitModelStreamValue(result.providerMetadata, signal))?.openai?.reasoningContext,
+          (await waitWithSignal(result.providerMetadata, signal))?.openai?.reasoningContext,
           calls
         )
         if (value) yield { type: 'continuation', value }

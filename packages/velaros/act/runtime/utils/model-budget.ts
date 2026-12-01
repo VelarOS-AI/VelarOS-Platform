@@ -48,24 +48,6 @@ export function readModelBudgetSettlement(
   return receipt
 }
 
-/** 只读模型准备可立即取消；迟到结果不会进入后续发布流程。 */
-export async function awaitModelPreparation<T>(
-  pending: Promise<T>,
-  signal: AbortSignal
-): Promise<T> {
-  let cancel!: () => void
-  const aborted = new Promise<never>((_resolve, reject) => {
-    cancel = () => reject(signal.reason ?? new AppError('CANCELLED', '模型准备已取消'))
-    signal.addEventListener('abort', cancel, { once: true })
-    if (signal.aborted) cancel()
-  })
-  try {
-    return await Promise.race([pending, aborted])
-  } finally {
-    signal.removeEventListener('abort', cancel)
-  }
-}
-
 /** 预留完成后再次检查取消，只归还确认预留但尚未派发的模型调用。 */
 export async function* reservedModelStream(
   parent: ModelBudgetPort,

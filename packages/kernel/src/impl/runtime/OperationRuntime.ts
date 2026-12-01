@@ -1,6 +1,6 @@
 import { Ajv, type ValidateFunction } from 'ajv'
 
-import { Log } from '@velaros-ai/core'
+import { Log, waitWithSignal } from '@velaros-ai/core'
 import { isPresent, isTrue, isUndefined } from '@velaros-ai/core'
 import { isArray, isEmpty, isString } from '@velaros-ai/core'
 import { AppError, createAbortError } from '@velaros-ai/core/error'
@@ -31,7 +31,6 @@ import type {
 } from '../../types/operations.js'
 import { validateModelImages } from '../../utils/runtime/model-request.js'
 import {
-  awaitOperationRead,
   canonicalOperationJson,
   describeSchemaErrors,
   immutableOperationJson,
@@ -412,7 +411,7 @@ class OperationRuntime implements OperationRuntimeApi {
     })
     const physical = this.dispatch(frozen, controller.signal)
     // 只取消调用方的等待。物理处理器与最终 journal.settle 继续持有资源和身份。
-    const observed = awaitOperationRead(physical, controller.signal)
+    const observed = waitWithSignal(physical, controller.signal)
     this.dispatches.set(id, { key, promise: observed })
     this.inFlight.add(physical)
     void physical
@@ -673,7 +672,7 @@ class OperationRuntime implements OperationRuntimeApi {
       .catch(() => {
         Log.tag('ActRuntime').debug('OperationRuntime 核对已结束')
       })
-    return awaitOperationRead(physical, controller.signal)
+    return waitWithSignal(physical, controller.signal)
   }
 
   private async reconcileRecord(

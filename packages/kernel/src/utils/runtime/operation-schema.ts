@@ -1,6 +1,6 @@
 import type { ErrorObject } from 'ajv'
 
-import { isFalse, isUndefined } from '@velaros-ai/core'
+import { isFalse, isUndefined, sha256Hex } from '@velaros-ai/core'
 import {
   isArray,
   isBoolean,
@@ -52,11 +52,7 @@ export function canonicalOperationJson(value: unknown): string {
 
 /** 按规范化 JSON 生成实际用于调用去重与参数核对的摘要。 */
 export async function operationFingerprint(value: unknown): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(canonicalOperationJson(value))
-  )
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return sha256Hex(canonicalOperationJson(value))
 }
 
 /** 从同一 schema 生成静态声明；校验仍由运行时执行，数值与长度限制保留在描述中。 */
@@ -211,20 +207,4 @@ export function validateOperationSchema(
   for (const field of Object.values(schema.definitions ?? {})) visit(field)
   if (isObject(schema.additionalProperties)) visit(schema.additionalProperties)
   for (const branch of schema.anyOf ?? []) visit(branch)
-}
-
-/** 只结束观察方的等待；底层任务和资源仍由生命周期持有者收束，迟到结果不能恢复写入资格。 */
-export async function awaitOperationRead<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted()
-  let cancel: () => void = () => {}
-  const aborted = new Promise<never>((_resolve, reject) => {
-    cancel = () => reject(signal.reason ?? new AppError('CANCELLED', '操作等待已取消'))
-    signal.addEventListener('abort', cancel, { once: true })
-    if (signal.aborted) cancel()
-  })
-  try {
-    return await Promise.race([pending, aborted])
-  } finally {
-    signal.removeEventListener('abort', cancel)
-  }
 }

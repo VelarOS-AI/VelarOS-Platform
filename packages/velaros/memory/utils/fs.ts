@@ -1,30 +1,10 @@
 /** 磁盘上的几个小动作：原子写、新建但不覆盖、列目录与读小文件、删文件；「不存在」按正常结果交回，别的错照常抛。 */
 
 import { isUtf8 } from 'node:buffer'
-import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 
 import { Log, readErrnoCode } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
-
-/** 原子地写一个文件：先写同目录的临时文件再改名，读的人要么看到旧的、要么看到新的，看不到半截。 */
-export async function writeFileAtomically(
-  path: string,
-  content: string,
-  signal?: AbortSignal
-): Promise<void> {
-  const temporary = `${path}.${randomUUID()}.tmp`
-  try {
-    signal?.throwIfAborted()
-    await writeFile(temporary, content, 'utf8')
-    signal?.throwIfAborted()
-    await rename(temporary, path)
-  } finally {
-    await rm(temporary, { force: true }).catch((error: unknown) => {
-      Log.tag('MemoryFile').warn('temporary cleanup failed', { error })
-    })
-  }
-}
 
 /** 新建一个文件写进内容；已经有了就不动。 */
 export async function writeFileIfMissing(path: string, content: string): Promise<void> {

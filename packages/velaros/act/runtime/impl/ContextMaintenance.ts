@@ -1,7 +1,7 @@
 import type { ContextContent, ContextRecord, ContextRef, ContextStorage } from '@velaros-ai/context'
 import { createContextReference } from '@velaros-ai/context'
 import { createContextRuntime } from '@velaros-ai/context'
-import { Log } from '@velaros-ai/core'
+import { Log, waitWithSignal } from '@velaros-ai/core'
 import { isUndefined, toNullable } from '@velaros-ai/core'
 import { isArray, isEmpty, isString } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
@@ -46,7 +46,6 @@ import {
   contextMaterialPrompt,
 } from '../utils/context-materials.js'
 import { memoryReference } from '../utils/context-memory.js'
-import { awaitModelPreparation } from '../utils/model-budget.js'
 import { prompt } from '../utils/prompts.generated.js'
 import { ActRuntimeTuning } from '../utils/tuning.js'
 
@@ -390,7 +389,7 @@ export class ContextMaintenance implements ContextMaintenanceApi {
         snapshot: isEmpty(history) ? snapshot : undefined,
         material,
       })
-      const compiled = await awaitModelPreparation(
+      const compiled = await waitWithSignal(
         createProviderRequestCompiler().compileModelTurn(
           {
             promptLanguage: this.dependencies.promptLanguage,

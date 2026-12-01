@@ -1,10 +1,3 @@
-import { Log } from '@velaros-ai/core/logger'
-import { CoreTuning } from '../tuning.js'
-import type {
-  AtomicTextFileWriteOptions,
-  AtomicJsonFileWriteOptions,
-  AtomicFileWriteContent,
-} from '../../types/file-persistence.js'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -20,9 +13,18 @@ import {
 import { type FileHandle, link, mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-import { isUndefined } from '../data/typeGuards.js'
-
+import { Log } from '@velaros-ai/core/logger'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
+
+import type {
+  AtomicFileWriteContent,
+  AtomicFileWriteOptions,
+  AtomicJsonFileWriteOptions,
+  AtomicTextFileWriteOptions,
+} from '../../types/file-persistence.js'
+import { readErrnoCode } from '../data/errors.js'
+import { isUndefined } from '../data/typeGuards.js'
+import { CoreTuning } from '../tuning.js'
 
 const log = Log.tag('FilePersistence')
 const DefaultEncoding: BufferEncoding = 'utf-8'
@@ -42,13 +44,18 @@ function createAtomicTempPath(filePath: string): string {
 }
 
 /** Windows 共享读取或文件扫描可能短暂占用目标；只重试原子替换，不删除正式文件或重写临时正文。 */
-async function publishAtomicFile(tmpPath: string, filePath: string): Promise<void> {
+async function publishAtomicFile(
+  tmpPath: string,
+  filePath: string,
+  signal?: AbortSignal
+): Promise<void> {
   for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted()
     try {
       await rename(tmpPath, filePath)
       return
     } catch (error) {
-      const code = (error as Nullable<NodeJS.ErrnoException>)?.code
+      const code = readErrnoCode(error)
       const delay = WindowsRenameRetryDelaysMs[attempt]
       if (
         process.platform !== 'win32' ||
@@ -68,13 +75,16 @@ async function publishAtomicFile(tmpPath: string, filePath: string): Promise<voi
 async function writeFileAtomically(
   filePath: string,
   content: AtomicFileWriteContent,
-  options: AtomicTextFileWriteOptions = {}
+  options: AtomicFileWriteOptions = {}
 ): Promise<void> {
+  const { signal } = options
+  signal?.throwIfAborted()
   await mkdir(dirname(filePath), { recursive: true })
+  signal?.throwIfAborted()
   const tmpPath = createAtomicTempPath(filePath)
   try {
     await writeFile(tmpPath, content, toWriteFileOptions(options))
-    await publishAtomicFile(tmpPath, filePath)
+    await publishAtomicFile(tmpPath, filePath, signal)
   } catch (error) {
     await rm(tmpPath, { force: true }).catch((cleanupError) => {
       log.warn('原子写入失败后清理临时文件失败', {

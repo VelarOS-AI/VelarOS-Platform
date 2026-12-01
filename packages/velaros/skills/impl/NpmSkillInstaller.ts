@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { isObject } from '@velaros-ai/core'
+import { readErrnoCode } from '@velaros-ai/core'
 
 import type { NpmClientApi } from '../../execution/index.js'
 import { createNpmClient } from '../../execution/local.js'
@@ -29,7 +29,7 @@ class NpmSkillInstaller implements SkillDependencyInstaller {
     try {
       await stat(join(directory, 'package-lock.json'))
     } catch (error) {
-      if (!isObject(error) || !('code' in error) || error.code !== 'ENOENT') throw error
+      if (readErrnoCode(error) !== 'ENOENT') throw error
       locked = false
     }
     if (locked) await this.npm.restore(directory, allowScripts, signal)

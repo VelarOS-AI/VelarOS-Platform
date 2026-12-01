@@ -83,4 +83,6 @@ Result.match(saved, {
 - `code` 是开放字符串：`ErrorCode` 列出通用码（`VALIDATION`、`NOT_FOUND`、`CONFLICT`、`CANCELLED`、`LIMIT` 等），领域码写在各包自己的常量表里；判断失败看 `code`，不看文字。
 - 错误过 IPC 只带 `code`、`message`、`context`（`toJSON` / `AppError.fromJSON`，`Result` 就是这么传的）；`withFields` 挂的字段和 `cause` 过不去，要过边界的细节放进 `context`。
 - `AppError.from` 按名称把标准 `AbortError`、`TimeoutError` 分别归为 `CANCELLED`、`TIMEOUT`。传给 `Result` 后接收端可按这两个错误码分支。
+- `waitWithSignal(work, signal)` 以信号原因为由结束已开始工作的等待，底层资源由调用方管理。`sha256Hex(text)` 在 Web Crypto 环境下返回 UTF-8 文本的完整 SHA-256 小写十六进制摘要。
+- `writeFileAtomically(path, content, { signal })` 在原子改名前检查取消。已经成功改名的写入照常完成。
 - 只收无领域语义、至少被两个不相邻领域复用的原语，`check:core-semantic-vocabulary` 拦领域词回流；有领域语义的放回拥有它的包。

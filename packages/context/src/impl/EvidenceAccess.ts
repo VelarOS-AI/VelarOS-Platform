@@ -1,4 +1,4 @@
-import { isBoolean, isString } from '@velaros-ai/core'
+import { isBoolean, isString, waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import type { ContextSourcePort } from '../contract/requires.js'
@@ -13,7 +13,7 @@ import type {
   ContextViewForm,
 } from '../types/context.js'
 import { contextFailure } from '../utils/state.js'
-import { awaitContextOperation, contextHash } from '../utils/view.js'
+import { contextHash } from '../utils/view.js'
 
 /** 共用的真实来源访问器，不接收模型编造的正文。 */
 export interface EvidenceAccessApi {
@@ -72,10 +72,7 @@ class EvidenceAccess implements EvidenceAccessApi {
     signal.throwIfAborted()
     if (
       target.kind !== 'resource' ||
-      !(await awaitContextOperation(
-        this.source(target.sourceId).authorize(scope, target, signal),
-        signal
-      ))
+      !(await waitWithSignal(this.source(target.sourceId).authorize(scope, target, signal), signal))
     )
       throw contextFailure('DENIED', '目标不在授权来源内')
   }
@@ -88,7 +85,7 @@ class EvidenceAccess implements EvidenceAccessApi {
   ) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw contextFailure('SOURCE_LIMIT', '检索数量无效')
-    const hits = await awaitContextOperation(
+    const hits = await waitWithSignal(
       this.source(sourceId).search(scope, query, limit, signal),
       signal
     )
@@ -120,7 +117,7 @@ class EvidenceAccess implements EvidenceAccessApi {
     const source = this.source(target.sourceId)
     if (time.kind === 'snapshot' && !source.capabilities.snapshot)
       throw contextFailure('UNSUPPORTED_TIME', '来源不支持快照')
-    const result = await awaitContextOperation(
+    const result = await waitWithSignal(
       source.read(scope, target, form, time, maxBytes, signal),
       signal
     )
@@ -155,7 +152,7 @@ class EvidenceAccess implements EvidenceAccessApi {
       { kind: 'resource', sourceId: stamp.sourceId, resourceId: stamp.resourceId },
       signal
     )
-    return awaitContextOperation(this.source(stamp.sourceId).validate(scope, stamp, signal), signal)
+    return waitWithSignal(this.source(stamp.sourceId).validate(scope, stamp, signal), signal)
   }
 }
 /** 装配唯一的来源读取规则。 */

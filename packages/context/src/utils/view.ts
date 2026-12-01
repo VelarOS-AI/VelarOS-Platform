@@ -1,4 +1,4 @@
-import { isArray } from '@velaros-ai/core'
+import { isArray, sha256Hex } from '@velaros-ai/core'
 
 import { DefaultContextViewLimits } from '../contract/constants.js'
 import type {
@@ -25,8 +25,7 @@ export function resolveViewLimits(input: Partial<ContextViewLimits> = {}): Conte
 
 /** 内容指纹使用平台 WebCrypto，浏览器入口不依赖 Node。 */
 export async function contextHash(text: string): Promise<string> {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  return [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, '0')).join('')
+  return sha256Hex(text)
 }
 
 /** 构造缺口而不是伪造证据或静默满足请求。 */
@@ -74,22 +73,4 @@ export function readContextTask(stored: ContextTaskState): ContextTaskState {
       throw contextFailure('TASK_STATE', '任务用量无效')
   checkModelBudget(value)
   return value
-}
-
-/** 有界等待适配器；迟到结果不能越过取消边界发布。 */
-export async function awaitContextOperation<T>(
-  pending: Promise<T>,
-  signal: AbortSignal
-): Promise<T> {
-  let cancel: () => void = () => {}
-  const aborted = new Promise<never>((_resolve, reject) => {
-    cancel = () => reject(signal.reason ?? contextFailure('CANCELLED', '上下文读取已取消'))
-    signal.addEventListener('abort', cancel, { once: true })
-    if (signal.aborted) cancel()
-  })
-  try {
-    return await Promise.race([pending, aborted])
-  } finally {
-    signal.removeEventListener('abort', cancel)
-  }
 }

@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto'
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 
-import { stringifyPretty } from '@velaros-ai/core'
+import { writeJsonFileAtomically } from '@velaros-ai/core/utils/FilePersistence'
 
 import { KernelFileModes } from '../contract/constants'
 
@@ -33,12 +32,5 @@ export async function writeJsonFileAtomic(
   value: unknown,
   mode: number = KernelFileModes.privateFile
 ): Promise<void> {
-  const temporaryPath = `${path}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporaryPath, `${stringifyPretty(value)}\n`, { encoding: 'utf8', mode })
-    await rename(temporaryPath, path)
-  } catch (error) {
-    await rm(temporaryPath, { force: true })
-    throw error
-  }
+  await writeJsonFileAtomically(path, value, { space: 2, trailingNewline: true, mode })
 }

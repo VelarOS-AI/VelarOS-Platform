@@ -7,6 +7,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { isPresent } from '@velaros-ai/core'
+import { writeFileAtomically } from '@velaros-ai/core/utils/FilePersistence'
 
 import type { MemoryScopePort } from '../contract/requires.js'
 import type {
@@ -30,7 +31,6 @@ import {
   readTextIfExists,
   removeFileIfExists,
   withMemoryWriteLock,
-  writeFileAtomically,
   writeFileIfMissing,
 } from '../utils/fs.js'
 import { removeInput, saveInput } from '../utils/input.js'
@@ -69,7 +69,7 @@ export class MemoryScope implements MemoryScopeApi {
         signal?.throwIfAborted()
         await writeFileIfMissing(join(this.directory, ScopeRecordFileName), this.scope)
         const raw = serializeMemoryFile({ ...entry, tags }, new Date().toISOString())
-        await writeFileAtomically(path, raw, signal)
+        await writeFileAtomically(path, raw, { signal })
         return { id: entry.id, created: !isPresent(previous), revision: memoryRevision(raw) }
       },
       signal

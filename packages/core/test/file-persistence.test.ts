@@ -130,6 +130,29 @@ test('failed atomic publication preserves the old file and removes only its stag
   }
 })
 
+test('cancellation after staging an atomic write preserves the previous file', async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'velaros-atomic-cancelled-'))
+  const file = join(dir, 'state.json')
+  const controller = new AbortController()
+  const reason = new Error('cancel publication')
+  const write = fs.writeFile
+  await write(file, 'prior')
+  const stagedWrite = spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
+    await write(...args)
+    controller.abort(reason)
+  })
+  try {
+    await expect(
+      writeFileAtomically(file, 'refreshed', { signal: controller.signal })
+    ).rejects.toBe(reason)
+    expect(await fs.readFile(file, 'utf8')).toBe('prior')
+    expect(await fs.readdir(dir)).toEqual(['state.json'])
+  } finally {
+    stagedWrite.mockRestore()
+    await removeScratch(dir)
+  }
+})
+
 test.skipIf(process.platform !== 'win32')(
   'persistent Windows locks exhaust a bounded retry budget and preserve the previous value',
   async () => {

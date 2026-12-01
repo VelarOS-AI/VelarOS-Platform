@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import type { ContextContent, ContextRef, ContextState, ContextStorage } from '@velaros-ai/context'
 import { createContextRuntime, createContextView } from '@velaros-ai/context'
-import { isFalse, isUndefined, toNullable } from '@velaros-ai/core'
+import { isFalse, isUndefined, toNullable, waitWithSignal } from '@velaros-ai/core'
 import { isArray, isBoolean, isEmpty, isString } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { ModelImage } from '@velaros-ai/kernel'
@@ -20,7 +20,6 @@ import { ContextPatchStore } from '../../runtime/impl/ContextPatchStore.js'
 import { ProgramContext } from '../../runtime/impl/ProgramContext.js'
 import { RecentContext } from '../../runtime/impl/RecentContext.js'
 import { memoryMaterialKind, memoryReference } from '../../runtime/utils/context-memory.js'
-import { awaitModelPreparation } from '../../runtime/utils/model-budget.js'
 import { ContextPatchLimits } from '../contract/constants.js'
 import type { ContextCandidateValidator } from '../contract/requires.js'
 import type {
@@ -893,7 +892,7 @@ export class ContextMaintenanceState implements ContextMaintenanceStateApi {
             throw new AppError('NOT_FOUND', '整理候选丢失任务目标')
           try {
             if (this.preview)
-              await awaitModelPreparation(this.preview.validateCandidate(candidate, signal), signal)
+              await waitWithSignal(this.preview.validateCandidate(candidate, signal), signal)
             break
           } catch (error) {
             const recoveryChars = this.preview?.recoveryChars ?? VelarosRunLimits.recoveryChars

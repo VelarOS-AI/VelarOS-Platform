@@ -1,5 +1,5 @@
 import type { ContextCompletionResult } from '@velaros-ai/context'
-import { isNull, optionalWhen } from '@velaros-ai/core'
+import { isNull, optionalWhen, waitWithSignal } from '@velaros-ai/core'
 import { Log } from '@velaros-ai/core'
 import { isFalse, isUndefined } from '@velaros-ai/core'
 import { isEmpty, isObject, isString } from '@velaros-ai/core'
@@ -30,7 +30,7 @@ import type {
 import type { ActRequestPrefix } from '../types/runtime.js'
 import { sessionCacheKey } from '../utils/cache-key.js'
 import { framedRequest, remainingFrameImages, requestChars } from '../utils/frame-prompt.js'
-import { boundedModelOperation, boundedModelStream } from '../utils/model-stream.js'
+import { boundedModelStream } from '../utils/model-stream.js'
 import { prompt } from '../utils/prompts.generated.js'
 import { AgentTuning, ContextPlanTuning } from '../utils/tuning.js'
 
@@ -110,7 +110,7 @@ export class ActLoop implements ActLoopApi {
       ? AbortSignal.any([signal, this.controller.signal])
       : signal
     validationSignal.throwIfAborted()
-    const compiled = await boundedModelOperation(
+    const compiled = await waitWithSignal(
       this.compiler.compileModelTurn(
         request,
         this.options.model,
@@ -242,10 +242,7 @@ export class ActLoop implements ActLoopApi {
         let frame: Nullable<ActComposedFrame> = null
         for (let refresh = 0; refresh < 3; refresh++)
           try {
-            frame = await boundedModelOperation(
-              this.frame(controller.signal, decoder),
-              controller.signal
-            )
+            frame = await waitWithSignal(this.frame(controller.signal, decoder), controller.signal)
             break
           } catch (error) {
             if (!controller.signal.aborted && this.options.control?.pending()) continue turns
@@ -678,7 +675,7 @@ export class ActLoop implements ActLoopApi {
               )
               yield { type: 'error', runId, message: `协议未通过，正在修复：${message}` }
               protocolRepair = true
-              compiled = await boundedModelOperation(
+              compiled = await waitWithSignal(
                 this.compiler.compileModelTurn(
                   {
                     ...frame.request,

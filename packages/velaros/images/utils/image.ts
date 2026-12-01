@@ -2,7 +2,7 @@
 
 import { stat } from 'node:fs/promises'
 
-import { isPlainObject, isString } from '@velaros-ai/core'
+import { readErrnoCode } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { textFileIo } from '@velaros-ai/core/text-files'
 import { TextFileErrorCodes } from '@velaros-ai/core/text-files/contracts'
@@ -27,11 +27,6 @@ export function detectMediaType(buffer: Buffer): Nullable<ImageMediaType> {
   return null
 }
 
-/** 读出 Node 文件系统错误的错误码字符串，如 ENOENT；认不出返回 null。 */
-function errnoOf(error: unknown): Nullable<string> {
-  return isPlainObject(error) && isString(error.code) ? error.code : null
-}
-
 /**
  * 把读图时的失败翻成通用码，说明里只用给模型看的写法：路径上某一段不是目录（ENOTDIR）也算找不到，
  * 链接绕圈、名字太长算路径不对；有界读报的文件变大、不是普通文件（读的途中被换掉了）也翻成 VALIDATION。认不出的系统错误按 PLATFORM 说清楚，不把英文原文和绝对路径漏给模型。
@@ -49,7 +44,8 @@ function readFailure(error: unknown, shown: string): AppError {
       return new AppError('VALIDATION', `图片文件在读取期间发生变化：${shown}；请重试查看`)
     return error
   }
-  switch (errnoOf(error)) {
+  const code = readErrnoCode(error)
+  switch (code) {
     case 'ENOENT':
     case 'ENOTDIR':
       return new AppError('NOT_FOUND', `文件不存在：${shown}`)
@@ -60,7 +56,7 @@ function readFailure(error: unknown, shown: string): AppError {
     case 'ENAMETOOLONG':
       return new AppError('VALIDATION', `路径不对（符号链接绕成了圈，或者名字太长）：${shown}`)
     default:
-      return new AppError('PLATFORM', `读不了这个文件：${shown}（${errnoOf(error) ?? '未知错误'}）`)
+      return new AppError('PLATFORM', `读不了这个文件：${shown}（${code ?? '未知错误'}）`)
   }
 }
 

@@ -5,7 +5,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { resolve } from 'node:path'
 
-import { isObject } from '@velaros-ai/core'
+import { readErrnoCode } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { currentPlatform } from '@velaros-ai/core/platform'
 import { resolveRealPath } from '@velaros-ai/core/utils/RealPath'
@@ -142,7 +142,7 @@ export async function readResolvedFile(
 
 /** 是不是「文件或目录不存在」（ENOENT）的错误。 */
 export function isMissingFileError(error: unknown): boolean {
-  return isObject(error) && (error as { code?: unknown }).code === 'ENOENT'
+  return readErrnoCode(error) === 'ENOENT'
 }
 
 /** 确保工作区根目录存在，返回它的真实路径。 */

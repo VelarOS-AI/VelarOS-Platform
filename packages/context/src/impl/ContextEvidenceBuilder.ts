@@ -1,4 +1,4 @@
-import { Log, toOptional } from '@velaros-ai/core'
+import { Log, toOptional, waitWithSignal } from '@velaros-ai/core'
 import { isFalse } from '@velaros-ai/core'
 import { isEmpty } from '@velaros-ai/core'
 
@@ -24,7 +24,7 @@ import type {
 } from '../types/context.js'
 import { contextProgress } from '../utils/progress.js'
 import { contextFailure, sameContextRef } from '../utils/state.js'
-import { awaitContextOperation, contextGap, contextHash, resolveViewLimits } from '../utils/view.js'
+import { contextGap, contextHash, resolveViewLimits } from '../utils/view.js'
 
 import { createEvidenceAccess } from './EvidenceAccess.js'
 
@@ -161,7 +161,7 @@ export class ContextEvidenceBuilder implements ContextEvidenceBuilderApi {
       if (++budget.searches > this.limits.searchCalls)
         throw contextFailure('SEARCH_LIMIT', '只读检索预算耗尽')
       metrics.searches++
-      const hits = await awaitContextOperation(
+      const hits = await waitWithSignal(
         source.search(
           scope,
           query,
@@ -262,7 +262,7 @@ export class ContextEvidenceBuilder implements ContextEvidenceBuilderApi {
           )
             break
           if (
-            (await awaitContextOperation(
+            (await waitWithSignal(
               this.source(read.stamp.sourceId).validate(scope, read.stamp, signal),
               signal
             )) === 'current'
@@ -385,7 +385,7 @@ export class ContextEvidenceBuilder implements ContextEvidenceBuilderApi {
       if (evidence.hash !== (await contextHash(evidence.body))) return false
       if (
         evidence.target.kind === 'resource' &&
-        !(await awaitContextOperation(
+        !(await waitWithSignal(
           this.source(evidence.target.sourceId).authorize(view.scope, evidence.target, signal),
           signal
         ))
@@ -395,7 +395,7 @@ export class ContextEvidenceBuilder implements ContextEvidenceBuilderApi {
         if (stamp.sourceId === 'artifact') continue
         const source = this.source(stamp.sourceId)
         if (
-          !(await awaitContextOperation(
+          !(await waitWithSignal(
             source.authorize(
               view.scope,
               { kind: 'resource', sourceId: stamp.sourceId, resourceId: stamp.resourceId },
@@ -408,8 +408,7 @@ export class ContextEvidenceBuilder implements ContextEvidenceBuilderApi {
         if (
           evidence.freshness !== 'historical' &&
           stamp.consistency === 'revision-checkable' &&
-          (await awaitContextOperation(source.validate(view.scope, stamp, signal), signal)) !==
-            'current'
+          (await waitWithSignal(source.validate(view.scope, stamp, signal), signal)) !== 'current'
         )
           return false
       }
@@ -437,10 +436,7 @@ export class ContextEvidenceBuilder implements ContextEvidenceBuilderApi {
       )
         throw contextFailure('SCOPE_MISMATCH', '引用不在当前任务中')
     } else if (
-      !(await awaitContextOperation(
-        this.source(target.sourceId).authorize(scope, target, signal),
-        signal
-      ))
+      !(await waitWithSignal(this.source(target.sourceId).authorize(scope, target, signal), signal))
     )
       throw contextFailure('DENIED', '目标不在当前来源范围内')
   }
@@ -464,7 +460,7 @@ export class ContextEvidenceBuilder implements ContextEvidenceBuilderApi {
         if (stamp.sourceId === 'artifact') continue
         const source = this.source(stamp.sourceId)
         if (
-          !(await awaitContextOperation(
+          !(await waitWithSignal(
             source.authorize(
               scope,
               { kind: 'resource', sourceId: stamp.sourceId, resourceId: stamp.resourceId },
@@ -473,8 +469,7 @@ export class ContextEvidenceBuilder implements ContextEvidenceBuilderApi {
             signal
           )) ||
           (stamp.consistency === 'revision-checkable' &&
-            (await awaitContextOperation(source.validate(scope, stamp, signal), signal)) !==
-              'current')
+            (await waitWithSignal(source.validate(scope, stamp, signal), signal)) !== 'current')
         )
           throw contextFailure('STALE_DEPENDENCY', '模型材料引用的来源版本或范围已失效')
       }

@@ -7,7 +7,7 @@ import { constants } from 'node:fs'
 import { type FileHandle, link, lstat, open, realpath, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { isFalse, isPlainObject, isPresent, isString, isUndefined } from '@velaros-ai/core'
+import { isFalse, isPresent, isUndefined, readErrnoCode } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { TextFileErrorCodes } from '../contract/constants.js'
@@ -15,11 +15,6 @@ import type { ExpectedBytes } from '../types/text-files.js'
 
 /** 原子替换在写前、改名前核对原字节对不上时的说明。 */
 const WriteMismatchMessage = '字节写入前检测到外部修改。'
-
-/** 读出文件系统错误的 errno 码（如 ENOENT）；不是这类错误返回 null。 */
-export function errnoOf(error: unknown): Nullable<string> {
-  return isPlainObject(error) && isString(error.code) ? error.code : null
-}
 
 /** 权限位是不是 0 到 0777 之间的整数。 */
 function isPermissionBits(mode: number): boolean {
@@ -57,7 +52,7 @@ export async function readBoundedBytes(
   maxBytes: number
 ): Promise<Buffer | undefined> {
   const handle = await openRegularFile(path).catch((error: unknown) => {
-    if (errnoOf(error) === 'ENOENT') return undefined
+    if (readErrnoCode(error) === 'ENOENT') return undefined
     throw error
   })
   if (!handle) return undefined
@@ -155,7 +150,7 @@ export async function replaceFileAtomically(
       { path, mode: options.mode }
     )
   const entry = await lstat(path).catch((error: unknown) => {
-    if (errnoOf(error) === 'ENOENT') return undefined
+    if (readErrnoCode(error) === 'ENOENT') return undefined
     throw error
   })
   const target = entry?.isSymbolicLink() ? await realpath(path) : path
@@ -189,7 +184,7 @@ export async function replaceFileAtomically(
       try {
         await link(temporary, target)
       } catch (error) {
-        if (errnoOf(error) === 'EEXIST')
+        if (readErrnoCode(error) === 'EEXIST')
           throw new AppError(TextFileErrorCodes.externalEdit, WriteMismatchMessage, error, { path })
         throw error
       }

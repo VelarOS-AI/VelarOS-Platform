@@ -4,6 +4,8 @@
  * 宿主交回什么就原样交回什么；宿主拒绝时的错误原样抛出。取消信号交给宿主，同时本单元一触发就不再等。
  */
 
+import { waitWithSignal } from '@velaros-ai/core'
+
 import type { SessionsOperationContext } from '../contract/requires.js'
 import type {
   SessionAnswer,
@@ -12,7 +14,6 @@ import type {
   SessionTellInput,
   SessionTold,
 } from '../types/sessions.js'
-import { untilAborted } from '../utils/abort.js'
 import { askRequest, tellRequest } from '../utils/input.js'
 
 /**
@@ -46,19 +47,19 @@ export interface SessionsOperationsApi {
 export class SessionsOperations implements SessionsOperationsApi {
   public async list(ctx: SessionsOperationContext): Promise<SessionPeer[]> {
     ctx.abortSignal.throwIfAborted()
-    return untilAborted(ctx.sessions.list(), ctx.abortSignal)
+    return waitWithSignal(ctx.sessions.list(), ctx.abortSignal)
   }
 
   public async ask(input: SessionAskInput, ctx: SessionsOperationContext): Promise<SessionAnswer> {
     ctx.abortSignal.throwIfAborted()
     const request = askRequest(input)
-    return untilAborted(ctx.sessions.ask(request, ctx.abortSignal), ctx.abortSignal)
+    return waitWithSignal(ctx.sessions.ask(request, ctx.abortSignal), ctx.abortSignal)
   }
 
   public async tell(input: SessionTellInput, ctx: SessionsOperationContext): Promise<SessionTold> {
     ctx.abortSignal.throwIfAborted()
     const request = tellRequest(input)
-    return untilAborted(ctx.sessions.tell(request, ctx.abortSignal), ctx.abortSignal)
+    return waitWithSignal(ctx.sessions.tell(request, ctx.abortSignal), ctx.abortSignal)
   }
 }
 

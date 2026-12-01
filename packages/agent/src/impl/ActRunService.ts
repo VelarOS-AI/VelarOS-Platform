@@ -1,5 +1,5 @@
 import { createContextReference } from '@velaros-ai/context'
-import { Log } from '@velaros-ai/core'
+import { Log, waitWithSignal } from '@velaros-ai/core'
 import { isEmpty, isNull, isString } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { ModelTurnRequest } from '@velaros-ai/kernel'
@@ -14,7 +14,6 @@ import type {
   ActRunSnapshot,
 } from '../types/act.js'
 import type { ActPendingInteraction, ActRequestPrefix } from '../types/runtime.js'
-import { boundedModelOperation } from '../utils/model-stream.js'
 import { prompt } from '../utils/prompts.generated.js'
 import { AgentTuning } from '../utils/tuning.js'
 
@@ -288,7 +287,7 @@ class ActRunService implements ActRunServiceApi {
       throw new AppError('UNAVAILABLE', '交互需要活动运行')
     const requestSignal = AbortSignal.any([signal, controller.signal])
     requestSignal.throwIfAborted()
-    const ref = await boundedModelOperation(
+    const ref = await waitWithSignal(
       createContextReference(this.options.storage, this.options.sessionId),
       requestSignal
     )
@@ -315,7 +314,7 @@ class ActRunService implements ActRunServiceApi {
       reject = no
     })
     this.pending.set(request.id, { request, resolve, reject })
-    const waiting = boundedModelOperation(value, requestSignal)
+    const waiting = waitWithSignal(value, requestSignal)
     void waiting.catch(() => {
       Log.tag('ActRuntime').debug('ActRunService 已进入异常处理或降级分支')
     })

@@ -29,13 +29,7 @@ import {
   ReadableTextScript,
   SettleProbeScript,
 } from '../utils/page-scripts'
-import {
-  closePage,
-  closeWhenOpened,
-  isPdfDocument,
-  isPlainTextDocument,
-  untilAborted,
-} from '../utils/pages'
+import { closePage, closeWhenOpened, isPdfDocument, isPlainTextDocument } from '../utils/pages'
 import { readableScanOf, searchScanOf, settleProbeOf } from '../utils/scans'
 import { durationText, plainText, readableText, textSlice } from '../utils/text'
 import { WebTuning } from '../utils/tuning'
@@ -387,27 +381,6 @@ describe('页面脚本', () => {
 })
 
 describe('和宿主的页面打交道', () => {
-  test('撒手：先到的赢；被撒手的那件事后来失败也没人漏接', async () => {
-    expect(await untilAborted(Promise.resolve(7), new AbortController().signal)).toBe(7)
-    const controller = new AbortController()
-    let fail = (_: unknown): void => {}
-    const work = new Promise<number>((_, reject) => {
-      fail = reject
-    })
-    const pending = untilAborted(work, controller.signal)
-    controller.abort(new AppError('ABORTED', '撒手'))
-    expect(await pending.catch((error: unknown) => AppError.from(error).message)).toBe('撒手')
-    fail(new AppError('NETWORK', '后来才失败'))
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    const already = new AbortController()
-    already.abort(new AppError('ABORTED', '早就停了'))
-    expect(
-      await untilAborted(Promise.resolve(1), already.signal).catch(
-        (error: unknown) => AppError.from(error).message
-      )
-    ).toBe('早就停了')
-  })
-
   test('关页面：宿主的 close 抛了也不往外抛；晚开出来的页面关掉，开失败了什么也不做', async () => {
     const page: WebPage = {
       load: async () => {},

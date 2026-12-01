@@ -1,3 +1,9 @@
+export type {
+  AtomicFileWriteContent,
+  AtomicFileWriteOptions,
+  AtomicJsonFileWriteOptions,
+  AtomicTextFileWriteOptions,
+} from '../types/file-persistence.js'
 export {
   writeFileAtomically,
   writeFileAtomicallySync,
@@ -8,8 +14,3 @@ export {
   writeTextFileAtomically,
   writeTextFileAtomicallySync,
 } from './io/FilePersistence.js'
-export type {
-  AtomicFileWriteContent,
-  AtomicJsonFileWriteOptions,
-  AtomicTextFileWriteOptions,
-} from '../types/file-persistence.js'

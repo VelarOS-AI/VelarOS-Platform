@@ -19,24 +19,6 @@ function checkUsage(delta: Extract<ModelTurnDelta, { type: 'usage' }>): void {
     throw new AppError('PROTOCOL', '模型用量不符合实际计数契约')
 }
 
-/** 模型准备阶段也服从运行期限，驱动估算不能无限阻塞取消。 */
-export async function boundedModelOperation<T>(
-  pending: Promise<T>,
-  signal: AbortSignal
-): Promise<T> {
-  let cancel: () => void = () => {}
-  const aborted = new Promise<never>((_resolve, reject) => {
-    cancel = () => reject(signal.reason ?? new AppError('CANCELLED', '模型准备已取消'))
-    signal.addEventListener('abort', cancel, { once: true })
-    if (signal.aborted) cancel()
-  })
-  try {
-    return await Promise.race([pending, aborted])
-  } finally {
-    signal.removeEventListener('abort', cancel)
-  }
-}
-
 /** 即使驱动没有及时响应取消，也不允许迟到的响应进入任务状态。 */
 export async function* boundedModelStream(
   driver: ModelDriver,

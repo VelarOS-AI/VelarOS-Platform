@@ -13,6 +13,7 @@ import {
   isString,
   Log,
   toNullable,
+  waitWithSignal,
 } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
@@ -65,7 +66,6 @@ import {
   isNavigating,
   isPdfDocument,
   isPlainTextDocument,
-  untilAborted,
 } from '../utils/pages.js'
 import { readableScanOf, searchScanOf, settleProbeOf } from '../utils/scans.js'
 import { durationText, plainText, readableText, textSlice } from '../utils/text.js'
@@ -166,14 +166,14 @@ export class WebOperations implements WebOperationsApi {
     const signal = AbortSignal.any([ctx.abortSignal, deadline])
     let label = '搜索接口'
     try {
-      const connection = await untilAborted(Promise.resolve(ctx.web.searchApi()), signal)
+      const connection = await waitWithSignal(Promise.resolve(ctx.web.searchApi()), signal)
       if (!connection) return null
       const { provider, apiKey } = connection
       const isTavily = provider === 'tavily'
       if (isTavily) label = 'Tavily'
       const endpoint = isTavily ? 'https://api.tavily.com/search' : connection.endpoint
       const fetcher = ctx.web.fetchSearchApi ?? this.fetcher
-      const response = await untilAborted(
+      const response = await waitWithSignal(
         fetcher(endpoint, {
           method: 'POST',
           headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json' },
@@ -200,7 +200,7 @@ export class WebOperations implements WebOperationsApi {
           `${label}请求失败（HTTP ${response.status}）。${hint}。`
         )
       }
-      const payload: unknown = await untilAborted(response.json(), signal)
+      const payload: unknown = await waitWithSignal(response.json(), signal)
       if (!isPlainObject(payload) || !Array.isArray(payload.results))
         throw new AppError(WebErrorCodes.searchFailed, `${label}返回的搜索结果格式不正确。`)
       const hits: WebRawHit[] = []
@@ -452,7 +452,7 @@ export class WebOperations implements WebOperationsApi {
       hits.map(async (hit): Promise<WebRawHit> => {
         if (!needsResolving(hit.href)) return hit
         try {
-          const target = await untilAborted(resolveRedirect(hit.href, signal), signal)
+          const target = await waitWithSignal(resolveRedirect(hit.href, signal), signal)
           const url = isPresent(target) ? httpUrl(target, hit.href) : null
           return url ? { ...hit, href: url.href } : hit
         } catch (error) {
@@ -472,7 +472,7 @@ export class WebOperations implements WebOperationsApi {
     const signal = AbortSignal.any([ctx.abortSignal, deadline])
     const opening = ctx.web.openPage(signal)
     try {
-      return await untilAborted(opening, signal)
+      return await waitWithSignal(opening, signal)
     } catch (error) {
       closeWhenOpened(opening)
       ctx.abortSignal.throwIfAborted()
@@ -507,7 +507,7 @@ export class WebOperations implements WebOperationsApi {
     if (options.stop) sources.push(options.stop)
     const signal = AbortSignal.any(sources)
     try {
-      await untilAborted(page.load(url, signal), signal)
+      await waitWithSignal(page.load(url, signal), signal)
       return { kind: 'loaded' }
     } catch (error) {
       ctx.abortSignal.throwIfAborted()
@@ -531,7 +531,7 @@ export class WebOperations implements WebOperationsApi {
     const deadline = this.clock.timeout(timeoutMs)
     const signal = AbortSignal.any([ctx.abortSignal, deadline])
     try {
-      return await untilAborted(page.evaluate<unknown>(script), signal)
+      return await waitWithSignal(page.evaluate<unknown>(script), signal)
     } catch (error) {
       ctx.abortSignal.throwIfAborted()
       if (deadline.aborted)
@@ -597,6 +597,6 @@ export const webOperations: WebOperationsApi = new WebOperations({
   now: () => Date.now(),
   // 取消时以取消原因失败（TimerScope 自己的取消错误不带原因）；那一小段计时自己走完就散
   sleep: (ms, signal) =>
-    untilAborted(TimerScope.sleep(ms, { label: 'velaros:web.settle' }), signal),
+    waitWithSignal(TimerScope.sleep(ms, { label: 'velaros:web.settle' }), signal),
   timeout: (ms) => AbortSignal.timeout(ms),
 })

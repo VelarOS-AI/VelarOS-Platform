@@ -1,5 +1,5 @@
 /**
- * 和宿主的页面打交道时的两件小事：等一件事时随时能撒手（取消、到点），关页面时不让宿主的错盖掉这次调用的结局。
+ * 宿主页面的生命周期检查与清理。
  */
 
 import { Log } from '@velaros-ai/core'
@@ -8,28 +8,6 @@ import { AppError } from '@velaros-ai/core/error'
 import type { WebPage } from '../contract/requires.js'
 
 const log = Log.tag('velaros:web')
-
-/**
- * 等一件事做完；signal 先触发就不等了，以它的原因失败。
- * 被撒手的那件事之后再成功或失败都没人等了，它的拒绝已经在这里接住，不会变成没人处理的拒绝。
- */
-export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const abandon = (): void => reject(signal.reason)
-    if (signal.aborted) abandon()
-    else signal.addEventListener('abort', abandon, { once: true })
-    work.then(
-      (value) => {
-        signal.removeEventListener('abort', abandon)
-        resolve(value)
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', abandon)
-        reject(error)
-      }
-    )
-  })
-}
 
 /** 关一页：宿主的 close 抛了只记一笔，不让它盖掉这次调用真正的结局。 */
 export function closePage(page: WebPage): void {

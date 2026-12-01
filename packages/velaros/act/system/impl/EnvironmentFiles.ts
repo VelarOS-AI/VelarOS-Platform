@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 
-import { isObject, isPlainObject, isString } from '@velaros-ai/core'
+import { isPlainObject, isString, readErrnoCode } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { writeJsonFileAtomically } from '@velaros-ai/core/utils/FilePersistence'
 
@@ -51,8 +51,7 @@ export class EnvironmentFiles implements EnvironmentFilesApi {
       }
       return index
     } catch (error) {
-      if (isObject(error) && 'code' in error && error.code === 'ENOENT')
-        return { format: 1, revision: 0, entries: [] }
+      if (readErrnoCode(error) === 'ENOENT') return { format: 1, revision: 0, entries: [] }
       throw error
     }
   }

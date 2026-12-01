@@ -1,4 +1,4 @@
-import { isUndefined, toNullable, toOptional } from '@velaros-ai/core'
+import { isUndefined, toNullable, toOptional, waitWithSignal } from '@velaros-ai/core'
 import { isEmpty } from '@velaros-ai/core'
 
 import type {
@@ -30,7 +30,7 @@ import type {
 import type { ContextTaskMutation } from '../types/runtime.js'
 import { updateModelBudget } from '../utils/model-budget.js'
 import { contextFailure, emptyContextMetadata, sameContextRef } from '../utils/state.js'
-import { awaitContextOperation, readContextTask, resolveViewLimits } from '../utils/view.js'
+import { readContextTask, resolveViewLimits } from '../utils/view.js'
 import { checkTaskCapsule, checkViewIntent } from '../utils/view-input.js'
 
 import { ContextEvidenceBuilder } from './ContextEvidenceBuilder.js'
@@ -743,7 +743,7 @@ export class ContextViewSession implements ContextViewApi {
     for (let attempt = 0; attempt < 32; attempt++) {
       signal?.throwIfAborted()
       const prepared = commit
-        ? await awaitContextOperation(commit.prepare(completionSignal), completionSignal)
+        ? await waitWithSignal(commit.prepare(completionSignal), completionSignal)
         : undefined
       const state = (await storage.loadMetadata(sessionId)) ?? emptyContextMetadata()
       if (prepared && prepared.version !== state.version) continue
