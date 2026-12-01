@@ -1130,10 +1130,19 @@ test('INV-17 并发使用多个空间以任务 CAS 合并引用，重复 observe
         })
       ).id
     )
-  const port = new StoreSession('main', f.storage, { scope: 'session:main' })
+  const metadataStorage = new Proxy(f.storage, {
+    get(target, key) {
+      if (key === 'load' || key === 'compareAndSwap')
+        return () => assert.fail('读取或更新空间引用不需要完整任务历史')
+      const value = Reflect.get(target, key)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  const port = new StoreSession('main', metadataStorage, { scope: 'session:main' })
   await port.initialize()
   await Promise.all(ids.map((id) => port.get(id, 'x')))
   assert.deepEqual(new Set((await f.storage.load('main')).task.storeRefs), new Set(ids))
+  assert.equal((await port.list({ active: true })).items.length, ids.length)
   await f.session.observe({
     source: `import {output} from 'velaros';import {store} from 'velaros:system';output(await store.get({store:${JSON.stringify(ids[0])},key:'x'}));`,
   })

@@ -89,7 +89,7 @@ export class EnvironmentFiles implements EnvironmentFilesApi {
   }
 
   public async remove(directory: string, names: readonly string[]): Promise<void> {
-    const manifest = await this.manifest(join(directory, 'package.json'))
+    const { value: manifest } = await this.manifest(join(directory, 'package.json'))
     const dependencies = environmentDependencies(manifest)
     for (const name of names) {
       if (!Object.hasOwn(dependencies, name))
@@ -106,8 +106,12 @@ export class EnvironmentFiles implements EnvironmentFilesApi {
   public async inspect(id: string): Promise<EnvironmentGeneration> {
     const directory = join(this.root, 'revisions', id)
     const realDirectory = await realpath(directory)
-    const manifest = await this.manifest(join(directory, 'package.json'))
-    const lock = await this.manifest(join(directory, 'package-lock.json'))
+    const { value: manifest, bytes: manifestBytes } = await this.manifest(
+      join(directory, 'package.json')
+    )
+    const { value: lock, bytes: lockBytes } = await this.manifest(
+      join(directory, 'package-lock.json')
+    )
     const dependencies = environmentDependencies(manifest)
     if (!isPlainObject(lock.packages) || !isPlainObject(lock.packages['']))
       throw new AppError('VALIDATION', 'npm 没有生成完整锁文件')
@@ -125,7 +129,7 @@ export class EnvironmentFiles implements EnvironmentFilesApi {
       if (!path || path === '..' || path.startsWith(`..${sep}`))
         throw new AppError('PERMISSION', `依赖目录越界：${name}`)
       const packageJson = join(packageRoot, 'package.json')
-      const pkg = await this.manifest(packageJson)
+      const { value: pkg } = await this.manifest(packageJson)
       const locked = lock.packages[`node_modules/${name}`]
       if (
         !isString(pkg.name) ||
@@ -156,10 +160,7 @@ export class EnvironmentFiles implements EnvironmentFilesApi {
         commands,
       })
     }
-    const digest = createHash('sha256')
-      .update(await readFile(join(directory, 'package.json')))
-      .update(await readFile(join(directory, 'package-lock.json')))
-      .digest('hex')
+    const digest = createHash('sha256').update(manifestBytes).update(lockBytes).digest('hex')
     return { id, packages, digest }
   }
 
@@ -172,12 +173,13 @@ export class EnvironmentFiles implements EnvironmentFilesApi {
       throw new AppError('CONFLICT', '已发布的 npm 环境发生变化，请重新安装或回滚')
   }
 
-  private async manifest(path: string): Promise<Record<string, unknown>> {
+  private async manifest(path: string): Promise<{ value: Record<string, unknown>; bytes: Buffer }> {
     const scope = relative(await realpath(this.root), await realpath(path))
     if (scope === '..' || scope.startsWith(`..${sep}`) || isAbsolute(scope))
       throw new AppError('PERMISSION', 'npm 清单路径越界')
-    const value: unknown = JSON.parse(await readFile(path, 'utf8'))
+    const bytes = await readFile(path)
+    const value: unknown = JSON.parse(bytes.toString('utf8'))
     if (!isPlainObject(value)) throw new AppError('VALIDATION', 'npm 清单需要 JSON 对象')
-    return value
+    return { value, bytes }
   }
 }

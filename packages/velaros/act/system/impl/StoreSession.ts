@@ -416,7 +416,7 @@ export class StoreSession implements StoreSessionApi {
     limit: number,
     activeChars: number = StoreProjectionLimits.activeChars
   ): Promise<StoreFrame> {
-    const task = (await this.context.load(this.id))?.task
+    const task = (await this.context.loadMetadata(this.id))?.task
     await this.remember(
       [...this.grants.keys()].filter((id) => !task?.releasedStoreRefs?.includes(id))
     )
@@ -568,7 +568,7 @@ export class StoreSession implements StoreSessionApi {
   private async active(
     entries?: readonly StoreEntry[]
   ): Promise<{ taskId: Nullable<string>; entries: StoreEntry[] }> {
-    const task = (await this.context.load(this.id))?.task
+    const task = (await this.context.loadMetadata(this.id))?.task
     const available = new Map((entries ?? (await this.all())).map((entry) => [entry.id, entry]))
     const ids = [...new Set([...(task?.storeRefs ?? []), ...this.grants.keys()])].filter(
       (id) => !task?.releasedStoreRefs?.includes(id)
@@ -580,7 +580,7 @@ export class StoreSession implements StoreSessionApi {
   }
   private async remember(ids: readonly string[]): Promise<void> {
     if (isEmpty(ids)) return
-    const initial = await this.context.load(this.id)
+    const initial = await this.context.loadMetadata(this.id)
     const taskId = initial?.task?.id
     if (!taskId) return
     if (
@@ -592,7 +592,7 @@ export class StoreSession implements StoreSessionApi {
       return
     const accessible = new Set((await this.all()).map((entry) => entry.id))
     for (let attempt = 0; attempt < 64; attempt++) {
-      const snapshot = attempt ? await this.context.load(this.id) : initial
+      const snapshot = attempt ? await this.context.loadMetadata(this.id) : initial
       if (!snapshot?.task || snapshot.task.id !== taskId) return
       const refs = [...new Set([...ids, ...(snapshot.task.storeRefs ?? [])])].filter((id) =>
         accessible.has(id)
@@ -600,7 +600,7 @@ export class StoreSession implements StoreSessionApi {
       if (JSON.stringify(refs) === JSON.stringify(snapshot.task.storeRefs ?? [])) return
       // 只更新任务附属引用，不改变执行租约、决策版本或用户正文。
       if (
-        await this.context.compareAndSwap(this.id, snapshot.version, {
+        await this.context.compareAndSwapMetadata(this.id, snapshot.version, {
           ...snapshot,
           version: snapshot.version + 1,
           task: {

@@ -170,6 +170,16 @@ async function fixture(t) {
   return { directory, cwd, dataDir, node, registry, options, run, signal: controller.signal }
 }
 
+test('INV-23 空环境可固定执行快照而无需持久租约', async (t) => {
+  const f = await fixture(t)
+  const lease = await f.registry.acquire(f.signal)
+  assert.deepEqual(lease.environment, { id: 'npm:0:empty', packages: [], skills: [] })
+  assert.deepEqual(lease.binDirectories, [])
+  await lease.retain()
+  await lease.release()
+  await assert.rejects(readdir(join(f.options.directory, 'leases')), { code: 'ENOENT' })
+})
+
 test('INV-23 环境 TS 合同、效果、模板与常量一致', async () => {
   await verifyModule(
     { create: () => environmentModule.create({ directory: '/definition-only' }) },

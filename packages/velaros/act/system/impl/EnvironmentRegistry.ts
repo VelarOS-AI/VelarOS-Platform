@@ -219,7 +219,8 @@ class EnvironmentRegistry implements EnvironmentRegistryApi {
       const index = await this.files.readIndex()
       const generation = index.entries.at(-1)?.generation
       signal.throwIfAborted()
-      const lease = await this.createLease(generation ? [generation.id] : [])
+      const generations = generation ? [generation.id] : []
+      const lease = generation ? await this.createLease(generations) : undefined
       return {
         environment: {
           id: `npm:${index.revision}:${generation?.id ?? 'empty'}`,
@@ -233,8 +234,12 @@ class EnvironmentRegistry implements EnvironmentRegistryApi {
         binDirectories: generation
           ? [join(this.directory, 'revisions', generation.id, 'node_modules', '.bin')]
           : [],
-        retain: () => this.retainLease(lease, generation ? [generation.id] : []),
-        release: () => this.releaseLease(lease),
+        retain: async () => {
+          if (lease) await this.retainLease(lease, generations)
+        },
+        release: async () => {
+          if (lease) await this.releaseLease(lease)
+        },
       }
     })
   }
