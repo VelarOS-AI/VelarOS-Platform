@@ -130,6 +130,8 @@ test('INV-4 提问详情只带选项与表单；回答只留下和问题对得�
   assert.equal(interactionDetail({ message: '一句话的问题' }), undefined)
   assert.deepEqual(interactionDetail(choices), { options: choices.options, allowText: true })
   assert.deepEqual(normalizeInteractionAnswer(choices, 'staging 就行'), { text: 'staging 就行' })
+  const fits = '字'.repeat(InteractionLimits.answerChars - 1)
+  assert.deepEqual(normalizeInteractionAnswer(choices, `${fits}📄`), { text: fits })
   assert.deepEqual(
     normalizeInteractionAnswer(choices, {
       choices: ['production', 'staging', 'nope'],

@@ -1,4 +1,5 @@
 import {
+  clampToCodePointBoundary,
   isArray,
   isBoolean,
   isFiniteNumber,
@@ -125,5 +126,5 @@ function readReason(value: Record<string, unknown>): Optional<string> {
 
 /** 回答里的文字按上限截断。 */
 function clip(text: string): string {
-  return text.slice(0, InteractionLimits.answerChars)
+  return text.slice(0, clampToCodePointBoundary(text, InteractionLimits.answerChars))
 }
