@@ -414,4 +414,24 @@ describe('provider credential validation', () => {
     expect(result.message).toContain('超时')
     expect(signal?.aborted).toBe(true)
   })
+
+  test('catalog and credential errors stop at the response body limit', async () => {
+    let cancelled = 0
+    const service = createService(async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(ModelTuning.errors.providerErrorBodyBytes + 1))
+        },
+        cancel() {
+          cancelled++
+        },
+      })
+      return new Response(body, { status: 502 })
+    })
+    const request = { provider: 'openai' as const, apiKey: 'fixture', baseURL: '' }
+
+    expect((await service.listProviderModels(request)).error).toBe('HTTP 502')
+    expect(await service.validateProviderRuntime(request)).toEqual({ ok: false, message: 'HTTP 502' })
+    expect(cancelled).toBe(2)
+  })
 })

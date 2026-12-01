@@ -1,4 +1,4 @@
-import { isPlainObject, isString, Log, optionalWhen } from '@velaros-ai/core'
+import { isPlainObject, isString, Log, optionalWhen, readBoundedBytes } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { ModelTuning } from '../tuning'
@@ -97,6 +97,20 @@ export function readJsonRequestBody<TInit extends object>(
   } catch (error) {
     Log.tag('OpenAIModelAdapter').debug('请求体不是 JSON，按没有请求体处理', { error })
     return undefined
+  }
+}
+
+/** 读取用于结构化诊断的完整错误正文，超过限额时让调用方按空正文处理。 */
+export async function readProviderErrorBody(response: Response, signal?: AbortSignal): Promise<string> {
+  if (!response.body) return ''
+  try {
+    const bytes = await readBoundedBytes(response.body, ModelTuning.errors.providerErrorBodyBytes, {
+      signal,
+    })
+    return new TextDecoder().decode(bytes)
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'LIMIT') return ''
+    throw error
   }
 }
 

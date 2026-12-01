@@ -153,19 +153,18 @@ describe('动态目录与运行时能力快照', () => {
       const fixture = createRuntime(async (_input, init) => {
         const signal = init?.signal
         if (!signal) throw new Error('missing signal')
-        const body = new ReadableStream({
-          start(controller) {
-            signal.addEventListener('abort', () => controller.error(signal.reason), { once: true })
+        const body = new ReadableStream(
+          {
+            start(controller) {
+              signal.addEventListener('abort', () => controller.error(signal.reason), { once: true })
+            },
+            pull() {
+              bodyStarted.resolve(signal)
+            },
           },
-        })
-        const headersReceived = new Response(body, { status })
-        const method = status === 200 ? 'json' : 'text'
-        const readBody = headersReceived[method].bind(headersReceived)
-        spyOn(headersReceived, method).mockImplementation(() => {
-          bodyStarted.resolve(signal)
-          return readBody()
-        })
-        return headersReceived
+          { highWaterMark: 0 }
+        )
+        return new Response(body, { status })
       })
       const controller = new AbortController()
       const pending = fixture.resolve(fixture.request(), controller.signal)

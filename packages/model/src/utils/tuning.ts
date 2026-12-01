@@ -129,6 +129,8 @@ export const ModelTuning = Object.freeze({
   }),
   /** 出错时带进文案的服务端正文长度。 */
   errors: Object.freeze({
+    /** 需要完整解析的供应商错误正文最多读取的字节数，超限时只使用响应状态。 */
+    providerErrorBodyBytes: 64 * 1024,
     /** Velar embedding 失败时带进错误文案的服务端正文最多几个字符。 */
     velarEmbeddingSummaryChars: 200,
     /** 诊断最多检查多少正文前缀字节，正文全是空白时也在此停止。 */

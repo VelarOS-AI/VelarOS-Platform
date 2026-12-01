@@ -5,6 +5,7 @@ import { isArray, isFiniteNumber, isNumber, isPlainObject, isString, Log } from 
 import { DefaultReasoningLevel, ReasoningLevels } from '../../contract/constants'
 import type { ChatProviderId, ReasoningLevel } from '../../types/model'
 import { ModelTuning } from '../tuning'
+import { readProviderErrorBody } from './fetch-shims'
 
 /**
  * 是否拿到了可按比例换算的输出预算。
@@ -56,11 +57,16 @@ export function isReasoningRejection(error: unknown): boolean {
   )
 }
 
-/** 原始响应是不是因为思考参数被拒；读的是响应副本，原响应照常交给调用方。 */
-export async function isReasoningRejected(response: Response): Promise<boolean> {
+/** 只在完整错误明确要求退档时接管原响应；其他响应仍交给调用方。 */
+export async function isReasoningRejected(response: Response, signal?: AbortSignal): Promise<boolean> {
   if (![400, 422].includes(response.status)) return false
   try {
-    return rejectedReasoningOption(await response.clone().text())
+    const text = await readProviderErrorBody(response.clone(), signal)
+    if (!rejectedReasoningOption(text)) return false
+    void response.body?.cancel().catch((error: unknown) => {
+      Log.tag('AiSdkModelDriver').debug('关闭退档前的错误响应失败', { error })
+    })
+    return true
   } catch (error) {
     Log.tag('AiSdkModelDriver').debug('读取被拒响应正文失败，按不是思考参数被拒处理', { error })
     return false

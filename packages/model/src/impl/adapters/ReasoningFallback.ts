@@ -111,7 +111,10 @@ export class ReasoningFallback implements ReasoningFallbackApi {
             fields ? mergeJsonRequestBody(init, (base) => ({ ...fields, ...base })) : init
           )
         },
-        { signature: (current) => JSON.stringify(fieldsAt(current)), rejected: isReasoningRejected }
+        {
+          signature: (current) => JSON.stringify(fieldsAt(current)),
+          rejected: (response) => isReasoningRejected(response, init?.signal ?? undefined),
+        }
       )
     }
   }

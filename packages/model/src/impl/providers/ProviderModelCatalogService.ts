@@ -29,6 +29,7 @@ import {
   readRemoteModelEntries,
 } from '../../utils/catalog-http'
 import { ModelTuning } from '../../utils/tuning'
+import { readProviderErrorBody } from '../../utils/wire/fetch-shims'
 
 import type { ModelProviderCollectionApi } from './ModelProviderCollection'
 import { ProviderModelCatalogCache } from './ProviderModelCatalogCache'
@@ -148,7 +149,7 @@ export class ProviderModelCatalogService implements ProviderModelCatalogApi {
             message: normalizeProviderErrorMessage(
               preset.label,
               response.status,
-              await response.text()
+              await readProviderErrorBody(response, operationSignal)
             ),
           }
         },
@@ -350,10 +351,13 @@ export class ProviderModelCatalogService implements ProviderModelCatalogApi {
     const fetch = this.fetchForProvider(request.provider)
     const response = await fetch(listRequest.url, { method: 'GET', headers, signal })
     if (!response.ok) {
-      const responseText = (await response.text()).trim()
       throw new AppError(
         'NETWORK',
-        normalizeProviderErrorMessage(preset.label, response.status, responseText)
+        normalizeProviderErrorMessage(
+          preset.label,
+          response.status,
+          await readProviderErrorBody(response, signal)
+        )
       )
     }
 

@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { ReasoningFallback } from '../src/impl/adapters/ReasoningFallback'
 import { createModelRuntimeComposition } from '../src/index'
+import { ModelTuning } from '../src/utils/tuning'
 import { chatReasoningFields } from '../src/utils/wire/chat-reasoning'
 
 const ChatUrl = 'https://gateway.test/v1/chat/completions'
@@ -105,6 +106,18 @@ describe('Chat Completions 的思考参数', () => {
     })
     await send(explicit, 'grok-4.20', { reasoning_effort: 'low' })
     expect(kept.bodies[0]?.reasoning_effort).toBe('low')
+  })
+
+  test('过大的网关错误保持原响应，不用不完整诊断触发退档', async () => {
+    const body = `reasoning is unsupported ${'x'.repeat(ModelTuning.errors.providerErrorBodyBytes)}`
+    const response = new Response(body, { status: 400 })
+    const { bodies, fetch } = recordingFetch(() => response)
+    const chat = new ReasoningFallback().chatFetch({ provider: 'xai', level: 'high', fetch })
+
+    const result = await send(chat, 'grok-4.20')
+    expect(result).toBe(response)
+    expect(await result.text()).toBe(body)
+    expect(bodies).toHaveLength(1)
   })
 })
 
