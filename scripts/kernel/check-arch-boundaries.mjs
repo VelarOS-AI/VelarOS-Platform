@@ -606,10 +606,20 @@ function scanReleaseIdentityBoundary() {
       file: '.github/actions/setup-bun/action.yml',
       markers: [
         'using: composite',
-        "require('./package.json').packageManager",
-        'https://api.github.com/repos/oven-sh/bun/releases/assets/',
-        'sha256sum --check --status',
-        'bun" --version)" = "$bun_version"',
+        "node --test (Join-Path $env:GITHUB_ACTION_PATH 'setup-bun.test.mjs')",
+        "node (Join-Path $env:GITHUB_ACTION_PATH 'setup-bun.mjs')",
+      ],
+    },
+    {
+      file: '.github/actions/setup-bun/setup-bun.mjs',
+      markers: [
+        "new URL('../../../package.json', import.meta.url)",
+        'https://api.github.com/repos/oven-sh/bun/releases',
+        "'application/octet-stream'",
+        "createHash('sha256')",
+        '!== asset.digest',
+        "['--version']",
+        'installed !== version',
       ],
     },
     {
