@@ -1,7 +1,5 @@
 import { createContextReference, createContextRuntime } from '@velaros-ai/context'
-import { isUndefined, waitWithSignal } from '@velaros-ai/core'
-import { Log } from '@velaros-ai/core'
-import { isEmpty, isString } from '@velaros-ai/core'
+import { isEmpty, isString, isUndefined, Log, waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import type { AgentSupervisorOptions } from '../contract/requires.js'
@@ -78,16 +76,12 @@ class AgentSupervisor implements AgentSupervisorApi {
       const profile = input.profile?.trim()
       if (!input.task?.trim() || !profile)
         throw new AppError('VALIDATION', '子任务需要目标与宿主配置')
-      const snapshot = await this.options.storage.load(parent)
-      const count = new Set(
-        snapshot?.records
-          .filter(
-            (r) =>
-              r.title?.startsWith('act:child:') &&
-              r.sequence > (snapshot?.task?.startedSequence ?? 0)
-          )
-          .map((r) => r.title)
-      ).size
+      const snapshot = await this.options.storage.selectSnapshot(parent, [
+        { titlePrefix: 'act:child:', latestPerTitle: true },
+      ])
+      const task = snapshot?.metadata.task
+      const startedSequence = task?.startedSequence ?? 0
+      const count = snapshot?.records.filter((record) => record.sequence > startedSequence).length ?? 0
       if (count >= this.options.maxChildren) throw new AppError('LIMIT', '父任务子会话额度耗尽')
       const id = (await createContextReference(this.options.storage, parent)).id
       const job: AgentJob = {
@@ -97,7 +91,7 @@ class AgentSupervisor implements AgentSupervisorApi {
         profile,
         status: 'running',
       }
-      if (snapshot?.task) Object.assign(job, { parentTaskId: snapshot.task.id })
+      if (task) Object.assign(job, { parentTaskId: task.id })
       if (!isUndefined(input.collaboration))
         Object.assign(job, { collaboration: agentCollaboration(input.collaboration) })
       Object.assign(
@@ -123,7 +117,7 @@ class AgentSupervisor implements AgentSupervisorApi {
       signal.throwIfAborted()
       if (!input.input?.trim()) throw new AppError('VALIDATION', '续跑需要输入')
       const prior = await this.status(parent, id)
-      if (prior.parentTaskId !== (await this.options.storage.load(parent))?.task?.id)
+      if (prior.parentTaskId !== (await this.options.storage.loadMetadata(parent))?.task?.id)
         throw new AppError('CONFLICT', '子任务属于先前逻辑任务，不能隐式续跑')
       const {
         error: _error,
@@ -163,8 +157,10 @@ class AgentSupervisor implements AgentSupervisorApi {
         throw new AppError('PERMISSION', '子运行不属于当前父任务')
       return structuredClone(live.job)
     }
-    const snapshot = await this.options.storage.load(parent)
-    const record = snapshot?.records.findLast((r) => r.title === `act:child:${id}`)
+    const snapshot = await this.options.storage.selectSnapshot(parent, [
+      { title: `act:child:${id}`, latest: true },
+    ])
+    const record = snapshot?.records[0]
     if (!record) {
       // 先找本父会话的持久记录；另一个父会话的同名短 id 不能遮住它。
       if ([...this.active.values()].some((item) => item.job.id === id))

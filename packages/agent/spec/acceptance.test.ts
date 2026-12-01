@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { afterEach, expect, test } from 'bun:test'
 
 import type { ContextStorage } from '@velaros-ai/context'
-import { createContextRuntime, createContextView } from '@velaros-ai/context'
+import { ContextLimits, createContextRuntime, createContextView } from '@velaros-ai/context'
 import { localContextStorage } from '@velaros-ai/context/node'
 import { AppError } from '@velaros-ai/core/error'
 import type { ModelHistoryMessage, ModelTurnRequest } from '@velaros-ai/kernel'
@@ -183,6 +183,42 @@ test('submit messages preserve durable text and parent origin through ordinary i
     } finally {
       await service.close()
     }
+  }
+})
+
+test('stored state and event pages read only the selected records', async () => {
+  const f = runFixture()
+  const event = { type: 'state', runId: 'stored', status: 'completed' }
+  await f.options.context.append({ kind: 'audit', title: 'other', body: 'unrelated audit' })
+  const limit = ContextLimits.recordPage + 3
+  const sequences: number[] = []
+  for (let index = 0; index <= limit; index++) {
+    const record = await f.options.context.append({
+      kind: 'audit',
+      title: 'act:event',
+      body: JSON.stringify(event),
+    })
+    sequences.push(record.sequence)
+  }
+  await f.options.context.append({
+    kind: 'audit',
+    title: 'act:state',
+    body: JSON.stringify({ runId: 'stored', status: 'completed', pending: [] }),
+  })
+  f.store.load = async () => {
+    throw new AppError('INVARIANT', '事件分页或恢复状态不能读取完整历史')
+  }
+  const service = createActRunService(f.options)
+  try {
+    expect(await service.inspect()).toMatchObject({ runId: 'stored', status: 'completed' })
+    expect((await service.events(sequences[2], 1)).map(({ sequence }) => sequence)).toEqual([
+      sequences[3],
+    ])
+    expect((await service.events(0, limit)).map(({ sequence }) => sequence)).toEqual(
+      sequences.slice(0, limit)
+    )
+  } finally {
+    await service.close()
   }
 })
 

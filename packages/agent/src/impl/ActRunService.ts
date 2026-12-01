@@ -1,6 +1,5 @@
-import { createContextReference } from '@velaros-ai/context'
-import { Log, waitWithSignal } from '@velaros-ai/core'
-import { isEmpty, isNull, isString } from '@velaros-ai/core'
+import { ContextLimits, createContextReference } from '@velaros-ai/context'
+import { isEmpty, isNull, isString, Log, waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { ModelTurnRequest } from '@velaros-ai/kernel'
 
@@ -97,8 +96,11 @@ class ActRunService implements ActRunServiceApi {
             await this.inputWrites
             turnSignal.throwIfAborted()
             if (!restored) {
-              const state = await this.options.storage.load(this.options.sessionId)
-              const startedSequence = state?.task?.startedSequence ?? 0
+              const state = await this.options.storage.selectSnapshot(this.options.sessionId, [
+                { kind: 'user' },
+                { title: 'act:event' },
+              ])
+              const startedSequence = state?.metadata.task?.startedSequence ?? 0
               // 按原始受理记录归属核对任务边界，旧事件的未消费身份不能进入显式新任务。
               const taskInputs = new Set(
                 state?.records
@@ -111,20 +113,18 @@ class ActRunService implements ActRunServiceApi {
                   .map((record) => record.ref.id)
               )
               const applied = new Set<string>()
-              const events: ActRunEvent[] = []
+              const inputs: Array<Extract<ActRunEvent, { type: 'input' }>> = []
               for (const record of state?.records ?? [])
                 if (record.title === 'act:event') {
                   const event = JSON.parse(
                     (await this.options.storage.get(this.options.sessionId, record.objectId))!
                   ) as ActRunEvent
-                  events.push(event)
                   if (event.type === 'input-applied') applied.add(event.ref.id)
+                  if (event.type === 'input' && taskInputs.has(event.ref.id)) inputs.push(event)
                 }
-              for (const event of events)
+              for (const event of inputs)
                 if (
-                  event.type === 'input' &&
                   event.ref.sessionId === this.options.sessionId &&
-                  taskInputs.has(event.ref.id) &&
                   !(event.source === 'submit' && event.runId === this.runId) &&
                   !applied.has(event.ref.id) &&
                   !this.inputs.some((item) => item.ref.id === event.ref.id)
@@ -347,8 +347,10 @@ class ActRunService implements ActRunServiceApi {
   }
   public async inspect(): Promise<ActRunSnapshot> {
     if (this.active) return this.snapshot()
-    const snapshot = await this.options.storage.load(this.options.sessionId)
-    const record = snapshot?.records.findLast((item) => item.title === 'act:state')
+    const snapshot = await this.options.storage.selectSnapshot(this.options.sessionId, [
+      { title: 'act:state', latest: true },
+    ])
+    const record = snapshot?.records[0]
     if (!record) return this.snapshot()
     const value = JSON.parse(
       (await this.options.storage.get(this.options.sessionId, record.objectId))!
@@ -366,9 +368,11 @@ class ActRunService implements ActRunServiceApi {
       limit > 1000
     )
       throw new AppError('VALIDATION', '事件分页范围无效')
-    const records = ((await this.options.storage.load(this.options.sessionId))?.records ?? [])
-      .filter((item) => item.sequence > after && item.title === 'act:event')
-      .slice(0, limit)
+    // 常用页由索引限制读取条数；较大的页仍属于同一快照，保持宿主原有的分页范围。
+    const snapshot = await this.options.storage.selectSnapshot(this.options.sessionId, [
+      { title: 'act:event', after, ...(limit <= ContextLimits.recordPage ? { first: limit } : {}) },
+    ])
+    const records = snapshot?.records.slice(0, limit) ?? []
     return Promise.all(
       records.map(async (record) => {
         const event = JSON.parse(
