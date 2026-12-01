@@ -94,7 +94,7 @@ export class LocalContextObjects implements LocalContextObjectsApi {
         if (length > bytes) throw contextFailure('OBJECT_CORRUPT', '上下文正文分块越界。')
         parts.push(part)
       }
-      const body = Buffer.concat(parts)
+      const body = parts.length === 1 ? parts[0]! : Buffer.concat(parts, length)
       if (length !== bytes || createHash('sha256').update(body).digest('hex') !== objectId)
         throw contextFailure('OBJECT_CORRUPT', '上下文正文完整性核对失败。')
       this.db.exec('COMMIT')
