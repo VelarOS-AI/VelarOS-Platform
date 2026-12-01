@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { getEventListeners } from 'node:events'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -50,7 +51,7 @@ test('leases cancel their own timer even when scopes allocate the same local id'
   }
 })
 
-test('successful timeout work releases its timer and both cancellation relays', async () => {
+test('successful timeout work releases its timer and abort listeners', async () => {
   const host = createTimerHost()
   const scope = new TimerScope({ host })
   const source = new AbortController()
@@ -69,6 +70,7 @@ test('successful timeout work releases its timer and both cancellation relays', 
   expect(await pending).toBe(42)
   expect(host.callbacks.size).toBe(0)
   expect(scope.size).toBe(0)
+  expect(getEventListeners(taskSignal, 'abort')).toHaveLength(0)
   source.abort()
   scope.dispose()
   expect(taskSignal.aborted).toBe(false)

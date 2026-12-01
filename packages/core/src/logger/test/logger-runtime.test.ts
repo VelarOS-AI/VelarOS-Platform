@@ -21,6 +21,34 @@ function gate() {
   return { promise, open }
 }
 
+test('messages below the current level do not build a log record', async () => {
+  const runtime = new LogRuntime({ consoleEnabled: false, level: 'info' })
+  let contextReads = 0
+  const logger = runtime.tag('test', {
+    get detail() {
+      contextReads++
+      return 'detail'
+    },
+  })
+  const received: string[] = []
+  runtime.addTransport({
+    id: 'memory',
+    write: (record) => {
+      if (record.kind === 'message') received.push(record.message)
+    },
+  })
+
+  logger.debug('filtered')
+  expect(contextReads).toBe(0)
+  expect(received).toEqual([])
+
+  runtime.setLevel('debug')
+  logger.debug('accepted')
+  expect(contextReads).toBe(1)
+  expect(received).toEqual(['accepted'])
+  await runtime.dispose()
+})
+
 test('synchronous accepts and write failures do not interrupt other transports', async () => {
   const diagnostics = spyOn(console, 'error').mockImplementation(() => {})
   const runtime = new LogRuntime({ consoleEnabled: false })

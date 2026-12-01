@@ -82,6 +82,15 @@ describe('编码识别', () => {
     }
   })
 
+  test('正文含 NUL 时仍按 BOM 优先级识别', () => {
+    const content = 'first\0second'
+    expect(textCodec.decode(textCodec.encode(content, 'utf8-bom'))).toEqual({
+      content,
+      encoding: 'utf8-bom',
+    })
+    expect(textCodec.detect(textCodec.encode(content, 'utf8'))).toBeNull()
+  })
+
   test('编码名核对只认七种', () => {
     for (const encoding of TextEncodings) expect(textCodec.isEncoding(encoding)).toBe(true)
     for (const value of ['utf-8', 'gbk', 'binary', '', 7, undefined, null])

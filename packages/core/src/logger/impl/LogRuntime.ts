@@ -82,7 +82,7 @@ export class LogRuntime implements LogRuntimeApi {
     if (!this.isPaused) return
 
     this.isPaused = false
-    const buffered = [...this.pausedRecords]
+    const buffered = this.pausedRecords
     this.pausedRecords = []
     for (const record of buffered) {
       this.dispatch(record)
@@ -166,6 +166,8 @@ export class LogRuntime implements LogRuntimeApi {
   }
 
   public writeMessage(options: WriteMessageOptions): void {
+    if (!this.shouldLog(options.level)) return
+
     const record: LogMessageRecord = {
       kind: 'message',
       scope: options.scope,
@@ -202,8 +204,6 @@ export class LogRuntime implements LogRuntimeApi {
   }
 
   private emit(record: LogRecord): void {
-    if (record.kind === 'message' && !this.shouldLog(record.level)) return
-
     if (this.isPaused) {
       this.pausedRecords.push(record)
       return

@@ -227,17 +227,17 @@ class TimerScope implements TimerScopeApi {
         signal: undefined,
       }
     )
+    let rejectAbort!: (reason: unknown) => void
     const abortWaiter = new Promise<never>((_, reject) => {
-      controller.signal.addEventListener(
-        'abort',
-        () => reject(controller.signal.reason ?? timerAbortError()),
-        { once: true }
-      )
+      rejectAbort = reject
     })
+    const onAbort = (): void => rejectAbort(controller.signal.reason ?? timerAbortError())
+    controller.signal.addEventListener('abort', onAbort, { once: true })
 
     try {
       return await Promise.race([(async () => task(controller.signal))(), abortWaiter])
     } finally {
+      controller.signal.removeEventListener('abort', onAbort)
       options.signal?.removeEventListener('abort', relayAbort)
       this.disposeController.signal.removeEventListener('abort', relayAbort)
       timeout.cancel()

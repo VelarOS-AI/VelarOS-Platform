@@ -3,12 +3,14 @@
  * 编码与字节拼接本身是纯函数，在 `utils/encoding.ts`、`utils/preserving.ts`；这个类是它们对外的唯一出口。
  */
 
+import { isUtf8 } from 'node:buffer'
+
 import { isString } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { TextEncodings, TextFileErrorCodes } from '../contract/constants.js'
 import type { DecodedText, TextEncoding } from '../types/text-files.js'
-import { encodeText, findLoneSurrogate } from '../utils/encoding.js'
+import { encodeText, findLoneSurrogate, startsWithBytes, Utf8Bom } from '../utils/encoding.js'
 import { assertGb18030Source, spliceGb18030Bytes } from '../utils/preserving.js'
 
 import type { TextEncodingProbeApi } from './TextEncodingProbe.js'
@@ -51,6 +53,10 @@ export interface TextCodecApi {
 
 export class TextCodec implements TextCodecApi {
   public detect(bytes: Uint8Array, options: { partial?: boolean } = {}): Nullable<TextEncoding> {
+    // 完整、无 NUL 的严格 UTF-8 可直接确定编码，无需解码其他候选。
+    if (!options.partial && !bytes.includes(0) && isUtf8(bytes))
+      return startsWithBytes(bytes, Utf8Bom) ? 'utf8-bom' : 'utf8'
+
     const probe = this.createProbe()
     probe.push(bytes)
     return probe.finish(options)
