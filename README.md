@@ -84,5 +84,3 @@ Do not report security vulnerabilities in public issues. Follow [SECURITY.md](SE
 Copyright 2026 VelarOS-AI contributors.
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
-
-Shared UI and the component catalog are maintained in `VelarOS-UI`. The Document Renderer package and standalone product are maintained in `VelarOS-Desktop`.

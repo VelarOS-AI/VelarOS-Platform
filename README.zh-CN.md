@@ -78,7 +78,3 @@ bun run check
 Copyright 2026 VelarOS-AI contributors.
 
 本项目采用 [Apache License 2.0](LICENSE)。
-
-共享 UI 与组件展示站由 `VelarOS-UI` 仓库维护；Document Renderer 包与独立产品由 `VelarOS-Desktop` 仓库维护。
-
-语言服务由 `@velaros-ai/velaros/project` 提供。`velaros` CLI 由 VelarOS-Termel 维护，UI 与 component-library 由 VelarOS-UI 维护，document-renderer 归 VelarOS-Desktop。
