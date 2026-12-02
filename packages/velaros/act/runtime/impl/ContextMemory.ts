@@ -825,7 +825,7 @@ export class ContextMemory implements ContextMemoryApi {
     ])
     const segment = await this.recent.segment(signal)
     const task = state?.task
-    const leases = await this.programs.state()
+    const { jobs, ...leases } = await this.programs.state()
     return scriptOutputs.hash([
       task && {
         id: task.id,
@@ -840,7 +840,8 @@ export class ContextMemory implements ContextMemoryApi {
       state?.records
         .filter((record) => record.title !== 'script:lease-state')
         .map((record) => [record.ref, record.objectId]),
-      leases,
+      // 输出游标使用组帧时的采样值；作业状态、停止请求和结果仍参加发布核对。
+      { ...leases, jobs: jobs?.map(({ output: _output, ...job }) => job) },
       state?.inputSummaries,
       includeSegment ? [segment?.id, segment?.revision] : undefined,
     ])

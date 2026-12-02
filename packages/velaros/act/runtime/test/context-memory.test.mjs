@@ -4966,6 +4966,34 @@ test('frame preparation projects only candidate budgets and reuses the first can
   assert.equal(projections, 2)
 })
 
+test('running output can advance during publication while settlement invalidates the candidate', async (t) => {
+  const f = await fixture(t)
+  const programs = f.memory.programs
+  const job = {
+    executionId: crypto.randomUUID(),
+    sourceRef: 'run-output-source',
+    batchId: 'output-batch',
+    status: 'running',
+  }
+  await programs.job(job)
+  await programs.progress(job.executionId, { chunks: [], totalChars: 10 })
+  const prepare = async () => {
+    const cycle = await f.memory.beginFrame(requiredView(), undefined, [], signal, 24000)
+    const projected = await cycle.project(12000)
+    const frame = await cycle.reconcile(projected.body, projected.history, undefined, signal)
+    return { cycle, frame, job: JSON.parse(frame.body).partitions.runtime.jobs[0] }
+  }
+  const running = await prepare()
+  assert.equal(running.job.outputChars, 10)
+  await programs.progress(job.executionId, { chunks: [], totalChars: 20 })
+  await running.cycle.publish(running.frame.body, signal)
+
+  const next = await prepare()
+  assert.equal(next.job.outputChars, 20)
+  await programs.job({ ...job, status: 'succeeded' })
+  await assert.rejects(next.cycle.publish(next.frame.body, signal), { code: 'STALE_VIEW' })
+})
+
 test('frame candidates publish only the selected audit and exact proof, without consuming leases', async (t) => {
   const f = await fixture(t)
   const programs = new ProgramContext('s', f.session.context, f.storage)
