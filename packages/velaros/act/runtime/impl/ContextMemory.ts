@@ -756,36 +756,28 @@ export class ContextMemory implements ContextMemoryApi {
     const save = (audit: Parameters<ContextRuntime['append']>[0]) => {
       audits.set(JSON.parse(audit.body).frameId, audit)
     }
-    // 首次准备允许归档同一份决策细节；后续候选只复用该不可变引用。
     const version = await this.frameVersion(signal)
-    const initial = await this.projectFrame(
-      view,
-      observation,
-      images,
-      signal,
-      maxChars,
-      true,
-      prepared,
-      save
-    )
-    if (version !== (await this.frameVersion(signal)))
-      throw new AppError('STALE_VIEW', '准备期间上下文事实发生变化')
+    const project = (budget: number, maxImages?: number) =>
+      this.projectFrame(view, observation, images, signal, budget, true, prepared, save, maxImages)
+    let initial: { budget: number; maxImages?: number; result: ReturnType<typeof project> }
     let published = false
     return {
-      project: async (budget, maxImages) =>
-        budget === maxChars && isUndefined(maxImages)
-          ? initial
-          : this.projectFrame(
-              view,
-              observation,
-              images,
-              signal,
-              budget,
-              true,
-              prepared,
-              save,
-              maxImages
-            ),
+      project: async (budget, maxImages) => {
+        // 宿主扣除环境等开销后才确定首个候选预算，决策原文由该候选归档。
+        initial ??= {
+          budget,
+          maxImages,
+          result: project(budget, maxImages).then(async (result) => {
+            if (version !== (await this.frameVersion(signal)))
+              throw new AppError('STALE_VIEW', '准备期间上下文事实发生变化')
+            return result
+          }),
+        }
+        const first = await initial.result
+        return budget === initial.budget && maxImages === initial.maxImages
+          ? first
+          : project(budget, maxImages)
+      },
       reconcile: (body, history, previous, currentSignal) => {
         const audit = audits.get(JSON.parse(body).frameId)
         if (!audit) throw new AppError('NOT_FOUND', '候选上下文帧不属于本周期')

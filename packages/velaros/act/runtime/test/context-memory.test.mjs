@@ -4946,6 +4946,26 @@ test('full assistant history preserves original prose and JSON without adding ru
   )
 })
 
+test('frame preparation projects only candidate budgets and reuses the first candidate', async (t) => {
+  const f = await fixture(t)
+  const programs = f.memory.programs
+  const project = programs.project.bind(programs)
+  let projections = 0
+  programs.project = (...args) => {
+    projections++
+    return project(...args)
+  }
+
+  const cycle = await f.memory.beginFrame(requiredView(), undefined, [], signal, 24000)
+  assert.equal(projections, 0)
+  const first = await cycle.project(12000)
+  assert.equal(projections, 1)
+  assert.equal(await cycle.project(12000), first)
+  assert.equal(projections, 1)
+  await cycle.project(12000, 0)
+  assert.equal(projections, 2)
+})
+
 test('frame candidates publish only the selected audit and exact proof, without consuming leases', async (t) => {
   const f = await fixture(t)
   const programs = new ProgramContext('s', f.session.context, f.storage)
