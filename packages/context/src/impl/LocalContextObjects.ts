@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
 
 import { contextBodyChunks } from '../utils/body-chunks.js'
@@ -18,12 +18,16 @@ export interface LocalContextObjectsApi {
 
 /** 大请求与累计状态按内容分块去重，不重复保存未变化的历史和输出。 */
 export class LocalContextObjects implements LocalContextObjectsApi {
+  private readonly readObject: StatementSync
+
   public constructor(private readonly db: DatabaseSync) {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS objects(session TEXT NOT NULL,id TEXT NOT NULL,bytes INTEGER NOT NULL,touched INTEGER NOT NULL,PRIMARY KEY(session,id)); CREATE TABLE IF NOT EXISTS object_chunks(session TEXT NOT NULL,id TEXT NOT NULL,body BLOB NOT NULL,PRIMARY KEY(session,id)); CREATE TABLE IF NOT EXISTS object_parts(session TEXT NOT NULL,object_id TEXT NOT NULL,position INTEGER NOT NULL,chunk_id TEXT NOT NULL,PRIMARY KEY(session,object_id,position)); CREATE INDEX IF NOT EXISTS object_parts_chunk ON object_parts(session,chunk_id);'
     )
-    // 存储格式直接切换；旧库不提供双读或隐式迁移。
-    this.db.prepare('SELECT bytes FROM objects LIMIT 0').all()
+    this.readObject = this.db.prepare(`SELECT o.bytes, p.position, c.body FROM objects o
+      LEFT JOIN object_parts p ON p.session=o.session AND p.object_id=o.id
+      LEFT JOIN object_chunks c ON c.session=p.session AND c.id=p.chunk_id
+      WHERE o.session=? AND o.id=? ORDER BY p.position`)
   }
 
   public put(sessionId: string, text: string): string {
@@ -64,45 +68,30 @@ export class LocalContextObjects implements LocalContextObjectsApi {
   }
 
   public get(sessionId: string, objectId: string): Nullable<string> {
-    // 固定正文与全部块，避免另一连接的显式回收造成跨版本读取。
-    this.db.exec('BEGIN')
-    try {
-      const object = this.db
-        .prepare('SELECT bytes FROM objects WHERE session=? AND id=?')
-        .get(sessionId, objectId)
-      if (!object) {
-        this.db.exec('COMMIT')
-        return null
-      }
-      const bytes = Number(object.bytes)
-      if (!Number.isSafeInteger(bytes) || bytes < 0)
-        throw contextFailure('OBJECT_CORRUPT', '上下文正文长度无效。')
-      const chunks = this.db
-        .prepare(
-          'SELECT p.position,c.body FROM object_parts p LEFT JOIN object_chunks c ON c.session=p.session AND c.id=p.chunk_id WHERE p.session=? AND p.object_id=? ORDER BY p.position'
-        )
-        .all(sessionId, objectId)
-      const parts: Buffer[] = []
-      let length = 0
-      for (const [position, chunk] of chunks.entries()) {
-        if (Number(chunk.position) !== position || !chunk.body)
-          throw contextFailure('OBJECT_CORRUPT', '上下文正文分块缺失。')
-        const part = inflateRawSync(chunk.body as Uint8Array, {
-          maxOutputLength: ContextTuning.bodyChunkMaxBytes,
-        })
-        length += part.byteLength
-        if (length > bytes) throw contextFailure('OBJECT_CORRUPT', '上下文正文分块越界。')
-        parts.push(part)
-      }
-      const body = parts.length === 1 ? parts[0]! : Buffer.concat(parts, length)
-      if (length !== bytes || createHash('sha256').update(body).digest('hex') !== objectId)
-        throw contextFailure('OBJECT_CORRUPT', '上下文正文完整性核对失败。')
-      this.db.exec('COMMIT')
-      return body.toString('utf16le')
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
+    // 单条查询在同一快照中读取对象索引和全部有序块。
+    const rows = this.readObject.all(sessionId, objectId)
+    const object = rows[0]
+    if (!object) return null
+    const bytes = Number(object.bytes)
+    if (!Number.isSafeInteger(bytes) || bytes < 0)
+      throw contextFailure('OBJECT_CORRUPT', '上下文正文长度无效。')
+    const chunks = object.position === null ? [] : rows
+    const parts: Buffer[] = []
+    let length = 0
+    for (const [position, chunk] of chunks.entries()) {
+      if (Number(chunk.position) !== position || !chunk.body)
+        throw contextFailure('OBJECT_CORRUPT', '上下文正文分块缺失。')
+      const part = inflateRawSync(chunk.body as Uint8Array, {
+        maxOutputLength: ContextTuning.bodyChunkMaxBytes,
+      })
+      length += part.byteLength
+      if (length > bytes) throw contextFailure('OBJECT_CORRUPT', '上下文正文分块越界。')
+      parts.push(part)
     }
+    const body = parts.length === 1 ? parts[0]! : Buffer.concat(parts, length)
+    if (length !== bytes || createHash('sha256').update(body).digest('hex') !== objectId)
+      throw contextFailure('OBJECT_CORRUPT', '上下文正文完整性核对失败。')
+    return body.toString('utf16le')
   }
 
   /** 在调用方的回收事务内移除失去正文所有者的映射及块。 */

@@ -72,6 +72,7 @@ test('INV-20 SQLite chunks deduplicate growing snapshots and preserve exact text
 test('SQLite chunk collection preserves shared chunks, live records and other sessions', async (t) => {
   const files = await fixture(t)
   const storage = files.open()
+  const reader = files.open()
   const context = createContextRuntime({ sessionId: 's', storage })
   const body = randomBytes(32 * 1024).toString('hex')
   const live = await context.append({ kind: 'user', body })
@@ -84,11 +85,11 @@ test('SQLite chunk collection preserves shared chunks, live records and other se
     before: Date.now() - ContextLimits.orphanGraceMs - 1,
   }
   assert.equal((await storage.collect('s', options)).candidates, 1)
-  assert.equal(await storage.get('s', orphan), `${body}orphan`)
+  assert.equal(await reader.get('s', orphan), `${body}orphan`)
   assert.equal((await storage.collect('s', { ...options, dryRun: false })).deleted, 1)
-  assert.equal(await storage.get('s', orphan), null)
-  assert.equal(await storage.get('s', live.objectId), body)
-  assert.equal(await storage.get('other', foreign), body)
+  assert.equal(await reader.get('s', orphan), null)
+  assert.equal(await reader.get('s', live.objectId), body)
+  assert.equal(await reader.get('other', foreign), body)
   assert.equal(
     Number(
       db
