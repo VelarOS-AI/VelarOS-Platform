@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import type { ContextContent } from '@velaros-ai/context'
+import type { ContextContent, ContextRecord } from '@velaros-ai/context'
 import { Log } from '@velaros-ai/core'
 import {
   isArray,
@@ -27,6 +27,15 @@ import type { SegmentOutputView } from '../types/segment.js'
 import type { ScriptSubmissionReceipt } from '../types/session.js'
 
 import { ActRuntimeTuning } from './tuning.js'
+
+/** 接受当前与历史执行标识的归档结果记录。 */
+export function checkProgramResultRecord(record: ContextRecord): void {
+  if (
+    record.kind !== 'audit' ||
+    !/^script:(?:[a-f0-9]{8}|[0-9a-f-]{36}):result$/u.test(record.title)
+  )
+    throw new AppError('RESULT_REF', '引用不是当前会话的执行结果')
+}
 
 /** 按实际编码需求返还短结果的空闲份额；总池仍等于原均分份额乘结果数。 */
 export function allocateProgramResultBudgets(

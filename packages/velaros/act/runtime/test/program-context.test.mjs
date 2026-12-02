@@ -302,11 +302,24 @@ test('INV-58 short result shares permit a complete batch of real recalled pages 
   const ordinary = await archive(['default line\n'.repeat(4000)], undefined)
   const hidden = await archive(['explicitly hidden'], 0)
   for (let index = 0; index < 20; index++) await archive([{ ok: true, index }], 512)
+  const archiveRecords = await Promise.all(
+    [original, ordinary].map(
+      async (ref) => (await f.storage.records('s', { refId: ref.id, limit: 1 })).items[0]
+    )
+  )
+  const archiveReads = new Map(archiveRecords.map(({ objectId }) => [objectId, 0]))
+  const get = f.storage.get.bind(f.storage)
+  f.storage.get = (sessionId, objectId) => {
+    if (archiveReads.has(objectId)) archiveReads.set(objectId, archiveReads.get(objectId) + 1)
+    return get(sessionId, objectId)
+  }
   const frame = await programs.project(view, undefined, [], signal, 200000)
+  assert.equal(archiveReads.get(archiveRecords[1].objectId), 1)
   const material = JSON.parse(frame.body)
   const shown = material.results.find((result) => result.ref === carrier.id)
   const coverage = frame.outputCoverage.find((result) => result.ref === carrier.id)
   const defaultResult = material.results.find((result) => result.ref === ordinary.id)
+  assert.equal(defaultResult.totalChars, archiveRecords[1].chars)
   assert(defaultResult.text.length <= frame.budget.excerptChars)
   assert(
     defaultResult.truncated,
@@ -321,6 +334,14 @@ test('INV-58 short result shares permit a complete batch of real recalled pages 
       frame.budget.resultBudgetChars * frame.budget.visibleResults
   )
   assert(!material.decision.missing.some((gap) => gap.ref === carrier.id))
+  for (const objectId of archiveReads.keys()) archiveReads.set(objectId, 0)
+  const narrow = await programs.project(view, undefined, [], signal, 6000, [], true)
+  assert.deepEqual([...archiveReads.values()], [1, 1])
+  assert(
+    JSON.parse(narrow.body).decision.missing.some(
+      (gap) => gap.ref === original.id && gap.reason === 'required-lease-not-delivered'
+    )
+  )
   const actual = await memory.project(view, undefined, [], signal, 200000)
   assert.deepEqual(JSON.parse(actual.body).partitions.runtime.decision.missing, [])
   assert(actual.prompt.length <= 200000)

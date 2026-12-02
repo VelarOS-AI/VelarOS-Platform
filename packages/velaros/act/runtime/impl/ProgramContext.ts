@@ -80,6 +80,7 @@ import { executionMaterial, projectMaterial } from '../utils/materials.js'
 import { catalogPublication, catalogQuery } from '../utils/program-catalog.js'
 import {
   allocateProgramResultBudgets,
+  checkProgramResultRecord,
   programContentChange,
   programContentText,
   programCoveredOutputs,
@@ -1483,12 +1484,21 @@ export class ProgramContext implements ProgramContextApi {
       { sessionId: this.sessionId, id: ref },
       { offset, limit }
     )
-    if (
-      result.record.kind !== 'audit' ||
-      !/^script:(?:[a-f0-9]{8}|[0-9a-f-]{36}):result$/u.test(result.record.title)
-    )
-      throw new AppError('RESULT_REF', '引用不是当前会话的执行结果')
+    checkProgramResultRecord(result.record)
     return result
+  }
+
+  /** 投影需要完整归档，一次读取同时取得来源记录和正文。 */
+  private async archivedResult(ref: string): Promise<{ record: ContextRecord; full: string }> {
+    const { items } = await this.storage.records(this.sessionId, { refId: ref, limit: 1 })
+    const record = items.find(
+      (item) => item.ref.id === ref && item.ref.sessionId === this.sessionId
+    )
+    if (!record) throw new AppError('REF_NOT_FOUND', '上下文引用不存在。')
+    const full = await this.storage.get(this.sessionId, record.objectId)
+    if (isNull(full)) throw new AppError('OBJECT_MISSING', '记录的原始正文不可用。')
+    checkProgramResultRecord(record)
+    return { record, full }
   }
 
   public async retain(
@@ -1670,8 +1680,8 @@ export class ProgramContext implements ProgramContextApi {
     for (const lease of allVisible.filter(
       (item) => !visible.some((current) => current.ref === item.ref)
     )) {
-      const result = await this.read(lease.ref, 0, 1)
-      const archived = JSON.parse((await this.storage.get(this.sessionId, result.record.objectId))!)
+      const { full } = await this.archivedResult(lease.ref)
+      const archived = JSON.parse(full)
       for (const [index, block] of (archived.output?.blocks ?? []).entries())
         if (block.options.required)
           leaseMissing.push({
@@ -1685,16 +1695,14 @@ export class ProgramContext implements ProgramContextApi {
     const prepared = await Promise.all(
       visible.map(async (lease) => {
         signal.throwIfAborted()
-        const [result, source] = await Promise.all([
-          this.read(lease.ref, 0, excerptChars),
+        const [{ record, full }, source] = await Promise.all([
+          this.archivedResult(lease.ref),
           this.context.read(
             { sessionId: this.sessionId, id: lease.sourceRef },
             { limit: ActRuntimeTuning.readChars }
           ),
         ])
         const sourceText = programContentText(source, true)
-        const full = await this.storage.get(this.sessionId, result.record.objectId)
-        if (isNull(full)) throw new AppError('NOT_FOUND', '结果归档正文缺失')
         const archived = JSON.parse(full)
         const output = archived.output as Optional<ScriptOutputCapture>
         const managed = Boolean(
@@ -1730,7 +1738,7 @@ export class ProgramContext implements ProgramContextApi {
           : undefined
         // 保留历史来自本次真实候选；重置后的记录、观察结果或不同表示均不覆盖当前输出。
         const previous =
-          result.record.sequence > reset && archived.mode !== 'observe'
+          record.sequence > reset && archived.mode !== 'observe'
             ? (retained.find((entry) => entry.ref === lease.ref)?.outputViews ?? [])
             : []
         const covered = preferred
@@ -1743,7 +1751,7 @@ export class ProgramContext implements ProgramContextApi {
           : undefined
         const rawInHistory = Boolean(
           materialIdentity &&
-            result.record.sequence > reset &&
+            record.sequence > reset &&
             archived.mode !== 'observe' &&
             !archived.attachments?.length &&
             retained.some(
@@ -1752,7 +1760,7 @@ export class ProgramContext implements ProgramContextApi {
         )
         return {
           lease,
-          result,
+          record,
           source,
           sourceText,
           full,
@@ -1808,7 +1816,7 @@ export class ProgramContext implements ProgramContextApi {
       signal.throwIfAborted()
       const {
         lease,
-        result,
+        record,
         source,
         sourceText,
         full,
@@ -1868,7 +1876,7 @@ export class ProgramContext implements ProgramContextApi {
         ? undefined
         : projectMaterial(
             rawMaterial!,
-            result.record.ref,
+            record.ref,
             rawInHistory ? 0 : Math.min(ScriptLeaseLimits.resultChars, allowance)
           )
       const saved = archived as {
@@ -2004,7 +2012,7 @@ export class ProgramContext implements ProgramContextApi {
           : lease.segment
             ? 'segment'
             : lease.expiresAfter - state.completedTurns,
-        observedAt: result.record.createdAt,
+        observedAt: record.createdAt,
         structuredOutput: display ? true : undefined,
         outputFormat: display?.format,
         outputProofs,
@@ -2031,7 +2039,7 @@ export class ProgramContext implements ProgramContextApi {
             }
           : undefined,
         ...projected,
-        totalChars: result.totalChars,
+        totalChars: full.length,
         truncated: projected.representation !== 'full',
         location: { executionId: lease.executionId, pointer: '/' },
         read: {
@@ -2148,10 +2156,7 @@ export class ProgramContext implements ProgramContextApi {
         to: block.representation,
         reason: 'presentation-policy-or-budget',
       }))
-    const safety = current
-      ? (JSON.parse((await this.storage.get(this.sessionId, current.record.objectId))!)
-          .observationFeedback ?? [])
-      : []
+    const safety = current ? (original.observationFeedback ?? []) : []
     if (current) {
       // 观察只交付图片引用，原生图片来自本次执行或用户输入。
       for (const [index, ref] of (original.attachments ?? []).entries())
