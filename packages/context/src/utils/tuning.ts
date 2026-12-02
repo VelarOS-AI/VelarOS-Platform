@@ -6,6 +6,8 @@ export const ContextTuning = Object.freeze({
   sessions: 64,
   /** 单次行差量计算的编辑步数上限。 */
   diffEdits: 128,
+  /** 每个 SQLite 连接只保留有限的记录查询结构。 */
+  recordQueryShapes: 64,
   /** 小块保持原文粒度，局部编辑之后按内容重新对齐。 */
   bodyChunkMinBytes: 2_048,
   /** 限制单块解压与损坏输入的内存占用。 */

@@ -24,6 +24,7 @@ export function storageContract(name, fixture) {
       records.push(await context.append({ kind, title, body: `v${records.length}` }))
     const select = async (selections) => (await storage.selectSnapshot('s', selections)).records
     assert.deepEqual(await select([{ after: 1, through: 4, first: 2 }]), records.slice(1, 3))
+    assert.deepEqual(await select([{ after: 2, through: 5, first: 1 }]), records.slice(2, 3))
     assert.deepEqual(
       await select([{ after: 1, through: 4, kind: 'note', latestPerTitle: true }]),
       records.slice(1, 3)
@@ -40,6 +41,7 @@ export function storageContract(name, fixture) {
     assert.deepEqual(await select([{ titleSuffix: '_百分%' }]), [records[4]])
     assert.deepEqual(await select([{ titlePrefix: 'literal:', titleSuffix: '' }]), records.slice(4))
     assert.deepEqual(await select([{ kind: 'note', last: 2 }]), records.slice(4))
+    assert.deepEqual(await select([{ kind: 'note', last: 1 }]), records.slice(5))
     assert.deepEqual(
       await select([{ sequence: records[0].sequence }, { title: 'note:a', latestPerTitle: true }]),
       [records[0], records[3]]

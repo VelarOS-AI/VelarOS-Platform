@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { getBuiltinModule } from 'node:process'
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
 import { isEmpty, isFalse, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
@@ -24,6 +24,7 @@ import type {
   ContextState,
 } from '../types/context.js'
 import { contextFailure, emptyContextState } from '../utils/state.js'
+import { ContextTuning } from '../utils/tuning.js'
 
 import { LocalContextObjects } from './LocalContextObjects.js'
 import { LocalStoreStorage } from './LocalStoreStorage.js'
@@ -60,6 +61,7 @@ export class LocalContextStorage implements ContextStorage {
   public readonly stores: StoreStorage
   private readonly db: DatabaseSync
   private readonly objects: LocalContextObjects
+  private readonly recordQueries = new Map<string, StatementSync>()
   private readonly lifetime = new AbortController()
   public constructor(options: LocalContextStorageOptions) {
     if (!isAbsolute(options.path) && options.path !== ':memory:')
@@ -95,17 +97,29 @@ export class LocalContextStorage implements ContextStorage {
       throw error
     }
   }
+
+  /** 按查询结构复用编译结果，分页位置、数量和会话身份由参数绑定。 */
+  private recordQuery(sql: string): StatementSync {
+    const prepared = this.recordQueries.get(sql)
+    if (prepared) return prepared
+    const statement = this.db.prepare(sql)
+    if (this.recordQueries.size < ContextTuning.recordQueryShapes)
+      this.recordQueries.set(sql, statement)
+    return statement
+  }
+
   public async load(sessionId: string): Promise<Nullable<ContextState>> {
     // 一个读事务固定状态版本和记录目录，避免跨连接读到半个新快照。
     this.db.exec('BEGIN')
     try {
-      const row = this.db.prepare('SELECT state FROM sessions WHERE id=?').get(sessionId)
+      const row = this.recordQuery('SELECT state FROM sessions WHERE id=?').get(sessionId)
       const state = row ? (JSON.parse(String(row.state)) as ContextState) : null
       const result = state
         ? {
             ...state,
-            records: this.db
-              .prepare('SELECT body FROM context_records WHERE session=? ORDER BY sequence')
+            records: this.recordQuery(
+              'SELECT body FROM context_records WHERE session=? ORDER BY sequence'
+            )
               .all(sessionId)
               .map((record) => JSON.parse(String(record.body)) as ContextRecord),
           }
@@ -186,7 +200,7 @@ export class LocalContextStorage implements ContextStorage {
     }
   }
   public async loadMetadata(sessionId: string): Promise<Nullable<ContextMetadata>> {
-    const row = this.db.prepare('SELECT state FROM sessions WHERE id=?').get(sessionId)
+    const row = this.recordQuery('SELECT state FROM sessions WHERE id=?').get(sessionId)
     return row ? (JSON.parse(String(row.state)) as ContextMetadata) : null
   }
   public async selectSnapshot(
@@ -218,7 +232,7 @@ export class LocalContextStorage implements ContextStorage {
     }
     this.db.exec('BEGIN')
     try {
-      const row = this.db.prepare('SELECT state FROM sessions WHERE id=?').get(sessionId)
+      const row = this.recordQuery('SELECT state FROM sessions WHERE id=?').get(sessionId)
       if (!row) {
         this.db.exec('COMMIT')
         return null
@@ -263,19 +277,14 @@ export class LocalContextStorage implements ContextStorage {
           where.push('sequence<=?')
           values.push(selection.through)
         }
-        const order = selection.latest
-          ? 'DESC LIMIT 1'
-          : selection.last
-            ? `DESC LIMIT ${selection.last}`
-            : selection.first
-              ? `ASC LIMIT ${selection.first}`
-              : 'ASC'
+        const count = selection.latest ? 1 : (selection.last ?? selection.first)
+        const order = selection.latest || selection.last ? 'DESC' : 'ASC'
         const query = selection.latestPerTitle
           ? `SELECT body FROM context_records WHERE session=? AND sequence IN (SELECT MAX(sequence) FROM context_records WHERE ${where.join(' AND ')} GROUP BY title) ORDER BY sequence`
-          : `SELECT body FROM context_records WHERE ${where.join(' AND ')} ORDER BY sequence ${order}`
-        for (const found of this.db
-          .prepare(query)
-          .all(...(selection.latestPerTitle ? [sessionId, ...values] : values))) {
+          : `SELECT body FROM context_records WHERE ${where.join(' AND ')} ORDER BY sequence ${order}${isUndefined(count) ? '' : ' LIMIT ?'}`
+        if (selection.latestPerTitle) values.unshift(sessionId)
+        else if (!isUndefined(count)) values.push(count)
+        for (const found of this.recordQuery(query).all(...values)) {
           const record = JSON.parse(String(found.body)) as ContextRecord
           records.set(record.ref.id, record)
         }
@@ -373,10 +382,9 @@ export class LocalContextStorage implements ContextStorage {
       where.push('id=?')
       values.push(query.refId)
     }
-    const found = this.db
-      .prepare(
-        `SELECT body FROM context_records WHERE ${where.join(' AND ')} ORDER BY sequence LIMIT ?`
-      )
+    const found = this.recordQuery(
+      `SELECT body FROM context_records WHERE ${where.join(' AND ')} ORDER BY sequence LIMIT ?`
+    )
       .all(...values, limit + 1)
       .map((record) => JSON.parse(String(record.body)) as ContextRecord)
     const items = found.slice(0, limit)
