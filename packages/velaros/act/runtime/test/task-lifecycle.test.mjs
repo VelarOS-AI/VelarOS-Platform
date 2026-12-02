@@ -16,7 +16,12 @@ async function submit(session, input) {
 }
 const limits = { contextTokens: 100000, inputTokens: 90000, outputTokens: 4096 }
 const estimate = async () => ({ tokens: 1000, precision: 'exact', basis: 'test' })
-test('INV-26 continue keeps task identity and accounting; new archives the previous task and resets resident state', async (t) => {
+test('INV-26 continue keeps task identity and accounting; new archives the previous task and resets resident state', {
+  skip:
+    process.platform !== 'darwin' && process.platform !== 'linux'
+      ? 'Successful observation requires the default read-only process backend.'
+      : false,
+}, async (t) => {
   const storage = localContextStorage({ path: ':memory:' })
   const frames = []
   const runtime = await createRuntime({
@@ -589,11 +594,11 @@ for (const method of ['inspect', 'events'])
     const expected = await read()
     const calls = modelCalls
     assert.equal(runtime.getSession(session.id), undefined)
-    const load = storage.load.bind(storage)
+    const selectSnapshot = storage.selectSnapshot.bind(storage)
     let armed = true
     let closing
     let reads = 0
-    storage.load = async (id) => {
+    storage.selectSnapshot = async (id, selections) => {
       reads++
       if (armed) {
         armed = false
@@ -603,7 +608,7 @@ for (const method of ['inspect', 'events'])
         order.push('read-resumed')
       }
       assert.equal(storageClosed, false, 'accepted run archives retain their live storage owner')
-      return load(id)
+      return selectSnapshot(id, selections)
     }
     const close = storage.close.bind(storage)
     storage.close = async () => {
