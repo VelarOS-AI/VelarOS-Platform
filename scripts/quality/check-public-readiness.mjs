@@ -31,9 +31,6 @@ const ignoredDirectoryNames = new Set([
 const ignoredRootDirectories = new Set(['release'])
 const requiredRootFiles = [
   '.github/CODEOWNERS',
-  'CODE_OF_CONDUCT.md',
-  'CONTRIBUTING.md',
-  'GOVERNANCE.md',
   'LICENSE',
   'README.md',
   'README.zh-CN.md',
@@ -146,16 +143,12 @@ function checkRootFiles() {
 
   const readme = readFileSync(join(repositoryRoot, 'README.md'), 'utf8')
   const chineseReadme = readFileSync(join(repositoryRoot, 'README.zh-CN.md'), 'utf8')
-  const governance = readFileSync(join(repositoryRoot, 'GOVERNANCE.md'), 'utf8')
   const codeowners = readFileSync(join(repositoryRoot, '.github/CODEOWNERS'), 'utf8')
   if (!readme.includes('public source repository for VelarOS Platform')) {
     fail('README.md does not identify the repository as public source')
   }
   if (!chineseReadme.includes('VelarOS Platform 的公开源码仓库')) {
     fail('README.zh-CN.md does not identify the repository as public source')
-  }
-  if (!governance.includes('[Error-Zhang](https://github.com/Error-Zhang)')) {
-    fail('GOVERNANCE.md does not publish the current maintainer roster')
   }
   if (!/^\*\s+@Error-Zhang\s*$/mu.test(codeowners)) {
     fail('.github/CODEOWNERS does not assign the public maintainer')

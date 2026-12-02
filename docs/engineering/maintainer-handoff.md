@@ -16,7 +16,7 @@ git branch -vv
 
 历史 IDE 会话中的工作目录曾指向旧位置或外层目录。路径应从当前 Git checkout 推导；共享包的真实来源还要核对依赖链接。
 
-工具版本以根 [package.json](../../package.json) 和 [开发要求](../../CONTRIBUTING.md) 为准。默认 SQLite 适配器单独要求 Node.js 22.13 或更新版本。注册表配置使用 `NODE_AUTH_TOKEN` 环境变量，新机器需要具备相应 GitHub Packages 读取权限的凭据。
+工具版本以根 [package.json](../../package.json) 和 [源码开发说明](../../README.zh-CN.md#从源码开发) 为准。默认 SQLite 适配器单独要求 Node.js 22.13 或更新版本。源码开发使用工作区依赖和提交的锁文件。正式归档与校验清单可从 GitHub Releases 下载。
 
 ```sh
 bun install --frozen-lockfile

@@ -1,78 +1,41 @@
 # VelarOS Platform
 
-[English](README.md)
+[English](README.md) · [最新版本](https://github.com/VelarOS-AI/VelarOS-Platform/releases/latest) · [文档](docs/readme.md)
 
-VelarOS 的品牌终局是属于个人的 AI 操作系统，以及围绕 VelarOS Kernel 生长的完整 AI 应用生态。VelarOS Platform 是这套生态的共同根基，为不同 AI 应用提供可复用的执行、能力、记忆、权限、上下文、状态、模型与 Agent API。
+本仓库是 VelarOS Platform 的公开源码仓库。VelarOS Platform 是用于构建 AI Agent 的 TypeScript 运行时与能力框架。Runtime 在 Node.js 中运行 Agent 生成的程序，管理会话与上下文，由 Kernel 核对能力调用的权限。模型接入、存储和执行策略由宿主应用提供。
 
-VelarOS Desktop 是首款真实产品、桌面 Shell 和 reference integration。它负责验证 Platform，但不反向定义 VelarOS 的最终边界。
+## 安装
 
-## 项目状态
+GitHub Releases 提供两种可安装的归档。
 
-本仓库是 VelarOS Platform 的公开源码仓库。新增内容全部按公开源码标准维护：Platform 不得依赖私有产品假设、本机路径、凭据、仓外隐藏裁决或未记录的构建条件。
-
-第一方源码采用 [Apache License 2.0](LICENSE)。
-
-## 仓库结构
-
-VelarOS Platform 包含 8 个 package workspace，各自独立发布。公开包各自遵循 semver，
-并通过统一的 `velaros.platform` 代号声明跨包兼容性。
-
-| 领域 | 包 |
+| 包 | 用途 |
 | --- | --- |
-| Kernel | `@velaros-ai/kernel` |
-| Agent 运行时 | `@velaros-ai/agent`（Act 循环、运行生命周期与子任务调度） |
-| 共享原语 | `@velaros-ai/core`（基础原语，外加 `platform`、`text-files`、`path-rules` 三个单元） |
-| 能力公共件 | `@velaros-ai/script`、`@velaros-ai/context`、`@velaros-ai/velaros` |
-| 模型供应方 | `@velaros-ai/model` |
+| `@velaros-ai/velaros` | 基础运行时，包含 Kernel、模型接入、脚本执行、会话和记忆。 |
+| `@velaros-ai/capabilities` | 按需接入项目工作区、浏览器、桌面自动化、办公文档等能力。 |
 
-根 `package.json` 中的包清单是机械核对的身份单源。公开 API 以包 manifest 和包 README 为准；架构与协议裁决归本仓 `docs/` 所有。
+打开[最新版本](https://github.com/VelarOS-AI/VelarOS-Platform/releases/latest)，将 `release-manifest.json` 里的归档 URL 写入依赖。使用能力包时，两份归档需固定到同一版本。清单同时记录源码提交与校验摘要。依赖解析和升级方式见[发行接入说明](docs/architecture/unified-platform-release.md)。
 
-## 环境要求
+## 开始使用
 
-- [Bun](https://bun.sh/) 1.4.3
-- 完整工作区要求 Node.js 24.22.0 或更新版本。默认 SQLite 适配器单独要求 Node.js 22.13 或更新版本。
-- 单包消费者还需遵守各包 engines 及宿主依赖要求
+- [Runtime 接入示例](packages/velaros/act/runtime/README.md)演示如何创建 Node.js 运行时、打开会话、提交输入和读取事件。
+- [脚本执行](packages/script/README.md)说明 Agent 程序如何通过 Kernel 调用能力。
+- [运行架构](docs/architecture/platform-runtime.md)说明用户输入、模型响应和能力执行之间的关系。
+- [源码工作区包目录](docs/generated/package-catalog.json)列出当前维护的源码包及其公开入口。
 
-## 开发
+## 从源码开发
 
-```bash
+使用 [Bun 1.4.3](https://bun.sh/) 和 Node.js 24.22.0 或更新版本。
+
+```sh
+git clone https://github.com/VelarOS-AI/VelarOS-Platform.git
+cd VelarOS-Platform
 bun install --frozen-lockfile
 bun run build
-bun run typecheck
-bun run test
 bun run check
 ```
 
-`bun run check` 是合入时的快速门禁，覆盖全量构建、类型检查、lint、定向测试和部分仓库门禁。完整测试套件和门禁用 `bun run check:full`。
+仓库命令见[脚本索引](scripts/README.md)，完整检查和宿主环境要求见[测试与平台支持](docs/engineering/testing.md)。
 
-架构与包边界见[文档索引](docs/readme.md)，仓库命令见[脚本索引](scripts/README.md)。
-独立安装的 VelarOS Termel 产品负责自己的 Host 组合与原生发布生命周期；共享远程节点传输归 Kernel。
+## 许可证与安全
 
-## 从这里开始
-
-- [Runtime 接入](packages/velaros/act/runtime/README.md)：创建运行时、注入宿主端口、提交输入并消费事件。
-- [Script](packages/script/README.md)：使用标准 Node.js 执行程序，通过已授权的 Kernel 能力桥调用宿主。
-- [Skills](packages/velaros/skills/README.md)：安装包，按需加载说明、依赖与能力。
-- [运行主链](docs/architecture/platform-runtime.md)和[生成包目录](docs/generated/package-catalog.json)：当前执行架构与公开入口。
-
-本仓库按 Apache-2.0 公开。独立产品仓库不会因为依赖 Platform 而自动适用本仓许可证。根 package.json 保持 private，防止误发布整个 monorepo 根包。
-
-正式包归档与校验清单通过公开 GitHub Releases 分发。旧 GitHub Packages 的 @velaros-ai 注册表仍需 .npmrc 引用的 NODE_AUTH_TOKEN。源码开发使用 workspace 依赖与已提交锁文件。模型凭据、存储、进程执行和授权由产品宿主注入，不导入私有产品源码。
-
-## 验证边界
-
-[测试与平台支持](docs/engineering/testing.md)说明测试运行器、Windows 限制与专项检查。Bun 用于仓库工具和 TypeScript 测试，应用中的程序执行引擎是 Node.js。Bun 下的失败需要区分宿主差异，类型检查通过也不等于真实运行通过。
-
-依赖安全门先核验已安装补丁字节，再应用有文档依据的审计例外，见[依赖安全策略](docs/engineering/dependency-security.md)。CI 与正式包发布在 GitHub Actions 上使用固定工具链，发布流程额外核验 tag 对应的源码及包归档。GitHub Releases 提供可公开下载的归档和源码、哈希清单，见[发布流程](docs/engineering/local-package-release.md)。
-
-## 贡献与安全
-
-提交改动前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。社区协作遵循 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，项目治理见 [GOVERNANCE.md](GOVERNANCE.md)。
-
-安全漏洞不要提交到公开 Issue，请按 [SECURITY.md](SECURITY.md) 报告。
-
-## 许可证
-
-Copyright 2026 VelarOS-AI contributors.
-
-本项目采用 [Apache License 2.0](LICENSE)。
+VelarOS Platform 采用 [Apache License 2.0](LICENSE)。安全漏洞可按[安全政策](SECURITY.md)私下报告。

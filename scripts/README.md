@@ -1,6 +1,6 @@
 # 仓库脚本
 
-从仓库根目录运行下列命令。工具链版本见 [仓库说明](../README.md#requirements)，实际调用关系以 [根清单](../package.json)、各包的 `package.json` 和 [工作流](../.github/workflows) 为准。
+从仓库根目录运行下列命令。工具链版本见 [源码开发说明](../README.zh-CN.md#从源码开发)，实际调用关系以 [根清单](../package.json)、各包的 `package.json` 和 [工作流](../.github/workflows) 为准。
 
 ## 开发与交付
 
