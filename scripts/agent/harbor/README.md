@@ -128,6 +128,8 @@ Terminus‑2 使用原生 Chat Completions 模式，每轮发送完整对话。H
 
 每条请求的 `metadata.wireOptions` 保存网关规范化后的推理上下文、摘要、输出详细度、工具并行及存储选项；省略、null、白名单值和其他值分开表示。`include` 仅记录项数和加密推理开关；终端响应的有效推理上下文另记在 `stream.effectiveReasoningContext`。不记录任意选项字符串、提示正文或凭据；未知值不会被推定为默认值。原始请求参数不因这些观测而改变，历史账本也不补造缺失信息。
 
+排查缓存时，宿主可向 `budgetServer` 传入 `recordPromptPrefixes: true`。账本增加前 24 个输入项的累计 UTF-8 字节数与前缀摘要，以及顶层指令和工具声明的摘要。前缀变化的位置用于诊断请求布局，命中量仍以供应商 usage 为准。
+
 仓库清单的 `execution_env` 对源 Agent、重放 Agent 和 verifier 统一生效；与参与方环境冲突时拒绝启动，效率对照也要求该配置相同。本机 Rosetta 的 Go ChaCha20 AVX2 路径已由独立 TLS 探针复现错误，采用 `GODEBUG=cpu.avx2=off` 后官方参考解法和原有补丁验证均通过，见 `campaign/validation-33-rosetta-go-tls-validation.json`。每道新题付费前先用相同镜像、资源及执行环境运行官方参考解法做零模型预检；参考解法仅在隔离验证中执行，不提供给参赛模型。环境修复后的重放使用新 job，保留原分数；源环境不同的效率数据只作补充诊断。
 
 已发起请求的供应商结算可能晚于容器清理；`provider_settlement_seconds_after_cleanup` 单列这段等待，仍在结算或缺少完成时间时保持未知。其费用按请求起点归属原 trial，不因下一阶段开始而丢失。`response_rejections` 按错误码保留全部拒绝，取消与未知错误不计入协议格式拒绝；官方超时、reward 与费用不随诊断分类改变。

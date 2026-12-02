@@ -121,6 +121,38 @@ test('invalid generation policies and incompatible endpoints cannot dispatch mod
   assert.equal(calls, 0)
   assert.equal(f.ledger.state.requests.length, 0)
 })
+
+test('enabled prompt diagnostics record matching prefix boundaries without the original input', async (t) => {
+  const sent = []
+  const f = await fixture(
+    t,
+    (body, res) => {
+      sent.push(body)
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify({ usage }))
+    },
+    { recordPromptPrefixes: true }
+  )
+  const first = { role: 'developer', content: 'fixture-stable-prefix' }
+  const tails = ['fixture-first-tail', 'fixture-second-tail']
+  for (const tail of tails) {
+    const input = [first, { role: 'user', content: tail }]
+    const response = await f.send('prefix', undefined, '/v1/responses', { input })
+    assert.equal(response.status, 200)
+    await response.text()
+    assert.deepEqual(sent.at(-1).input, input)
+  }
+  const [before, after] = f.ledger.state.requests.map((request) => request.metadata.promptPrefixes)
+  assert.equal(before.inputItems, 2)
+  assert.equal(before.instructions, null)
+  assert.deepEqual(before.items[0], after.items[0])
+  assert.notEqual(before.items[1].sha256, after.items[1].sha256)
+  assert.equal(before.tools, after.tools)
+  assert.doesNotMatch(
+    readFileSync(f.ledger.path, 'utf8'),
+    /fixture-(?:stable-prefix|first-tail|second-tail)/
+  )
+})
 async function until(check) {
   for (let i = 0; i < 300; i++) {
     if (await check()) return

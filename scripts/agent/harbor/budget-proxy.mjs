@@ -104,6 +104,32 @@ function observedWireOptions(body) {
   }
 }
 
+// 记录前缀边界，方便区分历史变动与上游缓存未命中。提示正文不落盘。
+function observedPromptPrefixes(body) {
+  const input = body.input ?? body.messages
+  const prefix = createHash('sha256')
+  let bytes = 0
+  const items = Array.isArray(input)
+    ? input.slice(0, 24).map((item) => {
+        const serialized = JSON.stringify(item)
+        bytes += Buffer.byteLength(serialized)
+        prefix.update(serialized).update('\0')
+        return { bytes, sha256: prefix.copy().digest('hex') }
+      })
+    : []
+  return {
+    inputItems: Array.isArray(input) ? input.length : null,
+    items,
+    instructions:
+      typeof body.instructions === 'string'
+        ? createHash('sha256').update(body.instructions).digest('hex')
+        : null,
+    tools: createHash('sha256')
+      .update(JSON.stringify(body.tools ?? []))
+      .digest('hex'),
+  }
+}
+
 // 配对共用的生成资源必须显式冻结；没有策略的历史网关保持原请求语义。
 export function normalizedGenerationPolicy(value) {
   if (value == null) return null
@@ -457,6 +483,7 @@ export function budgetServer({
   maxQueue = 64,
   generationPolicy = null,
   catalogContextTokens = null,
+  recordPromptPrefixes = false,
 }) {
   if (
     catalogContextTokens !== null &&
@@ -749,6 +776,7 @@ export function budgetServer({
             stream: Boolean(body.stream),
             // 在网关规范化之后观察；仅作比较证据，不改变实际模型请求。
             wireOptions: observedWireOptions(body),
+            ...(recordPromptPrefixes ? { promptPrefixes: observedPromptPrefixes(body) } : {}),
             inputItems: (body.input ?? body.messages)?.length ?? null,
             cacheKeyHash:
               typeof body.prompt_cache_key === 'string'
