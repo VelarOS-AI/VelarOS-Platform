@@ -1078,6 +1078,38 @@ test('a stalled control call has a wall deadline even while the Node capability 
 })
 
 for (const transport of ['tools', 'text']) {
+  test(`${transport}: a control deadline starts after preceding work in the same batch`, async (t) => {
+    const timeoutMs = 3000
+    let readCalls = 0
+    const f = await fixture(t, transport, async (f) => {
+      if (f.requests.length === 1)
+        return [{ code: "console.log('target')", options: { async: false } }]
+      if (f.requests.length === 2) {
+        const [target] = f.frames.at(-1).jobs
+        assert.equal(target.status, 'succeeded')
+        const originalRead = f.session.executions.read
+        f.session.executions.read = async (input, signal) => {
+          if (input.executionId === target.executionId) readCalls++
+          return originalRead(input, signal)
+        }
+        return [
+          { code: held, options: { async: false } },
+          {
+            code: '',
+            options: { control: { kind: 'read', executionId: target.executionId }, timeoutMs },
+          },
+        ]
+      }
+    })
+    const finished = f.collect()
+    await waitFile(f.root, 'started')
+    await pause(timeoutMs + 100)
+    await writeFile(join(f.root, 'release'), 'go')
+    await finished
+    assert.equal(readCalls, 1)
+    assert((await f.programs.state()).jobs.every((job) => job.status === 'succeeded'))
+  })
+
   test(`${transport}: completion wait survives the short control deadline with all ordinary slots full`, async (t) => {
     let target
     let waitingAt

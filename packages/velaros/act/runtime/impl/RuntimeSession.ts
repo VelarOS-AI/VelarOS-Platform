@@ -3233,18 +3233,19 @@ export class RuntimeSession implements VelarosSession {
         if (isWait) this.waitJobs.add(executionId)
         const controlTimeout =
           ExecutionObservabilityLimits.controlTimeoutMs + (isWait ? ExecutionWaitLimits.maxMs : 0)
-        const controlTimers = input.executions[index].control
-          ? new TimerScope({ name: 'RuntimeSession.executionControl' })
-          : undefined
-        controlTimers?.after(
-          Math.min(input.executions[index].program.timeoutMs ?? controlTimeout, controlTimeout),
-          () => jobController.abort(createTimeoutError('执行控制超时'))
-        )
         this.jobControllers.set(executionId, jobController)
         this.executionProgress.begin(executionId)
         const run = async (): Promise<void> => {
           let acquired = false
+          const controlTimers = input.executions[index].control
+            ? new TimerScope({ name: 'RuntimeSession.executionControl' })
+            : undefined
           try {
+            // 同批前序程序的运行时间不消耗后续控制程序的预算。
+            controlTimers?.after(
+              Math.min(input.executions[index].program.timeoutMs ?? controlTimeout, controlTimeout),
+              () => jobController.abort(createTimeoutError('执行控制超时'))
+            )
             await this.acquireSlot(jobSignal, input.executions[index].control)
             acquired = true
             await this.programs.job({ ...job, status: 'running' })
