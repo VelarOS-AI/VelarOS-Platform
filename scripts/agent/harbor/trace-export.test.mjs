@@ -56,7 +56,9 @@ test('progress is incremental, refreshes old pending work and reconciles final r
     snapshotVersion: count,
   })
   const binding = { sessionId: 'child' }
-  const trace = async ({ sessionId, after, limit }) => {
+  const trace = async ({ sessionId, after, limit, fullContent, activityAfter }) => {
+    assert.equal(fullContent, true)
+    assert.equal(activityAfter, Number.MAX_SAFE_INTEGER)
     const all = Array.from({ length: sessionId === 'root' ? count : 1 }, (_, i) =>
       turn(sessionId, i + 1)
     )

@@ -123,6 +123,10 @@ export function createTraceExporter({ trace, output, sessionId, instruction, ide
     if (!sessions.has(id)) sessions.set(id, new Map())
     return sessions.get(id)
   }
+  // The artifact consumes model turns and branches. A cursor beyond all activity
+  // records skips materializing the independent session-activity page.
+  const readPage = (sessionId, after, limit) =>
+    trace({ sessionId, after, limit, fullContent: true, activityAfter: Number.MAX_SAFE_INTEGER })
   const read = async (id, final) => {
     const known = state(id)
     const latest = Math.max(0, ...[...known.values()].map((turn) => turn.sequence))
@@ -130,7 +134,7 @@ export function createTraceExporter({ trace, output, sessionId, instruction, ide
     const turns = []
     let branches = []
     do {
-      const page = await trace({ sessionId: id, after, limit: 8, fullContent: true })
+      const page = await readPage(id, after, 8)
       turns.push(...page.turns)
       branches = page.branches
       after = page.nextAfter
@@ -140,12 +144,7 @@ export function createTraceExporter({ trace, output, sessionId, instruction, ide
       for (const turn of known.values()) {
         if (refreshed.has(turn.turnId)) continue
         if (turn.pending) {
-          const page = await trace({
-            sessionId: id,
-            after: turn.sequence - 1,
-            limit: 1,
-            fullContent: true,
-          })
+          const page = await readPage(id, turn.sequence - 1, 1)
           turns.push(...page.turns)
         }
       }
