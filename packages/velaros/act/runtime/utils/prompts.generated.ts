@@ -357,8 +357,8 @@ const messages = {
     "en": "Request completion and return the user reply."
   },
   "protocol.native-tools.execute": {
-    "zh": "执行一次程序或控制已有执行。",
-    "en": "Run a program once or control an existing execution."
+    "zh": "执行一次程序或控制已有执行。read/wait 用 cursor 续读，limit 默认 {0}、最多 {1} 个 UTF-16 字符。",
+    "en": "Run a program once or control an existing execution. Continue read/wait with cursor. limit defaults to {0} and accepts up to {1} UTF-16 characters."
   },
   "protocol.native-tools.finish": {
     "zh": "完成后调用 {0}，通过 message 返回答复。",
@@ -581,8 +581,8 @@ const messages = {
     "en": "Select history with empty {0}({history:{kind:\"list\"}}). Page with cursor; limit defaults to {1}, maximum {2}. Read by returned ID using {3}({history:{kind:\"read\",snapshotId:\"snapshot ID from catalog\",pointer:\"/result\",offset:0,limit:{4}}}); maximum {5} characters. history is the only header option. It appears only in the next dynamic frame, does not replace observation, and cannot accompany source, blobs, snapshot, refresh, or clear. Narrow oversized requests; use execution results for larger material."
   },
   "protocol.text.jobs": {
-    "zh": "空段 control:{kind:\"wait\",executionId:\"作业身份\",waitMs:60000}：waitMs 整数 1..60000ms（默认60000），等结束/到期返状态，单槽。kind:\"read\"/\"stop\" 查/停，5000ms；read/wait 用 cursor/limit 分页。等待与查/停独立，普通槽满可用，无需轮询/定时器。timeoutMs 程序计时；retain:1..32 为曝光次数，\"segment\" 随封段退役，\"task\" 到任务结束，默认 {0}。",
-    "en": "For an existing job use an empty block with control:{kind:\"wait\",executionId:\"job ID\",waitMs:60000}. waitMs is an integer from 1 to 60000, default 60000; one wait is accepted at a time, returning completion or current status at timeout. kind:\"read\"/\"stop\" inspects or stops within 5000 ms. read/wait support cursor/limit. Wait and inspect/stop use separate slots and work when ordinary slots are full. No polling or timers are needed. timeoutMs times the program. retain:1..32 counts deliveries; \"segment\" expires at folding and \"task\" at task end, default {0}."
+    "zh": "空段 control:{kind:\"wait\",executionId:\"作业身份\",waitMs:60000}：waitMs 整数 1..60000ms（默认60000），等结束或到期返状态，单槽。kind:\"read\"/\"stop\" 查或停，5000ms。read/wait 用 cursor 续读，limit 默认 {1}、最多 {2} 个 UTF-16 字符。等待与查或停独立，普通槽满可用，无需轮询或定时器。timeoutMs 程序计时；retain:1..32 为曝光次数，\"segment\" 随封段退役，\"task\" 到任务结束，默认 {0}。",
+    "en": "For an existing job use an empty block with control:{kind:\"wait\",executionId:\"job ID\",waitMs:60000}. waitMs is an integer from 1 to 60000, default 60000. One wait is accepted at a time, returning completion or current status at timeout. kind:\"read\"/\"stop\" inspects or stops within 5000 ms. Continue read/wait with cursor. limit defaults to {1} and accepts up to {2} UTF-16 characters. Wait and inspect/stop use separate slots and work when ordinary slots are full. No polling or timers are needed. timeoutMs times the program. retain:1..32 counts deliveries. \"segment\" expires at folding and \"task\" at task end, default {0}."
   },
   "protocol.text.observe": {
     "zh": "{0}(options?) 登记/整体替换只读源码；空段 {1}({clear:true}) 退订，{2}({edits:[{oldText:\"原\",newText:\"新\"}]}) 编辑；省略 sourceRef 编辑当前观察。",

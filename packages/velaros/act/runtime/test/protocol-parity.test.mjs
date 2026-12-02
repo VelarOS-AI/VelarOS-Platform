@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { ExecutionObservabilityLimits } from '../../../dist/act/runtime/contract/constants.js'
 import {
   NativeObservationControlSchema,
   NativeObservationSchema,
@@ -8,7 +9,7 @@ import {
 import { NativeTurnDecoder } from '../../../dist/act/runtime/impl/NativeTurnDecoder.js'
 import { ScriptTurnDecoder } from '../../../dist/act/runtime/impl/ScriptTurnDecoder.js'
 import { nativeProtocolRules } from '../../../dist/act/runtime/utils/native-protocol.js'
-import { protocolConfig } from '../../../dist/act/runtime/utils/script-protocol.js'
+import { protocolConfig, protocolRules } from '../../../dist/act/runtime/utils/script-protocol.js'
 import { checkScriptSubmission } from '../../../dist/act/runtime/utils/script-submission.js'
 
 import { createTestStorage } from './support/runtime-fixture.mjs'
@@ -60,6 +61,15 @@ const decode = (mode, records, config = {}, inputs = {}) => {
   }
 }
 const raw = '中文 👋\r\n`template ${x}` "double" \'single\' \\path\\x\n\\n\n'
+
+test('both tool transports disclose the execution output page bounds', () => {
+  const decoder = new NativeTurnDecoder({}, {}, () => true, true, 'en')
+  const nativeDescription = decoder.response.tools.find((tool) => tool.name === 'exec').description
+  const { pageChars, maxPageChars } = ExecutionObservabilityLimits
+  const range = `limit defaults to ${pageChars} and accepts up to ${maxPageChars} UTF-16 characters`
+  assert.ok(nativeDescription.includes(range))
+  assert.ok(protocolRules({}, 'en').includes(range))
+})
 
 for (const mode of ['tools', 'text']) {
   for (const idle of [true, false]) {

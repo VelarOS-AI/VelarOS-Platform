@@ -6,6 +6,7 @@ import { AppError } from '@velaros-ai/core/error'
 
 import {
   DefaultScriptProtocolTransport,
+  ExecutionObservabilityLimits,
   ObservationLimits,
   ScriptProtocolLimits,
 } from '../contract/constants.js'
@@ -296,7 +297,15 @@ export function protocolRules(
     allowed.includes('execute')
       ? prompt(promptLanguage, 'protocol.text.source', names.execute)
       : '',
-    allowed.includes('execute') ? prompt(promptLanguage, 'protocol.text.jobs', defaultRetain) : '',
+    allowed.includes('execute')
+      ? prompt(
+          promptLanguage,
+          'protocol.text.jobs',
+          defaultRetain,
+          ExecutionObservabilityLimits.pageChars,
+          ExecutionObservabilityLimits.maxPageChars
+        )
+      : '',
     observationPrograms
       ? prompt(promptLanguage, 'protocol.text.observe', names.observe, names.observe, names.observe)
       : '',

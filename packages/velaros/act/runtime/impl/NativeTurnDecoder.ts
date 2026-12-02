@@ -7,7 +7,7 @@ import {
 } from '@velaros-ai/kernel'
 
 import { GoalLimits } from '../../system/contract/constants.js'
-import { ObservationLimits } from '../contract/constants.js'
+import { ExecutionObservabilityLimits, ObservationLimits } from '../contract/constants.js'
 import {
   NativeBlobSchema,
   NativeDoneSchema,
@@ -63,7 +63,12 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     if (new Set(this.config.allowed.map(name)).size !== this.config.allowed.length)
       throw protocolFailure('原生工具名称必须唯一')
     const descriptions = {
-      execute: prompt(promptLanguage, 'protocol.native-tools.execute'),
+      execute: prompt(
+        promptLanguage,
+        'protocol.native-tools.execute',
+        ExecutionObservabilityLimits.pageChars,
+        ExecutionObservabilityLimits.maxPageChars
+      ),
       observe: isFalse(this.config.observationPrograms)
         ? prompt(
             promptLanguage,

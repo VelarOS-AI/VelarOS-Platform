@@ -27,6 +27,8 @@
 
 `execute()` 默认按批次依赖顺序执行，等待最多 10000 毫秒后可返回稳定作业身份；`async:true` 立即后台，`async:false` 优先等待完整结果。新输入、并行程序收束或子任务进展也可提前返回，原程序继续运行；返回窗口与程序执行时限分开。`execute({ async: true, retain: 2 })` 同时设置结果曝光次数。`retain` 接受 1–32 或 `'task'`；主任务默认 2，搜索默认 task。宿主协议配置通过 allowed 限定入口、defaultRetain 设置默认租期。小参数使用 options.input，宿主参数使用 options.inputRef，二者互斥。程序载荷默认直接是 JavaScript，原样交给现有检查与执行器。
 
+执行输出通过 `read` 或 `wait` 分页。两种模型传输的说明都取执行观测的分页常量，告知模型 `limit` 默认读取 8000 个 UTF-16 字符，单次最多读取 16000 个。
+
 下面是协议示例，帧标记由宿主动态提供。Markdown 代码围栏在正文中仅用于展示。
 
 ````text
