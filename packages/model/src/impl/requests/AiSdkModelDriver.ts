@@ -66,7 +66,7 @@ class AiSdkModelDriver implements ModelDriver {
       this.id,
       layout.retainablePrefixLength - 1
     )
-    // GPT-6.2 keeps top-level instructions after input, outside the cache lookup boundary.
+    // GPT-6.2 将顶层 instructions 放在 input 之后，不占用输入历史的缓存查找边界。
     const model = this.options.model
     if (
       request.dynamic?.hostStateOnly !== true ||
