@@ -72,6 +72,55 @@ async function fixture(run: (cwd: string, directory: string) => Promise<void>) {
 }
 
 describe('INV-28 宿主 Node 进程注入与回收', () => {
+  test.skipIf(unsupportedBridge)('同一运行器按当次声明、操作和公开入口生成能力文档', () =>
+    fixture(async (cwd, directory) => {
+      const namespace = 'velaros:catalog-example'
+      const published: Array<{ operations: string[]; document: string }> = []
+      const runner = createNodeCodeRunner({
+        cwd,
+        directory,
+        execute: async ({ environment }) => {
+          const index = JSON.parse(
+            await readFile(join(environment.VELAROS_HOST_DIR!, 'index.json'), 'utf8')
+          )
+          const paths = index.capabilities[0].operationPaths
+          const operations = Object.keys(paths)
+          published.push({ operations, document: await readFile(paths[operations[0]!], 'utf8') })
+          return { exitCode: 0, signal: null, stdout: '', stderr: '' }
+        },
+      })
+      const initial = `declare module '${namespace}' { export function read(): string; export function write(value: string): void }`
+      const updated = initial.replace('value: string', 'value: number')
+      for (const [specifier, operation, declarations] of [
+        ['velaros:catalog-first', 'read', initial],
+        ['velaros:catalog-first', 'read', initial],
+        ['velaros:catalog-second', 'read', initial],
+        ['velaros:catalog-second', 'write', initial],
+        ['velaros:catalog-second', 'write', updated],
+      ] as const) {
+        const result = await runner.run(
+          request('', {
+            operations: { [namespace]: [operation] },
+            packages: [{ specifier, exports: { tool: namespace } }],
+            host: {
+              sessionId: 'catalog',
+              executionId: String(published.length),
+              modules: { [namespace]: { summary: namespace, declarations } },
+            },
+          }),
+          noCalls,
+          log
+        )
+        expect(result.ok).toBe(true)
+        expect(published.at(-1)?.operations).toEqual([operation])
+        expect(published.at(-1)?.document).toContain(`from "${specifier}"`)
+      }
+      expect(published[0]).toEqual(published[1])
+      expect(published[3]?.document).toContain('value: string')
+      expect(published[4]?.document).toContain('value: number')
+    })
+  )
+
   test('reused Node capability sockets retain one close observer and release only live sockets', () =>
     fixture(async (cwd) => {
       await writeFile(join(cwd, 'bridge.mjs'), nodeCapabilityBridge())

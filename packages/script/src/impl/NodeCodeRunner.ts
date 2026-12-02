@@ -54,6 +54,17 @@ export interface NodeCodeRunnerApi extends CodeRunnerApi {
 class NodeCodeRunner implements NodeCodeRunnerApi {
   public readonly environment = 'node' as const
 
+  private readonly capabilityDocumentation = new Map<
+    string,
+    {
+      declarations: string
+      operations: readonly string[]
+      publicModule?: string
+      publicMember?: string
+      result: ReturnType<typeof nodeCapabilityDocumentation>
+    }
+  >()
+
   public constructor(private readonly options: NodeCodeRunnerOptions) {}
 
   public get cwd(): string {
@@ -67,6 +78,34 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         reason: '宿主未声明只读程序约束支持',
       }
     )
+  }
+
+  private documentation(
+    declarations: string,
+    namespace: string,
+    operations: readonly string[],
+    publicEntry?: { module: string; member: string }
+  ): ReturnType<typeof nodeCapabilityDocumentation> {
+    const previous = this.capabilityDocumentation.get(namespace)
+    if (
+      previous?.declarations === declarations &&
+      previous.publicModule === publicEntry?.module &&
+      previous.publicMember === publicEntry?.member &&
+      previous.operations.length === operations.length &&
+      previous.operations.every((name, index) => name === operations[index])
+    )
+      return previous.result
+
+    const result = nodeCapabilityDocumentation(declarations, namespace, operations, publicEntry)
+    // 复用纯文本投影，进程的文件与可调用操作仍按本次请求创建。
+    this.capabilityDocumentation.set(namespace, {
+      declarations,
+      operations: [...operations],
+      publicModule: publicEntry?.module,
+      publicMember: publicEntry?.member,
+      result,
+    })
+    return result
   }
 
   public async run(
@@ -381,7 +420,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         )
         const metadata = request.host?.modules[namespace]
         const visibleOperations = metadata?.operations ?? operations
-        const { declarations, operationDocs } = nodeCapabilityDocumentation(
+        const { declarations, operationDocs } = this.documentation(
           metadata?.declarations ?? '',
           namespace,
           visibleOperations,
