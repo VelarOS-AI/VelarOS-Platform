@@ -60,7 +60,7 @@
       "domain": "foundations",
       "directory": "packages/context",
       "name": "@velaros-ai/context",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Shared task state, immutable evidence and runtime materialization for ScriptAct.",
       "exportSubpaths": [
         ".",
@@ -73,7 +73,7 @@
       "domain": "foundations",
       "directory": "packages/script",
       "name": "@velaros-ai/script",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Native Node.js execution with core command, search, file discovery and diff libraries, on-demand capabilities and host-owned process permissions.",
       "exportSubpaths": [
         ".",
@@ -85,7 +85,7 @@
       "domain": "foundations",
       "directory": "packages/velaros",
       "name": "@velaros-ai/velaros",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Agent runtime with Node.js, Execa and diff; on-demand project transactions and application capabilities; host execution infrastructure.",
       "exportSubpaths": [
         ".",
