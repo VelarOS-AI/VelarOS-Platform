@@ -359,8 +359,25 @@ export class BudgetLedger {
     this.save()
   }
   save() {
-    writeFileSync(`${this.path}.writing`, JSON.stringify(this.state, null, 2), { mode: 0o600 })
-    renameSync(`${this.path}.writing`, this.path)
+    const stagingPath = `${this.path}.writing`
+    writeFileSync(stagingPath, JSON.stringify(this.state, null, 2), { mode: 0o600 })
+    // Windows 读取或扫描账本时可能短暂阻止替换。保留暂存账本并重试原子发布。
+    const retryDelaysMs = [20, 40, 80, 160]
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(stagingPath, this.path)
+        return
+      } catch (error) {
+        const delay = retryDelaysMs[attempt]
+        if (
+          process.platform !== 'win32' ||
+          delay === undefined ||
+          !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)
+        )
+          throw error
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay)
+      }
+    }
   }
   summary(identity) {
     const requests = identity
