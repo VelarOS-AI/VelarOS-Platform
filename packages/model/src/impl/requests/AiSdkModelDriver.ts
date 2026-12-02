@@ -2,7 +2,7 @@ import { APICallError } from '@ai-sdk/provider'
 import { jsonSchema, Output, streamText } from 'ai'
 
 import { Log, waitWithSignal } from '@velaros-ai/core'
-import { isEmpty, isUndefined } from '@velaros-ai/core'
+import { isEmpty, isString, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
 
@@ -54,16 +54,42 @@ class AiSdkModelDriver implements ModelDriver {
     return this.inputEstimator.prepare(request, this.inputMessages(request))
   }
 
-  private inputMessages(
-    request: ModelTurnRequest
-  ): ReturnType<typeof restoreResponseContinuations> {
+  private inputMessages(request: ModelTurnRequest): ReturnType<
+    typeof restoreResponseContinuations
+  > & {
+    currentInstructions?: { text: string; messages: number }
+  } {
     const layout = modelRequestEncoder.layout(request)
-    return restoreResponseContinuations(
+    const restored = restoreResponseContinuations(
       layout.messages,
       this.options.model,
       this.id,
       layout.retainablePrefixLength - 1
     )
+    // GPT-6.2 keeps top-level instructions after input, outside the cache lookup boundary.
+    const model = this.options.model
+    if (
+      request.dynamic?.hostStateOnly !== true ||
+      request.dynamic.exchanges?.length ||
+      isString(model) ||
+      !usesResponseContinuation(model) ||
+      !/^gpt-6\.2-(?:sol|astra)(?:-\d{4}-\d{2}-\d{2})?$/u.test(model.modelId)
+    )
+      return restored
+    const tail = layout.messages.slice(layout.retainablePrefixLength)
+    if (
+      isEmpty(tail) ||
+      !tail.every((message) => message.role === 'user' && isString(message.content))
+    )
+      return restored
+    // 估算仍计入完整消息表示。真正派发时只将宿主当轮后缀搬到独立字段。
+    return {
+      ...restored,
+      currentInstructions: {
+        text: tail.map((message) => message.content).join('\n\n'),
+        messages: tail.length,
+      },
+    }
   }
 
   public async *stream(
@@ -82,10 +108,14 @@ class AiSdkModelDriver implements ModelDriver {
       sample = await this.inputSample(request)
       signal.throwIfAborted()
       const format = modelRequestEncoder.response(request)
-      const openaiOptions: Record<string, boolean> = {}
+      const openaiOptions: Record<string, boolean | string> = {}
       if (format.type === 'json') openaiOptions.strictJsonSchema = false
       if (usesResponseContinuation(this.options.model)) openaiOptions.store = false
-      const messages = this.inputMessages(request).messages
+      const input = this.inputMessages(request)
+      const messages = input.currentInstructions
+        ? input.messages.slice(0, -input.currentInstructions.messages)
+        : input.messages
+      if (input.currentInstructions) openaiOptions.instructions = input.currentInstructions.text
       try {
         await beforeDispatch?.()
       } catch (error) {

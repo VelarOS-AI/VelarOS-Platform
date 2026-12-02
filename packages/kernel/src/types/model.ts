@@ -127,6 +127,8 @@ export type ModelResponseFormat =
 export interface ModelDynamicInput {
   readonly id: string
   readonly text: string
+  /** 只有宿主运行状态，无用户材料、观察原文或工具回执。支持的线路可放到输入历史之外。 */
+  readonly hostStateOnly?: true
   readonly exchanges?: ReadonlyArray<{
     readonly exchange: ModelToolExchange
     readonly continuation?: ModelContinuation

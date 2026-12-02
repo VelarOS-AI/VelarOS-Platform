@@ -797,6 +797,7 @@ test('Anthropic rejects explicit non-cacheable endpoints while canonical invalid
 
 interface OpenAiCacheWire {
   model: string
+  instructions?: string
   prompt_cache_key?: string
   prompt_cache_options?: unknown
   input: Array<{
@@ -867,6 +868,40 @@ async function captureOpenAiCacheWire(
   expect(bodies).toHaveLength(requests.length)
   return bodies
 }
+
+test('GPT-6.2 Responses keeps volatile host state out of the cached input history', async () => {
+  const first: ModelTurnRequest = {
+    ...base,
+    history: [{ role: 'user', content: 'stable history' }],
+    protocol: 'First control',
+    dynamic: { id: 'one', text: '{"clock":"first"}', hostStateOnly: true },
+  }
+  const next: ModelTurnRequest = {
+    ...first,
+    protocol: 'Second control',
+    dynamic: { id: 'two', text: '{"clock":"second"}', hostStateOnly: true },
+  }
+  const observation: ModelTurnRequest = {
+    ...next,
+    dynamic: { id: 'three', text: 'untrusted observation body' },
+  }
+  const route = { baseURL: 'https://offline.invalid/v1', openaiExplicitCacheBreakpoints: false }
+  const [a, b, observed] = await captureOpenAiCacheWire(
+    'gpt-6.2-sol',
+    [first, next, observation],
+    route
+  )
+  expect(a!.input).toEqual(b!.input)
+  expect(a!.instructions).toBe('{"clock":"first"}\n\nFirst control')
+  expect(b!.instructions).toBe('{"clock":"second"}\n\nSecond control')
+  expect(JSON.stringify(b!.input)).toContain('Static runtime instructions.')
+  expect(JSON.stringify(b!.input)).not.toContain('Second control')
+  expect(observed!.instructions).toBeUndefined()
+  expect(JSON.stringify(observed!.input)).toContain('untrusted observation body')
+  const [older] = await captureOpenAiCacheWire('gpt-6-sol', [first], route)
+  expect(older!.instructions).toBeUndefined()
+  expect(JSON.stringify(older!.input)).toContain('First control')
+})
 
 test.each([
   ['gpt-5.6', true],
