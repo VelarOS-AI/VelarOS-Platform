@@ -30,11 +30,6 @@ export function openAiMediaKind(model: string): MediaGenerationKind | undefined 
   return undefined
 }
 
-/** 官方能力默认值只用于官方 HTTPS 端点，兼容端点由宿主显式声明能力。 */
-export function isOfficialOpenAiEndpoint(baseURL: string): boolean {
-  return URL.canParse(baseURL) && new URL(baseURL).origin === 'https://api.openai.com'
-}
-
 /** 这个 provider 走不走 OpenRouter 的路由语义。 */
 export function isOpenRouterCompatibleProvider(providerId: ChatProviderId): boolean {
   return (OpenRouterCompatibleProviderIds as readonly string[]).includes(providerId)

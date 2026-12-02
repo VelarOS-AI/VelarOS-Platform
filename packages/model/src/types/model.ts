@@ -101,7 +101,7 @@ export interface AgentProviderRuntimeConfig {
   defaultModel: string
   providerScript?: LooseOptional<ProviderScriptManifest>
   adapter?: LooseOptional<AgentProviderAdapterConfig>
-  /** OpenAI 显式缓存断点能力；缺席时仅官方端点沿用已知型号默认值，false 禁用，true 启用。 */
+  /** OpenAI 显式缓存断点能力；Responses 默认启用，false 使用自动断点，true 发出显式断点。 */
   openaiExplicitCacheBreakpoints?: boolean
 }
 
@@ -176,7 +176,7 @@ export interface ModelSelection {
   baseURL?: string
   adapter?: LooseOptional<AgentProviderAdapterConfig>
   reasoningLevel?: LooseOptional<ReasoningLevel>
-  /** OpenAI 显式缓存断点能力；覆盖 provider 配置，缺席时仅官方端点沿用已知型号默认值。 */
+  /** OpenAI 显式缓存断点能力；覆盖 provider 配置，Responses 默认启用。 */
   openaiExplicitCacheBreakpoints?: boolean
 }
 

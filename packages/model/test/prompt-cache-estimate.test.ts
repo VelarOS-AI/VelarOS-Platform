@@ -945,35 +945,9 @@ test('GPT-6.2 Responses keeps volatile host state out of the cached input histor
   expect(JSON.stringify(older!.input)).toContain('First control')
 })
 
-test.each([
-  ['gpt-5.6', true],
-  ['gpt-5.6-sol', true],
-  ['gpt-5.6-terra', true],
-  ['gpt-5.6-luna', true],
-  ['gpt-5.6-2026-09-01', true],
-  ['gpt-5.6-sol-2026-09-01', true],
-  ['gpt-6-sol', true],
-  ['gpt-6-sol-2026-09-01', true],
-  ['gpt-6-astra', true],
-  ['gpt-6-astra-2026-09-01', true],
-  ['gpt-6-astra-private', false],
-  ['gpt-6.2-sol', true],
-  ['gpt-6.2-sol-2026-11-01', true],
-  ['gpt-6.2-astra', true],
-  ['gpt-6.2-astra-2026-11-01', true],
-  ['gpt-6.2-sol-private', false],
-  ['gpt-6.2-astra-private', false],
-  ['gpt-5.5', false],
-  ['gpt-5.4', false],
-  ['gpt-4.1', false],
-  ['gpt-5.6-private', false],
-  ['gpt-5.6-sol-private', false],
-  ['gpt-5.60', false],
-  ['gpt-5.7', false],
-  ['custom-model', false],
-] as const)(
-  'OpenAI %s explicit cache capability is %s on the real SDK wire',
-  async (model, enabled) => {
+test.each(['gpt-4.1', 'gpt-6.2-sol', 'unregistered-model', 'private-alias'])(
+  'OpenAI Responses %s defaults to using explicit breakpoints together with automatic caching',
+  async (model) => {
     const [wire] = await captureOpenAiCacheWire(model, [
       {
         ...base,
@@ -986,17 +960,13 @@ test.each([
     const marked = wire!.input
       .flatMap((message) => message.content)
       .filter((part) => part.prompt_cache_breakpoint)
-    expect(marked).toEqual(
-      enabled
-        ? [
-            {
-              type: 'input_text',
-              text: 'stable history',
-              prompt_cache_breakpoint: { mode: 'explicit' },
-            },
-          ]
-        : []
-    )
+    expect(marked).toEqual([
+      {
+        type: 'input_text',
+        text: 'stable history',
+        prompt_cache_breakpoint: { mode: 'explicit' },
+      },
+    ])
     expect(wire!.input.at(-1)!.content.every((part) => !part.prompt_cache_breakpoint)).toBe(true)
     expect(JSON.stringify(wire)).not.toContain('velaros')
     expect(wire).not.toHaveProperty('prompt_cache_options')
@@ -1118,38 +1088,31 @@ test('runtime provider cache capability is inherited and an explicit selection o
   ).rejects.toThrow('openaiExplicitCacheBreakpoints')
 })
 
-test.each([
-  ['https://api.openai.com/v1', true],
-  ['https://API.OPENAI.COM:443/v1/', true],
-  ['', true],
-  ['https://compat.example/v1', false],
-  ['http://localhost:4000/openai/v1', false],
-  ['https://api.openai.com.compat.example/v1', false],
-  ['https://compat.example/api.openai.com/v1', false],
-  ['http://api.openai.com/v1', false],
-  ['https://api.openai.com:444/v1', false],
-] as const)('explicit cache defaults follow endpoint %s (%s)', async (baseURL, supported) => {
-  const request: ModelTurnRequest = {
-    ...base,
-    cacheKey: 'endpoint-session',
-    history: [{ role: 'user', content: 'stable prefix', cacheBreakpoint: true }],
+test.each(['https://api.openai.com/v1', 'https://compat.example/v1'])(
+  'OpenAI Responses defaults to explicit breakpoints at %s and accepts an override',
+  async (baseURL) => {
+    const request: ModelTurnRequest = {
+      ...base,
+      cacheKey: 'endpoint-session',
+      history: [{ role: 'user', content: 'stable prefix', cacheBreakpoint: true }],
+    }
+    for (const model of ['gpt-5.6-sol', 'gpt-6.2-sol', 'gpt-6.2-astra']) {
+      const [wire] = await captureOpenAiCacheWire(model, [request], { baseURL })
+      expect(wire!.prompt_cache_key).toBe('endpoint-session')
+      expect(JSON.stringify(wire)).toContain('prompt_cache_breakpoint')
+    }
+    const [enabled] = await captureOpenAiCacheWire('gpt-5.6-sol', [request], {
+      baseURL,
+      openaiExplicitCacheBreakpoints: true,
+    })
+    expect(JSON.stringify(enabled)).toContain('prompt_cache_breakpoint')
+    const [disabled] = await captureOpenAiCacheWire('gpt-5.6-sol', [request], {
+      baseURL,
+      openaiExplicitCacheBreakpoints: false,
+    })
+    expect(JSON.stringify(disabled)).not.toContain('prompt_cache_breakpoint')
   }
-  for (const model of ['gpt-5.6-sol', 'gpt-6.2-sol', 'gpt-6.2-astra']) {
-    const [wire] = await captureOpenAiCacheWire(model, [request], { baseURL })
-    expect(wire!.prompt_cache_key).toBe('endpoint-session')
-    expect(JSON.stringify(wire).includes('prompt_cache_breakpoint')).toBe(supported)
-  }
-  const [enabled] = await captureOpenAiCacheWire('gpt-5.6-sol', [request], {
-    baseURL,
-    openaiExplicitCacheBreakpoints: true,
-  })
-  expect(JSON.stringify(enabled)).toContain('prompt_cache_breakpoint')
-  const [disabled] = await captureOpenAiCacheWire('gpt-5.6-sol', [request], {
-    baseURL,
-    openaiExplicitCacheBreakpoints: false,
-  })
-  expect(JSON.stringify(disabled)).not.toContain('prompt_cache_breakpoint')
-})
+)
 
 test('explicitly disabling OpenAI breakpoints rejects conflicting caller fields without rewriting them', () => {
   const options = {

@@ -797,7 +797,7 @@ test('INV-17 GPT-6 Sol 多处历史断点写入内容块，保留显式断点且
   )
   expect(inputs[0][0].content[0].prompt_cache_breakpoint).toEqual({ mode: 'explicit' })
   expect(inputs[0][1].content[0]).not.toHaveProperty('prompt_cache_breakpoint')
-  expect(JSON.stringify(bodies[1])).not.toContain('prompt_cache_breakpoint')
+  expect(inputs[1][0].content[0].prompt_cache_breakpoint).toEqual({ mode: 'explicit' })
   expect(inputs[2].flatMap((m) => m.content).filter((p) => p.prompt_cache_breakpoint)).toHaveLength(
     3
   )

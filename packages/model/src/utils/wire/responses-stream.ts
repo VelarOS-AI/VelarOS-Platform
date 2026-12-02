@@ -1,25 +1,55 @@
-import { isPlainObject, isString, isTrue, Log } from '@velaros-ai/core'
+import { isArray, isPlainObject, isString, isTrue, Log } from '@velaros-ai/core'
 import { AppError, createAbortError } from '@velaros-ai/core/error'
 
 import type { OpenAIModelFetch } from '../../types/adapters.js'
 import { ModelTuning } from '../tuning.js'
 
-import { readJsonRequestBody } from './fetch-shims.js'
+import { readJsonRequestBody, readProviderErrorBody } from './fetch-shims.js'
 import { responseTerminalKind } from './stream-terminal.js'
 
 /** 内置 Responses 以协议终端结束 SDK 输入，SDK 仍负责校验与生成完整结束状态。 */
-export function createResponsesFetch(fetchImpl?: OpenAIModelFetch): OpenAIModelFetch {
+export function createResponsesFetch(
+  fetchImpl?: OpenAIModelFetch,
+  fallbackCacheBreakpoints = false
+): OpenAIModelFetch {
+  // 每个 Responses 型号工厂在当前端点和凭据下记住供应商的明确拒绝。
+  let automaticCache = false
   return async (input, init) => {
-    const response = await (fetchImpl ?? globalThis.fetch)(input, init)
+    const fetch = fetchImpl ?? globalThis.fetch
     const url = input instanceof Request ? input.url : String(input)
+    // base 只用于解析浏览器允许的相对 URL，不参与实际请求。
+    if (!new URL(url, 'https://model.invalid/').pathname.endsWith('/responses'))
+      return fetch(input, init)
+    const body = readJsonRequestBody(init)
+    const hasBreakpoints =
+      fallbackCacheBreakpoints &&
+      isString(init?.body) &&
+      init.body.includes('"prompt_cache_breakpoint"') &&
+      Boolean(body)
+    let response: Response
+    if (hasBreakpoints && automaticCache && removeCacheBreakpoints(body!)) {
+      response = await fetch(input, { ...init, body: JSON.stringify(body) })
+    } else {
+      response = await fetch(input, init)
+      if (
+        hasBreakpoints &&
+        (await rejectsCacheBreakpoints(response, init?.signal)) &&
+        removeCacheBreakpoints(body!)
+      ) {
+        automaticCache = true
+        void response.body?.cancel().catch(() => {
+          Log.tag('ModelStream').debug('显式缓存拒绝响应的传输清理未完成')
+        })
+        init?.signal?.throwIfAborted()
+        response = await fetch(input, { ...init, body: JSON.stringify(body) })
+      }
+    }
     if (
-      !isTrue(readJsonRequestBody(init)?.stream) ||
+      !isTrue(body?.stream) ||
       !response.ok ||
       !response.body ||
       response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !==
-        'text/event-stream' ||
-      // base 只用于解析浏览器允许的相对 URL，不参与实际请求。
-      !new URL(url, 'https://model.invalid/').pathname.endsWith('/responses')
+        'text/event-stream'
     )
       return response
     return new Response(terminalBody(response.body, init?.signal), {
@@ -28,6 +58,63 @@ export function createResponsesFetch(fetchImpl?: OpenAIModelFetch): OpenAIModelF
       headers: response.headers,
     })
   }
+}
+
+/** 仅接管供应商在派发前明确拒绝断点字段的响应。 */
+async function rejectsCacheBreakpoints(
+  response: Response,
+  signal: LooseOptional<AbortSignal>
+): Promise<boolean> {
+  if (response.status !== 400 && response.status !== 422) return false
+  try {
+    const value: unknown = JSON.parse(
+      await readProviderErrorBody(response.clone(), signal ?? undefined)
+    )
+    if (!isPlainObject(value) || !isPlainObject(value.error)) return false
+    const { param, code, message } = value.error
+    if (
+      isString(param) &&
+      /(?:^|\.)prompt_cache_breakpoint$/u.test(param) &&
+      (code === 'unsupported_parameter' || code === 'unknown_parameter')
+    )
+      return true
+    return (
+      isString(message) &&
+      /^(?:prompt_cache_breakpoint is not supported on this model|(?:unsupported|unknown) parameter:\s*['"](?:[\w.[\]]+\.)?prompt_cache_breakpoint['"][.]?)$/iu.test(
+        message.trim()
+      )
+    )
+  } catch (error) {
+    signal?.throwIfAborted()
+    Log.tag('ModelStream').debug('无法识别显式缓存拒绝响应', { error })
+    return false
+  }
+}
+
+/** 保留输入顺序和工具回执编码，改用供应商自动选取的断点。 */
+function removeCacheBreakpoints(body: Record<string, unknown>): boolean {
+  if (!isArray(body.input)) return false
+  let changed = false
+  const remove = (value: unknown) => {
+    if (!isPlainObject(value) || !Object.hasOwn(value, 'prompt_cache_breakpoint')) return
+    delete value.prompt_cache_breakpoint
+    changed = true
+  }
+  for (const item of body.input) {
+    if (!isPlainObject(item)) continue
+    remove(item)
+    if (isArray(item.content)) item.content.forEach(remove)
+    if (isArray(item.output)) item.output.forEach(remove)
+  }
+  if (
+    changed &&
+    isPlainObject(body.prompt_cache_options) &&
+    body.prompt_cache_options.mode === 'explicit'
+  ) {
+    delete body.prompt_cache_options.mode
+    if (!Object.keys(body.prompt_cache_options).length) delete body.prompt_cache_options
+  }
+  return changed
 }
 
 /** 按 SSE 空行分帧，保留原始字节；终端后的传输清理不阻塞 SDK 的正常 flush。 */

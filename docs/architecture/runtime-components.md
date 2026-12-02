@@ -10,7 +10,7 @@ Agent 管理输入接纳、回合、持久运行、交互、预算与子任务�
 
 Model 编译最终出线的请求，并在驱动内适配供应商流、原生工具、推理和缓存。服务商元数据描述协议与参考能力。可用型号由 [ProviderModelCatalogService](../../packages/model/src/impl/providers/ProviderModelCatalogService.ts) 在当前服务商、端点与凭据下查询，也允许宿主保留用户明确输入的型号。查询切换与失败需要交给调用方，静态参考规格不能作为账户可用清单。缓存按鉴权范围隔离，配置与运行态属于各 Runtime 实例。错误正文有独立读取上限，超限或无法确认的诊断保持未知，取消继续传播到读取。
 
-[Model 验收](../../packages/model/spec/invariants.md)覆盖明确型号选择、动态目录、请求实际用量与流终端。官方 OpenAI Responses 为已知型号提供显式缓存断点，包含 GPT-6.2 Sol 和 Astra。兼容端点的断点能力由宿主按实际支持情况声明，验收核对出线协议、终端和账本。
+[Model 验收](../../packages/model/spec/invariants.md)覆盖明确型号选择、动态目录、请求实际用量与流终端。OpenAI Responses 默认同时使用显式与自动缓存断点。供应商以 HTTP 参数错误明确拒绝显式断点时，在该模型实例去掉断点重试一次，后续沿用自动断点。验收核对出线协议、终端和账本。
 
 ## Kernel
 

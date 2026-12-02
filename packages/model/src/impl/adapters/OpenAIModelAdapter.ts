@@ -1,6 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
 
-import { isBlank, optionalWhen } from '@velaros-ai/core'
+import { isBlank } from '@velaros-ai/core'
 
 import type { ModelProviderAdapter } from '../../contract/requires'
 import type {
@@ -9,10 +9,7 @@ import type {
   ModelAdapterConfig,
 } from '../../types/adapters'
 import type { ChatProviderId } from '../../types/model'
-import {
-  isOfficialOpenAiEndpoint,
-  isOpenRouterCompatibleProvider,
-} from '../../utils/catalog/model-selection'
+import { isOpenRouterCompatibleProvider } from '../../utils/catalog/model-selection'
 import { createOpenRouterFetch, normalizeOpenRouterRouting } from '../../utils/wire/openrouter'
 import { createResponsesFetch } from '../../utils/wire/responses-stream.js'
 import type { ModelProviderCollectionApi } from '../providers/ModelProviderCollection'
@@ -43,10 +40,11 @@ class OpenAIModelAdapter extends ModelAdapter implements ModelProviderAdapter {
 
     return (modelId, options) => {
       if (!isOpenRouterCompatibleProvider(config.provider)) {
+        const openaiBreakpoints = config.openaiExplicitCacheBreakpoints ?? true
         const openai = createOpenAI({
           apiKey,
           baseURL,
-          fetch: createResponsesFetch(fetch),
+          fetch: createResponsesFetch(fetch, openaiBreakpoints),
         })
 
         return languageModelWrappers.withPromptCache(
@@ -60,18 +58,7 @@ class OpenAIModelAdapter extends ModelAdapter implements ModelProviderAdapter {
           ),
           {
             sessionKey: true,
-            // 官方端点按已知系列默认启用；兼容端点的同名模型由宿主显式声明能力。
-            // https://developers.openai.com/api/docs/guides/prompt-caching
-            openaiBreakpoints:
-              config.openaiExplicitCacheBreakpoints ??
-              optionalWhen(
-                isOfficialOpenAiEndpoint(baseURL) &&
-                  (/^gpt-5\.6(?:-(?:sol|terra|luna))?(?:-\d{4}-\d{2}-\d{2})?$/i.test(modelId) ||
-                    /^gpt-6-sol(?:$|-)/i.test(modelId) ||
-                    /^gpt-6-astra(?:-\d{4}-\d{2}-\d{2})?$/i.test(modelId) ||
-                    /^gpt-6\.2-(?:sol|astra)(?:-\d{4}-\d{2}-\d{2})?$/i.test(modelId)),
-                true
-              ),
+            openaiBreakpoints,
           }
         )
       }

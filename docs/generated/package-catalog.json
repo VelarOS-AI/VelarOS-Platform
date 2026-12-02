@@ -60,7 +60,7 @@
       "domain": "foundations",
       "directory": "packages/context",
       "name": "@velaros-ai/context",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "description": "Shared task state, immutable evidence and runtime materialization for ScriptAct.",
       "exportSubpaths": [
         ".",
@@ -85,7 +85,7 @@
       "domain": "foundations",
       "directory": "packages/velaros",
       "name": "@velaros-ai/velaros",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "description": "Agent runtime with Node.js, Execa and diff; on-demand project transactions and application capabilities; host execution infrastructure.",
       "exportSubpaths": [
         ".",
@@ -136,7 +136,7 @@
       "domain": "kernel",
       "directory": "packages/kernel",
       "name": "@velaros-ai/kernel",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "VelarOS library-first microkernel: contracts, in-process runtime, thin client, and optional serve deployment.",
       "exportSubpaths": [
         ".",
@@ -151,7 +151,7 @@
       "domain": "model",
       "directory": "packages/model",
       "name": "@velaros-ai/model",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Model provider adapters, provider script integration, and runtime model resolution for VelarOS-compatible hosts.",
       "exportSubpaths": [
         ".",
