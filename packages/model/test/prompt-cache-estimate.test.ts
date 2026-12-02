@@ -957,6 +957,12 @@ test.each([
   ['gpt-6-astra', true],
   ['gpt-6-astra-2026-09-01', true],
   ['gpt-6-astra-private', false],
+  ['gpt-6.2-sol', true],
+  ['gpt-6.2-sol-2026-11-01', true],
+  ['gpt-6.2-astra', true],
+  ['gpt-6.2-astra-2026-11-01', true],
+  ['gpt-6.2-sol-private', false],
+  ['gpt-6.2-astra-private', false],
   ['gpt-5.5', false],
   ['gpt-5.4', false],
   ['gpt-4.1', false],
@@ -1128,9 +1134,11 @@ test.each([
     cacheKey: 'endpoint-session',
     history: [{ role: 'user', content: 'stable prefix', cacheBreakpoint: true }],
   }
-  const [wire] = await captureOpenAiCacheWire('gpt-5.6-sol', [request], { baseURL })
-  expect(wire!.prompt_cache_key).toBe('endpoint-session')
-  expect(JSON.stringify(wire).includes('prompt_cache_breakpoint')).toBe(supported)
+  for (const model of ['gpt-5.6-sol', 'gpt-6.2-sol', 'gpt-6.2-astra']) {
+    const [wire] = await captureOpenAiCacheWire(model, [request], { baseURL })
+    expect(wire!.prompt_cache_key).toBe('endpoint-session')
+    expect(JSON.stringify(wire).includes('prompt_cache_breakpoint')).toBe(supported)
+  }
   const [enabled] = await captureOpenAiCacheWire('gpt-5.6-sol', [request], {
     baseURL,
     openaiExplicitCacheBreakpoints: true,
