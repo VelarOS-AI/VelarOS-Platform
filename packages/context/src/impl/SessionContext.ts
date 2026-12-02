@@ -97,6 +97,8 @@ export class SessionContext implements ContextRuntime {
     signal?.throwIfAborted()
     if (!isString(input.body) || input.body.length > ContextLimits.objectChars)
       throw contextFailure('OBJECT_TOO_LARGE', '正文必须在单对象上限以内。')
+    if (this.options.storage.appendWithBody)
+      return this.options.storage.appendWithBody(this.options.sessionId, input, signal)
     const ref = await createContextReference(this.options.storage, this.options.sessionId)
     const objectId = await this.options.storage.put(this.options.sessionId, input.body)
     const entry = {

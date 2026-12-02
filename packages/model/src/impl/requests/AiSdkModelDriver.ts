@@ -47,11 +47,7 @@ class AiSdkModelDriver implements ModelDriver {
   }
 
   public async estimate(request: ModelTurnRequest): Promise<ModelInputEstimate> {
-    return (await this.inputSample(request)).estimate
-  }
-
-  private inputSample(request: ModelTurnRequest): Promise<ModelInputSample> {
-    return this.inputEstimator.prepare(request, this.inputMessages(request))
+    return (await this.inputEstimator.prepare(request, this.inputMessages(request))).estimate
   }
 
   private inputMessages(request: ModelTurnRequest): ReturnType<
@@ -105,13 +101,13 @@ class AiSdkModelDriver implements ModelDriver {
     let sample: Optional<ModelInputSample>
     let dispatchFailed = false
     try {
-      sample = await this.inputSample(request)
+      const input = this.inputMessages(request)
+      sample = await this.inputEstimator.prepare(request, input)
       signal.throwIfAborted()
       const format = modelRequestEncoder.response(request)
       const openaiOptions: Record<string, boolean | string> = {}
       if (format.type === 'json') openaiOptions.strictJsonSchema = false
       if (usesResponseContinuation(this.options.model)) openaiOptions.store = false
-      const input = this.inputMessages(request)
       const messages = input.currentInstructions
         ? input.messages.slice(0, -input.currentInstructions.messages)
         : input.messages

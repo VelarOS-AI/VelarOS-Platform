@@ -34,11 +34,12 @@ SQLite 正文使用单一的分块格式：原文按 UTF-16 编码，以内容�
 | `ContextStorage.selectSnapshot` | 元数据与指定记录一致快照 | 同一读事务选择记录并返回元数据版本；选择字段取交集、多选择取并集、身份去重后按序号升序；latest 按每个选择取最新项 |
 | `ContextStorage.loadMetadata/compareAndSwapMetadata` | 元数据快照与增量 CAS | 保留历史目录；元数据及追加目录项同事务提交；与完整 CAS、appendRecord 共用版本；存储分配递增序号 |
 | `ContextStorage.appendRecord` | 单条原子追加 | 事务内验证正文和同会话来源、分配递增序号、推进状态版本；保留其他元数据；重复身份拒绝；失败整体回滚 |
+| `ContextStorage.appendWithBody` | 可选的合并追加 | 在同次事务内签发引用、存正文并完成 `appendRecord` 的核对与发布；提交前取消或失败时整体回滚 |
 | `ContextStorage.records` | 有序记录分页、精确 title/refId 过滤 | 行为等价于从完整状态查询，after 为排他序号 |
 | `ContextStorage.collect` | 显式孤立正文回收 | 可选；版本核对、写入宽限期、默认预演；保留所有记录引用的正文 |
 | `StoreStorage` | 空间目录、JSON 对象、墓碑、变更流、消息、订阅、处理确认、幂等回执 | 对象更新、序号、附带消息及回执同一原子提交；跨实例可见且可恢复 |
 
-上述 ContextStorage 读写、索引与引用端口均为必需合同，消费者直接调用，不回退到全量快照。`stores`、`collect` 与本机租约存活证明 `leaseOwner/leaseOwnerActive` 可选；无法证明所有者退出时保持租约保护。需要共享能力的适配器实现 `stores`；省略时模型不能发现共享 store 能力，主运行时仍可保存脚本、输入、任务和上下文。不能给缺失的 `stores` 再装配另一份隐式数据库。
+ContextStorage 的基础读写、索引与引用端口为必需合同。SQLite 提供 `appendWithBody`，将上下文事件追加的三次提交合成一次，正文先于记录写到同一事务。省略该入口时由宿主依次签发引用、持久化正文、提交记录。`stores`、`collect` 与本机租约存活证明 `leaseOwner/leaseOwnerActive` 也为可选能力；无法证明所有者退出时保持租约保护。需要共享能力的适配器实现 `stores`；省略时模型不能发现共享 store 能力，主运行时仍可保存脚本、输入、任务和上下文。不能给缺失的 `stores` 再装配另一份隐式数据库。
 
 ## 后端实现要求
 

@@ -1,5 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
+import type { ModelMessage } from 'ai'
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test'
 import { expect, test } from 'bun:test'
 
@@ -203,6 +204,47 @@ test('images count a fixed amount each instead of their base64 bytes', () => {
   expect(withImage.tokens).toBeLessThan(plain.tokens + ModelTuning.estimate.imageTokens + 1000)
   expect(withImage.tokens).toBeLessThan(png.length / 10)
 })
+
+test.each([
+  { type: 'text' },
+  { type: 'json', name: 'result', description: '结果', schema: { type: 'object' } },
+] satisfies ModelTurnRequest['response'][])(
+  'estimated $type input preserves the exact tokenizer text and UTF-8 bytes',
+  (response) => {
+    const request = { ...base, instructions: '任务 "✨" \n\ud800', response }
+    const messages: ModelMessage[] = [
+      { role: 'user', content: '原文\\' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: '思考', providerOptions: { openai: { encrypted: 'opaque' } } },
+        ],
+      },
+      { role: 'user', content: [{ type: 'image', image: png, mediaType: 'image/png' }] },
+    ]
+    const expected = JSON.stringify({
+      system: request.instructions,
+      messages: [
+        messages[0],
+        { role: 'assistant', content: [{ type: 'reasoning', text: '思考' }] },
+        { role: 'user', content: [{ type: 'image', mediaType: 'image/png' }] },
+      ],
+      responseFormat: response.type === 'text' ? undefined : response,
+    })
+    const restored = { messages, currentFrom: 2, opaqueTokens: 42 }
+    const fallback = estimateRequestInput(request, restored)
+    const tokenized = estimateRequestInput(request, restored, (encoded, bytes) => {
+      expect(encoded).toBe(expected)
+      expect(bytes).toBe(new TextEncoder().encode(expected).byteLength)
+      return 123
+    })
+    expect(fallback.composition).toEqual(tokenized.composition)
+    expect(fallback.tokens).toBe(
+      new TextEncoder().encode(expected).byteLength + ModelTuning.estimate.imageTokens + 42
+    )
+    expect(tokenized.tokens).toBe(123 + ModelTuning.estimate.imageTokens + 42)
+  }
+)
 
 test('calibration shrinks only the text part and admits by the calibrated estimate', async () => {
   const compiler = createProviderRequestCompiler()

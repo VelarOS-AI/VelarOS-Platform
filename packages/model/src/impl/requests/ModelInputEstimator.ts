@@ -48,12 +48,17 @@ export class ModelInputEstimator implements ModelInputEstimatorApi {
     const counter = await this.counter
     let textTokens: Optional<number>
     const calibrated = Boolean(counter && !isEmpty(this.samples) && generation === this.generation)
-    const estimate = estimateRequestInput(request, restored, (text, bytes) => {
-      textTokens = counter?.(text)
-      return calibrated
-        ? Math.ceil(this.textBound(textTokens!) * ModelTuning.estimate.calibrationMargin)
-        : bytes
-    })
+    const estimate = estimateRequestInput(
+      request,
+      restored,
+      counter &&
+        ((text, bytes) => {
+          textTokens = counter(text)
+          return calibrated
+            ? Math.ceil(this.textBound(textTokens) * ModelTuning.estimate.calibrationMargin)
+            : bytes
+        })
+    )
     if (calibrated)
       Object.assign(estimate, {
         calibration: 'provider-usage',

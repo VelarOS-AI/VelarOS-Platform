@@ -25,48 +25,47 @@ export function estimateRequestInput(
     ? (restored.currentFrom ?? sent.length - 1)
     : layout!.retainablePrefixLength - 1
   const opaqueTokens = restored?.opaqueTokens ?? 0
-  const count = sent.reduce(
-    (sum, message) =>
-      sum +
-      (isString(message.content)
-        ? 0
-        : message.content.filter((part) => part.type === 'image').length),
-    0
-  )
-  // 图片正文是 base64，字节数与真实开销无关，只留占位
-  const messages = sent.map((message) =>
-    isString(message.content)
-      ? message
-      : {
-          ...message,
-          content: message.content.map((part) =>
-            part.type === 'image'
-              ? { type: 'image', mediaType: part.mediaType }
-              : part.type === 'reasoning'
-                ? { type: part.type, text: part.text }
-                : part
-          ),
-        }
-  )
-  const encoded = JSON.stringify({
-    system: request.instructions,
-    messages,
-    responseFormat: format.type !== 'text' ? format : undefined,
-  })
-  const bytes = (value: unknown): number =>
-    new TextEncoder().encode(JSON.stringify(value)).byteLength
+  const systemKey = '{"system":'
+  const messagesKey = ',"messages":['
+  const formatKey = ',"responseFormat":'
+  const system = JSON.stringify(request.instructions)
+  const responseFormat = format.type === 'text' ? undefined : JSON.stringify(format)
+  const encoder = new TextEncoder()
   const composition = {
     unit: 'utf8-bytes' as const,
-    system: bytes(request.instructions),
-    tools: format.type !== 'text' ? bytes(format) : 0,
+    system: encoder.encode(system).byteLength,
+    tools: responseFormat ? encoder.encode(responseFormat).byteLength : 0,
     assistantHistory: 0,
     userHistory: 0,
     toolResults: 0,
     current: 0,
-    framing: 0,
-    total: new TextEncoder().encode(encoded).byteLength,
+    framing:
+      systemKey.length +
+      messagesKey.length +
+      ']}'.length +
+      Math.max(0, sent.length - 1) +
+      (responseFormat ? formatKey.length : 0),
+    total: 0,
   }
-  for (const [index, message] of messages.entries()) {
+  const encodedMessages: string[] = []
+  let count = 0
+  for (const [index, message] of sent.entries()) {
+    // 图片仅保留类型，密文容量单独计量；每条消息只序列化和扫描一次。
+    const encoded = JSON.stringify(
+      isString(message.content)
+        ? message
+        : {
+            ...message,
+            content: message.content.map((part) => {
+              if (part.type === 'image') {
+                count++
+                return { type: 'image', mediaType: part.mediaType }
+              }
+              return part.type === 'reasoning' ? { type: part.type, text: part.text } : part
+            }),
+          }
+    )
+    if (textCounter) encodedMessages.push(encoded)
     const key =
       index >= currentFrom
         ? 'current'
@@ -75,23 +74,27 @@ export function estimateRequestInput(
           : message.role === 'tool'
             ? 'toolResults'
             : 'userHistory'
-    composition[key] += bytes(message)
+    composition[key] += encoder.encode(encoded).byteLength
   }
-  composition.framing =
-    composition.total -
-    composition.system -
-    composition.tools -
-    composition.assistantHistory -
-    composition.userHistory -
-    composition.toolResults -
+  composition.total =
+    composition.framing +
+    composition.system +
+    composition.tools +
+    composition.assistantHistory +
+    composition.userHistory +
+    composition.toolResults +
     composition.current
+  // 仅已知编码的线路需要完整估算文本，字节估算直接使用各分项之和。
+  const textTokens = textCounter
+    ? textCounter(
+        `${systemKey}${system}${messagesKey}${encodedMessages.join(',')}]${responseFormat ? formatKey + responseFormat : ''}}`,
+        composition.total
+      )
+    : composition.total
   const images = { count, tokens: count * ModelTuning.estimate.imageTokens }
   const estimate: ModelInputEstimate = {
     composition,
-    tokens:
-      (textCounter?.(encoded, composition.total) ?? composition.total) +
-      images.tokens +
-      opaqueTokens,
+    tokens: textTokens + images.tokens + opaqueTokens,
     precision: 'estimate',
     basis: `文本按实际发送内容的 UTF-8 字节保守估算，图片每张按 ${ModelTuning.estimate.imageTokens} token 计；协议误差使用 Agent 的独立余量，非精确 token 计数${opaqueTokens ? '；加密推理状态按原响应的推理用量独立预留，不按密文字符计数' : ''}`,
     images,

@@ -8,7 +8,7 @@ import { ContextTuning } from '../utils/tuning.js'
 
 /** SQLite 正文端口；每份原文与块映射一起提交，块只在所属会话内复用。 */
 export interface LocalContextObjectsApi {
-  /** 原子写入原文及全部分块，返回内容身份。 */
+  /** 在调用方写入事务内保存原文及全部分块，返回内容身份。 */
   put(sessionId: string, text: string): string
   /** 在一致快照上还原并核对原文，不存在时返回 null。 */
   get(sessionId: string, objectId: string): Nullable<string>
@@ -34,37 +34,30 @@ export class LocalContextObjects implements LocalContextObjectsApi {
     // UTF-16 保留 JS 原文中的孤立代理项；读取不会用替换字符改变原始证据。
     const body = Buffer.from(text, 'utf16le')
     const id = createHash('sha256').update(body).digest('hex')
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
-      const existing = this.db
-        .prepare('UPDATE objects SET touched=? WHERE session=? AND id=?')
-        .run(Date.now(), sessionId, id)
-      if (!Number(existing.changes)) {
-        this.db
-          .prepare('INSERT INTO objects(session,id,bytes,touched) VALUES(?,?,?,?)')
-          .run(sessionId, id, body.byteLength, Date.now())
-        const find = this.db.prepare('SELECT 1 FROM object_chunks WHERE session=? AND id=?')
-        const insert = this.db.prepare('INSERT INTO object_chunks(session,id,body) VALUES(?,?,?)')
-        const part = this.db.prepare(
-          'INSERT INTO object_parts(session,object_id,position,chunk_id) VALUES(?,?,?,?)'
+    const now = Date.now()
+    const existing = this.db
+      .prepare('UPDATE objects SET touched=? WHERE session=? AND id=?')
+      .run(now, sessionId, id)
+    if (Number(existing.changes)) return id
+    this.db
+      .prepare('INSERT INTO objects(session,id,bytes,touched) VALUES(?,?,?,?)')
+      .run(sessionId, id, body.byteLength, now)
+    const find = this.db.prepare('SELECT 1 FROM object_chunks WHERE session=? AND id=?')
+    const insert = this.db.prepare('INSERT INTO object_chunks(session,id,body) VALUES(?,?,?)')
+    const part = this.db.prepare(
+      'INSERT INTO object_parts(session,object_id,position,chunk_id) VALUES(?,?,?,?)'
+    )
+    for (const [position, chunk] of contextBodyChunks(body).entries()) {
+      const chunkId = createHash('sha256').update(chunk).digest('hex')
+      if (!find.get(sessionId, chunkId))
+        insert.run(
+          sessionId,
+          chunkId,
+          deflateRawSync(chunk, { level: ContextTuning.bodyCompressionLevel })
         )
-        for (const [position, chunk] of contextBodyChunks(body).entries()) {
-          const chunkId = createHash('sha256').update(chunk).digest('hex')
-          if (!find.get(sessionId, chunkId))
-            insert.run(
-              sessionId,
-              chunkId,
-              deflateRawSync(chunk, { level: ContextTuning.bodyCompressionLevel })
-            )
-          part.run(sessionId, id, position, chunkId)
-        }
-      }
-      this.db.exec('COMMIT')
-      return id
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
+      part.run(sessionId, id, position, chunkId)
     }
+    return id
   }
 
   public get(sessionId: string, objectId: string): Nullable<string> {

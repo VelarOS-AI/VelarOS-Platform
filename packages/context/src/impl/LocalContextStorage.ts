@@ -4,7 +4,7 @@ import { isAbsolute } from 'node:path'
 import { getBuiltinModule } from 'node:process'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { isEmpty, isFalse, isUndefined } from '@velaros-ai/core'
+import { isEmpty, isFalse, isString, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { nodeProcessControl } from '@velaros-ai/core/process'
 import { shortReferenceId } from '@velaros-ai/core/utils/shortReferenceId'
@@ -13,6 +13,7 @@ import { ContextLimits } from '../contract/constants.js'
 import type { StoreStorage } from '../contract/requires.js'
 import type { ContextStorage, LocalContextStorageOptions } from '../contract/requires.js'
 import type {
+  ContextAppend,
   ContextMetadata,
   ContextObjectCollection,
   ContextObjectCollectionResult,
@@ -132,7 +133,11 @@ export class LocalContextStorage implements ContextStorage {
     }
   }
   public async allocateReferenceId(sessionId: string): Promise<string> {
-    const claim = this.db.prepare(
+    return this.claimReferenceId(sessionId)
+  }
+
+  private claimReferenceId(sessionId: string): string {
+    const claim = this.recordQuery(
       'INSERT OR IGNORE INTO context_reference_ids(session,id) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM context_records WHERE session=? AND id=?)'
     )
     return shortReferenceId((id) => Number(claim.run(sessionId, id, sessionId, id).changes) === 0)
@@ -394,63 +399,90 @@ export class LocalContextStorage implements ContextStorage {
     sessionId: string,
     entry: Omit<ContextRecord, 'sequence'>
   ): Promise<ContextRecord> {
+    return this.writeTransaction(() => this.writeRecord(sessionId, entry))
+  }
+
+  public async appendWithBody(
+    sessionId: string,
+    input: ContextAppend,
+    signal?: AbortSignal
+  ): Promise<ContextRecord> {
+    signal?.throwIfAborted()
+    if (!isString(input.body) || input.body.length > ContextLimits.objectChars)
+      throw contextFailure('OBJECT_TOO_LARGE', '正文必须在单对象上限以内。')
+    return this.writeTransaction(() => {
+      const id = this.claimReferenceId(sessionId)
+      const objectId = this.objects.put(sessionId, input.body)
+      return this.writeRecord(sessionId, {
+        ref: { sessionId, id },
+        kind: input.kind,
+        title: input.title ?? '',
+        objectId,
+        chars: input.body.length,
+        sources: input.sources ?? [],
+        createdAt: new Date().toISOString(),
+      })
+    })
+  }
+
+  private writeRecord(sessionId: string, entry: Omit<ContextRecord, 'sequence'>): ContextRecord {
     if (
       entry.ref.sessionId !== sessionId ||
       entry.sources.some((ref) => ref.sessionId !== sessionId)
     )
       throw contextFailure('SCOPE_MISMATCH', '引用不在本会话作用域内。')
+    if (
+      !this.recordQuery('SELECT 1 FROM objects WHERE session=? AND id=?').get(
+        sessionId,
+        entry.objectId
+      )
+    )
+      throw contextFailure('OBJECT_MISSING', '提交所引用的正文不存在。')
+    const find = this.recordQuery('SELECT 1 FROM context_records WHERE session=? AND id=?')
+    if (find.get(sessionId, entry.ref.id))
+      throw contextFailure('INVALID_RECORDS', '追加记录身份已存在。')
+    for (const ref of entry.sources)
+      if (!find.get(sessionId, ref.id)) throw contextFailure('REF_NOT_FOUND', '原始记录不存在。')
+    const row = this.recordQuery('SELECT state FROM sessions WHERE id=?').get(sessionId)
+    const { records: _records, ...metadata } = row
+      ? (JSON.parse(String(row.state)) as ContextState)
+      : emptyContextState()
+    const last = this.recordQuery(
+      'SELECT sequence FROM context_records WHERE session=? ORDER BY sequence DESC LIMIT 1'
+    ).get(sessionId)
+    const record = { ...entry, sequence: Number(last?.sequence ?? 0) + 1 }
+    if (!Number.isSafeInteger(record.sequence))
+      throw contextFailure('INVALID_RECORDS', '记录序号超出安全整数范围。')
+    this.recordQuery(
+      'INSERT INTO context_records(session,id,sequence,title,object_id,body) VALUES (?,?,?,?,?,?)'
+    ).run(
+      sessionId,
+      record.ref.id,
+      record.sequence,
+      record.title,
+      record.objectId,
+      JSON.stringify(record)
+    )
+    const next = { ...metadata, version: metadata.version + 1 }
+    this.recordQuery(
+      'INSERT INTO sessions(id,version,state) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,state=excluded.state'
+    ).run(sessionId, next.version, JSON.stringify(next))
+    return structuredClone(record)
+  }
+
+  private writeTransaction<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      if (
-        !this.db
-          .prepare('SELECT 1 FROM objects WHERE session=? AND id=?')
-          .get(sessionId, entry.objectId)
-      )
-        throw contextFailure('OBJECT_MISSING', '提交所引用的正文不存在。')
-      const find = this.db.prepare('SELECT 1 FROM context_records WHERE session=? AND id=?')
-      if (find.get(sessionId, entry.ref.id))
-        throw contextFailure('INVALID_RECORDS', '追加记录身份已存在。')
-      for (const ref of entry.sources)
-        if (!find.get(sessionId, ref.id)) throw contextFailure('REF_NOT_FOUND', '原始记录不存在。')
-      const row = this.db.prepare('SELECT state FROM sessions WHERE id=?').get(sessionId)
-      const { records: _records, ...metadata } = row
-        ? (JSON.parse(String(row.state)) as ContextState)
-        : emptyContextState()
-      const last = this.db
-        .prepare(
-          'SELECT sequence FROM context_records WHERE session=? ORDER BY sequence DESC LIMIT 1'
-        )
-        .get(sessionId)
-      const record = { ...entry, sequence: Number(last?.sequence ?? 0) + 1 }
-      if (!Number.isSafeInteger(record.sequence))
-        throw contextFailure('INVALID_RECORDS', '记录序号超出安全整数范围。')
-      this.db
-        .prepare(
-          'INSERT INTO context_records(session,id,sequence,title,object_id,body) VALUES (?,?,?,?,?,?)'
-        )
-        .run(
-          sessionId,
-          record.ref.id,
-          record.sequence,
-          record.title,
-          record.objectId,
-          JSON.stringify(record)
-        )
-      const next = { ...metadata, version: metadata.version + 1 }
-      this.db
-        .prepare(
-          'INSERT INTO sessions(id,version,state) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,state=excluded.state'
-        )
-        .run(sessionId, next.version, JSON.stringify(next))
+      const result = work()
       this.db.exec('COMMIT')
-      return structuredClone(record)
+      return result
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
     }
   }
   public async put(sessionId: string, text: string): Promise<string> {
-    return this.objects.put(sessionId, text)
+    return this.writeTransaction(() => this.objects.put(sessionId, text))
   }
   public async get(sessionId: string, objectId: string): Promise<Nullable<string>> {
     return this.objects.get(sessionId, objectId)

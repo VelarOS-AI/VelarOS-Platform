@@ -39,6 +39,37 @@ async function fixture(t) {
 }
 const empty = { version: 0, records: [], workingSet: { revision: 0, cursor: 0, items: [] } }
 
+test('INV-12 SQLite append commits the reference, body and record together', async (t) => {
+  const files = await fixture(t)
+  const writer = files.open()
+  const reader = files.open()
+  const context = createContextRuntime({ sessionId: 's', storage: writer })
+  const source = await context.append({ kind: 'audit', body: 'source' })
+  const before = await reader.load('s')
+  const db = files.openDatabase()
+  db.exec(`CREATE TRIGGER reject_append BEFORE UPDATE ON sessions
+    BEGIN SELECT RAISE(ABORT, 'append failed'); END`)
+
+  const input = { kind: 'audit', title: 'turn', body: '正文\ud800', sources: [source.ref] }
+  await assert.rejects(() => context.append(input), /append failed/)
+  assert.deepEqual(await reader.load('s'), before)
+  for (const table of ['context_reference_ids', 'objects', 'object_chunks', 'object_parts']) {
+    assert.equal(db.prepare(`SELECT count(*) AS count FROM ${table}`).get().count, 1, table)
+  }
+
+  db.exec('DROP TRIGGER reject_append')
+  await assert.rejects(() => context.append(input, AbortSignal.abort()), { name: 'AbortError' })
+  assert.deepEqual(await reader.load('s'), before)
+  const record = await context.append(input)
+  assert.equal(record.sequence, source.sequence + 1)
+  assert.equal(await reader.get('s', record.objectId), input.body)
+  assert.deepEqual(await reader.load('s'), {
+    ...before,
+    version: before.version + 1,
+    records: [source, record],
+  })
+})
+
 test('INV-20 SQLite chunks deduplicate growing snapshots and preserve exact text across connections and reopen', async (t) => {
   const files = await fixture(t)
   const storage = files.open()

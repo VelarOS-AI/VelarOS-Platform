@@ -1,5 +1,6 @@
 import type { ContextRuntime } from '../impl/SessionContext.js'
 import type {
+  ContextAppend,
   ContextMetadata,
   ContextObjectCollection,
   ContextObjectCollectionResult,
@@ -67,6 +68,12 @@ export interface ContextStorage {
   compareAndSwap(sessionId: string, expectedVersion: number, state: ContextState): Promise<boolean>
   /** 原子追加：事务内验证正文与同会话来源，分配递增 sequence 并推进状态 version，保留其他元数据；重复 ref 拒绝，失败不发布。 */
   appendRecord(sessionId: string, record: Omit<ContextRecord, 'sequence'>): Promise<ContextRecord>
+  /** 可选合并追加：在同次提交中签发引用、保存不可变正文并追加记录；提交前取消或失败不发布其任何部分。 */
+  appendWithBody?(
+    sessionId: string,
+    input: ContextAppend,
+    signal?: AbortSignal
+  ): Promise<ContextRecord>
   /** 在会话内先持久化不可变正文再返回不透明 id；上层不解析 id 或假设它是路径、哈希或数据库主键。 */
   put(sessionId: string, text: string): Promise<string>
   /** 读取所属会话的原始正文；跨会话或不存在时返回 null，IO 故障不得伪装成缺失。 */
