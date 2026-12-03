@@ -68,8 +68,7 @@ class AiSdkModelDriver implements ModelDriver {
       request.dynamic?.hostStateOnly !== true ||
       request.dynamic.exchanges?.length ||
       isString(model) ||
-      !usesResponseContinuation(model) ||
-      !/^gpt-6\.2-(?:sol|astra)(?:-\d{4}-\d{2}-\d{2})?$/u.test(model.modelId)
+      !usesResponseContinuation(model)
     )
       return restored
     const tail = layout.messages.slice(layout.retainablePrefixLength)

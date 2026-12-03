@@ -45,6 +45,7 @@ import {
   readProviderScriptDevConfig,
 } from '../../utils/scripts/provider-scripts'
 import { ModelTuning } from '../../utils/tuning'
+import { withAnthropicAutomaticCache, withOptionalWireField } from '../../utils/wire/fetch-shims'
 import {
   fitReasoningLevel,
   mergeOpenRouterReasoning,
@@ -454,9 +455,15 @@ export class ProviderScriptRegistry
     const scriptLog = logRuntime.tag(`ProviderScript.${input.scriptPath}`)
     return {
       createOpenAI: (settings?: Parameters<typeof createOpenAI>[0]) =>
-        createOpenAI({ fetch: this.fetch, ...settings }),
+        createOpenAI({
+          ...settings,
+          fetch: withOptionalWireField('prompt_cache_key', settings?.fetch ?? this.fetch),
+        }),
       createAnthropic: (settings?: Parameters<typeof createAnthropic>[0]) =>
-        createAnthropic({ fetch: this.fetch, ...settings }),
+        createAnthropic({
+          ...settings,
+          fetch: withAnthropicAutomaticCache(settings?.fetch ?? this.fetch),
+        }),
       createGoogleGenerativeAI: (settings?: Parameters<typeof createGoogleGenerativeAI>[0]) =>
         createGoogleGenerativeAI({ fetch: this.fetch, ...settings }),
       fetch: this.fetch,

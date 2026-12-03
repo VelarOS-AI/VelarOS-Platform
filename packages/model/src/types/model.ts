@@ -20,6 +20,7 @@ export type InjectedChatProviderId = string & {
 
 export type ChatProviderId = BuiltInChatProviderId | InjectedChatProviderId
 
+export type ChatReasoningFormat = 'effort' | 'budget' | 'two-level-effort' | 'none'
 export type ReasoningLevel = (typeof ReasoningLevels)[number]
 export type ModelInputModality = (typeof ModelInputModalities)[number]
 export type ModelProviderAdapterKind = (typeof ModelProviderAdapterKinds)[number]
@@ -70,6 +71,8 @@ export interface ModelProviderOperationalManifest {
   description: string
   adapterKind: ModelProviderAdapterKind
   validationKind: ModelProviderValidationKind
+  chatReasoning?: ChatReasoningFormat
+  nativeContextWindow?: boolean
   defaultApiKeyEnv?: string
   defaultApiKey?: string
   apiKeyOptional?: boolean
@@ -101,8 +104,6 @@ export interface AgentProviderRuntimeConfig {
   defaultModel: string
   providerScript?: LooseOptional<ProviderScriptManifest>
   adapter?: LooseOptional<AgentProviderAdapterConfig>
-  /** OpenAI 显式缓存断点能力；Responses 默认启用，false 使用自动断点，true 发出显式断点。 */
-  openaiExplicitCacheBreakpoints?: boolean
 }
 
 export interface OpenRouterRoutingConfig {
@@ -176,8 +177,6 @@ export interface ModelSelection {
   baseURL?: string
   adapter?: LooseOptional<AgentProviderAdapterConfig>
   reasoningLevel?: LooseOptional<ReasoningLevel>
-  /** OpenAI 显式缓存断点能力；覆盖 provider 配置，Responses 默认启用。 */
-  openaiExplicitCacheBreakpoints?: boolean
 }
 
 /** Product-owned provider collection state interpreted only by Model Runtime. */

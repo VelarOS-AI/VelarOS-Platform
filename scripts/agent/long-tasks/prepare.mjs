@@ -323,10 +323,8 @@ try {
     }
   }
   // 能力由本次配置冻结，不继承历史供应商假设。
-  const providerCapabilities = config.providerCapabilities ?? {}
   const modelWirePreflight = await verifyCampaignDriver(
-    await import(pathToFileURL(join(candidate, 'packages/model/dist/index.js'))),
-    providerCapabilities
+    await import(pathToFileURL(join(candidate, 'packages/model/dist/index.js')))
   )
   const candidateManifest = await readFile(join(candidate, 'manifest.json'), 'utf8')
   files[join(candidate, 'manifest.json')] = hash(candidateManifest)
@@ -389,7 +387,6 @@ try {
     scriptactEditingStrategy,
     modelWirePreflight,
     harnessPreflight,
-    providerCapabilities,
     model: config.model,
     contextTokens: config.contextTokens,
     inputWindowTokens: config.inputWindowTokens,

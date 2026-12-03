@@ -1,6 +1,7 @@
 import { isPlainObject, isString, Log, optionalWhen, readBoundedBytes } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
+import type { OpenAIModelFetch } from '../../types/adapters'
 import { ModelTuning } from '../tuning'
 
 /** 移除 AI SDK 在没有 key 时自动生成的空 Bearer 头；本地服务收到它会当成非法凭据。 */
@@ -114,6 +115,72 @@ export async function readProviderErrorBody(
   } catch (error) {
     if (error instanceof AppError && error.code === 'LIMIT') return ''
     throw error
+  }
+}
+
+/** 兼容网关明确拒绝新增的可选请求字段时，该连接继续用原协议请求。 */
+export function withOptionalWireField(
+  field: string,
+  fetch: OpenAIModelFetch = (input, init) => globalThis.fetch(input, init)
+): OpenAIModelFetch {
+  let unsupported = false
+  return async (input, init) => {
+    const omitField = (body: Record<string, unknown>) => {
+      delete body[field]
+      return fetch(input, { ...init, body: JSON.stringify(body) })
+    }
+    if (unsupported) {
+      const body = readJsonRequestBody(init)
+      return body && Object.hasOwn(body, field) ? omitField(body) : fetch(input, init)
+    }
+    // 正常请求直接透传，首次收到明确拒绝时才读取原始请求体。
+    const response = await fetch(input, init)
+    if (![400, 422].includes(response.status)) return response
+    const signal = init?.signal ?? undefined
+    let matched = false
+    try {
+      const value: unknown = JSON.parse(await readProviderErrorBody(response.clone(), signal))
+      if (isPlainObject(value) && isPlainObject(value.error)) {
+        const { code, param, message } = value.error
+        matched =
+          (param === field &&
+            ['unsupported_parameter', 'unknown_parameter'].includes(String(code))) ||
+          (isString(message) &&
+            [
+              `unknown parameter: '${field}'`,
+              `unsupported parameter: '${field}'`,
+              `${field}: extra inputs are not permitted`,
+            ].includes(message.trim().toLowerCase().replace(/\.$/u, '')))
+      }
+    } catch (error) {
+      signal?.throwIfAborted()
+      Log.tag('ModelWire').debug('无法识别可选参数被拒的响应', { error })
+    }
+    if (!matched) return response
+    const body = readJsonRequestBody(init)
+    if (!body || !Object.hasOwn(body, field)) return response
+    unsupported = true
+    void response.body?.cancel().catch((error: unknown) => {
+      Log.tag('ModelWire').debug('关闭参数回退前的响应失败', { error })
+    })
+    signal?.throwIfAborted()
+    return omitField(body)
+  }
+}
+
+/** 为通过脚本接入的 Messages SDK 启用自动缓存，独立于 SDK 实例名。 */
+export function withAnthropicAutomaticCache(fetch?: OpenAIModelFetch): OpenAIModelFetch {
+  const send = withOptionalWireField('cache_control', fetch)
+  return (input, init) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (!/\/messages(?:\?|$)/u.test(url)) return send(input, init)
+    return send(
+      input,
+      mergeJsonRequestBody(init, (body) => ({
+        cache_control: { type: 'ephemeral' },
+        ...body,
+      }))
+    )
   }
 }
 

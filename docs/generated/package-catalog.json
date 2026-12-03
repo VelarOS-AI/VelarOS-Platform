@@ -73,7 +73,7 @@
       "domain": "foundations",
       "directory": "packages/script",
       "name": "@velaros-ai/script",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "description": "Native Node.js execution with core command, search, file discovery and diff libraries, on-demand capabilities and host-owned process permissions.",
       "exportSubpaths": [
         ".",
@@ -85,7 +85,7 @@
       "domain": "foundations",
       "directory": "packages/velaros",
       "name": "@velaros-ai/velaros",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "description": "Agent runtime with Node.js, Execa and diff; on-demand project transactions and application capabilities; host execution infrastructure.",
       "exportSubpaths": [
         ".",
@@ -151,7 +151,7 @@
       "domain": "model",
       "directory": "packages/model",
       "name": "@velaros-ai/model",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "description": "Model provider adapters, provider script integration, and runtime model resolution for VelarOS-compatible hosts.",
       "exportSubpaths": [
         ".",

@@ -44,7 +44,6 @@ export async function configureModel(hook, settingsFile, { baseURL, apiKey, mode
     baseURL,
     apiKey,
     defaultModel: model,
-    openaiExplicitCacheBreakpoints: false,
   }
   const providerRuntimeConfigs = [
     ...configs.filter((item) => item.provider !== provider),
@@ -61,11 +60,7 @@ export async function configureModel(hook, settingsFile, { baseURL, apiKey, mode
   const saved = JSON.parse(
     await readFile(settingsFile, 'utf8')
   ).system.providerRuntimeConfigs?.find((item) => item.provider === provider)
-  if (
-    saved?.apiKey !== apiKey ||
-    saved?.baseURL !== baseURL ||
-    saved?.openaiExplicitCacheBreakpoints !== false
-  )
+  if (saved?.apiKey !== apiKey || saved?.baseURL !== baseURL)
     throw new Error(
       'Desktop did not preserve the configured provider identity and cache capability'
     )

@@ -31,7 +31,7 @@ class GoogleModelAdapter extends ModelAdapter implements ModelProviderAdapter {
       languageModelWrappers.withPromptCache(
         languageModelWrappers.withReasoning(
           google(modelId),
-          config.provider,
+          ['content-budget', 'content-level'],
           modelId,
           config.reasoningLevel,
           this.reasoningFallback,

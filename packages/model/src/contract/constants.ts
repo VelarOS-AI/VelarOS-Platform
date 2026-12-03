@@ -195,6 +195,7 @@ export const ModelProviderOperationalManifests = Object.freeze([
   },
   {
     id: 'qwen',
+    chatReasoning: 'budget',
     label: 'Qwen',
     defaultBaseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     description: '直连阿里云百炼 / DashScope OpenAI 兼容接口，使用 Qwen 系列模型。',
@@ -258,6 +259,8 @@ export const ModelProviderOperationalManifests = Object.freeze([
   },
   {
     id: 'ollama',
+    nativeContextWindow: true,
+    chatReasoning: 'none',
     label: 'Ollama',
     defaultBaseURL: 'http://localhost:11434/v1',
     description: '连接本机 Ollama OpenAI-compatible 服务。',

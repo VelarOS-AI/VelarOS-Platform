@@ -59,6 +59,7 @@ const built = run('build', bun, ['run', 'build'])
 if (built) {
   // 包入口解析 dist 声明；干净 checkout 必须先构建，再检查跨包类型。
   run('typecheck', bun, ['run', 'typecheck'])
+  run('model protocol and automatic cache', bun, ['test', './packages/model'])
   const pattern = [
     'historical user images remain',
     'user-only image input remains',
@@ -71,6 +72,7 @@ if (built) {
     'base instructions stay small',
     'Node hints expose only',
     'runtime delivers native output',
+    'real Node requests keep an append-only prefix',
     'package environment assembly forwards live observation support',
   ].join('|')
   run('core runtime behavior', node, [

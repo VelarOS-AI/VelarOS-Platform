@@ -12,6 +12,7 @@ import type { ProviderScriptRegistryPort } from '../../types/scripts'
 import { AnthropicModelAdapter } from '../adapters/AnthropicModelAdapter'
 import { DeepSeekModelAdapter } from '../adapters/DeepSeekModelAdapter'
 import { GoogleModelAdapter } from '../adapters/GoogleModelAdapter'
+import { languageModelWrappers } from '../adapters/LanguageModelWrappers'
 import { OpenAICompatibleModelAdapter } from '../adapters/OpenAICompatibleModelAdapter'
 import { OpenAIModelAdapter } from '../adapters/OpenAIModelAdapter'
 import { ProviderScriptModelAdapter } from '../adapters/ProviderScriptModelAdapter'
@@ -84,10 +85,12 @@ export class ModelAdapterRegistry implements ModelAdapterRegistryApi {
 
   /** 创建 AI SDK LanguageModel factory。 */
   public createLanguageModelFactory(config: ModelAdapterConfig): LanguageModelFactory {
-    return this.getAdapter(config.provider).createLanguageModelFactory(
+    const factory = this.getAdapter(config.provider).createLanguageModelFactory(
       config,
       this.fetchForProvider(config.provider)
     )
+    return (model, options) =>
+      languageModelWrappers.withStructuredFormatFallback(factory(model, options))
   }
 
   /** 创建 embedding 请求；不支持的 provider 会由具体 adapter 抛出可读错误。 */

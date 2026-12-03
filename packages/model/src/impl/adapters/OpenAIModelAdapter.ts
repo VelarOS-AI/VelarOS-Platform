@@ -1,6 +1,9 @@
 import { createOpenAI } from '@ai-sdk/openai'
+import type { LanguageModelV3 } from '@ai-sdk/provider'
 
 import { isBlank } from '@velaros-ai/core'
+
+import { DefaultReasoningLevel } from '../../contract/constants.js'
 
 import type { ModelProviderAdapter } from '../../contract/requires'
 import type {
@@ -10,20 +13,22 @@ import type {
 } from '../../types/adapters'
 import type { ChatProviderId } from '../../types/model'
 import { isOpenRouterCompatibleProvider } from '../../utils/catalog/model-selection'
+import { withOptionalWireField } from '../../utils/wire/fetch-shims'
+import { withChatFallback } from '../../utils/wire/language-models'
 import { createOpenRouterFetch, normalizeOpenRouterRouting } from '../../utils/wire/openrouter'
 import { createResponsesFetch } from '../../utils/wire/responses-stream.js'
 import type { ModelProviderCollectionApi } from '../providers/ModelProviderCollection'
 
 import { languageModelWrappers } from './LanguageModelWrappers'
 import { ModelAdapter } from './ModelAdapter'
+import { PromptCacheLanguageModel } from './PromptCacheLanguageModel'
 
 /**
  * OpenAI / OpenRouter 模型适配器。
  *
  * 普通 OpenAI 直接创建 openai(modelId)；OpenRouter 需要额外在 fetch 中注入
  * auto-router 插件和 provider 偏好，因此单独做 routing 归一化。
- * 两条线路都认会话缓存键 `prompt_cache_key`。新款 OpenAI 型号用它分隔缓存计量，
- * 更早型号还可用它辅助路由，OpenRouter 用它做会话粘性路由。
+ * OpenAI 使用 `prompt_cache_key` 辅助自动缓存路由；OpenRouter 在 fetch 层转换成 `session_id`。
  */
 class OpenAIModelAdapter extends ModelAdapter implements ModelProviderAdapter {
   constructor(providerIds: readonly ChatProviderId[], providers: ModelProviderCollectionApi) {
@@ -40,17 +45,16 @@ class OpenAIModelAdapter extends ModelAdapter implements ModelProviderAdapter {
 
     return (modelId, options) => {
       if (!isOpenRouterCompatibleProvider(config.provider)) {
-        const openaiBreakpoints = config.openaiExplicitCacheBreakpoints ?? true
         const openai = createOpenAI({
           apiKey,
           baseURL,
-          fetch: createResponsesFetch(fetch, openaiBreakpoints),
+          fetch: createResponsesFetch(withOptionalWireField('prompt_cache_key', fetch)),
         })
 
-        return languageModelWrappers.withPromptCache(
+        const responses = languageModelWrappers.withPromptCache(
           languageModelWrappers.withReasoning(
             openai(modelId),
-            config.provider,
+            ['responses-effort'],
             modelId,
             config.reasoningLevel,
             this.reasoningFallback,
@@ -58,9 +62,22 @@ class OpenAIModelAdapter extends ModelAdapter implements ModelProviderAdapter {
           ),
           {
             sessionKey: true,
-            openaiBreakpoints,
           }
         )
+        if (typeof responses === 'string') return responses
+        const chat = new PromptCacheLanguageModel(
+          createOpenAI({
+            apiKey,
+            baseURL,
+            fetch: this.reasoningFallback.chatFetch({
+              format: 'effort',
+              level: config.reasoningLevel ?? DefaultReasoningLevel,
+              fetch,
+            }),
+          }).chat(modelId),
+          { sessionKey: false }
+        )
+        return withChatFallback(responses as LanguageModelV3, chat)
       }
 
       const routing = normalizeOpenRouterRouting(modelId, options, config)

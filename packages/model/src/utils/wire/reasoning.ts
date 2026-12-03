@@ -3,7 +3,8 @@ import { APICallError } from '@ai-sdk/provider'
 import { isArray, isFiniteNumber, isNumber, isPlainObject, isString, Log } from '@velaros-ai/core'
 
 import { DefaultReasoningLevel, ReasoningLevels } from '../../contract/constants'
-import type { ChatProviderId, ReasoningLevel } from '../../types/model'
+import type { ReasoningWireFormat } from '../../types/adapters'
+import type { ReasoningLevel } from '../../types/model'
 import { ModelTuning } from '../tuning'
 import { readProviderErrorBody } from './fetch-shims'
 
@@ -18,24 +19,6 @@ function hasUsableOutputBudget(maxOutputTokens?: number): maxOutputTokens is num
   return isFiniteNumber(maxOutputTokens) && maxOutputTokens !== 0
 }
 
-/**
- * 各型号支持的最高思考力度，先匹配先得，型号名可以带路由前缀（`openai/gpt-5.5`）。
- *
- * 没登记的推理型号按 high：OpenAI、Anthropic、OpenRouter 的推理型号都认 low / medium / high。依据各家官方
- * 文档（2026-09-25 核对）；自适应思考的 Claude 各型号支持的档不一，统一放到 max，真被拒了由调用处往下退档
- * 重发（见 `isReasoningRejection`）。按数字预算发的型号（Claude 4.5 及更早、Gemini）五档都换成预算，不查
- * 这张表。
- */
-const ReasoningCeilings: ReadonlyArray<{
-  readonly model: RegExp
-  readonly ceiling: ReasoningLevel
-}> = [
-  { model: /(?:^|\/)gpt-6-(?:sol|astra|luna)(?:$|-)/i, ceiling: 'max' },
-  { model: /(?:^|\/)gpt-5\.[245](?:-\d{4}-\d{2}-\d{2})?$/i, ceiling: 'xhigh' },
-  { model: /(?:^|\/)gpt-5\.1-codex-max(?:$|-)/i, ceiling: 'xhigh' },
-  { model: /claude-(?:opus|sonnet|haiku)-(?:4[.-][67]|5)(?:$|\D)/i, ceiling: 'max' },
-]
-
 /** 思考参数被拒时报错里会提到的字样。 */
 const ReasoningRejectionPattern = /reason|effort|think|budget/i
 
@@ -43,42 +26,44 @@ const ReasoningRejectionPattern = /reason|effort|think|budget/i
 const ReasoningStateRejectionPattern =
   /encrypt|decrypt|signature|reasoning[_. ]context|reasoning.{0,80}item|item.{0,80}reasoning|"param"\s*:\s*"input(?:[.["])/i
 
-/** 只给思考选项做退档；供应商拒绝已归档状态时保留原错误与当前档位。 */
-function rejectedReasoningOption(message: string): boolean {
-  return ReasoningRejectionPattern.test(message) && !ReasoningStateRejectionPattern.test(message)
+/** 区分拒绝某个档位与完全不接受思考字段。 */
+function reasoningRejection(text: string): 'level' | 'field' | null {
+  if (!ReasoningRejectionPattern.test(text) || ReasoningStateRejectionPattern.test(text))
+    return null
+  const unsupportedField =
+    /"(?:unsupported|unknown)_(?:parameter|argument)"|(?:reasoning(?:_effort)?|thinking)(?: parameter| field)? is (?:not supported|unsupported)|(?:parameter|argument|field) (?:not supported|unsupported)[^:]*:\s*(?:reasoning|thinking)|(?:unknown|unrecognized) (?:parameter|argument|field)/iu
+  if (/(?:unsupported_value|does not support ['"]|^effort:\s*['"])/iu.test(text)) return 'level'
+  return unsupportedField.test(text) ? 'field' : 'level'
 }
 
-/** SDK 抛的调用错误是不是因为思考参数被拒：400 / 422，且报错提到思考相关的字段。 */
-export function isReasoningRejection(error: unknown): boolean {
-  return (
-    APICallError.isInstance(error) &&
-    [400, 422].includes(error.statusCode ?? 0) &&
-    rejectedReasoningOption(`${error.message} ${error.responseBody ?? ''}`)
-  )
+/** 只在 SDK 的 400 / 422 响应中识别思考参数拒绝。 */
+export function readReasoningRejection(error: unknown): 'level' | 'field' | null {
+  if (!APICallError.isInstance(error) || ![400, 422].includes(error.statusCode ?? 0)) return null
+  return reasoningRejection(`${error.message} ${error.responseBody ?? ''}`)
 }
 
-/** 只在完整错误明确要求退档时接管原响应；其他响应仍交给调用方。 */
-export async function isReasoningRejected(
+/** 读完错误正文才决定是否退档，其他响应仍交给调用方。 */
+export async function readReasoningResponseRejection(
   response: Response,
   signal?: AbortSignal
-): Promise<boolean> {
-  if (![400, 422].includes(response.status)) return false
+): Promise<'level' | 'field' | null> {
+  if (![400, 422].includes(response.status)) return null
   try {
-    const text = await readProviderErrorBody(response.clone(), signal)
-    if (!rejectedReasoningOption(text)) return false
-    void response.body?.cancel().catch((error: unknown) => {
-      Log.tag('AiSdkModelDriver').debug('关闭退档前的错误响应失败', { error })
-    })
-    return true
+    const rejection = reasoningRejection(await readProviderErrorBody(response.clone(), signal))
+    if (rejection) {
+      void response.body?.cancel().catch((error: unknown) => {
+        Log.tag('AiSdkModelDriver').debug('关闭退档前的错误响应失败', { error })
+      })
+    }
+    return rejection
   } catch (error) {
     Log.tag('AiSdkModelDriver').debug('读取被拒响应正文失败，按不是思考参数被拒处理', { error })
-    return false
+    return null
   }
 }
 
-/** 选的档超过这个型号支持的最高档时退到那一档，永远不往上。 */
-export function fitReasoningLevel(level: ReasoningLevel, model: string): ReasoningLevel {
-  const ceiling = ReasoningCeilings.find((entry) => entry.model.test(model))?.ceiling ?? 'high'
+/** 把用户档位限制到当前协议声明的最高档。 */
+export function fitReasoningLevel(level: ReasoningLevel, ceiling: ReasoningLevel): ReasoningLevel {
   return ReasoningLevels.indexOf(level) > ReasoningLevels.indexOf(ceiling) ? ceiling : level
 }
 
@@ -105,66 +90,75 @@ export function resolveReasoningBudget(
 
 /**
  * OpenRouter 与 Velar 路由层的 reasoning 参数：只发 effort（OpenRouter 的 effort 与 max_tokens 只能二选一），
- * 按型号退到它支持的最高档。调用方已经写了 effort 或 max_tokens 的，一律原样保留，不覆盖显式意图。
+ * 按连接协议的上限退档。调用方已经写了 effort 或 max_tokens 的，一律原样保留，不覆盖显式意图。
  */
 export function mergeOpenRouterReasoning(
   existing: unknown,
   level: ReasoningLevel,
-  model: string
+  ceiling: ReasoningLevel = 'max'
 ): Record<string, unknown> {
   const base = isPlainObject(existing) ? existing : {}
   if (isString(base.effort) || isNumber(base.max_tokens)) return base
 
-  return { ...base, effort: fitReasoningLevel(level, model) }
+  return { ...base, effort: fitReasoningLevel(level, ceiling) }
 }
 
-/**
- * 按 provider 与具体模型算出这一轮要附加的 reasoning providerOptions；不需要时返回 null。
- *
- * `level` 是用户在输入框选的思考力度；没给时按 `DefaultReasoningLevel`（medium）发。OpenAI 与自适应思考
- * 的 Claude 发 effort，按型号退到它支持的最高档；Anthropic 非自适应与 Google 发数字预算，五档各不相同。
- * `maxOutputTokens` 是本次调用的输出上限，只有逐轮包装层（`ReasoningLanguageModel`）拿得到；
- * 解析期先按缺省算一版，包装层每轮再用真实值重算，两处走的是同一套换算。
- */
+/** 把档位翻译成该协议接受的配置。 */
 export function createReasoningProviderOptions(
-  provider: ChatProviderId,
-  model: string,
-  level?: LooseOptional<ReasoningLevel>,
+  format: ReasoningWireFormat,
+  level: ReasoningLevel = DefaultReasoningLevel,
   maxOutputTokens?: number
-): Nullable<Record<string, unknown>> {
-  const effective = level ?? DefaultReasoningLevel
-
-  switch (provider) {
-    case 'openai-responses':
-    case 'openai': {
-      if (!matchesOpenAiReasoningModel(model)) return null
-      const openai: Record<string, unknown> = {
-        reasoningEffort: fitReasoningLevel(effective, model),
-        reasoningSummary: 'auto',
+): Record<string, unknown> {
+  switch (format) {
+    case 'responses-effort':
+      return { openai: { reasoningEffort: level, reasoningSummary: 'auto', forceReasoning: true } }
+    case 'messages-adaptive':
+      return {
+        anthropic: {
+          sendReasoning: true,
+          thinking: { type: 'adaptive', display: 'summarized' },
+          effort: level,
+        },
       }
-      if (/(?:^|\/)gpt-6-(?:sol|astra|luna)(?:$|-)/i.test(model)) openai.forceReasoning = true
-      return { openai }
-    }
-    case 'anthropic':
-      return matchesClaudeReasoningModel(model)
-        ? {
-            anthropic: createAnthropicThinkingOptions(model, effective, maxOutputTokens),
-          }
-        : null
-    case 'google':
-      return matchesGoogleReasoningModel(model)
-        ? {
-            google: {
-              thinkingConfig: {
-                includeThoughts: true,
-                thinkingBudget: resolveReasoningBudget(maxOutputTokens, effective),
-              },
-            },
-          }
-        : null
-    default:
-      return null
+    case 'messages-budget':
+      return {
+        anthropic: {
+          sendReasoning: true,
+          thinking: {
+            type: 'enabled',
+            budgetTokens: resolveReasoningBudget(maxOutputTokens, level),
+          },
+        },
+      }
+    case 'content-budget':
+      return {
+        google: {
+          thinkingConfig: {
+            includeThoughts: true,
+            thinkingBudget: resolveReasoningBudget(maxOutputTokens, level),
+          },
+        },
+      }
+    case 'content-level':
+      return {
+        google: {
+          thinkingConfig: {
+            includeThoughts: true,
+            thinkingLevel: fitReasoningLevel(level, 'high'),
+          },
+        },
+      }
   }
+}
+
+/** 只有明确针对思考表示的拒绝才尝试同协议的另一种表示。 */
+export function isReasoningFormatRejection(error: unknown): boolean {
+  if (!APICallError.isInstance(error) || !readReasoningRejection(error)) return false
+  const text = error.responseBody ?? error.message
+  return (
+    /thinking[._ ]?type|thinking[_ ]?budget|thinking[_ ]?level|\badaptive\b/iu.test(text) &&
+    /unsupported|not support|invalid|unrecognized|unknown|only accepts/iu.test(text)
+  )
 }
 
 /** 两层选项合并：同名的厂商命名空间做浅合并，别的直接覆盖。 */
@@ -183,66 +177,6 @@ export function mergeProviderOptions(
   })
 
   return merged
-}
-
-/**
- * Claude 的思考参数：自适应思考那一代发 effort，其余发数字 budget。
- *
- * 数字那一支不另外钳 `maxOutputTokens`：`@ai-sdk/anthropic` 发出去的 `max_tokens` 是
- * 「本次输出上限 + budgetTokens」，`budget_tokens < max_tokens` 天然成立；它对已知模型会把
- * `max_tokens` 压回该模型的输出上限，而这里被 `matchesClaudeReasoningModel` 匹配到的模型里
- * 最小的那个也有 32 000，仍高于最高一档的预算上限。
- */
-function createAnthropicThinkingOptions(
-  model: string,
-  level: ReasoningLevel,
-  maxOutputTokens?: number
-): Record<string, unknown> {
-  if (matchesAdaptiveClaudeThinkingModel(model))
-    return {
-      sendReasoning: true,
-      thinking: {
-        type: 'adaptive',
-        display: 'summarized',
-      },
-      effort: fitReasoningLevel(level, model),
-    }
-
-  return {
-    sendReasoning: true,
-    thinking: {
-      type: 'enabled',
-      budgetTokens: resolveReasoningBudget(maxOutputTokens, level),
-    },
-  }
-}
-
-/** 这个模型名看起来是不是 OpenAI 的推理模型。 */
-function matchesOpenAiReasoningModel(model: string): boolean {
-  return /(?:^|\/)(?:o[34](?:-|$)|gpt-[456]|gpt-oss)/i.test(model)
-}
-
-/** 这个模型名看起来是不是支持 thinking 的 Claude。 */
-function matchesClaudeReasoningModel(model: string): boolean {
-  return [
-    /claude-(?:opus|sonnet|haiku)-(?:latest|[45](?:[.-]\d+)?)/i,
-    /claude-(?:4(?:[.-]\d+)?)-(?:opus|sonnet|haiku)/i,
-    /claude-(?:3[.-]7-sonnet|sonnet-3[.-]7)/i,
-  ].some((matcher) => matcher.test(model))
-}
-
-/** 这个模型名看起来是不是自适应思考那一代的 Claude（4.6、4.7 与 5 系）。 */
-function matchesAdaptiveClaudeThinkingModel(model: string): boolean {
-  return [
-    /claude-(?:opus|sonnet|haiku)-5(?:$|[.-])/i,
-    /claude-(?:opus|sonnet)-(?:latest|4[.-](?:6|7)(?:\D|$))/i,
-    /claude-4[.-](?:6|7)(?:\D|$).*(?:opus|sonnet)/i,
-  ].some((matcher) => matcher.test(model))
-}
-
-/** 这个模型名看起来是不是支持 thinking 的 Gemini。 */
-function matchesGoogleReasoningModel(model: string): boolean {
-  return /gemini-(?:2\.5|3(?:[.-]|$))/i.test(model)
 }
 
 /**
@@ -266,7 +200,7 @@ export function injectVelarThinkingRouting(
         reasoning: mergeOpenRouterReasoning(
           body.reasoning,
           reasoningLevel ?? DefaultReasoningLevel,
-          isString(body.model) ? body.model : ''
+          'high'
         ),
       }),
     }

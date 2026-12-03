@@ -480,6 +480,19 @@ try {
       expect(failed.error?.message).toBe('failed')
       expect(failed.process?.stdout).toContain('before')
     }))
+  test('非零退出把 stdout 中的编译诊断放在通用失败信息前', () =>
+    fixture(async (cwd, directory) => {
+      const diagnostic = 'Game.csproj: error MSB3943: Content.zip is in use'
+      const runner = createNodeCodeRunner({
+        cwd,
+        directory,
+        execute: async () => ({ exitCode: 1, signal: null, stdout: diagnostic, stderr: '' }),
+      })
+      const result = await runner.run(request('process.exitCode = 1'), noCalls, log)
+      expect(result.error?.code).toBe('PROGRAM_ERROR')
+      expect(result.error?.message.split('\n')[0]).toBe(diagnostic)
+      expect(result.process?.exitCode).toBe(1)
+    }))
   it('超时后回收同一进程组中的子进程', () =>
     fixture(async (cwd, directory) => {
       const runner = createNodeCodeRunner({ cwd, directory, execute: executeNativeNode })

@@ -9,9 +9,9 @@ import type { PromptCacheWireOptions } from '../../types/adapters'
 import { applyPromptCacheCallOptions as applyCallOptions } from '../../utils/wire/prompt-cache'
 
 /**
- * 包着另一个语言模型，出线前把内部的提示词缓存标记翻译成各家的线上字段。
+ * 包着另一个语言模型，出线前把内部缓存会话与自动缓存设置翻译成各家的线上字段。
  *
- * 为什么包一层而不在装配处改选项：断点必须跟随每一次 `doGenerate` 或 `doStream`，
+ * 为什么包一层而不在装配处改选项：缓存选项必须跟随每一次 `doGenerate` 或 `doStream`，
  * 而选项是逐轮构造的；包装模型让翻译落在唯一必经之路上，装配处漏接线也不会静默失效。
  * 会话缓存键出不出线由包装时的 `wire` 决定，同一个模型的每次调用口径一致。
  */
@@ -42,10 +42,10 @@ export class PromptCacheLanguageModel implements PromptCacheLanguageModelApi {
   public doGenerate(
     options: LanguageModelV3CallOptions
   ): PromiseLike<LanguageModelV3GenerateResult> {
-    return this.model.doGenerate(applyCallOptions(options, this.wire, this.model.provider))
+    return this.model.doGenerate(applyCallOptions(options, this.wire))
   }
 
   public doStream(options: LanguageModelV3CallOptions): PromiseLike<LanguageModelV3StreamResult> {
-    return this.model.doStream(applyCallOptions(options, this.wire, this.model.provider))
+    return this.model.doStream(applyCallOptions(options, this.wire))
   }
 }

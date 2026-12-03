@@ -19,7 +19,6 @@ import { createReasoningProviderOptions } from '../src/utils/wire/reasoning'
 
 const AnthropicModelId = 'claude-sonnet-4-6'
 const OpenAiModelId = 'gpt-5.5'
-const GoogleModelId = 'gemini-2.5-pro'
 const OpenRouterModelId = 'anthropic/claude-sonnet-4.6'
 
 const RuntimeContext = {
@@ -37,13 +36,6 @@ const RuntimeContext = {
       apiKey: 'sk-test',
       baseURL: '',
       defaultModel: OpenAiModelId,
-    },
-    {
-      provider: 'google',
-      enabled: true,
-      apiKey: 'sk-test',
-      baseURL: '',
-      defaultModel: GoogleModelId,
     },
   ],
   openRouter: { useFreeModelsForDebug: false },
@@ -86,12 +78,20 @@ function createRecordingLanguageModel(): {
   return { model, calls }
 }
 
-async function resolveProviderOptions(
+async function resolveProviderWire(
   provider: ChatProviderId,
   model: string,
   reasoningLevel?: string
 ): Promise<unknown> {
+  let wire: unknown
   const composition = createModelRuntimeComposition({
+    fetch: async (_url, init) => {
+      wire = JSON.parse(String(init?.body))
+      return Response.json(
+        { type: 'error', error: { type: 'invalid_request_error', message: 'fixture stop' } },
+        { status: 400 }
+      )
+    },
     environment: {},
     providerScripts: { configPaths: [] },
     providerCatalog: { fetch: async () => Response.json({ data: [] }) },
@@ -101,29 +101,29 @@ async function resolveProviderOptions(
     RuntimeContext
   )
 
-  return resolved.modelRequestOptions?.providerOptions
+  const languageModel = resolved.provider(model) as LanguageModelV3
+  await expect(languageModel.doGenerate(ChatCallOptions)).rejects.toThrow('fixture stop')
+  return wire
 }
 
 describe('思考力度的默认档', () => {
   test('没给力度时按 medium 发，与输入框的默认档一致', () => {
-    expect(createReasoningProviderOptions('openai', OpenAiModelId)).toEqual({
-      openai: { reasoningEffort: 'medium', reasoningSummary: 'auto' },
+    expect(createReasoningProviderOptions('responses-effort')).toEqual({
+      openai: { reasoningEffort: 'medium', reasoningSummary: 'auto', forceReasoning: true },
     })
-    expect(createReasoningProviderOptions('anthropic', AnthropicModelId)).toEqual(
-      createReasoningProviderOptions('anthropic', AnthropicModelId, 'medium')
+    expect(createReasoningProviderOptions('messages-adaptive')).toEqual(
+      createReasoningProviderOptions('messages-adaptive', 'medium')
     )
-    expect(createReasoningProviderOptions('google', GoogleModelId)).toEqual(
-      createReasoningProviderOptions('google', GoogleModelId, 'medium')
+    expect(createReasoningProviderOptions('content-budget')).toEqual(
+      createReasoningProviderOptions('content-budget', 'medium')
     )
-    // 非推理模型一个参数都不发。
-    expect(createReasoningProviderOptions('anthropic', 'claude-3-5-haiku')).toBeNull()
   })
 
   test('适配器包装层把这一档的参数合进本次调用', async () => {
     const { model, calls } = createRecordingLanguageModel()
     const wrapped = languageModelWrappers.withReasoning(
       model,
-      'anthropic',
+      ['messages-adaptive'],
       AnthropicModelId,
       'low',
       new ReasoningFallback(),
@@ -142,16 +142,13 @@ describe('思考力度的默认档', () => {
     ])
   })
 
-  test('不选档位时的默认请求字节没变', async () => {
-    expect(await resolveProviderOptions('anthropic', AnthropicModelId)).toEqual({
-      anthropic: {
-        sendReasoning: true,
-        thinking: { type: 'adaptive', display: 'summarized' },
-        effort: 'medium',
-      },
+  test('正式适配器把未配置的档位转成 medium', async () => {
+    expect(await resolveProviderWire('anthropic', AnthropicModelId)).toMatchObject({
+      thinking: { type: 'adaptive', display: 'summarized' },
+      output_config: { effort: 'medium' },
     })
-    expect(await resolveProviderOptions('openai', OpenAiModelId)).toEqual({
-      openai: { reasoningEffort: 'medium', reasoningSummary: 'auto' },
+    expect(await resolveProviderWire('openai', OpenAiModelId)).toMatchObject({
+      reasoning: { effort: 'medium', summary: 'auto' },
     })
   })
 

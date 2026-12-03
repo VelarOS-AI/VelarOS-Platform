@@ -549,7 +549,7 @@ test('INV-13 思考摘要只转给宿主展示：一条响应只认一路来源�
 test('INV-14 型号不认思考参数时往下退档重发、退到底不带思考参数，并在同一份运行时里记住；与思考无关的 400 原样交出', async () => {
   const efforts: unknown[] = []
   const chat = new ReasoningFallback().chatFetch({
-    provider: 'openai-compatible-gateway',
+    format: 'effort',
     level: 'max',
     fetch: async (_input, init) => {
       const body = JSON.parse(String(init?.body)) as {
@@ -607,7 +607,7 @@ test('INV-14 invalid encrypted reasoning state is returned without retrying lowe
     expect(await fallback.run('fixture', 'high', async (level) => level)).toBe('high')
     const calls: unknown[] = []
     const fetch = fallback.chatFetch({
-      provider: 'openai-compatible-gateway',
+      format: 'effort',
       level: 'high',
       fetch: async (_url, init) => {
         calls.push(JSON.parse(String(init?.body)).reasoning_effort)
@@ -625,7 +625,7 @@ test('INV-14 invalid encrypted reasoning state is returned without retrying lowe
   }
 })
 
-test('INV-15 会话缓存键只发给认它的线路：OpenAI 官方与 OpenRouter 带 prompt_cache_key，Groq、Mistral、DeepSeek 不带', async () => {
+test('INV-15 会话缓存键只发给认它的线路：OpenAI 用 prompt_cache_key，OpenRouter 用 session_id，其余兼容线路由供应商自动处理', async () => {
   const composition = createModelRuntimeComposition({
     environment: {},
     providerScripts: { configPaths: [] },
@@ -679,7 +679,9 @@ test('INV-15 会话缓存键只发给认它的线路：OpenAI 官方与 OpenRout
   }
   expect([...bodies.keys()]).toEqual(['openai', 'openrouter', 'groq', 'mistral', 'deepseek'])
   expect(bodies.get('openai')?.prompt_cache_key).toBe(key)
-  expect(bodies.get('openrouter')?.prompt_cache_key).toBe(key)
+  expect(bodies.get('openrouter')?.session_id).toBe(key)
+  expect(bodies.get('openrouter')?.cache_control).toEqual({ type: 'ephemeral' })
+  expect(bodies.get('openrouter')).not.toHaveProperty('prompt_cache_key')
   for (const id of ['groq', 'mistral', 'deepseek'])
     expect(Object.hasOwn(bodies.get(id)!, 'prompt_cache_key')).toBe(false)
   for (const body of bodies.values()) expect(JSON.stringify(body)).not.toContain('velaros')
@@ -736,87 +738,44 @@ test('INV-16 GPT-6 Sol 的推理档位经正式 Responses 适配器出线', asyn
   }
 })
 
-test('INV-17 GPT-6 Sol 多处历史断点写入内容块，保留显式断点且不超过缓存槽位', async () => {
+test('INV-17 OpenAI uses automatic caching for official, custom and aliased models', async () => {
+  const sent = []
   const composition = createModelRuntimeComposition({
     environment: {},
     providerScripts: { configPaths: [] },
+    fetch: async (url, init) => {
+      sent.push({ url: String(url), body: JSON.parse(String(init?.body)) })
+      return Response.json({ error: { message: 'fixture stop' } }, { status: 400 })
+    },
   })
-  const bodies: Array<Record<string, unknown>> = []
-  const originalFetch = globalThis.fetch
-  globalThis.fetch = (async (_input: unknown, init: { body?: unknown }) => {
-    bodies.push(JSON.parse(String(init.body)))
-    return Response.json({ error: { message: 'fixture stop' } }, { status: 400 })
-  }) as typeof fetch
-  const stable = {
-    role: 'user' as const,
-    content: [{ type: 'text' as const, text: 'stable history' }],
-    providerOptions: { velaros: { promptCacheBreakpoint: true } },
-  }
-  const explicit = {
-    role: 'user' as const,
-    content: [
-      {
-        type: 'text' as const,
-        text: 'caller boundary',
-        providerOptions: { openai: { promptCacheBreakpoint: { mode: 'explicit' } } },
-      },
-    ],
-  }
-  const changing = {
-    role: 'user' as const,
-    content: [{ type: 'text' as const, text: 'current frame' }],
-  }
-  try {
+  for (const [provider, model, baseURL] of [
+    ['openai', 'new-model-alias', 'https://api.openai.com/v1'],
+    ['openai-responses', 'different-alias', 'https://test.invalid/v1'],
+  ] as const) {
     const factory = composition.agentModelRuntime.createAgentProvider({
-      provider: 'openai',
-      apiKey: 'sk-test',
-      reasoningLevel: 'high',
+      provider,
+      apiKey: 'fixture',
+      baseURL,
     })
-    for (const model of ['gpt-6-sol', 'gpt-5.5'])
-      await expect(factory(model).doGenerate({ prompt: [stable, changing] })).rejects.toThrow(
-        'fixture stop'
-      )
     await expect(
-      factory('gpt-6-sol').doGenerate({ prompt: [explicit, explicit, explicit, stable, changing] })
+      factory(model).doGenerate({
+        prompt: [
+          {
+            role: 'user',
+            content: [{ type: 'text', text: 'stable' }],
+            providerOptions: { velaros: { promptCacheBreakpoint: true } },
+          },
+          { role: 'user', content: [{ type: 'text', text: 'current' }] },
+        ],
+        providerOptions: { velaros: { promptCacheKey: 'session' } },
+      })
     ).rejects.toThrow('fixture stop')
-    await expect(
-      factory('gpt-6-sol').doGenerate({ prompt: [stable, stable, stable, changing] })
-    ).rejects.toThrow('fixture stop')
-    await expect(
-      factory('gpt-6-sol').doGenerate({ prompt: [explicit, stable, stable, stable, changing] })
-    ).rejects.toThrow('fixture stop')
-    await expect(
-      factory('gpt-6-sol').doGenerate({ prompt: [stable, stable, stable, stable, changing] })
-    ).rejects.toThrow('fixture stop')
-  } finally {
-    globalThis.fetch = originalFetch
   }
-  const inputs = bodies.map(
-    (body) =>
-      body.input as Array<{ content: Array<{ text: string; prompt_cache_breakpoint?: unknown }> }>
-  )
-  expect(inputs[0][0].content[0].prompt_cache_breakpoint).toEqual({ mode: 'explicit' })
-  expect(inputs[0][1].content[0]).not.toHaveProperty('prompt_cache_breakpoint')
-  expect(inputs[1][0].content[0].prompt_cache_breakpoint).toEqual({ mode: 'explicit' })
-  expect(inputs[2].flatMap((m) => m.content).filter((p) => p.prompt_cache_breakpoint)).toHaveLength(
-    3
-  )
-  expect(inputs[2][3].content[0]).not.toHaveProperty('prompt_cache_breakpoint')
-  expect(inputs[3].flatMap((m) => m.content).filter((p) => p.prompt_cache_breakpoint)).toHaveLength(
-    3
-  )
-  expect(inputs[3][2].content[0].prompt_cache_breakpoint).toEqual({ mode: 'explicit' })
-  for (const index of [4, 5]) {
-    expect(
-      inputs[index].flatMap((m) => m.content).filter((p) => p.prompt_cache_breakpoint)
-    ).toHaveLength(3)
-    expect(inputs[index][4].content[0]).not.toHaveProperty('prompt_cache_breakpoint')
+  expect(sent).toHaveLength(2)
+  for (const { url, body } of sent) {
+    expect(url).toEndWith('/responses')
+    expect(body.prompt_cache_key).toBe('session')
+    expect(body.input.map((item) => item.content[0].text)).toEqual(['stable', 'current'])
+    expect(JSON.stringify(body)).not.toMatch(/prompt_cache_breakpoint|cache_control|velaros/u)
   }
-  expect(inputs[4][0].content[0].prompt_cache_breakpoint).toEqual({ mode: 'explicit' })
-  expect(inputs[4][1].content[0]).not.toHaveProperty('prompt_cache_breakpoint')
-  expect(inputs[5][0].content[0]).not.toHaveProperty('prompt_cache_breakpoint')
-  for (const index of [2, 3])
-    expect(inputs[4][index].content[0].prompt_cache_breakpoint).toEqual({ mode: 'explicit' })
-  expect(stable.content[0]).not.toHaveProperty('providerOptions')
-  for (const body of bodies) expect(JSON.stringify(body)).not.toContain('velaros')
 })

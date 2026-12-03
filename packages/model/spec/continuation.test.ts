@@ -170,7 +170,7 @@ test('INV-18 accepted Responses output retains opaque reasoning and message phas
   expect(history.content[1].providerOptions.openai.phase).toBe('commentary')
   expect(history.content[2].providerOptions.openai.phase).toBe('final_answer')
   expect(seen[1].providerOptions.openai.store).toBe(false)
-  expect(history.providerOptions.velaros.promptCacheBreakpoint).toBe(true)
+  expect(history.providerOptions?.velaros).toBeUndefined()
   expect(JSON.stringify(seen[1].prompt.at(-1))).not.toContain(encrypted)
   const estimate = await restored.estimate(input)
   expect(estimate.opaqueTokens).toBe(40)

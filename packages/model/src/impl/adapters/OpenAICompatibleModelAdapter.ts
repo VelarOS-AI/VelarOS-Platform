@@ -2,7 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 
 import { isBlank } from '@velaros-ai/core'
 
-import { DefaultReasoningLevel, OllamaProviderId } from '../../contract/constants.js'
+import { DefaultReasoningLevel } from '../../contract/constants.js'
 import type { ModelProviderAdapter } from '../../contract/requires'
 import type {
   EmbeddingRequest,
@@ -33,10 +33,10 @@ import { ModelAdapter } from './ModelAdapter'
 class OpenAICompatibleModelAdapter extends ModelAdapter implements ModelProviderAdapter {
   constructor(
     providerIds: readonly ChatProviderId[],
-    providers: ModelProviderCollectionApi,
+    private readonly manifests: ModelProviderCollectionApi,
     private readonly localModelEnvironment: LocalModelEnvironmentApi = new LocalModelEnvironment()
   ) {
-    super(providerIds, providers)
+    super(providerIds, manifests)
   }
 
   /** 创建兼容 provider 的 chat model 工厂。 */
@@ -45,15 +45,16 @@ class OpenAICompatibleModelAdapter extends ModelAdapter implements ModelProvider
     fetch?: typeof globalThis.fetch
   ): LanguageModelFactory {
     const apiKey = this.requireApiKey(config)
+    const manifest = this.manifests.requireOperationalManifest(config.provider)
     const compatible = createOpenAI({
       apiKey,
       baseURL: this.resolveBaseURL(config),
       name: config.provider,
       // 思考参数按厂商写进请求体，型号不认就退档重发（见 ReasoningFallback）。
       fetch: this.reasoningFallback.chatFetch({
-        provider: config.provider,
+        format: manifest.chatReasoning ?? 'effort',
         level: config.reasoningLevel ?? DefaultReasoningLevel,
-        fetch: this.createCompatibleFetch(config.provider, apiKey, fetch),
+        fetch: this.createCompatibleFetch(manifest.nativeContextWindow === true, apiKey, fetch),
       }),
     })
 
@@ -79,14 +80,13 @@ class OpenAICompatibleModelAdapter extends ModelAdapter implements ModelProvider
 
   /** 本地 OpenAI-compatible provider 需要在 SDK 请求前做少量 body/header 兼容。 */
   private createCompatibleFetch(
-    provider: ChatProviderId,
+    nativeContextWindow: boolean,
     apiKey: string,
     fetch: OpenAIModelFetch = (input, init) => globalThis.fetch(input, init)
   ): OpenAIModelFetch {
     const shouldStripBlankAuth = isBlank(apiKey)
     const shouldInjectOllamaContext =
-      provider === OllamaProviderId &&
-      Boolean(this.localModelEnvironment.resolveOllamaContextWindow())
+      nativeContextWindow && Boolean(this.localModelEnvironment.resolveOllamaContextWindow())
 
     if (!shouldStripBlankAuth && !shouldInjectOllamaContext) return fetch
 

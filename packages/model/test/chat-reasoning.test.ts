@@ -34,23 +34,22 @@ function send(fetch: ReturnType<ReasoningFallback['chatFetch']>, model: string, 
 const rejected = (message: string) => Response.json({ error: { message } }, { status: 400 })
 
 describe('Chat Completions 的思考参数', () => {
-  test('按厂商写：通义开思考带预算，DeepSeek 高档以上才写，其余按型号名认推理型号', () => {
-    expect(chatReasoningFields('qwen', 'qwen3.6-plus', 'medium')).toEqual({
+  test('同一协议对不同模型别名使用同一套思考字段', () => {
+    expect(chatReasoningFields('budget', 'medium')).toEqual({
       enable_thinking: true,
       thinking_budget: 4096,
     })
-    expect(chatReasoningFields('deepseek', 'deepseek-v4-pro', 'low')).toBeNull()
-    expect(chatReasoningFields('deepseek', 'deepseek-v4-pro', 'high')).toEqual({
+    expect(chatReasoningFields('two-level-effort', 'low')).toBeNull()
+    expect(chatReasoningFields('two-level-effort', 'high')).toEqual({
       reasoning_effort: 'high',
     })
-    expect(chatReasoningFields('deepseek', 'deepseek-v4-pro', 'xhigh')).toEqual({
+    expect(chatReasoningFields('two-level-effort', 'xhigh')).toEqual({
       reasoning_effort: 'max',
     })
-    expect(chatReasoningFields('openai-compatible-gateway', 'gpt-5.5', 'max')).toEqual({
+    expect(chatReasoningFields('effort', 'max')).toEqual({
       reasoning_effort: 'xhigh',
     })
-    expect(chatReasoningFields('xai', 'grok-4.20', 'max')).toEqual({ reasoning_effort: 'high' })
-    expect(chatReasoningFields('openai-compatible-gateway', 'llama-3.3-70b', 'high')).toBeNull()
+    expect(chatReasoningFields('none', 'high')).toBeNull()
   })
 
   test('型号不认这一档：往下退一档重发；同一个型号之后直接从能用的那一档发', async () => {
@@ -62,7 +61,7 @@ describe('Chat Completions 的思考参数', () => {
         : Response.json({ ok: true })
     )
     const chat = new ReasoningFallback().chatFetch({
-      provider: 'openai-compatible-gateway',
+      format: 'effort',
       level: 'max',
       fetch,
     })
@@ -78,29 +77,23 @@ describe('Chat Completions 的思考参数', () => {
         ? rejected('Argument not supported on this model: reasoning_effort')
         : Response.json({ ok: true })
     )
-    const chat = new ReasoningFallback().chatFetch({ provider: 'xai', level: 'high', fetch })
+    const chat = new ReasoningFallback().chatFetch({ format: 'effort', level: 'high', fetch })
 
     expect((await send(chat, 'grok-4')).status).toBe(200)
     expect((await send(chat, 'grok-4')).status).toBe(200)
-    expect(bodies.map((body) => body.reasoning_effort ?? null)).toEqual([
-      'high',
-      'medium',
-      'low',
-      null,
-      null,
-    ])
+    expect(bodies.map((body) => body.reasoning_effort ?? null)).toEqual(['high', null, null])
   })
 
   test('与思考无关的 400 原样交出，不重发；调用方写死的字段优先', async () => {
     const { bodies, fetch } = recordingFetch(() => rejected('maximum context length exceeded'))
-    const chat = new ReasoningFallback().chatFetch({ provider: 'xai', level: 'high', fetch })
+    const chat = new ReasoningFallback().chatFetch({ format: 'effort', level: 'high', fetch })
 
     expect((await send(chat, 'grok-4.20')).status).toBe(400)
     expect(bodies).toHaveLength(1)
 
     const kept = recordingFetch(() => Response.json({ ok: true }))
     const explicit = new ReasoningFallback().chatFetch({
-      provider: 'xai',
+      format: 'effort',
       level: 'high',
       fetch: kept.fetch,
     })
@@ -112,7 +105,7 @@ describe('Chat Completions 的思考参数', () => {
     const body = `reasoning is unsupported ${'x'.repeat(ModelTuning.errors.providerErrorBodyBytes)}`
     const response = new Response(body, { status: 400 })
     const { bodies, fetch } = recordingFetch(() => response)
-    const chat = new ReasoningFallback().chatFetch({ provider: 'xai', level: 'high', fetch })
+    const chat = new ReasoningFallback().chatFetch({ format: 'effort', level: 'high', fetch })
 
     const result = await send(chat, 'grok-4.20')
     expect(result).toBe(response)
@@ -158,5 +151,5 @@ for (const provider of ['openai', 'openai-compatible-gateway'] as const)
     } finally {
       globalThis.fetch = original
     }
-    expect(attempts).toEqual(['high', 'medium', 'low', null, null, 'high', 'high'])
+    expect(attempts).toEqual(['high', null, null, 'high', 'high'])
   })

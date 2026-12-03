@@ -34,6 +34,7 @@ import type {
   UserAdapterVmContext,
 } from '../../types/user-adapter'
 import { ModelTuning } from '../tuning'
+import { withAnthropicAutomaticCache } from '../wire/fetch-shims'
 
 /** 沙箱脚本在栈里显示的文件名。 */
 export const UserAdapterFilename = 'velaros-custom-model-adapter.js'
@@ -503,7 +504,10 @@ export function createLanguageModelFromDescriptor(
       return provider.chat(descriptor.modelId)
     }
     case 'anthropic': {
-      const provider = createAnthropic(settings)
+      const provider = createAnthropic({
+        ...settings,
+        fetch: withAnthropicAutomaticCache(fetch),
+      })
       return provider(descriptor.modelId)
     }
     case 'google': {

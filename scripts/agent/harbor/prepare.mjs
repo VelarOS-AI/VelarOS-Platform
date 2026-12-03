@@ -20,7 +20,6 @@ const { values, positionals } = parseArgs({
     model: { type: 'string' },
     reasoning: { type: 'string' },
     pricing: { type: 'string' },
-    'openai-explicit-cache-breakpoints': { type: 'string' },
     'result-retain': { type: 'string' },
     'project-images': { type: 'boolean' },
     'resident-modules': { type: 'string' },
@@ -34,11 +33,6 @@ if (!modelName || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/u.test(modelName))
 const reasoningEffort = values.reasoning
 if (!['low', 'medium', 'high'].includes(reasoningEffort))
   throw new Error('--reasoning must explicitly be low, medium or high')
-const breakpointSetting = values['openai-explicit-cache-breakpoints']
-if (breakpointSetting !== undefined && !['enabled', 'disabled'].includes(breakpointSetting))
-  throw new Error('--openai-explicit-cache-breakpoints must be enabled or disabled')
-const openaiExplicitCacheBreakpoints =
-  breakpointSetting === undefined ? undefined : breakpointSetting === 'enabled'
 const pricingBytes = values.pricing ? await readFile(resolve(values.pricing)) : undefined
 const pricing = pricingBytes
   ? {
@@ -180,7 +174,7 @@ const identity = await withVerifiedPackageBuilds(names, async (buildProof) => {
       JSON.stringify({
         modelName,
         reasoningEffort,
-        openaiExplicitCacheBreakpoints,
+
         buildProof,
         pricing,
       })
@@ -201,7 +195,7 @@ const identity = await withVerifiedPackageBuilds(names, async (buildProof) => {
       runtimeOptions,
       modelName,
       reasoningEffort,
-      openaiExplicitCacheBreakpoints,
+
       pricing,
       buildProof,
       bundleSeal,

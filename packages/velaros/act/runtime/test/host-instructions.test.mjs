@@ -1577,7 +1577,7 @@ for (const [executionDepth, expected] of [
     {
       orient: /直接动手/,
       investigate: /略过单独检索/,
-      execute: /省略任务未要求的计划、记忆和验证.*按回执交付/,
+      execute: /足以证明结果的执行回执.*缺少关键证据时追加核对/,
     },
   ],
   ['medium', { orient: /直接影响/, investigate: /直接调用方/, verify: /直接影响/ }],

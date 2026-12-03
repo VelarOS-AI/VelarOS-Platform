@@ -113,8 +113,7 @@ const ollamaBaseURL = modelCatalog.resolveOllamaBaseURL('http://localhost:11434'
 - 挂进内核用 `createModelKernelModule({ registry: models.modelAdapterRegistry })`：能力 `velaros.model` 只开 `supports_provider` 一条操作，注册表必须由产品显式交进来。
 - 场景的提示词、schema、超时与回退由产品里的场景 owner 组合，本包只负责 transport、请求策略与输出读取，不为新场景加方法。
 
-- GPT-6 Sol 通过 Responses 传递选中的推理档位，支持最高 `max`；SDK 尚未收录型号时仍按推理模型处理。
-- OpenAI Responses 默认将历史缓存标记传给内容块。先保留调用方显式断点，再用默认隐式模式剩余的显式槽选择最近的内部标记，共三个槽。缓存读写量与实际费用以供应商 usage 为准。
+- 各适配器按协议翻译产品选择的思考档，并以供应商返回的错误判定兼容方式。未登记的模型别名走同一套协议。
 - 原生 Responses 的完整文本输出保留加密推理、原始文本分段及消息阶段，只有同驱动、同供应商型号且正文逐字匹配才以 `store: false` 重放。密文不拼进材料文本，容量按原响应推理用量独立预留（未报告时保守取输出用量或上限），文本密度校准不缩小这部分。
 - 请求编译的会话估算校准支持 `textRatio` 与可选固定开销 `overheadTokens`，结果以原始文本估算为上限；精确计数、图片和不透明状态的预留独立处理。固定开销必须是非负安全整数。驱动已标记 `calibration: 'provider-usage'` 的实测校准估算保持原值，避免再次缩小。
 - 加密推理状态、签名或 `reasoning.context` 被拒时直接保留原错误，不按思考档位不兼容降档重试。
@@ -125,12 +124,10 @@ const ollamaBaseURL = modelCatalog.resolveOllamaBaseURL('http://localhost:11434'
 
 - `createAiSdkModelDriver` 声明 `nativeTools: true`，将 `response.type: 'tools'` 的正式 schema 交给 SDK，完整调用以 `tool-call` 事件返回；执行由上层完整响应验收后派发。配对的 `toolExchange` 以供应商原生 assistant/tool 消息回传，调用与回执身份、数量和顺序必须相符。内容指纹包含实际工具定义。
 - `createProviderRequestCompiler` 返回的 `request` 只供当前 live 估算与发送；可持久化的 `requestAudit` 是 v3 固定元数据，保留真实内容指纹、准入计量、输出预算及消息/工具数量。模型名和计量依据按 `ModelRequestAuditLimits` 有界并显式标记截断，不保存完整指令、历史、材料、schema 或图片，也不提供历史请求重放。
-- 历史正文的 `toolResult` 标记将已展示文本直接绑定到前一条 assistant 的调用。标准驱动将原样正文放入对应工具回包，保留缓存断点并只发送一次；没有绑定正文的调用继续使用归档回执。逻辑历史、原文与容量编译仍由宿主维护。
-- 启用 OpenAI 显式缓存的线路按 SDK 的实际落点传递工具结果断点：Responses 放在 output 内容块，Chat 放在结果 part；文本及 JSON 编码正文保持原字节。调用方在工具输出中的显式断点计入共用额度，禁用显式断点时仍保留已支持的会话缓存键。实际命中由供应商 usage 确认。
-- OpenAI Responses 的官方和自定义 Base URL 都默认启用显式断点，型号直接采用同一默认值。供应商以 HTTP 参数错误明确拒绝断点时，本模型实例去掉断点重试一次，后续请求用自动断点。宿主可设置 `openaiExplicitCacheBreakpoints: false` 直接使用自动断点，两种方式都保留会话缓存键。
-- GPT-6.2 Sol 和 Astra 的 Responses 请求使用顶层 `instructions` 交付当轮宿主状态和控制说明，稳定历史仍在 `input`，全部正文继续计入预算。观察正文、工具往返、用户输入和其他线路沿用各自的消息交付方式。
-- Velar Cloud 托管线路也遵循宿主显式配置的 `openaiExplicitCacheBreakpoints`，不从不透明公共型号推断上游能力；默认不启用，不额外发送会话缓存键。
-- 启用 Responses 显式断点时，文本与 JSON 工具结果统一表示为内容块；断点移到后面的结果时，已有正文表示保持稳定。
+- 历史正文的 `toolResult` 标记将已展示文本直接绑定到前一条 assistant 的调用。标准驱动将原样正文放入对应工具回包，只发送一次；没有绑定正文的调用继续使用归档回执。逻辑历史、原文与容量编译仍由宿主维护。
+- OpenAI Responses 和兼容 Chat 线路使用供应商自动缓存。Responses 可用 `prompt_cache_key` 辅助路由，通用兼容 Chat 线路使用服务端默认的无键匹配。OpenRouter 使用 `session_id`。
+- Responses 请求使用顶层 `instructions` 交付当轮宿主状态和控制说明，稳定历史仍在 `input`，全部正文继续计入预算。观察正文、工具往返、用户输入和其他线路沿用各自的消息交付方式。
+- Claude Messages 和 OpenRouter 使用顶层 `cache_control` 启用自动缓存。兼容端点明确拒绝可选的自动缓存字段时，当前连接去掉该字段后重试一次。Google、DeepSeek、本地与托管线路使用各自协议的默认缓存行为。用平台 SDK 助手创建的自定义适配器沿用对应协议的自动缓存。
 - `ModelInputEstimate.composition` 给出估算编码文本的 UTF-8 字节分项：系统指令、工具、assistant 历史、user 历史、工具回执、当前材料和包装；各项相加等于 total。图片和不透明推理另外预留容量，费用继续使用供应商真实用量。
 - 已知 OpenAI Chat/Responses 型号按公开编码映射延迟加载 `gpt-tokenizer`。同一驱动收到无图请求的真实输入用量后，以 BPE 文本和最近 32 份样本校准后续请求：在已见输入长度范围内，比较覆盖全部样本的线性增长上界与最大固定开销，选择较小值且不低于 BPE 文本计数；范围外或趋势不可用时沿用固定开销，统一保留 10% 余量；主线与借用该驱动的专项会话共用这些数字。冷启动、未知路由或未知型号沿用字节估算；供应商超窗后重置，旧代迟到响应不恢复旧校准。图片请求不参与取样，不透明状态独立预留，估算不充当账单。
 - 用户 JS adapter 的导出 getter、Proxy、结果序列化与 console 格式化均在同一次受限 VM 执行中运行；越墙异常只读取安全的原始诊断，不送回用户 VM。合法 named/default 导出与 hook receiver 保留。

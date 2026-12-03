@@ -208,6 +208,16 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
           prompt(this.promptLanguage, 'protocol.native-validation.options-budget')
         )
       record = { kind, args: [options], body: code }
+      // 仅更新计划没有实际程序，也没有对应的执行位置。
+      if (
+        kind === 'execute' &&
+        !code.trim() &&
+        Object.keys(options).length === 1 &&
+        Object.hasOwn(options, 'plan')
+      ) {
+        this.records.push(record)
+        return previews
+      }
       // 内嵌原文只补展示事件，不新增声明或改变程序绑定作用域。
       for (const [blobName, text] of Object.entries(options.blobs ?? {})) {
         const index = this.previewIndex++

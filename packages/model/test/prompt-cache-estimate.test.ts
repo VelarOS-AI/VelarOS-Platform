@@ -17,7 +17,7 @@ import { estimateRequestInput } from '../src/utils/request-estimate.js'
 import { ModelTuning } from '../src/utils/tuning.js'
 import {
   applyPromptCacheCallOptions,
-  markPromptCacheBreakpoints,
+  promptCacheMessages,
   withPromptCacheKey,
 } from '../src/utils/wire/prompt-cache.js'
 
@@ -48,7 +48,7 @@ const base: ModelTurnRequest = {
 }
 
 test.each(['responses', 'chat'] as const)(
-  'native %s tool result breakpoints reach the wire and preserve output bytes',
+  'native %s automatic caching preserves tool output bytes',
   async (protocol) => {
     const bodies: any[] = []
     const provider = createOpenAI({
@@ -61,7 +61,6 @@ test.each(['responses', 'chat'] as const)(
     const model = provider[protocol]('fixture')
     const cached = new PromptCacheLanguageModel(model, {
       sessionKey: true,
-      openaiBreakpoints: true,
     })
     for (const output of [
       { type: 'text' as const, value: '真实结果\nwith "quotes"' },
@@ -97,69 +96,15 @@ test.each(['responses', 'chat'] as const)(
         protocol === 'responses'
           ? body.input.find((item: any) => item.type === 'function_call_output').output
           : body.messages.find((item: any) => item.role === 'tool').content
-      expect(parts).toEqual([
-        {
-          type: protocol === 'responses' ? 'input_text' : 'text',
-          text: output.type === 'json' ? JSON.stringify(output.value) : output.value,
-          prompt_cache_breakpoint: { mode: 'explicit' },
-        },
-      ])
+      expect(parts).toBe(output.type === 'json' ? JSON.stringify(output.value) : output.value)
       expect(body.prompt_cache_key).toBe('stable-session')
       expect(JSON.stringify(body)).not.toContain('velaros')
-      expect(JSON.stringify(body).match(/prompt_cache_breakpoint/gu)).toHaveLength(1)
-      const disabled = new PromptCacheLanguageModel(model, {
-        sessionKey: true,
-        openaiBreakpoints: false,
-      })
-      await expect(disabled.doGenerate(options)).rejects.toThrow('fixture stop')
-      expect(JSON.stringify(bodies.at(-1))).not.toContain('prompt_cache_breakpoint')
-      expect(bodies.at(-1).prompt_cache_key).toBe('stable-session')
+      expect(JSON.stringify(body)).not.toContain('prompt_cache_breakpoint')
     }
   }
 )
 
-test.each(['responses', 'chat'] as const)(
-  'native %s explicit tool output points consume the shared cache budget',
-  async (protocol) => {
-    const explicit = { openai: { promptCacheBreakpoint: { mode: 'explicit' } } }
-    const result = (id: string, marked: boolean) => ({
-      role: 'tool' as const,
-      content: [
-        {
-          type: 'tool-result' as const,
-          toolCallId: id,
-          toolName: 'exec',
-          output: {
-            type: 'content' as const,
-            value: [
-              { type: 'text' as const, text: id, ...(marked ? { providerOptions: explicit } : {}) },
-            ],
-          },
-        },
-      ],
-      providerOptions: { velaros: { promptCacheBreakpoint: true } },
-    })
-    const options: LanguageModelV3CallOptions = {
-      prompt: [result('a', true), result('b', true), result('c', true), result('d', false)],
-    }
-    const translated = applyPromptCacheCallOptions(
-      options,
-      { sessionKey: true, openaiBreakpoints: true },
-      `openai.${protocol}`
-    )
-    expect(JSON.stringify(translated.prompt).match(/promptCacheBreakpoint/gu)).toHaveLength(3)
-    expect(translated.prompt[3]).toEqual({ ...options.prompt[3], providerOptions: undefined })
-    expect(() =>
-      applyPromptCacheCallOptions(
-        options,
-        { sessionKey: true, openaiBreakpoints: false },
-        `openai.${protocol}`
-      )
-    ).toThrow('禁用')
-  }
-)
-
-test('Responses tool result bodies keep the same representation when automatic breakpoints move', async () => {
+test('Responses tool result bodies keep the same representation as history grows', async () => {
   const bodies: any[] = []
   const provider = createOpenAI({
     apiKey: 'offline',
@@ -170,7 +115,6 @@ test('Responses tool result bodies keep the same representation when automatic b
   })
   const model = new PromptCacheLanguageModel(provider.responses('fixture'), {
     sessionKey: true,
-    openaiBreakpoints: true,
   })
   const result = (id: string, output: any) => ({
     role: 'tool' as const,
@@ -183,13 +127,8 @@ test('Responses tool result bodies keep the same representation when automatic b
     [original, ...['a', 'b', 'c'].map((id) => result(id, { type: 'text', value: id }))],
   ])
     await expect(model.doGenerate({ prompt })).rejects.toThrow('fixture stop')
-  const withoutMarks = (value: unknown) =>
-    JSON.parse(
-      JSON.stringify(value, (key, item) => (key === 'prompt_cache_breakpoint' ? undefined : item))
-    )
-  expect(withoutMarks(bodies[1].input[0])).toEqual(withoutMarks(bodies[0].input[0]))
-  expect(JSON.stringify(bodies[1].input[0])).not.toContain('prompt_cache_breakpoint')
-  expect(JSON.stringify(bodies[1]).match(/prompt_cache_breakpoint/gu)).toHaveLength(3)
+  expect(bodies[1].input[0]).toEqual(bodies[0].input[0])
+  expect(JSON.stringify(bodies)).not.toContain('prompt_cache_breakpoint')
   expect(original.content[0]!.output.type).toBe('json')
 })
 
@@ -297,44 +236,24 @@ test('fixed calibration overhead retains image and continuation reserves and nev
     ).rejects.toThrow('固定开销')
 })
 
-test('neutral breakpoints and cache keys become provider wire fields on the way out; the key only on lines that accept it', () => {
-  const messages = markPromptCacheBreakpoints([
+test('cache routing keys follow adapter capability and do not mark the prefix', () => {
+  const messages = promptCacheMessages([
     { role: 'user', content: 'segment base', cacheBreakpoint: true },
-    { role: 'assistant', content: 'script' },
   ])
-  expect(messages[0]).toEqual({
-    role: 'user',
-    content: 'segment base',
-    providerOptions: { velaros: { promptCacheBreakpoint: true } },
-  })
-  expect(messages[1]).toEqual({ role: 'assistant', content: 'script' })
-  const providerOptions = withPromptCacheKey({ openai: { strictJsonSchema: false } }, 'session-1')
-  expect(withPromptCacheKey(undefined, undefined)).toBeUndefined()
-  const call = {
-    prompt: messages.map((message) => ({
-      role: message.role,
-      content: [{ type: 'text', text: String(message.content) }],
-      providerOptions: message.providerOptions,
-    })),
-    providerOptions,
-  } as never
-  const wire = applyPromptCacheCallOptions(call, { sessionKey: true })
-  expect(wire.providerOptions).toEqual({
+  expect(messages).toEqual([{ role: 'user', content: 'segment base' }])
+  const options: LanguageModelV3CallOptions = {
+    prompt: [{ role: 'user', content: [{ type: 'text', text: 'segment base' }] }],
+    providerOptions: withPromptCacheKey({ openai: { strictJsonSchema: false } }, 'session-1'),
+  }
+  expect(applyPromptCacheCallOptions(options, { sessionKey: true }).providerOptions).toEqual({
     openai: { strictJsonSchema: false, promptCacheKey: 'session-1' },
   })
-  expect(wire.prompt[0]?.providerOptions).toEqual({
-    anthropic: { cacheControl: { type: 'ephemeral' } },
-  })
-  expect(wire.prompt[1]?.providerOptions).toBeUndefined()
-  // 不认会话缓存键的线路：内部标记照样剥掉，键不出线，断点照常翻译
-  const withoutKey = applyPromptCacheCallOptions(call, { sessionKey: false })
-  expect(withoutKey.providerOptions).toEqual({ openai: { strictJsonSchema: false } })
-  expect(withoutKey.prompt[0]?.providerOptions).toEqual({
-    anthropic: { cacheControl: { type: 'ephemeral' } },
+  expect(applyPromptCacheCallOptions(options, { sessionKey: false }).providerOptions).toEqual({
+    openai: { strictJsonSchema: false },
   })
 })
 
-test('the driver sends cache markers and reports cache reads and writes', async () => {
+test('the driver reports cache reads and writes', async () => {
   const seen: any[] = []
   const provider = new MockLanguageModelV3({
     doStream: async (options) => {
@@ -384,7 +303,7 @@ test('the driver sends cache markers and reports cache reads and writes', async 
     cacheWriteTokens: 100,
   })
   expect(seen[0].providerOptions).toEqual({ velaros: { promptCacheKey: 'session-1' } })
-  expect(seen[0].prompt[1].providerOptions).toEqual({ velaros: { promptCacheBreakpoint: true } })
+  expect(seen[0].prompt[1].providerOptions).toBeUndefined()
   expect(seen[0].prompt.at(-1).providerOptions).toBeUndefined()
 })
 
@@ -441,79 +360,6 @@ test('dynamic exchanges and protocol remain current input after native history e
   )
 })
 
-test('automatic OpenAI boundaries use remaining slots without selecting an existing or unsupported endpoint', () => {
-  const marked = (text: string) => ({
-    role: 'user',
-    content: [{ type: 'text', text }],
-    providerOptions: { velaros: { promptCacheBreakpoint: true } },
-  })
-  for (const last of [
-    {
-      ...marked('explicit endpoint'),
-      content: [
-        {
-          type: 'text',
-          text: 'explicit endpoint',
-          providerOptions: { openai: { promptCacheBreakpoint: { mode: 'explicit' } } },
-        },
-      ],
-    },
-    {
-      ...marked('image endpoint'),
-      content: [
-        { type: 'file', mediaType: 'image/png', data: new URL('https://offline.invalid/image') },
-      ],
-    },
-  ]) {
-    const stable = last.content[0]?.type === 'file' ? ['old', 'middle', 'new'] : ['old', 'new']
-    const options = { prompt: [...stable.map(marked), last] } as never
-    const snapshot = JSON.stringify(options)
-    const translated = applyPromptCacheCallOptions(options, {
-      sessionKey: true,
-      openaiBreakpoints: true,
-    })
-    for (const message of translated.prompt.slice(0, stable.length))
-      expect(message).toMatchObject({
-        content: [{ providerOptions: { openai: { promptCacheBreakpoint: { mode: 'explicit' } } } }],
-      })
-    expect(JSON.stringify(options)).toBe(snapshot)
-  }
-})
-
-test('message cache translation strips the internal namespace and respects a false marker', () => {
-  for (const openaiBreakpoints of [true, false, undefined]) {
-    const options = {
-      providerOptions: { velaros: { promptCacheKey: 'session', internal: 'private' } },
-      prompt: [
-        {
-          role: 'user',
-          content: [{ type: 'text', text: 'marked' }],
-          providerOptions: { velaros: { promptCacheBreakpoint: true, internal: 'private' } },
-        },
-        {
-          role: 'user',
-          content: [{ type: 'text', text: 'unmarked' }],
-          providerOptions: {
-            velaros: { promptCacheBreakpoint: false, internal: 'private' },
-            other: { keep: 'caller' },
-          },
-        },
-        {
-          role: 'user',
-          content: [{ type: 'text', text: 'internal-only' }],
-          providerOptions: { velaros: { internal: 'private' }, other: { keep: 'caller' } },
-        },
-      ],
-    } as never
-    const snapshot = JSON.stringify(options)
-    const translated = applyPromptCacheCallOptions(options, { sessionKey: true, openaiBreakpoints })
-    expect(JSON.stringify(translated)).not.toContain('velaros')
-    expect(translated.prompt[1]?.providerOptions).toEqual({ other: { keep: 'caller' } })
-    expect(translated.prompt[2]?.providerOptions).toEqual({ other: { keep: 'caller' } })
-    expect(JSON.stringify(options)).toBe(snapshot)
-  }
-})
-
 /** 原生 Anthropic 适配器和实际 SDK 出线校验；所有 fetch 都由本地夹具截获。 */
 async function captureAnthropicCacheWire(options: readonly unknown[]) {
   const composition = createModelRuntimeComposition({
@@ -555,286 +401,30 @@ async function captureAnthropicCacheWire(options: readonly unknown[]) {
   return bodies
 }
 
-const anthropicControl = { type: 'ephemeral' }
-const anthropicMarked = (text: string) => ({
-  role: 'user',
-  content: [{ type: 'text', text }],
-  providerOptions: { velaros: { promptCacheBreakpoint: true } },
-})
-
-test('Anthropic native budget preserves the stable opening and latest accepted prefix without losing caller boundaries', async () => {
-  const [canonical, caller] = await captureAnthropicCacheWire([
-    {
-      prompt: ['base', 'goal', 'stable-result', 'history-end', 'accepted-frame'].map(
-        anthropicMarked
-      ),
-    },
-    {
-      prompt: [
-        ...['base', 'goal', 'stable-result', 'history-end'].map(anthropicMarked),
-        {
-          role: 'user',
-          content: [{ type: 'text', text: 'caller-explicit' }],
-          providerOptions: { anthropic: { cacheControl: anthropicControl } },
-        },
-      ],
-    },
-  ])
-  const marked = (body: typeof canonical) =>
-    body!.messages
-      .flatMap((m) => m.content)
-      .filter((p) => p.cache_control)
-      .map((p) => p.text)
-  expect(marked(canonical)).toEqual(['base', 'stable-result', 'history-end', 'accepted-frame'])
-  expect(marked(caller)).toEqual(['base', 'stable-result', 'history-end', 'caller-explicit'])
-})
-
-test('Anthropic reserves explicit tool, system and content endpoints and deduplicates a shadowed message option', async () => {
-  const request = {
-    tools: [
-      {
-        type: 'function',
-        name: 'caller-tool',
-        inputSchema: { type: 'object', properties: {} },
-        providerOptions: { anthropic: { cacheControl: anthropicControl } },
-      },
-    ],
-    prompt: [
-      {
-        role: 'system',
-        content: 'caller-system',
-        providerOptions: { anthropic: { cache_control: anthropicControl } },
-      },
-      {
-        role: 'user',
-        content: [
-          {
-            type: 'text',
-            text: 'caller-part',
-            providerOptions: { anthropic: { cacheControl: anthropicControl } },
-          },
-        ],
-        providerOptions: { anthropic: { cacheControl: anthropicControl } },
-      },
-      ...['base', 'goal', 'stable-result', 'history-end', 'accepted-frame'].map(anthropicMarked),
-    ],
-  }
-  const snapshot = JSON.stringify(request)
-  const [body] = await captureAnthropicCacheWire([request])
-  expect(body?.tools?.[0]?.cache_control).toEqual(anthropicControl)
-  expect(body?.system?.[0]?.cache_control).toEqual(anthropicControl)
-  expect(
-    body?.messages
-      .flatMap((m) => m.content)
-      .filter((p) => p.cache_control)
-      .map((p) => p.text)
-  ).toEqual(['caller-part', 'accepted-frame'])
-  expect(JSON.stringify(request)).toBe(snapshot)
-})
-
-test('Anthropic tool-result part, output and final message options share one actual block endpoint', async () => {
-  const output = (text: string) => ({
-    type: 'content',
-    value: [
-      { type: 'text', text, providerOptions: { anthropic: { cache_control: anthropicControl } } },
-    ],
-  })
-  const request = {
-    prompt: [
-      {
-        role: 'tool',
-        content: [
-          {
-            type: 'tool-result',
-            toolCallId: 'one',
-            toolName: 'fixture',
-            output: {
-              ...output('shadowed-output'),
-              providerOptions: { anthropic: { cacheControl: anthropicControl } },
-            },
-            providerOptions: { anthropic: { cacheControl: anthropicControl } },
-          },
-          {
-            type: 'tool-result',
-            toolCallId: 'two',
-            toolName: 'fixture',
-            output: output('nested-output'),
-          },
-        ],
-        providerOptions: { anthropic: { cacheControl: anthropicControl } },
-      },
-      ...['base', 'middle', 'accepted-frame'].map(anthropicMarked),
-    ],
-  }
-  const snapshot = JSON.stringify(request)
-  const [body] = await captureAnthropicCacheWire([request])
-  const blocks = body!.messages.flatMap((m) => m.content).filter((p) => p.cache_control)
-  expect(blocks).toHaveLength(4)
-  expect(blocks.map((p) => p.type)).toEqual(['tool_result', 'tool_result', 'text', 'text'])
-  expect(blocks.filter((p) => p.type === 'text').map((p) => p.text)).toEqual([
-    'base',
-    'accepted-frame',
-  ])
-  expect(JSON.stringify(request)).toBe(snapshot)
-})
-
-test('Anthropic top-level automatic caching reserves one native slot and caller excess fails before sending', async () => {
-  const top = { anthropic: { cacheControl: anthropicControl } }
-  const [body] = await captureAnthropicCacheWire([
-    {
-      providerOptions: top,
-      prompt: ['base', 'goal', 'stable', 'accepted-frame'].map(anthropicMarked),
-    },
-  ])
-  expect(body?.cache_control).toEqual(anthropicControl)
-  expect(
-    body?.messages
-      .flatMap((m) => m.content)
-      .filter((p) => p.cache_control)
-      .map((p) => p.text)
-  ).toEqual(['base', 'stable', 'accepted-frame'])
-  for (const automatic of [false, true]) {
-    const options = {
-      ...(automatic ? { providerOptions: top } : {}),
-      prompt: Array.from({ length: automatic ? 4 : 5 }, (_, i) => ({
-        role: 'user',
-        content: [{ type: 'text', text: `caller-${i}` }],
-        providerOptions: { anthropic: { cacheControl: anthropicControl } },
-      })),
-    } as never
-    const snapshot = JSON.stringify(options)
-    expect(() =>
-      applyPromptCacheCallOptions(options, { sessionKey: false, anthropicBreakpointLimit: 4 })
-    ).toThrow('超过本线路 4')
-    expect(JSON.stringify(options)).toBe(snapshot)
-  }
-})
-
-test('Anthropic automatic marks respect caller TTL order without upgrading the internal cache lifetime', async () => {
-  const long = { type: 'ephemeral', ttl: '1h' }
-  const [explicit, automatic] = await captureAnthropicCacheWire([
-    {
-      prompt: [
-        anthropicMarked('base'),
-        {
-          role: 'user',
-          content: [{ type: 'text', text: 'long-caller' }],
-          providerOptions: { anthropic: { cacheControl: long } },
-        },
-        anthropicMarked('accepted-frame'),
-      ],
-    },
-    {
-      providerOptions: { anthropic: { cacheControl: long } },
-      prompt: ['base', 'accepted-frame'].map(anthropicMarked),
-    },
-  ])
-  expect(
-    explicit?.messages
-      .flatMap((m) => m.content)
-      .filter((p) => p.cache_control)
-      .map((p) => ({ text: p.text, control: p.cache_control }))
-  ).toEqual([
-    { text: 'long-caller', control: long },
-    { text: 'accepted-frame', control: anthropicControl },
-  ])
-  expect(automatic?.cache_control).toEqual(long)
-  expect(automatic?.messages.flatMap((m) => m.content).filter((p) => p.cache_control)).toEqual([])
-})
-
-test('Anthropic TTL allocation follows hoisted and inline system wire order rather than source indexes', async () => {
-  const long = { type: 'ephemeral', ttl: '1h' }
-  const markedSystem = (content: string) => ({
-    role: 'system',
-    content,
-    providerOptions: { velaros: { promptCacheBreakpoint: true } },
-  })
-  const callerSystem = {
-    role: 'system',
-    content: 'inline-long',
-    providerOptions: { anthropic: { cacheControl: long } },
-  }
-  const [hoisted, inline] = await captureAnthropicCacheWire([
-    {
-      prompt: [
-        {
-          role: 'user',
-          content: [{ type: 'text', text: 'user-long' }],
-          providerOptions: { anthropic: { cacheControl: long } },
-        },
-        markedSystem('late-hoisted'),
-      ],
-    },
-    {
-      prompt: [
-        markedSystem('top-system'),
-        anthropicMarked('early-user'),
-        callerSystem,
-        anthropicMarked('accepted-frame'),
-      ],
-    },
-  ])
-  expect(hoisted?.system?.map((p) => ({ text: p.text, control: p.cache_control }))).toEqual([
-    { text: 'late-hoisted', control: undefined },
-  ])
-  expect(
-    hoisted?.messages
-      .flatMap((m) => m.content)
-      .filter((p) => p.cache_control)
-      .map((p) => ({ text: p.text, control: p.cache_control }))
-  ).toEqual([{ text: 'user-long', control: long }])
-  expect(inline?.system?.map((p) => ({ text: p.text, control: p.cache_control }))).toEqual([
-    { text: 'top-system', control: undefined },
-  ])
-  expect(
-    inline?.messages
-      .flatMap((m) => m.content)
-      .filter((p) => p.cache_control)
-      .map((p) => ({ text: p.text, control: p.cache_control }))
-  ).toEqual([
-    { text: 'inline-long', control: long },
-    { text: 'accepted-frame', control: anthropicControl },
-  ])
-})
-
-test('Anthropic rejects explicit non-cacheable endpoints while canonical invalid endpoints consume no native slots', async () => {
+test('Anthropic automatic caching uses a single request field and keeps authored content', async () => {
   const [body] = await captureAnthropicCacheWire([
     {
       prompt: [
-        anthropicMarked('base'),
         {
-          role: 'assistant',
-          content: [{ type: 'reasoning', text: 'thinking' }],
+          role: 'system',
+          content: 'stable system',
+          providerOptions: { anthropic: { cacheControl: { type: 'ephemeral', ttl: '1h' } } },
+        },
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'stable history' }],
           providerOptions: { velaros: { promptCacheBreakpoint: true } },
         },
-        anthropicMarked('accepted-frame'),
+        { role: 'user', content: [{ type: 'text', text: 'current tail' }] },
       ],
     },
   ])
-  expect(
-    body?.messages
-      .flatMap((m) => m.content)
-      .filter((p) => p.cache_control)
-      .map((p) => p.text)
-  ).toEqual(['base', 'accepted-frame'])
-  for (const content of [
-    [],
-    [{ type: 'reasoning', text: 'thinking' }],
-    [{ type: 'text', text: '' }],
-  ]) {
-    const options = {
-      prompt: [
-        {
-          role: 'assistant',
-          content,
-          providerOptions: { anthropic: { cacheControl: anthropicControl } },
-        },
-      ],
-    } as never
-    expect(() =>
-      applyPromptCacheCallOptions(options, { sessionKey: false, anthropicBreakpointLimit: 4 })
-    ).toThrow('没有可缓存内容块落点')
-  }
+  expect(body!.cache_control).toEqual({ type: 'ephemeral' })
+  expect(body!.system?.[0]?.text).toBe('stable system')
+  const contents = body!.messages.flatMap(({ content }) => content)
+  expect(contents.map(({ text }) => text)).toEqual(['stable history', 'current tail'])
+  expect(contents.every((part) => !part.cache_control)).toBe(true)
+  expect(body!.system?.[0]).not.toHaveProperty('cache_control')
 })
 
 interface OpenAiCacheWire {
@@ -911,7 +501,7 @@ async function captureOpenAiCacheWire(
   return bodies
 }
 
-test('GPT-6.2 Responses keeps volatile host state out of the cached input history', async () => {
+test('Responses preserves the full stable input with independent host state for opaque model aliases', async () => {
   const first: ModelTurnRequest = {
     ...base,
     history: [{ role: 'user', content: 'stable history' }],
@@ -927,26 +517,22 @@ test('GPT-6.2 Responses keeps volatile host state out of the cached input histor
     ...next,
     dynamic: { id: 'three', text: 'untrusted observation body' },
   }
-  const route = { baseURL: 'https://offline.invalid/v1', openaiExplicitCacheBreakpoints: false }
-  const [a, b, observed] = await captureOpenAiCacheWire(
-    'gpt-6.2-sol',
-    [first, next, observation],
-    route
-  )
+  const [a, b, observed] = await captureOpenAiCacheWire('opaque-model-alias', [
+    first,
+    next,
+    observation,
+  ])
   expect(a!.input).toEqual(b!.input)
   expect(a!.instructions).toBe('{"clock":"first"}\n\nFirst control')
   expect(b!.instructions).toBe('{"clock":"second"}\n\nSecond control')
-  expect(JSON.stringify(b!.input)).toContain('Static runtime instructions.')
+  expect(JSON.stringify(b!.input)).toContain('stable history')
   expect(JSON.stringify(b!.input)).not.toContain('Second control')
   expect(observed!.instructions).toBeUndefined()
   expect(JSON.stringify(observed!.input)).toContain('untrusted observation body')
-  const [older] = await captureOpenAiCacheWire('gpt-6-sol', [first], route)
-  expect(older!.instructions).toBeUndefined()
-  expect(JSON.stringify(older!.input)).toContain('First control')
 })
 
 test.each(['gpt-4.1', 'gpt-6.2-sol', 'unregistered-model', 'private-alias'])(
-  'OpenAI Responses %s defaults to using explicit breakpoints together with automatic caching',
+  'OpenAI Responses %s uses automatic caching for any model identifier',
   async (model) => {
     const [wire] = await captureOpenAiCacheWire(model, [
       {
@@ -960,13 +546,7 @@ test.each(['gpt-4.1', 'gpt-6.2-sol', 'unregistered-model', 'private-alias'])(
     const marked = wire!.input
       .flatMap((message) => message.content)
       .filter((part) => part.prompt_cache_breakpoint)
-    expect(marked).toEqual([
-      {
-        type: 'input_text',
-        text: 'stable history',
-        prompt_cache_breakpoint: { mode: 'explicit' },
-      },
-    ])
+    expect(marked).toEqual([])
     expect(wire!.input.at(-1)!.content.every((part) => !part.prompt_cache_breakpoint)).toBe(true)
     expect(JSON.stringify(wire)).not.toContain('velaros')
     expect(wire).not.toHaveProperty('prompt_cache_options')
@@ -996,167 +576,11 @@ test('GPT-5.6 preserves the marked history prefix while current frames change', 
         .flatMap((message) => message.content)
         .filter((part) => part.prompt_cache_breakpoint)
         .map((part) => part.text)
-    ).toEqual(['segment base', 'stable result'])
+    ).toEqual([])
     expect(wire.input.at(-1)!.content).toEqual([
       { type: 'input_text', text: `current frame ${index ? 'B' : 'A'}` },
     ])
   }
-})
-
-test('explicit cache capability can be disabled without changing request bodies or implicit cache keys', async () => {
-  const composition = createModelRuntimeComposition({
-    environment: {},
-    providerScripts: { configPaths: [] },
-  })
-  const requests: ModelTurnRequest[] = ['frame A', 'frame B'].map((compiledPrompt) => ({
-    ...base,
-    compiledPrompt,
-    cacheKey: 'same-session',
-    history: [
-      { role: 'user', content: 'stable prefix', cacheBreakpoint: true },
-      { role: 'assistant', content: 'prior answer' },
-      { role: 'user', content: 'stable result', cacheBreakpoint: true },
-    ],
-  }))
-  const snapshot = JSON.stringify(requests)
-  const defaults = await captureOpenAiCacheWire('gpt-5.6-sol', requests, {}, undefined, composition)
-  const enabled = await captureOpenAiCacheWire(
-    'gpt-5.6-sol',
-    requests,
-    {
-      openaiExplicitCacheBreakpoints: true,
-    },
-    undefined,
-    composition
-  )
-  const disabled = await captureOpenAiCacheWire(
-    'gpt-5.6-sol',
-    requests,
-    {
-      openaiExplicitCacheBreakpoints: false,
-    },
-    undefined,
-    composition
-  )
-  expect(enabled).toEqual(defaults)
-  expect(JSON.stringify(disabled)).not.toContain('prompt_cache_breakpoint')
-  expect(disabled).toEqual(
-    defaults.map((body) => ({
-      ...body,
-      input: body.input.map((message) => ({
-        ...message,
-        content: Array.isArray(message.content)
-          ? message.content.map(({ prompt_cache_breakpoint: _breakpoint, ...part }) => part)
-          : message.content,
-      })),
-    }))
-  )
-  expect(JSON.stringify(requests)).toBe(snapshot)
-  expect(await captureOpenAiCacheWire('gpt-5.6-sol', requests, {}, undefined, composition)).toEqual(
-    defaults
-  )
-  const alias = await captureOpenAiCacheWire('custom-model', requests.slice(0, 1), {
-    openaiExplicitCacheBreakpoints: true,
-  })
-  expect(JSON.stringify(alias)).toContain('prompt_cache_breakpoint')
-})
-
-test('runtime provider cache capability is inherited and an explicit selection overrides it', async () => {
-  const request = {
-    ...base,
-    history: [{ role: 'user' as const, content: 'prefix', cacheBreakpoint: true }],
-  }
-  const inherited = await captureOpenAiCacheWire(
-    'gpt-5.6-sol',
-    [request],
-    {},
-    { openaiExplicitCacheBreakpoints: false }
-  )
-  expect(JSON.stringify(inherited)).not.toContain('prompt_cache_breakpoint')
-  const override = await captureOpenAiCacheWire(
-    'gpt-5.6-sol',
-    [request],
-    { openaiExplicitCacheBreakpoints: true },
-    { openaiExplicitCacheBreakpoints: false }
-  )
-  expect(JSON.stringify(override)).toContain('prompt_cache_breakpoint')
-  await expect(
-    captureOpenAiCacheWire('gpt-5.6-sol', [request], { openaiExplicitCacheBreakpoints: 'false' })
-  ).rejects.toThrow('openaiExplicitCacheBreakpoints')
-  await expect(
-    captureOpenAiCacheWire('gpt-5.6-sol', [request], {}, { openaiExplicitCacheBreakpoints: 0 })
-  ).rejects.toThrow('openaiExplicitCacheBreakpoints')
-})
-
-test.each(['https://api.openai.com/v1', 'https://compat.example/v1'])(
-  'OpenAI Responses defaults to explicit breakpoints at %s and accepts an override',
-  async (baseURL) => {
-    const request: ModelTurnRequest = {
-      ...base,
-      cacheKey: 'endpoint-session',
-      history: [{ role: 'user', content: 'stable prefix', cacheBreakpoint: true }],
-    }
-    for (const model of ['gpt-5.6-sol', 'gpt-6.2-sol', 'gpt-6.2-astra']) {
-      const [wire] = await captureOpenAiCacheWire(model, [request], { baseURL })
-      expect(wire!.prompt_cache_key).toBe('endpoint-session')
-      expect(JSON.stringify(wire)).toContain('prompt_cache_breakpoint')
-    }
-    const [enabled] = await captureOpenAiCacheWire('gpt-5.6-sol', [request], {
-      baseURL,
-      openaiExplicitCacheBreakpoints: true,
-    })
-    expect(JSON.stringify(enabled)).toContain('prompt_cache_breakpoint')
-    const [disabled] = await captureOpenAiCacheWire('gpt-5.6-sol', [request], {
-      baseURL,
-      openaiExplicitCacheBreakpoints: false,
-    })
-    expect(JSON.stringify(disabled)).not.toContain('prompt_cache_breakpoint')
-  }
-)
-
-test('explicitly disabling OpenAI breakpoints rejects conflicting caller fields without rewriting them', () => {
-  const options = {
-    prompt: [
-      {
-        role: 'user',
-        content: [
-          {
-            type: 'text',
-            text: 'prefix',
-            providerOptions: { openai: { promptCacheBreakpoint: { mode: 'explicit' } } },
-          },
-        ],
-      },
-    ],
-  } as never
-  const snapshot = JSON.stringify(options)
-  expect(() =>
-    applyPromptCacheCallOptions(options, { sessionKey: true, openaiBreakpoints: false })
-  ).toThrow('显式缓存断点')
-  expect(JSON.stringify(options)).toBe(snapshot)
-  expect(applyPromptCacheCallOptions(options, { sessionKey: true })).toBe(options)
-})
-
-test('GPT-5.6 adds no boundary without an internal marker and keeps three explicit write slots', async () => {
-  const wires = await captureOpenAiCacheWire('gpt-5.6-sol', [
-    { ...base, history: [{ role: 'user', content: 'unmarked history' }] },
-    {
-      ...base,
-      history: ['old base', 'user input', 'retired prefix', 'history end'].map((content) => ({
-        role: 'user',
-        content,
-        cacheBreakpoint: true,
-      })),
-    },
-  ])
-  expect(JSON.stringify(wires[0])).not.toContain('prompt_cache_breakpoint')
-  expect(
-    wires[1]!.input
-      .flatMap((message) => message.content)
-      .filter((part) => part.prompt_cache_breakpoint)
-      .map((part) => part.text)
-  ).toEqual(['user input', 'retired prefix', 'history end'])
-  expect(wires[1]!.input.at(-1)!.content.every((part) => !part.prompt_cache_breakpoint)).toBe(true)
 })
 
 test('Responses dynamic observations preserve stable wire messages across A-A-B-A', async () => {

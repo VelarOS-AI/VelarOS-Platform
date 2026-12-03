@@ -24,8 +24,6 @@ export interface ModelAdapterConfig {
   adapter?: LooseOptional<AgentProviderAdapterConfig>
   /** 输入框选的思考力度；adapter 按 provider 能力映射为 reasoning/thinking 参数，缺席时按 medium。 */
   reasoningLevel?: LooseOptional<ReasoningLevel>
-  /** OpenAI 显式缓存断点能力；Responses 默认启用。 */
-  openaiExplicitCacheBreakpoints?: boolean
   /** 本地 provider script 已解析的运行时元数据；执行阶段复用它，避免同一轮运行二次解析漂移。 */
   providerScriptRuntimeMetadata?: LooseOptional<ProviderScriptRuntimeMetadata>
 }
@@ -87,13 +85,19 @@ export type ModelCallProviderOptions = NonNullable<LanguageModelV3CallOptions['p
 export interface PromptCacheWireOptions {
   /** 会话缓存键译成 OpenAI 的 `prompt_cache_key` 发出去；不认这个字段的线路只剥掉内部标记。 */
   readonly sessionKey: boolean
-  /** true 翻译 OpenAI 断点；false 明确禁用并拒绝手写断点冲突；缺席保留其它线路与显式字段合同。 */
-  readonly openaiBreakpoints?: boolean
-  /** 原生 Anthropic 线路的总断点预算；先保留调用方实际落点，再为内部标记分配余量。 */
-  readonly anthropicBreakpointLimit?: number
+  /** Messages 协议在请求顶层开启自动缓存。 */
+  readonly automaticCache?: boolean
 }
 
 /** 按这一轮的输出上限算 reasoning 选项；这一档不发 reasoning 时返回 null。 */
 export type ReasoningProviderOptionsResolver = (
   maxOutputTokens?: number
 ) => Nullable<ModelCallProviderOptions>
+
+/** 原生适配器选择协议字段，模型别名只作为请求中的身份。 */
+export type ReasoningWireFormat =
+  | 'responses-effort'
+  | 'messages-adaptive'
+  | 'messages-budget'
+  | 'content-budget'
+  | 'content-level'

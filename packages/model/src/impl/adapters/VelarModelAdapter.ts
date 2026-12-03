@@ -11,7 +11,7 @@ import type {
   ModelAdapterConfig,
 } from '../../types/adapters'
 import { requireVelarCloudManagedProviderId } from '../../utils/catalog/manifests'
-import { postVelarEmbedding } from '../../utils/wire/fetch-shims'
+import { postVelarEmbedding, withOptionalWireField } from '../../utils/wire/fetch-shims'
 import { injectVelarThinkingRouting } from '../../utils/wire/reasoning'
 import type { ModelProviderCollectionApi } from '../providers/ModelProviderCollection'
 import type { VelarCloudModelRuntimeLookup } from '../providers/VelarCloudModelRuntime'
@@ -31,30 +31,27 @@ export class VelarModelAdapter extends ModelAdapter implements ModelProviderAdap
   public createLanguageModelFactory(config: ModelAdapterConfig): LanguageModelFactory {
     const providerId = requireVelarCloudManagedProviderId(config.provider)
     const runtime = this.cloudRuntime.require(providerId)
+    const fetch =
+      providerId === 'velaros' ? withOptionalWireField('reasoning', runtime.fetch) : runtime.fetch
     const provider = createOpenAI({
       apiKey: providerId === 'velar-dev' ? 'velar-dev-managed' : 'velar-managed',
       baseURL: runtime.baseURL,
       name: providerId,
       fetch: (input, init) =>
-        runtime.fetch(
+        fetch(
           input,
           providerId === 'velaros' ? injectVelarThinkingRouting(init, config.reasoningLevel) : init
         ),
     })
-    // 公共型号 ID 不透明，不能由别名猜测上游能力；宿主明确声明的断点能力必须到达发送层。
-    const cacheWire = {
-      sessionKey: false,
-      openaiBreakpoints: config.openaiExplicitCacheBreakpoints,
-    }
     return (modelId) => {
       if (providerId === 'velaros' && isBlank(modelId))
-        return languageModelWrappers.withPromptCache(provider.chat('velaros/auto'), cacheWire)
+        return languageModelWrappers.withPromptCache(provider.chat('velaros/auto'))
       if (isBlank(modelId)) {
         throw new AppError('VALIDATION', 'Velar Dev 模型必须由 Cloud 动态目录显式选择。')
       }
 
       // Cloud 下发的公共模型 ID 是不透明契约，Platform 不加前缀、不拆分也不规范化。
-      return languageModelWrappers.withPromptCache(provider.chat(modelId), cacheWire)
+      return languageModelWrappers.withPromptCache(provider.chat(modelId))
     }
   }
 

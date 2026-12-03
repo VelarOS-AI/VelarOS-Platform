@@ -36,7 +36,7 @@ colima start scriptact-bench --cpus 2 --memory 4 --disk 24 --root-disk 8 --vm-ty
 
 `--model` 和 `--reasoning` 必须明确给出。`--pricing <JSON>` 将该模型、推理参数对应的单价与原文件 SHA-256 冻结进候选身份；价格文件使用 `schema:1`，包含 `model`、`reasoning_effort`、`service_tier`、`input`、`cachedInput`、`cacheWriteInput`、`output`、`longThreshold`、`longInputMultiplier`、`longOutputMultiplier`、`unit:"USD per million tokens"`、`source`、`verified_at`。缺少单价或用量分项时，适配器费用保持未知。评测总费用以归属明确的网关请求账本及其每次请求冻结的价格为准，报告保留适配器原始金额和对账差异。
 
-兼容接口的能力应独立声明。`--openai-explicit-cache-breakpoints disabled` 将 `openaiExplicitCacheBreakpoints:false` 冻结进候选及模型连接，阻止内部历史标记翻译成该接口不支持的显式断点；`enabled` 明确启用，省略沿用模型适配器默认能力。原始历史内容和展示策略保持一致。
+评测沿用模型适配器的自动缓存策略。候选保留实际端点、输入和缓存读取用量，比较时使用同一协议和输入范围。
 
 自定义上游通过网关的 `--upstream-url` 明确授权，必须与私有凭据配置的 API 根一致；清单 `gateway.upstream` 冻结规范化 `baseURL` 及其 SHA-256 `endpointId`。价格文件可声明 `pricingBasis:{kind:"reference_only",source:"价格来源",upstreamBaseURL:"API根"}`，报告将其标为参考估算，实际扣费保持未知。上游 401 会阻断后续请求；更新凭据后验证权限，再使用新的网关实例、账本和批次。
 
@@ -236,7 +236,7 @@ GOST 3.2.6 redirect handler 的默认响应头期限为 15 秒，正式受控网
 
 `claude-cli-probe.py` 在专用 VM 空闲时创建独立临时任务，用本地合成 Anthropic 流式响应驱动固定 CLI 执行 Bash，再验证真实文件和工具结果历史。宿主提供商凭据不传入子进程；费用网关请求数必须保持不变。此夹具保存在 `bench/probes`，不进入评测排行榜；模型名直接使用 `gpt-6-sol`，避免 Harbor 自定义 base URL 路径把提供商前缀传给 CLI。
 
-`anthropic_bridge.py` 是限定当前 campaign 的 HTTP 接入：使用 LiteLLM 1.103.0 的内容转换和独立管理的 OpenAI SDK 传输，固定 GPT-6 Sol high、store=false、零 SDK 重试，只有共享费用网关是上游。保留完整工具历史、加密推理内容和原生 ephemeral 文本/图片内容缓存断点的位置；不支持的 TTL 或上下文编辑明确返回错误。工具调用、工具结果和推理块的原生断点没有相同位置的 Responses 显式字段，保留原始内容并使用提供商隐式缓存，具体块类型写入桥接日志。支持的位置映射到 GPT explicit 模式，费用和实际读写量以网关记录为准。count_tokens 返回 501，不提供虚构的跨模型精确计数。
+`anthropic_bridge.py` 是限定当前 campaign 的 HTTP 接入：使用 LiteLLM 1.103.0 的内容转换和独立管理的 OpenAI SDK 传输，固定 GPT-6 Sol high、store=false、零 SDK 重试，只有共享费用网关是上游。保留完整工具历史和加密推理内容。Anthropic 请求级和内容块的缓存提示只用于入线兼容，Responses 上游统一用自动缓存。上下文编辑仍按 campaign 合同核对，费用和实际读写量以网关记录为准。count_tokens 返回 501，不提供虚构的跨模型精确计数。
 
 请求认证、流式/非流式转换、首包前取消、流中取消、缓存用量及失败终止均有真实本地 HTTP 回归。桥接日志仅记录请求编号、耗时、状态与有限诊断，不保存提供商错误正文；失败响应不得伪装成 message_stop。`--through-bridge` 还核对真实 CLI 在第二轮回传工具结果和加密推理状态，费用网关请求数保持不变。
 

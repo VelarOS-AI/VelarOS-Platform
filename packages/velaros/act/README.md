@@ -70,7 +70,7 @@ output(usage.template, { type: 'code' }); // 按需读取模型用法；精确�
 | `system.modules.search` | `observe`、`execute` | `none` | 按关键词找模块：匹配模块名、简介与操作名。 |
 | `system.modules.describe` | `observe`、`execute` | `none` | 读模块或指定导出的合同；exports 可同次读取多个导出及去重的依赖类型，系统方法用成员.方法。 |
 | `system.executions.read` | `observe`、`execute` | `none` | 按游标读取状态与有界 stdout/stderr；运行时合并输出变化，避免逐行查询。终态后仍可取剩余输出。 |
-| `system.executions.wait` | `observe`、`execute` | `none` | 等待已有执行结束并读取有界输出；waitMs 为整数毫秒 1..60000，默认 60000。到期返回当时状态，目标继续运行；终态或 unknown 立即返回。取消仅结束等待，不能等待自身。无需反复 read 或创建定时器程序。 |
+| `system.executions.wait` | `observe`、`execute` | `none` | 等待已有执行结束并读取有界输出；waitMs 为整数毫秒 1..60000，默认 60000，模型的短等待按最少 15000 毫秒处理。只需要当前状态时用 read；没有独立工作时省略 waitMs 等终态。到期返回当前状态，目标继续运行；终态或 unknown 立即返回。取消仅结束等待，不能等待自身。 |
 | `system.executions.stop` | `execute` | `write` | 请求停止当前任务的一个执行，返回当时状态；继续 read 确认终态及清理。不能停止调用者自身。 |
 | `system.programs.publish` | `execute` | `write` | 检查并发布不可变程序，baseRevision 控制同名更新；语法、import 或版本失败不改变已发布名称。 |
 | `system.programs.list` | `observe`、`execute` | `none` | 列当前会话授权范围内的程序；重置前的程序不因目录查询恢复可见性。 |

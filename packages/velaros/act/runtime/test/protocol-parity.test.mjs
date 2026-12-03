@@ -918,6 +918,18 @@ test('blob previews retain field names for native standalone, inline and text de
   assert.equal(events.find((e) => e.phase === 'start').blobName, 'document')
 })
 
+test('native plan-only updates preserve the plan without a program preview or execution', () => {
+  const native = new NativeTurnDecoder()
+  const plan = [{ title: 'Verify', status: 'done' }]
+  assert.deepEqual(
+    native.acceptTool({ id: 'plan', name: 'exec', input: { code: '', options: { plan } } }),
+    []
+  )
+  const { submission } = native.finish()
+  assert.deepEqual(submission.plan, plan)
+  assert.deepEqual(submission.executions, [])
+})
+
 test('non-blob previews keep blobName absent in both transports', () => {
   const native = new NativeTurnDecoder()
   const nativeEvents = native.acceptTool({ id: 'exec', name: 'exec', input: { code: source } })

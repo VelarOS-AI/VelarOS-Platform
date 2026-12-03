@@ -31,12 +31,12 @@ from litellm.types.llms.openai import ResponsesAPIResponse
 MODEL = "gpt-6-sol"
 MAX_BODY = 16 * 1024 * 1024
 FIELDS = {"model", "messages", "max_tokens", "stream", "system", "tools", "tool_choice", "metadata",
-    "thinking", "output_config", "context_management"}
+    "thinking", "output_config", "context_management", "cache_control"}
 KEEP_THINKING = {"edits": [{"type": "clear_thinking_20251015", "keep": "all"}]}
 ADAPTER = LiteLLMAnthropicToResponsesAPIAdapter()
 
 
-def translate(body, diagnostics=None):
+def translate(body):
     if not isinstance(body, dict) or set(body) - FIELDS:
         raise ValueError("Unsupported request fields")
     if body.get("model") != MODEL or not isinstance(body.get("messages"), list):
@@ -53,50 +53,27 @@ def translate(body, diagnostics=None):
         raise ValueError("This campaign requires high reasoning effort")
     if body.get("thinking") not in (None, {"type": "adaptive"}):
         raise ValueError("Unsupported thinking configuration")
-    # Native Claude Code places ephemeral boundaries on system/history blocks.
-    # The pinned generic adapter otherwise silently discards those boundaries.
-    request = json.loads(json.dumps({key: value for key, value in body.items() if key not in ("stream", "context_management")}))
-    boundaries = 0
-    implicit_boundaries = []
-    def map_cache(blocks):
-        nonlocal boundaries
-        if not isinstance(blocks, list):
-            return
-        for block in blocks:
-            if not isinstance(block, dict):
-                continue
-            if "cache_control" in block:
-                if block["cache_control"] != {"type": "ephemeral"}:
-                    raise ValueError("Unsupported cache boundary")
-                block.pop("cache_control")
-                if block.get("type") in ("tool_use", "tool_result", "thinking", "redacted_thinking"):
-                    # Responses explicit markers apply to content parts, not
-                    # top-level function/reasoning items. Retain those items and
-                    # let the provider's enabled implicit cache handle the prefix.
-                    implicit_boundaries.append(block["type"])
-                elif block.get("type") in ("text", "image", "document"):
-                    block["prompt_cache_breakpoint"] = {"mode": "explicit"}
-                    boundaries += 1
-                else:
-                    raise ValueError("Unsupported cache boundary")
-            if block.get("type") == "tool_result":
-                map_cache(block.get("content"))
-    map_cache(request.get("system"))
-    for message in request["messages"]:
-        map_cache(message.get("content"))
-    if any("cache_control" in tool for tool in request.get("tools", [])):
-        raise ValueError("Unsupported tool-definition cache boundary")
-    if boundaries > 3:
-        raise ValueError("GPT supports at most three explicit cache boundaries")
+    # Anthropic clients may mark blocks or opt in at request level. The upstream
+    # Responses route automatically matches prefixes using its own protocol.
+    request = json.loads(json.dumps({key: value for key, value in body.items()
+        if key not in ("stream", "context_management", "cache_control")}))
+    for blocks in (request.get("system"), request.get("tools"), *(m.get("content") for m in request["messages"])):
+        strip_cache_controls(blocks)
     result = ADAPTER.translate_request(request, include_encrypted_reasoning=True)
-    if json.dumps(result).count('"prompt_cache_breakpoint":') != boundaries:
-        raise ValueError("Cache boundaries could not be preserved")
-    if diagnostics is not None:
-        diagnostics.update({"mapped_explicit_cache_boundaries": boundaries,
-            "cache_boundaries_using_implicit_matching": implicit_boundaries})
     result.update({"model": MODEL, "reasoning": {"effort": "high"}, "store": False,
         "stream": body.get("stream", False)})
     return result
+
+
+def strip_cache_controls(blocks):
+    """Remove Anthropic cache metadata while preserving authored content."""
+    if not isinstance(blocks, list):
+        return
+    for block in blocks:
+        if isinstance(block, dict):
+            block.pop("cache_control", None)
+            if block.get("type") == "tool_result":
+                strip_cache_controls(block.get("content"))
 
 
 def error_response(status, message, kind="invalid_request_error"):
@@ -170,16 +147,14 @@ def create_app(token, upstream, *, upstream_token=None, evidence_path=None, requ
             if len(raw) > MAX_BODY:
                 return error_response(413, "Request exceeds the 16 MiB limit")
         try:
-            diagnostics = {}
-            params = translate(json.loads(raw), diagnostics)
+            params = translate(json.loads(raw))
         except (ValueError, TypeError, KeyError):
             return error_response(400, "Unsupported or malformed campaign request")
         state["requests"] += 1
         request_id = state["requests"]
         started = time.monotonic()
         record({"request": request_id, "identity": identity, "input_items": len(params["input"]),
-            "explicit_cache_boundaries": json.dumps(params).count('"prompt_cache_breakpoint":'),
-            "max_output_tokens": params["max_output_tokens"], **diagnostics})
+            "max_output_tokens": params["max_output_tokens"]})
 
         async def perform():
             state["active"] += 1

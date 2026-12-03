@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { candidateModel } from './run.mjs'
 import { validateCandidatePricing } from './candidate-pricing.mjs'
@@ -28,47 +29,12 @@ test('prepare requires explicit model and reasoning before packing or installing
   for (const args of [[], ['--model', 'gpt-5.6-sol'], ['--reasoning', 'high']]) {
     const result = spawnSync(
       process.execPath,
-      [new URL('./prepare.mjs', import.meta.url).pathname, ...args],
+      [fileURLToPath(new URL('./prepare.mjs', import.meta.url)), ...args],
       { encoding: 'utf8' }
     )
     assert.equal(result.status, 1)
     assert.match(result.stderr, /--(?:model|reasoning) must explicitly/)
   }
-})
-
-test('candidate preserves explicit disabled cache capability and rejects ambiguous settings', () => {
-  const identity = { modelName: 'gpt-5.6-sol', reasoningEffort: 'high' }
-  const credentials = { apiKey: 'fixture', baseURL: 'http://127.0.0.1:1/v1' }
-  assert.equal(
-    Object.hasOwn(candidateModel(identity, credentials), 'openaiExplicitCacheBreakpoints'),
-    false
-  )
-  for (const value of [false, true])
-    assert.equal(
-      candidateModel({ ...identity, openaiExplicitCacheBreakpoints: value }, credentials)
-        .openaiExplicitCacheBreakpoints,
-      value
-    )
-  for (const value of ['false', 0, null])
-    assert.throws(
-      () => candidateModel({ ...identity, openaiExplicitCacheBreakpoints: value }, credentials),
-      /must be boolean/
-    )
-  const invalid = spawnSync(
-    process.execPath,
-    [
-      new URL('./prepare.mjs', import.meta.url).pathname,
-      '--model',
-      identity.modelName,
-      '--reasoning',
-      identity.reasoningEffort,
-      '--openai-explicit-cache-breakpoints',
-      'auto',
-    ],
-    { encoding: 'utf8' }
-  )
-  assert.equal(invalid.status, 1)
-  assert.match(invalid.stderr, /must be enabled or disabled/)
 })
 
 test('candidate pricing binds explicit finite rates to the selected model and reasoning', () => {

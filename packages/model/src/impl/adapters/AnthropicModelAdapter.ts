@@ -3,7 +3,7 @@ import { createAnthropic } from '@ai-sdk/anthropic'
 import type { ModelProviderAdapter } from '../../contract/requires'
 import type { LanguageModelFactory, ModelAdapterConfig } from '../../types/adapters'
 import type { ChatProviderId } from '../../types/model'
-import { ModelPromptCacheProtocolLimits } from '../../utils/tuning'
+import { withOptionalWireField } from '../../utils/wire/fetch-shims'
 import type { ModelProviderCollectionApi } from '../providers/ModelProviderCollection'
 
 import { languageModelWrappers } from './LanguageModelWrappers'
@@ -25,14 +25,14 @@ class AnthropicModelAdapter extends ModelAdapter implements ModelProviderAdapter
     const anthropic = createAnthropic({
       apiKey,
       baseURL,
-      fetch,
+      fetch: withOptionalWireField('cache_control', fetch),
     })
 
     return (modelId) =>
       languageModelWrappers.withPromptCache(
         languageModelWrappers.withReasoning(
           anthropic(modelId),
-          config.provider,
+          ['messages-adaptive', 'messages-budget'],
           modelId,
           config.reasoningLevel,
           this.reasoningFallback,
@@ -40,7 +40,7 @@ class AnthropicModelAdapter extends ModelAdapter implements ModelProviderAdapter
         ),
         {
           sessionKey: false,
-          anthropicBreakpointLimit: ModelPromptCacheProtocolLimits.anthropicBreakpoints,
+          automaticCache: true,
         }
       )
   }

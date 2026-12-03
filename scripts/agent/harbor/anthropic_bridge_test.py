@@ -130,12 +130,23 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(body["store"])
                 self.assertNotIn("previous_response_id", body)
                 self.assertIn("reasoning.encrypted_content", body["include"])
-                self.assertEqual(json.dumps(body).count('"prompt_cache_breakpoint":'), 3)
+                self.assertNotIn('"prompt_cache_breakpoint":', json.dumps(body))
             calls = [item for item in second["input"] if item.get("type") == "function_call"]
             results = [item for item in second["input"] if item.get("type") == "function_call_output"]
             self.assertEqual(calls[0]["call_id"], results[0]["call_id"])
             self.assertIn("native-claude-tool-loop", json.dumps(results[0]["output"]))
             self.assertEqual(len(first["tools"]), len(bodies[0]["tools"]))
+
+    async def test_cache_control_hints_leave_the_upstream_prefix_unchanged(self):
+        hint = {"type": "ephemeral", "ttl": "1h"}
+        body = {**self.body, "cache_control": hint, "system": [
+            {"type": "text", "text": "Stable system", "cache_control": hint}],
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "Stable user input", "cache_control": hint}]}]}
+        without_hints = {**self.body, "system": [{"type": "text", "text": "Stable system"}],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "Stable user input"}]}]}
+        self.assertEqual(translate(body), translate(without_hints))
+        self.assertIn("cache_control", body["system"][0])
 
     async def test_auth_validation_and_no_provider_routing_override(self):
         result = await self.client.post("/v1/messages", json=self.body, headers={"x-api-key": "wrong"})
@@ -205,10 +216,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         if not corpus.exists():
             self.skipTest("Pinned native compaction request is not present")
         body = json.loads(corpus.read_text().splitlines()[8])["body"]
-        diagnostics = {}
-        mapped = translate(body, diagnostics)
-        self.assertEqual(diagnostics["mapped_explicit_cache_boundaries"], 2)
-        self.assertEqual(diagnostics["cache_boundaries_using_implicit_matching"], ["tool_use"])
+        mapped = translate(body)
+        self.assertNotIn('"prompt_cache_breakpoint":', json.dumps(mapped))
         native_calls = [block["id"] for message in body["messages"] for block in message.get("content", [])
             if isinstance(block, dict) and block.get("type") == "tool_use"]
         self.assertEqual([item["call_id"] for item in mapped["input"] if item.get("type") == "function_call"], native_calls)

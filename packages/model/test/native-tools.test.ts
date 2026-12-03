@@ -210,7 +210,7 @@ for (const partial of [false, true])
       restored.messages
         .filter((message) => message.role === 'tool')
         .map((message) => message.providerOptions?.velaros?.promptCacheBreakpoint)
-    ).toEqual([true, true])
+    ).toEqual([undefined, undefined])
     const driver = createAiSdkModelDriver({
       id: 'fixture',
       model,

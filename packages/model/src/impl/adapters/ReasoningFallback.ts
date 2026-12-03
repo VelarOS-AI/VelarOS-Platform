@@ -2,14 +2,14 @@ import { isNull, isNumber, isString, toNullable } from '@velaros-ai/core'
 
 import { ReasoningLevels } from '../../contract/constants'
 import type { OpenAIModelFetch } from '../../types/adapters'
-import type { ChatProviderId, ReasoningLevel } from '../../types/model'
+import type { ChatReasoningFormat, ReasoningLevel } from '../../types/model'
 import { chatReasoningFields } from '../../utils/wire/chat-reasoning'
 import {
   isChatCompletionsRequest,
   mergeJsonRequestBody,
   readJsonRequestBody,
 } from '../../utils/wire/fetch-shims'
-import { isReasoningRejected, isReasoningRejection } from '../../utils/wire/reasoning'
+import { readReasoningRejection, readReasoningResponseRejection } from '../../utils/wire/reasoning'
 
 /**
  * 思考参数被拒时的退档重发，一份运行时对象图一份，不跨图共享。
@@ -29,12 +29,12 @@ export interface ReasoningFallbackApi {
     attempt: (level: Nullable<ReasoningLevel>) => PromiseLike<T>,
     options?: {
       signature?: (level: Nullable<ReasoningLevel>) => string
-      rejected?: (result: T) => Promise<boolean>
+      rejected?: (result: T) => Promise<'level' | 'field' | null>
     }
   ): Promise<T>
   /** 给走 Chat Completions 的供应商包一层 fetch：把这一档的思考参数写进请求体，被拒就退档重发。 */
   chatFetch(options: {
-    provider: ChatProviderId
+    format: ChatReasoningFormat
     level: ReasoningLevel
     fetch?: OpenAIModelFetch
   }): OpenAIModelFetch
@@ -49,7 +49,7 @@ export class ReasoningFallback implements ReasoningFallbackApi {
     attempt: (level: Nullable<ReasoningLevel>) => PromiseLike<T>,
     options: {
       signature?: (level: Nullable<ReasoningLevel>) => string
-      rejected?: (result: T) => Promise<boolean>
+      rejected?: (result: T) => Promise<'level' | 'field' | null>
     } = {}
   ): Promise<T> {
     const bare = options.signature?.(null)
@@ -68,23 +68,26 @@ export class ReasoningFallback implements ReasoningFallbackApi {
       try {
         result = await attempt(current)
       } catch (error) {
-        if (isNull(tried) || !isReasoningRejection(error)) throw error
+        const rejection = readReasoningRejection(error)
+        if (isNull(tried) || !rejection) throw error
         rejectedSignature = signature
-        current = this.lower(key, tried)
+        current = this.lower(key, tried, rejection === 'field')
         continue
       }
-      if (isNull(tried) || !(await options.rejected?.(result))) return result
+      if (isNull(tried)) return result
+      const rejection = await options.rejected?.(result)
+      if (!rejection) return result
       rejectedSignature = signature
-      current = this.lower(key, tried)
+      current = this.lower(key, tried, rejection === 'field')
     }
   }
 
   public chatFetch({
-    provider,
+    format,
     level,
     fetch = (input, init) => globalThis.fetch(input, init),
   }: {
-    provider: ChatProviderId
+    format: ChatReasoningFormat
     level: ReasoningLevel
     fetch?: OpenAIModelFetch
   }): OpenAIModelFetch {
@@ -99,9 +102,9 @@ export class ReasoningFallback implements ReasoningFallbackApi {
         init?.headers ?? (input instanceof Request ? input.headers : undefined)
       )
       const fieldsAt = (current: Nullable<ReasoningLevel>) =>
-        isNull(current) ? null : chatReasoningFields(provider, model, current, maxOutputTokens)
+        isNull(current) ? null : chatReasoningFields(format, current, maxOutputTokens)
       return this.run(
-        JSON.stringify([provider, model, url, headers.get('authorization')]),
+        JSON.stringify([format, model, url, headers.get('authorization')]),
         level,
         (current) => {
           const fields = fieldsAt(current)
@@ -113,7 +116,8 @@ export class ReasoningFallback implements ReasoningFallbackApi {
         },
         {
           signature: (current) => JSON.stringify(fieldsAt(current)),
-          rejected: (response) => isReasoningRejected(response, init?.signal ?? undefined),
+          rejected: (response) =>
+            readReasoningResponseRejection(response, init?.signal ?? undefined),
         }
       )
     }
@@ -129,8 +133,14 @@ export class ReasoningFallback implements ReasoningFallbackApi {
   }
 
   /** `rejected` 这一档被拒了：记住下一档（退到底就是不带思考参数）并返回它。 */
-  private lower(key: string, rejected: ReasoningLevel): Nullable<ReasoningLevel> {
-    const next = toNullable(ReasoningLevels[ReasoningLevels.indexOf(rejected) - 1])
+  private lower(
+    key: string,
+    rejected: ReasoningLevel,
+    unsupportedField = false
+  ): Nullable<ReasoningLevel> {
+    const next = unsupportedField
+      ? null
+      : toNullable(ReasoningLevels[ReasoningLevels.indexOf(rejected) - 1])
     // 迟到的高档拒绝不能把另一条并发请求已经确认的低上限抬高。
     const limit = isNull(next) ? null : this.start(key, next)
     this.limits.set(key, limit)

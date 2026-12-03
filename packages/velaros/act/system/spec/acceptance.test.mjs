@@ -26,6 +26,7 @@ import {
   VelarSystemStoreModule,
 } from '../../../dist/act/system/contract/surface.js'
 import { contextModule } from '../../../dist/act/system/impl/ContextModule.js'
+import { executionsOperations } from '../../../dist/act/system/impl/ExecutionsOperations.js'
 import {
   memoryModule,
   modulesModule,
@@ -88,9 +89,28 @@ const documented = (surface, fragments) => {
       `${surface.specifier} 的声明里没有「${fragment}」`
     )
 }
+test('model execution wait coalesces short polls without changing the execution or cursor', async () => {
+  const requests = []
+  const context = {
+    executionId: 'caller',
+    abortSignal: new AbortController().signal,
+    executions: { wait: (input) => requests.push(input) },
+  }
+  for (const waitMs of [1000, 30_000, undefined, -1])
+    await executionsOperations.wait({ executionId: 'target', cursor: 432, waitMs }, context)
+  assert.deepEqual(
+    requests,
+    [ExecutionWaitLimits.modelMinMs, 30_000, undefined, -1].map((waitMs) => ({
+      executionId: 'target',
+      cursor: 432,
+      waitMs,
+    }))
+  )
+})
 test('INV-20 声明里写给模型的上限与常量表一致', () => {
   documented(VelarExecutionsModule, [
     `waitMs 为整数毫秒 1..${ExecutionWaitLimits.maxMs}，默认 ${ExecutionWaitLimits.defaultMs}`,
+    `模型的短等待按最少 ${ExecutionWaitLimits.modelMinMs} 毫秒处理`,
   ])
   assert.equal(VelarExecutionsModule.operations.wait.effects, 'none')
   assert.equal(VelarExecutionsModule.operations.read.effects, 'none')

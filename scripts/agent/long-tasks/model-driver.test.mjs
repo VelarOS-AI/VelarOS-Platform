@@ -13,25 +13,3 @@ test('campaign driver sends formal cache and reasoning fields on the real SDK wi
   })
   assert.equal(globalThis.fetch, original)
 })
-
-test('a compatible provider can explicitly opt into cache breakpoints', async () => {
-  assert.deepEqual(
-    await verifyCampaignDriver(modelPackage, { openaiExplicitCacheBreakpoints: true }),
-    {
-      provider: 'formal-model-composition',
-      sessionKey: true,
-      explicitBreakpoints: true,
-    }
-  )
-})
-
-test('a provider without explicit cache support keeps the session key and reasoning policy', async () => {
-  assert.deepEqual(
-    await verifyCampaignDriver(modelPackage, { openaiExplicitCacheBreakpoints: false }),
-    {
-      provider: 'formal-model-composition',
-      sessionKey: true,
-      explicitBreakpoints: false,
-    }
-  )
-})

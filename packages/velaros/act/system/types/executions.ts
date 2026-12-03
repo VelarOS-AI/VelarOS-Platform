@@ -9,7 +9,7 @@ export interface ExecutionRead extends ExecutionTarget {
   readonly limit?: number
 }
 
-/** @AgentView 等待当前任务的已有执行结束。waitMs 为整数毫秒 1..60000，默认 60000；到期仍返回当时快照。cursor/limit 与 read 相同。 */
+/** @AgentView 等待当前任务的已有执行结束。waitMs 为整数毫秒 1..60000，默认 60000；模型短等待按最少 15000 毫秒处理。到期返回当前快照。cursor/limit 与 read 相同。 */
 export interface ExecutionWait extends ExecutionRead {
   readonly waitMs?: number
 }

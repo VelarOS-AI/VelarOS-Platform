@@ -180,10 +180,11 @@ for (const transport of ['tools', 'text']) {
 
   test(`${transport}: async ownership guidance matches completion waiting for a stopped temporary service`, async (t) => {
     const f = await fixture(t, transport, async (f, request) => {
-      assert.match(request.instructions, /异步执行仍属于本任务/)
+      assert.match(request.instructions, /后台工作仍属于当前任务/)
       assert.match(request.instructions, /完成声明不会停止或分离仍在运行的程序/)
-      assert.match(request.instructions, /临时服务器验收后用控制 stop 停止，再 read\/wait 确认退出/)
-      assert.match(request.instructions, /只有当前能力目录明确提供独立持久后台入口/)
+      assert.match(request.instructions, /临时服务器验收后用 stop 停止并确认退出/)
+      assert.match(request.instructions, /跨任务保留须使用目录明确提供的持久后台能力/)
+      assert.match(request.instructions, /下一步依赖本次完整结果时.*明确设 async:false/)
       assert.doesNotMatch(request.instructions, /长负载用受管后台|立即后台/)
       if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
     })

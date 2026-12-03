@@ -29,6 +29,7 @@ export class ReasoningLanguageModel implements ReasoningLanguageModelApi {
       /** 这一轮选的思考力度。 */
       readonly level: ReasoningLevel
       readonly fallback: ReasoningFallbackApi
+      readonly changeFormat: (error: unknown) => boolean
       /** 按这一档与这次的输出上限算 reasoning 选项；null（不带思考参数）或这一档不发时返回 null。 */
       readonly resolve: (
         level: Nullable<ReasoningLevel>,
@@ -68,9 +69,22 @@ export class ReasoningLanguageModel implements ReasoningLanguageModelApi {
     invoke: (options: LanguageModelV3CallOptions) => PromiseLike<T>
   ): Promise<T> {
     const { key, level, fallback, resolve } = this.reasoning
-    return fallback.run(key, level, (current) => invoke(this.mergeOptions(options, current)), {
-      signature: (current) => JSON.stringify(resolve(current, options.maxOutputTokens)),
-    })
+    return fallback.run(
+      key,
+      level,
+      async (current) => {
+        try {
+          return await invoke(this.mergeOptions(options, current))
+        } catch (error) {
+          if (!current || !this.reasoning.changeFormat(error)) throw error
+          options.abortSignal?.throwIfAborted()
+          return invoke(this.mergeOptions(options, current))
+        }
+      },
+      {
+        signature: (current) => JSON.stringify(resolve(current, options.maxOutputTokens)),
+      }
+    )
   }
 
   private mergeOptions(

@@ -90,12 +90,12 @@ export interface ProviderScriptHelpers {
     mergeOpenRouterReasoning: (
       existing: unknown,
       level: ReasoningLevel,
-      model: string
+      ceiling?: ReasoningLevel
     ) => Record<string, unknown>
     /** 算这次请求的 thinking budget：五档各一个预算，逐档递增。 */
     resolveReasoningBudget: (maxOutputTokens: Optional<number>, level: ReasoningLevel) => number
     /** 选的档超过这个型号支持的最高档时退到那一档，永远不往上。 */
-    fitReasoningLevel: (level: ReasoningLevel, model: string) => ReasoningLevel
+    fitReasoningLevel: (level: ReasoningLevel, ceiling: ReasoningLevel) => ReasoningLevel
   }
   /** 本仓的错误类，脚本抛它才能被统一按码处理。 */
   AppError: typeof AppError

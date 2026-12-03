@@ -25,8 +25,6 @@ import {
 const AnthropicBudgetModelId = 'claude-sonnet-4-5'
 /** 自适应思考那一代的 Claude：只有 effort 枚举，没有数字预算。 */
 const AnthropicAdaptiveModelId = 'claude-sonnet-4-6'
-const OpenAiModelId = 'gpt-5.5'
-const GoogleModelId = 'gemini-2.5-pro'
 
 const ChatCallOptions: LanguageModelV3CallOptions = {
   prompt: [
@@ -39,24 +37,18 @@ const ChatCallOptions: LanguageModelV3CallOptions = {
 
 /** 取 Anthropic 这一轮发出去的 `thinking.budgetTokens`。 */
 function anthropicBudget(level: ReasoningLevel, maxOutputTokens?: number): unknown {
-  const options = createReasoningProviderOptions(
-    'anthropic',
-    AnthropicBudgetModelId,
-    level,
-    maxOutputTokens
-  ) as { anthropic: { thinking: { budgetTokens: number } } }
+  const options = createReasoningProviderOptions('messages-budget', level, maxOutputTokens) as {
+    anthropic: { thinking: { budgetTokens: number } }
+  }
 
   return options.anthropic.thinking.budgetTokens
 }
 
 /** 取 Google 这一轮发出去的 `thinkingConfig.thinkingBudget`。 */
 function googleBudget(level: ReasoningLevel, maxOutputTokens?: number): unknown {
-  const options = createReasoningProviderOptions(
-    'google',
-    GoogleModelId,
-    level,
-    maxOutputTokens
-  ) as { google: { thinkingConfig: { thinkingBudget: number } } }
+  const options = createReasoningProviderOptions('content-budget', level, maxOutputTokens) as {
+    google: { thinkingConfig: { thinkingBudget: number } }
+  }
 
   return options.google.thinkingConfig.thinkingBudget
 }
@@ -110,29 +102,15 @@ describe('五档思考力度', () => {
     expect(anthropicBudget('xhigh', 4096)).toBeGreaterThan(anthropicBudget('high', 4096) as number)
   })
 
-  test('发 effort 的型号：选的档超过它支持的最高档就退到那一档，永远不往上', () => {
-    expect(fitReasoningLevel('max', 'gpt-5.5')).toBe('xhigh')
-    expect(fitReasoningLevel('xhigh', 'openai/gpt-5.5')).toBe('xhigh')
-    expect(fitReasoningLevel('xhigh', 'gpt-5.1-codex-max')).toBe('xhigh')
-    expect(fitReasoningLevel('max', 'claude-opus-5-5')).toBe('max')
-    // 没登记的推理型号按 high 封顶，低于封顶的档原样发。
-    expect(fitReasoningLevel('xhigh', 'gpt-5.1-codex-mini')).toBe('high')
-    expect(fitReasoningLevel('max', 'o4-mini')).toBe('high')
-    expect(fitReasoningLevel('max', 'velaros/auto')).toBe('high')
-    expect(fitReasoningLevel('low', 'gpt-5.5')).toBe('low')
-
-    expect(createReasoningProviderOptions('openai', OpenAiModelId, 'max')).toEqual({
-      openai: { reasoningEffort: 'xhigh', reasoningSummary: 'auto' },
+  test('effort 按连接声明的上限退档', () => {
+    expect(fitReasoningLevel('max', 'xhigh')).toBe('xhigh')
+    expect(fitReasoningLevel('max', 'max')).toBe('max')
+    expect(fitReasoningLevel('xhigh', 'high')).toBe('high')
+    expect(fitReasoningLevel('low', 'high')).toBe('low')
+    expect(createReasoningProviderOptions('responses-effort', 'max')).toEqual({
+      openai: { reasoningEffort: 'max', reasoningSummary: 'auto', forceReasoning: true },
     })
-    // 自适应思考的 Claude（4.6、4.7、5 系）发 effort，放到 max；型号不认时由退档重发兜底。
-    expect(createReasoningProviderOptions('anthropic', AnthropicAdaptiveModelId, 'max')).toEqual({
-      anthropic: {
-        sendReasoning: true,
-        thinking: { type: 'adaptive', display: 'summarized' },
-        effort: 'max',
-      },
-    })
-    expect(createReasoningProviderOptions('anthropic', 'claude-opus-5-5', 'max')).toEqual({
+    expect(createReasoningProviderOptions('messages-adaptive', 'max')).toEqual({
       anthropic: {
         sendReasoning: true,
         thinking: { type: 'adaptive', display: 'summarized' },
@@ -145,7 +123,7 @@ describe('五档思考力度', () => {
     const { model, calls } = createRecordingLanguageModel()
     const wrapped = languageModelWrappers.withReasoning(
       model,
-      'anthropic',
+      ['messages-budget'],
       AnthropicBudgetModelId,
       'xhigh',
       new ReasoningFallback(),
@@ -202,7 +180,7 @@ describe('五档思考力度', () => {
     }
     const wrapped = languageModelWrappers.withReasoning(
       model,
-      'anthropic',
+      ['messages-adaptive'],
       AnthropicAdaptiveModelId,
       'max',
       new ReasoningFallback(),
@@ -214,16 +192,16 @@ describe('五档思考力度', () => {
     expect(efforts).toEqual(['max', 'xhigh', 'high', 'high'])
   })
 
-  test('路由层只发 effort，按型号退档；调用方写死的字段原样保留', () => {
-    expect(mergeOpenRouterReasoning({}, 'max', 'openai/gpt-5.5')).toEqual({ effort: 'xhigh' })
-    expect(mergeOpenRouterReasoning({}, 'xhigh', 'openrouter/auto')).toEqual({ effort: 'high' })
-    expect(mergeOpenRouterReasoning({}, 'medium', 'anthropic/claude-sonnet-4.6')).toEqual({
+  test('路由层只发 effort，按协议退档；调用方写死的字段原样保留', () => {
+    expect(mergeOpenRouterReasoning({}, 'max', 'xhigh')).toEqual({ effort: 'xhigh' })
+    expect(mergeOpenRouterReasoning({}, 'xhigh', 'high')).toEqual({ effort: 'high' })
+    expect(mergeOpenRouterReasoning({}, 'medium', 'max')).toEqual({
       effort: 'medium',
     })
-    expect(mergeOpenRouterReasoning({ max_tokens: 4096 }, 'max', 'openai/gpt-5.5')).toEqual({
+    expect(mergeOpenRouterReasoning({ max_tokens: 4096 }, 'max', 'xhigh')).toEqual({
       max_tokens: 4096,
     })
-    expect(mergeOpenRouterReasoning({ effort: 'low' }, 'max', 'openai/gpt-5.5')).toEqual({
+    expect(mergeOpenRouterReasoning({ effort: 'low' }, 'max', 'xhigh')).toEqual({
       effort: 'low',
     })
   })

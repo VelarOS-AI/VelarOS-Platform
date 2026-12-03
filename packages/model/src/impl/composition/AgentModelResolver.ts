@@ -33,10 +33,8 @@ import {
   createUnavailableProviderError,
   mergeFallbackReason,
   mergeModelRequestOptionLayers,
-  mergeModelRequestOptions,
   UnknownModelInputModalities,
 } from '../../utils/resolution'
-import { createReasoningProviderOptions } from '../../utils/wire/reasoning'
 import type { LocalModelEnvironmentApi } from '../providers/LocalModelEnvironment'
 import { LocalModelEnvironment } from '../providers/LocalModelEnvironment'
 import type { ModelProviderCollectionApi } from '../providers/ModelProviderCollection'
@@ -136,8 +134,6 @@ class AgentModelResolver implements AgentModelResolverApi {
       apiKey,
       baseURL,
       reasoningLevel: selection.reasoningLevel,
-      openaiExplicitCacheBreakpoints:
-        selection.openaiExplicitCacheBreakpoints ?? runtimeConfig.openaiExplicitCacheBreakpoints,
       openRouterConfig: runtimeContext.openRouter,
       adapter,
       resolutionTrace: trace,
@@ -152,7 +148,6 @@ class AgentModelResolver implements AgentModelResolverApi {
     apiKey: string
     baseURL: string
     reasoningLevel?: LooseOptional<ReasoningLevel>
-    openaiExplicitCacheBreakpoints?: boolean
     openRouterConfig: OpenRouterRoutingConfig
     adapter?: LooseOptional<AgentProviderAdapterConfig>
     resolutionTrace: ResolvedAgentModelRuntime['resolutionTrace']
@@ -209,12 +204,9 @@ class AgentModelResolver implements AgentModelResolverApi {
       input.providerId === OllamaProviderId
         ? toOptional(this.localModelEnvironment.resolveOllamaContextWindow(catalogContextWindow))
         : catalogContextWindow
-    const modelRequestOptions = mergeModelRequestOptions(
-      mergeModelRequestOptionLayers(
-        resolvedModel.requestOptions,
-        providerScriptMetadata?.modelRequestOptions
-      ),
-      createReasoningProviderOptions(input.providerId, runtimeModel, input.reasoningLevel)
+    const modelRequestOptions = mergeModelRequestOptionLayers(
+      resolvedModel.requestOptions,
+      providerScriptMetadata?.modelRequestOptions
     )
     const metadataFallbackReason = providerScriptMetadata?.fallbackReason
     const runtimeTrace = input.resolutionTrace.map((entry) => {
@@ -242,7 +234,6 @@ class AgentModelResolver implements AgentModelResolverApi {
         baseURL: input.baseURL,
         adapter: input.adapter,
         reasoningLevel: toNullable(input.reasoningLevel),
-        openaiExplicitCacheBreakpoints: input.openaiExplicitCacheBreakpoints,
         providerScriptRuntimeMetadata: providerScriptMetadata,
       }),
       providerId: input.providerId,

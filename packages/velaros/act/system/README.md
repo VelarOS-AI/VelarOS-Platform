@@ -84,6 +84,6 @@ if (goal?.status === 'active') await session.controlGoal({ baseRevision: goal.re
 
 安装成功后，当前已打开会话的下一次 Node 或 Shell 执行自动获取新快照，直接 import 和包命令都可用。工作区依赖按原生 Node 规则优先，Skill 的固定包名冲突时使用 alias。包目录提供实际版本、README、package.json 和命令名，模型需验证目标功能。`rollback` 将保留历史发布成新版本；正在运行的进程及其后代保留原快照。进程回收不完整时保留文件供宿主核对；正常结束后释放租约并回收超出保留历史的版本。
 
-`executions.read({executionId,cursor,limit})` 只读当前任务已受理作业；游标按合并输出的 UTF-16 偏移，保留末尾 32768 字符，单次默认 8000、最多 16000。返回流、游标、截断与完成标记；stderr 文本不代表失败，未知清理状态继续报告 unknown。`wait({executionId,waitMs,cursor,limit})` 按原身份等待终态，waitMs 为整数 1..60000、默认 60000；到期返回当前快照，取消仅结束等待，终态或 unknown 立即返回，不能等待自身。`stop({executionId})` 提交停止请求后继续读取实际终态，不能停止调用者自身。输出变化最多每分钟合并唤醒一次等待，正常结束即时唤醒。
+`executions.read({executionId,cursor,limit})` 只读当前任务已受理作业；游标按合并输出的 UTF-16 偏移，保留末尾 32768 字符，单次默认 8000、最多 16000。返回流、游标、截断与完成标记；stderr 文本不代表失败，未知清理状态继续报告 unknown。`wait({executionId,waitMs,cursor,limit})` 按原身份等待终态，waitMs 为整数 1..60000、默认 60000；模型短等待按最少 15000 毫秒处理。到期返回当前快照，取消仅结束等待，终态或 unknown 立即返回，不能等待自身。`stop({executionId})` 提交停止请求后继续读取实际终态，不能停止调用者自身。输出变化不会提前结束等待，正常结束即时返回。
 
 普通执行槽满时，用 exec 的空源码与 `options.control:{kind:"read",executionId:"回执身份"}` 或 `kind:"stop"`；文本传输在空 execute 段的选项里提供 `control`。宿主生成固定程序，独立控制通道最多同时执行一个，墙钟最多 5000 毫秒；自定义源码、模块、原文绑定及后台标志均不能夹带进入该通道。

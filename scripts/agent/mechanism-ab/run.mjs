@@ -44,7 +44,6 @@ const config = {
   timeoutMs: 480000,
   budgetUsd: 100,
   perAttemptBudgetUsd: 60,
-  providerCapabilities: { openaiExplicitCacheBreakpoints: false },
 }
 const arms = [
   { id: 'script-full', action: 'script', maintenance: true },

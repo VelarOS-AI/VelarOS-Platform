@@ -205,20 +205,12 @@ export function candidateModel(identity, credentials) {
     !['low', 'medium', 'high'].includes(identity.reasoningEffort)
   )
     throw new Error('Candidate model and reasoning effort must be explicitly frozen')
-  if (
-    identity.openaiExplicitCacheBreakpoints !== undefined &&
-    typeof identity.openaiExplicitCacheBreakpoints !== 'boolean'
-  )
-    throw new Error('Candidate OpenAI cache breakpoint capability must be boolean')
   return {
     provider: 'openai',
     model: identity.modelName,
     apiKey: credentials.apiKey,
     baseURL: credentials.baseURL,
     reasoningLevel: identity.reasoningEffort,
-    ...(identity.openaiExplicitCacheBreakpoints === undefined
-      ? {}
-      : { openaiExplicitCacheBreakpoints: identity.openaiExplicitCacheBreakpoints }),
     limits: { contextTokens: 1050000, inputTokens: 922000, outputTokens: 32768 },
   }
 }

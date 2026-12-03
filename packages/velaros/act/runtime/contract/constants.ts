@@ -66,7 +66,7 @@ export const ScriptProtocolLimits = Object.freeze({
   /** 后台脚本默认并发数。 */
   concurrency: 4,
   /** 模型普通执行的返回窗口，超时后程序继续运行。 */
-  yieldAfterMs: 10_000,
+  yieldAfterMs: 30_000,
 })
 
 /** 可信观察探测的有限时限与身份长度。 */

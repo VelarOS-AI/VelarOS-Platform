@@ -57,8 +57,8 @@ export const prompts = {
           id: 'runtime.workflow.plan',
           target: 'runtime',
           placement: 'system',
-          zh: '复杂任务维护 task.plan。用执行选项 plan 替换整份 {title,status} 数组，最多 {0} 步，每项标题最多 {1} 字符。状态为 pending、in_progress、done、blocked。只更新计划时源码留空，空数组清除。',
-          en: 'Maintain task.plan for complex work. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Leave code empty for a plan-only update. An empty array clears the plan.',
+          zh: '边界明确、步骤短的任务直接执行并按回执交付，无需建计划。复杂任务才维护一份 task.plan，随实际操作更新有变化的步骤，无需为了报进度或收尾单独开一轮。用执行选项 plan 替换整份 {title,status} 数组，最多 {0} 步，每项标题最多 {1} 字符。状态为 pending、in_progress、done、blocked。单独更新计划时源码留空，空数组清除。',
+          en: 'For short, well-scoped tasks, act directly and report the receipt without a plan. Maintain one task.plan for complex work. Attach changed statuses to actual actions and avoid turns dedicated only to progress or administrative closeout. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Leave code empty for a standalone update. An empty array clears the plan.',
         },
         recall: {
           id: 'runtime.workflow.tools.recall',
@@ -147,8 +147,8 @@ export const prompts = {
           id: 'runtime.workflow.execute',
           target: 'runtime',
           placement: 'system',
-          zh: 'execute：输入、规则和交付明确时把需要的操作合在同一程序。高风险或不可逆操作先查影响和授权。中间结果会改变方案时才单独开一轮。',
-          en: 'execute: When inputs, rules, and deliverables are clear, combine the necessary operations in one program. Check impact and authorization before high-risk or irreversible actions. Take a separate turn only when an intermediate result can change the approach.',
+          zh: 'execute：输入、规则和交付明确时把必要操作合在同一程序。按任务范围和风险选最小充分验收。只提交已有改动时核对提交范围和 Git 回执即可，除非用户、仓库约定或变更风险要求测试。高风险或不可逆操作先查影响和授权。中间结果会改变方案时才单独开一轮。',
+          en: 'execute: Combine necessary operations in one program when inputs, rules, and the deliverable are clear. Verify proportionately to scope and risk. A commit of existing changes needs a scope check and Git receipt; run tests if the user, repository rules, or risk calls for them. Check impact and authorization before high-risk or irreversible actions. Take a separate turn only when an intermediate result can change the approach.',
         },
         delegationOnRequest: {
           id: 'runtime.workflow.delegation-on-request',
@@ -200,8 +200,8 @@ export const prompts = {
           placement: 'system',
           messages: {
             low: {
-              zh: '省略任务未要求的计划、记忆和验证。执行成功按回执交付，无需再读产物。',
-              en: 'Skip planning, memory, and verification unless requested. Deliver using the successful operation receipt without rereading artifacts.',
+              zh: '低开销任务直接使用足以证明结果的执行回执。只在缺少关键证据时追加核对。',
+              en: 'For low-effort tasks, use an operation receipt when it proves the result. Add checks when key evidence is missing.',
             },
             xhigh: {
               zh: '跨模块改动按依赖分批交付，重叠写入先协调。',
@@ -503,8 +503,8 @@ export const prompts = {
           en: 'Execution starts after the entire response passes validation. Submit up to {0} program or raw-text operations. Actual results arrive in later model requests.',
         },
         ordering: {
-          zh: '同批顺序执行；async 省略时最多等 {0} ms，true 立即返回身份，false 优先等结束。新输入、并行程序收束或子任务进展可提前返回 executionId/状态，原程序继续。依赖 await，结果未知不重跑。异步执行仍属于本任务；临时服务器验收后用控制 stop 停止，再 read/wait 确认退出。只有当前能力目录明确提供独立持久后台入口时才能按其合同跨任务保留。',
-          en: 'Operations execute in order. When async is omitted wait up to {0} ms; true returns an ID immediately, false prefers waiting for completion. New input, another program finishing, or subtask progress may return executionId and status early while the program continues. Await dependencies and do not replay unknown results. Background work remains part of the task. Stop a temporary server after verification and confirm exit with read/wait. Retain work across tasks only through an explicit persistent background capability and its contract.',
+          zh: '同批顺序执行。在脚本内直接 await 子进程和依赖操作。下一步依赖本次完整结果时（如验证成功后才执行写入），提交时明确设 async:false，等结果再推进。仅还有独立工作时用 async:true，立即返回身份；省略时最多等 {0} ms。新输入、并行程序收束或子任务进展可提前返回身份及状态，原程序继续。结果未知不重跑。后台工作仍属于当前任务；临时服务器验收后用 stop 停止并确认退出。跨任务保留须使用目录明确提供的持久后台能力。',
+          en: 'Operations execute in order. Await child processes and dependencies inside the script. When the next step needs the full result, such as a write after verification, submit with async:false and wait for the result. Use async:true only when independent work can proceed; it returns the execution ID immediately. Omit async to wait up to {0} ms. New input, parallel completion or subtask progress may return the ID and status early while the program continues. Do not replay unknown results. Background work belongs to the task. Stop temporary servers after verification and confirm exit. Retain work across tasks only through an explicitly advertised persistent background capability.',
         },
         'observe-unavailable': {
           zh: '只读程序观察不可用：{0}；持续只读观察入口仍支持局部 history 选择或 clear:true 退订，不接受源码、刷新或其他持续观察选项，不能用普通执行冒充。',

@@ -12,7 +12,7 @@ import { AppError } from '@velaros-ai/core/error'
 import type { ModelContinuation, ModelHistoryMessage, ModelToolCall } from '@velaros-ai/kernel'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
 
-import { markPromptCacheBreakpoints } from './prompt-cache.js'
+import { promptCacheMessages } from './prompt-cache.js'
 
 /** 只有原生 Responses 通道接收此格式，兼容 chat 路由不能接收加密状态。 */
 export function usesResponseContinuation(model: LanguageModel): boolean {
@@ -59,7 +59,7 @@ export function restoreResponseContinuations(
 ): { messages: ModelMessage[]; opaqueTokens: number; currentFrom: number } {
   let opaqueTokens = 0
   let currentStart = 0
-  const marked = markPromptCacheBreakpoints(messages)
+  const marked = promptCacheMessages(messages)
   const restored = marked.flatMap((base, index): ModelMessage[] => {
     const source = messages[index]!
     if (source.role === 'user' && source.toolResult) return []

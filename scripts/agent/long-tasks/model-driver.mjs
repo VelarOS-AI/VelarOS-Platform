@@ -11,7 +11,6 @@ export function campaignModelDriver(modelPackage, config) {
     apiKey: config.apiKey,
     baseURL: config.baseURL,
     reasoningLevel: 'high',
-    ...config.providerCapabilities,
   })
   return modelPackage.createAiSdkModelDriver({
     id: config.model,
@@ -25,7 +24,7 @@ export function campaignModelDriver(modelPackage, config) {
 }
 
 // 本地截获真实 SDK 请求，付费前验证关键字段；不访问供应商。
-export async function verifyCampaignDriver(modelPackage, providerCapabilities = {}) {
+export async function verifyCampaignDriver(modelPackage) {
   const transport = globalThis.fetch
   const wires = []
   globalThis.fetch = async (url, init) => {
@@ -41,7 +40,6 @@ export async function verifyCampaignDriver(modelPackage, providerCapabilities = 
       contextTokens: 65536,
       inputWindowTokens: 32768,
       outputTokens: 12000,
-      providerCapabilities,
     })
     for await (const delta of driver.stream(
       {
@@ -67,7 +65,7 @@ export async function verifyCampaignDriver(modelPackage, providerCapabilities = 
       (item) =>
         Array.isArray(item.content) && item.content.some((part) => part.prompt_cache_breakpoint)
     )
-    assert.equal(explicitBreakpoints, providerCapabilities.openaiExplicitCacheBreakpoints === true)
+    assert.equal(explicitBreakpoints, false)
     return { provider: 'formal-model-composition', sessionKey: true, explicitBreakpoints }
   } finally {
     globalThis.fetch = transport

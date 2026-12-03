@@ -40,7 +40,7 @@ import {
 } from '../utils/node-client.js'
 import { nodeProgramSource } from '../utils/node-program.js'
 import { createOutputCollector, validateOutputOptions } from '../utils/output-capture.js'
-import { describeChildExit } from '../utils/process-error.js'
+import { describeChildExit, readChildProcessDiagnostic } from '../utils/process-error.js'
 
 import { nodeRuntimePackages } from './NodeRuntimePackages.js'
 
@@ -602,6 +602,10 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         !result.timedOut &&
         !result.cleanupIncomplete &&
         !programError
+      const diagnostic =
+        !ok && code === 'PROGRAM_ERROR'
+          ? readChildProcessDiagnostic(result.stderr, result.stdout)
+          : ''
       const snapshot = output.snapshot()
       const captured = { ...snapshot, issues: [...snapshot.issues, ...outputIssues] }
       if (!isEmpty(captured.blocks))
@@ -639,7 +643,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               ? describeChildExit(result.exitCode, result.stderr)
               : {
                   code,
-                  message: `Node 执行失败：${code}${timedOut ? `（程序计时时限 ${request.timeoutMs} ms，直接等待子进程也计时）` : ''}；exitCode=${result.exitCode}；signal=${result.signal ?? 'none'}。查看 stderr 与 ${logPath}。`,
+                  message: `${diagnostic ? `${diagnostic}\n` : ''}Node 执行失败：${code}${timedOut ? `（程序计时时限 ${request.timeoutMs} ms，直接等待子进程也计时）` : ''}；exitCode=${result.exitCode}；signal=${result.signal ?? 'none'}。完整输出见 ${logPath}。`,
                 })
         ),
       }

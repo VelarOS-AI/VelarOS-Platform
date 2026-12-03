@@ -27,7 +27,7 @@ class DeepSeekModelAdapter extends ModelAdapter implements ModelProviderAdapter 
       name: 'deepseek',
       // 思考参数写进请求体，型号不认就退档重发（见 ReasoningFallback）。
       fetch: this.reasoningFallback.chatFetch({
-        provider: config.provider,
+        format: 'two-level-effort',
         level: config.reasoningLevel ?? DefaultReasoningLevel,
         fetch,
       }),

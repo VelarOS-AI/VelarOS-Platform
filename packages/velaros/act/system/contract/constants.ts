@@ -20,6 +20,8 @@ export const ProgramsModuleId = 'velaros:programs' as const
 export const ExecutionsModuleId = 'velaros:executions' as const
 /** 已受理执行的单次完成等待边界；计时不改变目标执行的期限。 */
 export const ExecutionWaitLimits = Object.freeze({
+  /** 模型调用的最短等待毫秒数；即时查询使用 read。 */
+  modelMinMs: 15_000,
   /** 默认等待毫秒数。 */
   defaultMs: 60000,
   /** 最大等待毫秒数。 */

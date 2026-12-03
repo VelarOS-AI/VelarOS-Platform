@@ -1,4 +1,4 @@
-import { isArray, isBlank, isEmpty, isPlainObject } from '@velaros-ai/core'
+import { isArray, isBlank, isEmpty, isPlainObject, isString } from '@velaros-ai/core'
 
 import {
   DefaultReasoningLevel,
@@ -13,24 +13,8 @@ import type {
 } from '../../types/model'
 import type { OpenRouterRequestRouting } from '../../types/providers'
 
-import { mergeJsonRequestBody } from './fetch-shims'
+import { mergeJsonRequestBody, withOptionalWireField } from './fetch-shims'
 import { mergeOpenRouterReasoning } from './reasoning'
-
-/** OpenRouter 自动路由到的模型可能带推理能力，按这些模式名判要不要注入 reasoning。 */
-const OpenRouterReasoningModelMatchers = [
-  /claude-(?:opus|sonnet|haiku)-(?:latest|4(?:[.-]\d+)?)/i,
-  /claude-(?:4(?:[.-]\d+)?)-(?:opus|sonnet|haiku)/i,
-  /claude-(?:3[.-]7-sonnet|sonnet-3[.-]7)/i,
-  /gemini-(?:2\.5|3(?:[.-]|$))/i,
-  /(?:^|\/)o[34](?:-|$)/i,
-  /gpt-[45]|gpt-oss/i,
-  /reasoner|reasoning|thinking/i,
-]
-
-/** 这个模型名看起来会不会走推理。 */
-export function matchesOpenRouterReasoningModel(model: string): boolean {
-  return OpenRouterReasoningModelMatchers.some((matcher) => matcher.test(model))
-}
 
 /** 过滤空模型、auto/free 两个特殊模型并去重，剩下的才是 auto-router 的白名单。 */
 export function normalizeOpenRouterAllowedModels(models: string[]): string[] {
@@ -126,15 +110,7 @@ export function normalizeOpenRouterRouting(
  * 把开关交还给上游模型的默认值（新一代模型默认思考），用户选的"关"就不生效。
  */
 export function shouldInjectOpenRouterReasoning(routing: OpenRouterRequestRouting): boolean {
-  if (routing.useFreeModelsForDebug) return false
-
-  if (routing.model === OpenRouterAutoModelId)
-    return (
-      isEmpty(routing.allowedModels) ||
-      routing.allowedModels.some((model) => matchesOpenRouterReasoningModel(model))
-    )
-
-  return matchesOpenRouterReasoningModel(routing.model)
+  return !routing.useFreeModelsForDebug
 }
 
 /**
@@ -151,10 +127,10 @@ export function injectOpenRouterRouting(
     ? (routing.reasoningLevel ?? DefaultReasoningLevel)
     : null
 
-  if (!injectAutoRouter && !injectPreferences && !reasoningLevel) return init
-
   return mergeJsonRequestBody(init, (body) => {
-    const nextBody: Record<string, unknown> = { ...body }
+    const { prompt_cache_key: sessionKey, ...nextBody } = body
+    nextBody.cache_control ??= { type: 'ephemeral' }
+    if (!nextBody.session_id && isString(sessionKey)) nextBody.session_id = sessionKey
 
     if (injectAutoRouter) {
       nextBody.plugins = mergeOpenRouterAutoRouterPlugin(body.plugins, routing.allowedModels)
@@ -168,7 +144,7 @@ export function injectOpenRouterRouting(
     }
 
     if (reasoningLevel) {
-      nextBody.reasoning = mergeOpenRouterReasoning(body.reasoning, reasoningLevel, routing.model)
+      nextBody.reasoning = mergeOpenRouterReasoning(body.reasoning, reasoningLevel, 'xhigh')
     }
 
     return nextBody
@@ -180,5 +156,9 @@ export function createOpenRouterFetch(
   routing: OpenRouterRequestRouting,
   fetch: OpenAIModelFetch = (input, init) => globalThis.fetch(input, init)
 ): OpenAIModelFetch {
-  return async (input, init) => fetch(input, injectOpenRouterRouting(init, routing) || undefined)
+  const send = withOptionalWireField(
+    'cache_control',
+    withOptionalWireField('session_id', withOptionalWireField('reasoning', fetch))
+  )
+  return async (input, init) => send(input, injectOpenRouterRouting(init, routing) || undefined)
 }

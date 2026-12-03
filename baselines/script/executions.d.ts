@@ -4,7 +4,7 @@ declare module 'velaros:executions' {
    */
   export function read(input: ExecutionRead): Promise<ExecutionSnapshot>
 
-  /** 等待已有执行结束并读取有界输出；waitMs 为整数毫秒 1..60000，默认 60000。到期返回当时状态，目标继续运行；终态或 unknown 立即返回。取消仅结束等待，不能等待自身。无需反复 read 或创建定时器程序。
+  /** 等待已有执行结束并读取有界输出；waitMs 为整数毫秒 1..60000，默认 60000，模型的短等待按最少 15000 毫秒处理。只需要当前状态时用 read；没有独立工作时省略 waitMs 等终态。到期返回当前状态，目标继续运行；终态或 unknown 立即返回。取消仅结束等待，不能等待自身。
    */
   export function wait(input: ExecutionWait): Promise<ExecutionSnapshot>
 
@@ -35,7 +35,7 @@ declare module 'velaros:executions' {
     readonly complete: boolean
   }
 
-  /** 等待当前任务的已有执行结束。waitMs 为整数毫秒 1..60000，默认 60000；到期仍返回当时快照。cursor/limit 与 read 相同。 */
+  /** 等待当前任务的已有执行结束。waitMs 为整数毫秒 1..60000，默认 60000；模型短等待按最少 15000 毫秒处理。到期返回当前快照。cursor/limit 与 read 相同。 */
   interface ExecutionWait extends ExecutionRead {
     readonly waitMs?: number
   }
