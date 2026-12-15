@@ -1,4 +1,11 @@
-import { isFiniteNumber, isPlainObject, isPresent, isString, optionalWhen } from '@velaros-ai/core'
+import {
+  isArray,
+  isFiniteNumber,
+  isPlainObject,
+  isPresent,
+  isString,
+  optionalWhen,
+} from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import type { ModelTurnDelta } from '../../types/driver.js'
@@ -56,15 +63,51 @@ export function responseTerminalUsage(
     inputTokens,
     outputTokens,
   }
-  const details = usage.input_tokens_details
-  if (isPlainObject(details)) {
-    const read = details.cached_tokens
-    const write = details.cache_write_tokens
-    if (isTokenCount(read) && read <= inputTokens)
-      Object.assign(reported, { cacheReadTokens: read })
-    if (isTokenCount(write) && write <= inputTokens - (reported.cacheReadTokens ?? 0))
-      Object.assign(reported, { cacheWriteTokens: write })
-  }
+  return withCacheCounts(reported, usage.input_tokens_details)
+}
+
+/** Chat 只读取原始用量块的计数；SDK 可能丢弃扩展字段，或把未报告的缓存读取补成零。 */
+export function chatChunkUsage(
+  chunk: unknown
+): Optional<Extract<ModelTurnDelta, { type: 'usage' }>> {
+  if (!isPlainObject(chunk) || !isArray(chunk.choices) || !isPlainObject(chunk.usage))
+    return undefined
+  const usage = chunk.usage
+  const inputTokens = usage.prompt_tokens
+  const outputTokens = usage.completion_tokens
+  if (!isTokenCount(inputTokens) || !isTokenCount(outputTokens)) return undefined
+  const prompt = isPlainObject(usage.prompt_tokens_details)
+    ? usage.prompt_tokens_details
+    : undefined
+  const input = isPlainObject(usage.input_tokens_details) ? usage.input_tokens_details : undefined
+  return withCacheCounts(
+    { type: 'usage', inputTokens, outputTokens },
+    {
+      cached_tokens:
+        prompt?.cached_tokens ??
+        usage.prompt_cache_hit_tokens ??
+        input?.cached_tokens ??
+        usage.cache_read_input_tokens,
+      cache_write_tokens:
+        prompt?.cache_write_tokens ??
+        input?.cache_write_tokens ??
+        usage.cache_creation_input_tokens,
+    }
+  )
+}
+
+/** 读写各自可缺席，合计不能超过本次输入。 */
+function withCacheCounts(
+  reported: Extract<ModelTurnDelta, { type: 'usage' }>,
+  details: unknown
+): Extract<ModelTurnDelta, { type: 'usage' }> {
+  if (!isPlainObject(details)) return reported
+  const read = details.cached_tokens
+  const write = details.cache_write_tokens
+  if (isTokenCount(read) && read <= reported.inputTokens)
+    Object.assign(reported, { cacheReadTokens: read })
+  if (isTokenCount(write) && write <= reported.inputTokens - (reported.cacheReadTokens ?? 0))
+    Object.assign(reported, { cacheWriteTokens: write })
   return reported
 }
 

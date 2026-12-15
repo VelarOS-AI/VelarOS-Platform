@@ -22,8 +22,6 @@ export const ExecutionsModuleId = 'velaros:executions' as const
 export const ExecutionWaitLimits = Object.freeze({
   /** 模型调用的最短等待毫秒数；即时查询使用 read。 */
   modelMinMs: 15_000,
-  /** 默认等待毫秒数。 */
-  defaultMs: 60000,
   /** 最大等待毫秒数。 */
   maxMs: 60000,
 })

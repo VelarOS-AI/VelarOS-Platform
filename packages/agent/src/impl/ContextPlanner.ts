@@ -4,7 +4,7 @@ import type { ModelEstimateCalibration } from '@velaros-ai/model'
 import type { ActFrameSegment } from '../types/act.js'
 import { ContextPlanTuning } from '../utils/tuning.js'
 
-/** 一个会话的容量规划：按实测用量校准估算，按段内增长估计剩余轮数；状态只在内存里，重启后重新学习。 */
+/** 一个会话的容量规划：按实测用量校准估算，按段内增长估计剩余轮数；滚动状态只在内存里，新运行可从最近请求恢复字节样本。 */
 export interface ContextPlannerApi {
   /** 当前的估算校准；没有实测样本时不缩小原始估算。 */
   calibration(): ModelEstimateCalibration

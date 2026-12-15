@@ -41,6 +41,7 @@ class ScriptPackageCompiler implements ScriptPackageCompilerApi {
       if (
         (pkg.specifier !== 'velaros' && !/^velaros:[a-z][a-z0-9-]*$/u.test(pkg.specifier)) ||
         pkg.specifier === 'velaros:program' ||
+        pkg.specifier === 'velaros:dev' ||
         ids.has(pkg.specifier) ||
         names.has(pkg.specifier)
       )

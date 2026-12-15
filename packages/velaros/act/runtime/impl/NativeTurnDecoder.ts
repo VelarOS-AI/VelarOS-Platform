@@ -250,18 +250,6 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
   public finish(): ActDecodedTurn {
     this.consume(0)
     this.ended = true
-    if (
-      this.records.some((record) => record.kind === 'observe') &&
-      this.records.some((record) => record.kind === 'execute')
-    )
-      throw protocolFailure(
-        prompt(
-          this.promptLanguage,
-          'protocol.native.observe-separate',
-          nativeToolName('observe', this.config),
-          nativeToolName('execute', this.config)
-        )
-      )
     const submission = compileScriptRecords(
       this.records,
       this.config,

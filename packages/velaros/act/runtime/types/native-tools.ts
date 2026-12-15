@@ -31,6 +31,8 @@ export interface NativeExecutionOptions extends NativeProgramOptions {
 
 /** 持续观察的控制选项；history 只选择下一帧的局部历史，不替换当前观察。 */
 export interface NativeObservationOptions extends NativeProgramOptions {
+  /** 默认六轮，可指定一次或更短的业务轮数。 */
+  readonly lease?: 'once' | { readonly turns: number }
   /** 空 code，且只提供 history；结果仅进入下一帧 dynamic，不进入普通结果增量。 */
   readonly history?: ObservationHistoryRequest
   readonly snapshot?: ScriptSnapshotObservation['snapshot']
@@ -81,7 +83,7 @@ export type NativeExecutionControl =
   | {
       readonly kind: 'wait'
       readonly executionId: string
-      /** 有界等待终态，整数毫秒 1..60000，默认 60000；到期返回当前状态。 */
+      /** 省略等到终态；显式传整数毫秒 1..60000 时到期返回当前状态。 */
       readonly waitMs?: number
       readonly cursor?: number
       readonly limit?: number

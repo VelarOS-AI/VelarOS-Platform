@@ -25,9 +25,14 @@ class NodeSubprocessCodeRunner implements CodeRunnerApi {
     request: CodeRunRequest,
     dispatch: CodeRunDispatch,
     onLog: (line: string) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onDecision?: (event: {
+      readonly handoff: boolean
+      readonly state?: unknown
+      readonly data?: unknown
+    }) => void
   ): Promise<CodeRunOutcome> {
-    return this.runner.run(request, dispatch, onLog, signal)
+    return this.runner.run(request, dispatch, onLog, signal, onDecision)
   }
 }
 

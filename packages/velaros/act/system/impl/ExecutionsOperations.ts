@@ -13,7 +13,7 @@ export interface ExecutionsOperationsApi {
    * @OperationEffect none
    */
   read(input: ExecutionRead, ctx: ExecutionsOperationContext): Promise<ExecutionSnapshot>
-  /** @AgentView 等待已有执行结束并读取有界输出；waitMs 为整数毫秒 1..60000，默认 60000，模型的短等待按最少 15000 毫秒处理。只需要当前状态时用 read；没有独立工作时省略 waitMs 等终态。到期返回当前状态，目标继续运行；终态或 unknown 立即返回。取消仅结束等待，不能等待自身。
+  /** @AgentView 等待已有执行结束并读取有界输出；waitMs 为整数毫秒 1..60000，省略时等待终态，模型的短等待按最少 15000 毫秒处理。只在需要中间输出时用 read，不要轮询。到期返回当前状态，目标继续运行；终态或 unknown 立即返回。取消仅结束等待，不能等待自身。
    * @OperationEffect none
    */
   wait(input: ExecutionWait, ctx: ExecutionsOperationContext): Promise<ExecutionSnapshot>

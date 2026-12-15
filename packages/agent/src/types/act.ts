@@ -169,7 +169,7 @@ export interface ActRunLimits {
   readonly timeoutMs: number
 }
 
-/** 按剩余轮数规划上下文：什么时候封段、什么时候算结构性超载，以及有界恢复。 */
+/** 准入占用达到工作窗口 90% 后才按剩余轮数预测封段；实际超窗独立处理。 */
 export interface ActContextPolicy {
   /** 无可延续的可发送前缀且剩余不足这么多轮时封段；同时作为严重预警阈值，默认 2。 */
   readonly foldTurns?: number
@@ -250,6 +250,14 @@ export type ActComposedFrame = {
   readonly retained: boolean
   /** 本周期允许接纳后保留实际出线，供后续帧核对。 */
   readonly retainFrames: boolean
+  /** 记录已有前缀的授权和本次尾部能否接纳；只在响应被接受后推进。 */
+  readonly journal?: {
+    scope: string
+    observationScope?: string
+    append: boolean
+    inherited?: string
+    continued: boolean
+  }
   /** 本地历史帧计量供请求审计；重建前的超额值另存，账单仍取真实 usage。 */
   readonly retention: {
     readonly limitTokens: number

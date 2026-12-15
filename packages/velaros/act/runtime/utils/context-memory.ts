@@ -501,15 +501,73 @@ function maintenanceDisplay(current: unknown, previous: unknown): unknown {
 /** 实时环境、宿主分支和观察每帧重新交付。观察超限时仍保留实时运行状态。 */
 export function memoryFrameTail(
   body: string,
-  promptLanguage?: 'en' | 'zh'
+  promptLanguage?: 'en' | 'zh',
+  previous?: string
 ): { dynamic?: ModelDynamicInput; limited: boolean } {
   const frame = JSON.parse(body)
+  // 只比较两次实际展示的完整值，不把上次增量当作完整基线。历史页始终一次性交付。
+  if (previous) {
+    const next = memoryFrameTail(body, promptLanguage)
+    const last = memoryFrameTail(previous, promptLanguage).dynamic
+    if (
+      !next.dynamic ||
+      !last ||
+      next.dynamic.exchanges?.length ||
+      frame.partitions.observation?.history
+    )
+      return next
+    const current = JSON.parse(next.dynamic.text)
+    const before = JSON.parse(last.text)
+    if (!current.runtime || !before.runtime) return next
+    const replace: Record<string, unknown> = {}
+    const update: Record<string, unknown> = {}
+    for (const key of ['environment', 'executionTime', 'inventory', 'decisions']) {
+      const value = current.runtime[key]
+      const old = before.runtime[key]
+      if (JSON.stringify(value) === JSON.stringify(old)) continue
+      if (
+        key === 'inventory' ||
+        key === 'decisions' ||
+        !value ||
+        !old ||
+        Object.keys(old).some((k) => !Object.hasOwn(value, k))
+      ) {
+        replace[key] = value ?? null
+      } else {
+        update[key] = Object.fromEntries(
+          Object.entries(value).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(old[k]))
+        )
+      }
+    }
+    // 观察正文只允许引用同一授权下同一快照的相同展示文本。失败、清除和缺口均显式覆盖。
+    const observation = current.current
+    if (observation || before.current) {
+      if (
+        observation?.snapshotId &&
+        observation.snapshotId === before.current?.snapshotId &&
+        observation.bodyIncluded &&
+        before.current.bodyIncluded &&
+        observation.text &&
+        observation.text === before.current.text
+      ) {
+        delete observation.text
+        observation.textFromSnapshot = observation.snapshotId
+      }
+      replace.current = observation ?? null
+    }
+    const text = JSON.stringify({
+      origin: 'runtime-state-delta',
+      update: Object.keys(update).length ? update : undefined,
+      replace: Object.keys(replace).length ? replace : undefined,
+    })
+    return { ...next, dynamic: { ...next.dynamic, text } }
+  }
   const observation = frame.partitions.observation
-  const { environment, executionTime, inventory } = frame.partitions.runtime ?? {}
+  const { environment, executionTime, inventory, decisions } = frame.partitions.runtime ?? {}
   const liveInventory = inventoryForFrame(inventory, true)
   const runtime =
-    environment || executionTime || liveInventory
-      ? { environment, executionTime, inventory: liveInventory }
+    environment || executionTime || liveInventory || decisions
+      ? { environment, executionTime, inventory: liveInventory, decisions }
       : undefined
   if (
     !observation?.sourceRef &&
@@ -522,12 +580,13 @@ export function memoryFrameTail(
       dynamic: runtime && {
         id: frame.frameId,
         text: JSON.stringify({ origin: 'runtime-state', runtime }),
-        ...(liveInventory ? {} : { hostStateOnly: true as const }),
+        ...(liveInventory || decisions ? {} : { hostStateOnly: true as const }),
       },
       limited: false,
     }
   const current: Record<string, unknown> = {
     sourceRef: observation.sourceRef,
+    lease: observation.lease,
     resultRef: observation.resultRef,
     bodyIncluded: Boolean(observation.bodyIncluded),
     totalChars: observation.totalChars,
@@ -606,6 +665,7 @@ export function memoryFrameTail(
   // 空观察的可用性和宿主状态可走独立指令后缀；观测证据和能力分支仍是普通材料。
   const hostStateOnly =
     !liveInventory &&
+    !decisions &&
     !observation.history &&
     !observation.dynamicExchanges?.length &&
     Object.entries(current).every(
@@ -719,6 +779,7 @@ function frameDisplay(body: string, promptLanguage?: 'en' | 'zh'): MemoryFrameDi
   const {
     environment: _environment,
     executionTime: _executionTime,
+    decisions: _decisions,
     inventory,
     ...runtime
   } = frame.partitions.runtime

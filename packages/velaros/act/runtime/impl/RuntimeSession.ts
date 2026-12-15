@@ -26,7 +26,7 @@ import type {
 } from '@velaros-ai/context'
 import { createContextReference, TaskPlanLimits } from '@velaros-ai/context'
 import { createContextRuntime, createContextView } from '@velaros-ai/context'
-import { isFalse, isTrue } from '@velaros-ai/core'
+import { isFalse, isTrue, waitWithSignal } from '@velaros-ai/core'
 import { Log } from '@velaros-ai/core'
 import { isNull, isUndefined, toNullable, toOptional } from '@velaros-ai/core'
 import { isEmpty, isNumber, isString } from '@velaros-ai/core'
@@ -82,7 +82,6 @@ import type { GoalControl, GoalState, GoalUpdate } from '../../system/types/goal
 import type { WorkspaceEntry } from '../../system/types/workspace.js'
 import {
   DefaultWorkflowDepth,
-  ExecutionObservabilityLimits,
   ObservationLimits,
   ObservationReuseLimits,
   TaskMaterialLimits,
@@ -106,6 +105,7 @@ import type {
   ObservationHistoryResult,
   ObservationHistorySelectionReceipt,
 } from '../types/observation.js'
+import type { NativeExecutionControl } from '../types/native-tools.js'
 import type { PreparedScript, ScriptProtocolSubmission } from '../types/program.js'
 import type { ScriptRetention } from '../types/results.js'
 import type {
@@ -133,7 +133,7 @@ import type {
 } from '../types/session.js'
 import type { ActTurnTrace } from '../types/trace.js'
 import { memoryFrameTail, memoryPrompt } from '../utils/context-memory.js'
-import { frameEnvironment } from '../utils/environment.js'
+import { frameEnvironment, projectRoots } from '../utils/environment.js'
 import { executionOutcome, isCompletedProcessFailure } from '../utils/execution-outcome.js'
 import { readExecutionOutput } from '../utils/execution-output.js'
 import { assembleInstructionManifest } from '../utils/instruction-manifest.js'
@@ -155,6 +155,7 @@ import {
 } from '../utils/program-context.js'
 import { prompt } from '../utils/prompts.generated.js'
 import { failedInvocationRecovery, invocationFeedbackDetails } from '../utils/results.js'
+import { controlRunner } from '../utils/script-records.js'
 import { protocolConfig, protocolProgramRules, protocolRules } from '../utils/script-protocol.js'
 import {
   completeSnapshot,
@@ -492,6 +493,7 @@ export class RuntimeSession implements VelarosSession {
   private closing?: Promise<void>
   private readonly lifetime = new AbortController()
   private modelRunning = false
+  private frameProjects?: readonly string[]
   private runDeadline?: number
   private submissionDeadline?: number
   private runController?: AbortController
@@ -516,6 +518,17 @@ export class RuntimeSession implements VelarosSession {
   >()
   private controlController?: AbortController
   private expectedObservation: Nullable<string> = null
+  // 进程已停止但作业尚未落盘的交接不可见；失败、取消都在作业 finally 丢弃。
+  private readonly transfers = new Map<
+    string,
+    { handoff: boolean; state?: unknown; data?: unknown }
+  >()
+  private readonly decisionWaiters = new Set<() => void>()
+  private decisionRevision = 0
+  private readonly decisions = new Map<
+    string,
+    { revision: number; handoff: boolean; state?: unknown; data?: unknown }
+  >()
   private observationResult?: ContextRef
   private observationImages: readonly ModelImage[] = []
   /** 仅当前进程建立的完整成功基线；重启始终先真实采集。 */
@@ -561,7 +574,6 @@ export class RuntimeSession implements VelarosSession {
                 ? prompt(this.promptLanguage, 'protocol.program.readonly-unsupported')
                 : undefined),
             presentation: 'node',
-            allowed: dependencies.protocol?.allowed ?? ['blobs', 'observe', 'execute', 'done'],
           }
         : observationSupport
           ? {
@@ -929,7 +941,7 @@ export class RuntimeSession implements VelarosSession {
             ),
         },
         frames: {
-          deliveryReady: () => Boolean(dependencies.tool?.deliveryReady?.()),
+          deliveryReady: () => !this.hasDecision() && Boolean(dependencies.tool?.deliveryReady?.()),
           maintain: dependencies.maintain
             ? async (input, signal) => {
                 if (input.reason === 'boundary') {
@@ -1029,6 +1041,7 @@ export class RuntimeSession implements VelarosSession {
           },
           needsRefresh: async (request) => {
             if (this.backgroundFailure) throw this.backgroundFailure
+            if (this.hasDecision()) return true
             if (await dependencies.stores?.pending()) return true
             if (dependencies.tool) return false
             const frame = JSON.parse(
@@ -1188,7 +1201,7 @@ export class RuntimeSession implements VelarosSession {
       for (const branch of platformWorkflow(
         this.promptLanguage,
         packages,
-        { execute, observe },
+        { execute, observe, node: this.executionRunner.environment === 'node' },
         depth
       ))
         routes.set(branch.id, branch)
@@ -1434,6 +1447,7 @@ export class RuntimeSession implements VelarosSession {
     const environment = {
       ...frameEnvironment(this.dependencies.environment),
     }
+    this.frameProjects = projectRoots(environment)
     const cwd = this.executionRunner.cwd
     if (this.executionRunner.environment === 'node' && !isUndefined(cwd)) environment.cwd = cwd
     if (this.dependencies.parentTask) environment.parentTask = this.dependencies.parentTask
@@ -1449,8 +1463,12 @@ export class RuntimeSession implements VelarosSession {
       inventory,
       plan: this.dependencies.tool ? undefined : (await this.view.inspect())?.plan,
       environmentVersion,
+      incremental:
+        nativeTools && this.dependencies.model?.id.startsWith('openai-compatible-gateway/'),
+      decisions: this.decisionFrame(),
       observationHistory: history,
       observationScope,
+      observationLease: dynamicState.observationLease,
       observationHistoryHead: dynamicState.observationHistoryHead,
       pendingDynamicOwner: dynamicState.pendingDynamicOwner,
       selectionRef: dynamicState.pendingObservationHistory?.selectionRef,
@@ -1523,7 +1541,7 @@ export class RuntimeSession implements VelarosSession {
         if (!(await this.view.validate(view, currentSignal)))
           throw new AppError('STALE_VIEW', '发布前证据版本发生变化')
         if (
-          (stable.selectionRef || stable.exchangeRefs.length) &&
+          (stable.incremental || stable.selectionRef || stable.exchangeRefs.length) &&
           (stable.observationScope !== (await this.observationScope(currentSignal)) ||
             stable.pendingDynamicOwner !== (await this.programs.state()).pendingDynamicOwner)
         )
@@ -1582,6 +1600,7 @@ export class RuntimeSession implements VelarosSession {
       stable.observationHistoryHead?.scopeFingerprint !== stable.observationScope
     )
       delete frame.partitions.observation.snapshotId
+    if (stable.decisions) frame.partitions.runtime.decisions = stable.decisions
     if (isFalse(this.config.observationPrograms))
       frame.partitions.observation.availability = {
         available: false,
@@ -1614,7 +1633,77 @@ export class RuntimeSession implements VelarosSession {
     if (tool) frame.partitions.runtime.modelTool = tool
     frame.memoryStatus.footprint.runtime = JSON.stringify(frame.partitions.runtime).length
     const body = JSON.stringify(frame)
-    return { ...projected, body, dynamic: memoryFrameTail(body, this.promptLanguage).dynamic }
+    const observation = frame.partitions.observation
+    const observed = Boolean(
+      observation.sourceRef ||
+        observation.resultRef ||
+        observation.text ||
+        stable.exchangeRefs.length
+    )
+    const appendState = stable.incremental
+      ? {
+          scope: scriptOutputs.hash([
+            this.id,
+            environment.cwd,
+            environment.projects,
+            projected.authorizationReset,
+          ]),
+          observationScope:
+            stable.observationScope && observation.sourceRef && stable.observationLease
+              ? scriptOutputs.hash([
+                  stable.observationScope,
+                  stable.observationLease.id,
+                  observation.sourceRef,
+                ])
+              : undefined,
+          observed,
+          transient: Boolean(
+            stable.selectionRef ||
+              observation.history ||
+              stable.exchangeRefs.length ||
+              (observed && !observation.snapshotId)
+          ),
+        }
+      : undefined
+    return {
+      ...projected,
+      body,
+      appendState,
+      dynamic: memoryFrameTail(body, this.promptLanguage).dynamic,
+    }
+  }
+
+  private hasDecision(): boolean {
+    return [...this.decisions.values()].some((event) => event.handoff)
+  }
+
+  /** 组帧冻结同一份数据，终止交接优先。未装入本帧的事件继续待交付。 */
+  private decisionFrame() {
+    const entries = [...this.decisions].sort((a, b) => Number(b[1].handoff) - Number(a[1].handoff))
+    const frame = []
+    let left = ObservationLimits.maxChars
+    for (const [executionId, event] of entries) {
+      const item = { executionId, ...event }
+      left -= JSON.stringify(item).length + 1
+      if (left < 0) break // 留给下一帧
+      frame.push(item)
+    }
+    return frame.length ? frame : undefined
+  }
+
+  private async waitDecision(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || this.hasDecision()) return
+    let notify!: () => void
+    try {
+      await new Promise<void>((resolve) => {
+        notify = resolve
+        this.decisionWaiters.add(notify)
+        signal.addEventListener('abort', notify, { once: true })
+      })
+    } finally {
+      this.decisionWaiters.delete(notify)
+      signal.removeEventListener('abort', notify)
+    }
   }
 
   private async waitExecution(signal: AbortSignal): Promise<void> {
@@ -1628,6 +1717,7 @@ export class RuntimeSession implements VelarosSession {
       if (this.dependencies.agents?.pending(this.id))
         progress.push(this.dependencies.agents.waitAny(this.id, combined))
       if (isEmpty(progress)) return
+      progress.push(this.waitDecision(combined))
       if (this.dependencies.stores) progress.push(this.dependencies.stores.wait(combined))
       await Promise.race(progress)
     } finally {
@@ -1658,6 +1748,7 @@ export class RuntimeSession implements VelarosSession {
       ...(signal ? [signal] : []),
     ])
     const timers = new TimerScope({ name: 'RuntimeSession.submit' })
+    this.decisions.clear()
     this.modelRunning = true
     this.submissionDeadline = options.deadline
     this.runController = controller
@@ -1694,6 +1785,8 @@ export class RuntimeSession implements VelarosSession {
       timers.dispose()
       controller.abort()
       this.modelRunning = false
+      this.decisions.clear()
+      this.frameProjects = undefined
       this.runDeadline = undefined
       this.submissionDeadline = undefined
       this.runController = undefined
@@ -2249,6 +2342,11 @@ export class RuntimeSession implements VelarosSession {
     if (this.backgroundFailure) throw this.backgroundFailure
     await this.dependencies.tool?.refresh(signal)
     this.contextPhase = 'work'
+    await this.programs.expireObservation(signal)
+    await this.collectObservation(signal)
+  }
+
+  private async collectObservation(signal: AbortSignal): Promise<void> {
     this.observationResult = undefined
     this.observationImages = []
     const state = await this.programs.state()
@@ -2841,6 +2939,10 @@ export class RuntimeSession implements VelarosSession {
       this.expectedObservation = toNullable(frame.partitions.observation.sourceRef)
       if (frame.frameId && request.mode !== 'maintenance') {
         await this.programs.consume(frame.frameId, signal)
+        for (const item of frame.partitions.runtime.decisions ?? []) {
+          const current = this.decisions.get(item.executionId)
+          if (current?.revision === item.revision) this.decisions.delete(item.executionId)
+        }
         this.acceptedDecision = await this.memory.acknowledge(frame.frameId, signal, request)
         if (frame.partitions.runtime.stores)
           await this.dependencies.stores?.acknowledge(frame.partitions.runtime.stores)
@@ -2857,7 +2959,7 @@ export class RuntimeSession implements VelarosSession {
     parentRef?: string,
     basis?: LooseOptional<ModelView>,
     timeoutMs?: number,
-    executionControl = false
+    executionControl?: NativeExecutionControl
   ): Promise<CodeSurfaceOutcome> {
     if (this.closed || this.active.has(executionId))
       return Promise.reject(new AppError('CLOSED', '会话已关闭或执行身份已占用'))
@@ -2928,32 +3030,34 @@ export class RuntimeSession implements VelarosSession {
     signal: AbortSignal
   ): Promise<ExecutionSnapshot> {
     signal.throwIfAborted()
-    const waitMs = input.waitMs ?? ExecutionWaitLimits.defaultMs
-    if (!Number.isInteger(waitMs) || waitMs < 1 || waitMs > ExecutionWaitLimits.maxMs)
+    const { waitMs } = input
+    if (
+      !isUndefined(waitMs) &&
+      (!Number.isInteger(waitMs) || waitMs < 1 || waitMs > ExecutionWaitLimits.maxMs)
+    )
       throw new AppError('VALIDATION', `waitMs 必须是 1..${ExecutionWaitLimits.maxMs} 的整数`)
     if (input.executionId === caller) throw new AppError('VALIDATION', '程序不能等待当前调用自身')
     const snapshot = await this.readExecution(input, signal)
     signal.throwIfAborted()
     const pending = this.jobs.get(input.executionId)
     if (snapshot.complete || snapshot.status === 'unknown' || !pending) return snapshot
-    const timers = new TimerScope({ name: 'RuntimeSession.executionWait' })
-    try {
-      // 订阅原作业的收束；输出变化不创建新等待，也不提前触发模型查询。
-      await Promise.race([
-        pending.then(
-          () => {},
-          () => {}
-        ),
-        timers.sleep(waitMs, { signal }),
-      ])
-      signal.throwIfAborted()
-      return await this.readExecution(input, signal)
-    } catch (error) {
-      signal.throwIfAborted()
-      throw error
-    } finally {
-      timers.dispose()
+    // 只订阅已有作业；只有明确指定等待窗口才启动计时器。取消订阅不取消目标。
+    const settled = pending.then(
+      () => {},
+      () => {}
+    )
+    if (isUndefined(waitMs)) {
+      await waitWithSignal(settled, signal)
+    } else {
+      const timers = new TimerScope({ name: 'RuntimeSession.executionWait' })
+      try {
+        await Promise.race([settled, timers.sleep(waitMs, { signal })])
+      } finally {
+        timers.dispose()
+      }
     }
+    signal.throwIfAborted()
+    return this.readExecution(input, signal)
   }
 
   private async waitProgress(signal: AbortSignal): Promise<void> {
@@ -2988,9 +3092,9 @@ export class RuntimeSession implements VelarosSession {
     await Promise.allSettled([...this.finalizers])
   }
 
-  private async acquireSlot(signal: AbortSignal, control?: true | 'wait'): Promise<void> {
+  private async acquireSlot(signal: AbortSignal, control?: NativeExecutionControl): Promise<void> {
     // waitJobs 在接纳时限制为一个，等待不占用普通执行或检查/停止槽。
-    if (control === 'wait') {
+    if (control?.kind === 'wait') {
       signal.throwIfAborted()
       return
     }
@@ -3100,7 +3204,11 @@ export class RuntimeSession implements VelarosSession {
     waitSignal?: AbortSignal
   ): Promise<boolean> {
     // 在异步准备之前记录并行工作；准备期间完成的事件也必须唤醒本次等待。
-    const otherWork: Array<Promise<unknown>> = [...this.jobs.values(), ...this.finalizers]
+    // wait 自己会交付目标结果，不能让目标或其批次收尾抢先触发另一次模型请求。
+    const waiting = input.executions.find((item) => item.control?.kind === 'wait')?.control
+    const otherWork: Array<Promise<unknown>> = waiting
+      ? [...this.jobs].filter(([id]) => id !== waiting.executionId).map(([, job]) => job)
+      : [...this.jobs.values(), ...this.finalizers]
     const control = scriptControlIdentity(
       this.id,
       acceptedTurnId,
@@ -3122,7 +3230,7 @@ export class RuntimeSession implements VelarosSession {
         },
         signal
       )
-      const waits = input.executions.filter((item) => item.control === 'wait').length
+      const waits = input.executions.filter((item) => item.control?.kind === 'wait').length
       if (this.waitJobs.size + waits > 1)
         throw new AppError('SCRIPT_QUEUE_LIMIT', '当前已有执行等待，请等待其结果或控制原执行')
       if (
@@ -3197,7 +3305,9 @@ export class RuntimeSession implements VelarosSession {
         signal,
         !isUndefined(input.plan)
           ? { leaseId: task!.lease!.id, plan: { taskId: task!.id!, steps: input.plan } }
-          : undefined
+          : undefined,
+        true,
+        input.observationTurns
       )
       if (!published.claimed) {
         recoverScriptSubmission(published.receipt, control)
@@ -3212,6 +3322,7 @@ export class RuntimeSession implements VelarosSession {
       signal.addEventListener('abort', cancel, { once: true })
       if (signal.aborted) cancel()
       this.batchControllers.add(controller)
+      let handedOff = false
       let failed = false
       const results: Array<ScriptControlReceipt | ScriptExecutionReceipt> = executions.map(
         (item) => item.receipt
@@ -3229,10 +3340,9 @@ export class RuntimeSession implements VelarosSession {
         const job = { executionId, sourceRef, batchId: control.id }
         const jobController = new AbortController()
         const jobSignal = AbortSignal.any([controller.signal, jobController.signal])
-        const isWait = input.executions[index].control === 'wait'
+        const executionControl = input.executions[index].control
+        const isWait = executionControl?.kind === 'wait'
         if (isWait) this.waitJobs.add(executionId)
-        const controlTimeout =
-          ExecutionObservabilityLimits.controlTimeoutMs + (isWait ? ExecutionWaitLimits.maxMs : 0)
         this.jobControllers.set(executionId, jobController)
         this.executionProgress.begin(executionId)
         const run = async (): Promise<void> => {
@@ -3242,12 +3352,17 @@ export class RuntimeSession implements VelarosSession {
             : undefined
           try {
             // 同批前序程序的运行时间不消耗后续控制程序的预算。
-            controlTimers?.after(
-              Math.min(input.executions[index].program.timeoutMs ?? controlTimeout, controlTimeout),
-              () => jobController.abort(createTimeoutError('执行控制超时'))
-            )
+            const controlTimeout = input.executions[index].program.timeoutMs
+            if (!isUndefined(controlTimeout))
+              controlTimers?.after(controlTimeout, () =>
+                jobController.abort(createTimeoutError('执行控制超时'))
+              )
             await this.acquireSlot(jobSignal, input.executions[index].control)
             acquired = true
+            if (handedOff) {
+              jobController.abort(new AppError('CANCELLED', '同批前序已交接，本程序未启动'))
+              jobSignal.throwIfAborted()
+            }
             await this.programs.job({ ...job, status: 'running' })
             const outcome = (await this.launch(
               { sourceRef },
@@ -3258,7 +3373,7 @@ export class RuntimeSession implements VelarosSession {
               item.receipt.parentRef,
               basis,
               input.executions[index].program.timeoutMs,
-              Boolean(input.executions[index].control)
+              executionControl
             )) as ScriptExecutionReceipt
             results[index] = outcome
             const { status, failure } = executionOutcome(
@@ -3268,6 +3383,14 @@ export class RuntimeSession implements VelarosSession {
               )
             )
             await this.programs.job({ ...job, status, resultRef: outcome.resultRef })
+            const transfer = this.transfers.get(executionId)
+            if (transfer && outcome.checked && outcome.result.process?.handoff) {
+              handedOff = true
+              if (!jobSignal.aborted && status === 'succeeded') {
+                this.decisions.set(executionId, { ...transfer, revision: ++this.decisionRevision })
+                for (const notify of this.decisionWaiters) notify()
+              }
+            }
             if (failure) {
               failed = true
               if (
@@ -3305,6 +3428,7 @@ export class RuntimeSession implements VelarosSession {
               resultRef: output.ref.id,
             })
           } finally {
+            this.transfers.delete(executionId)
             controlTimers?.dispose()
             this.jobControllers.delete(executionId)
             try {
@@ -3373,24 +3497,28 @@ export class RuntimeSession implements VelarosSession {
         if (returnSignal.aborted) wake()
       })
       try {
+        const bounded = !isUndefined(this.dependencies.protocol?.yieldAfterMs)
         const foreground = async (): Promise<void> => {
-          await Promise.all(pending.filter((_, index) => isFalse(input.executions[index].async)))
-          if (returnSignal.aborted) return
           const hasBackground = input.executions.some((item) => isTrue(item.async))
-          if (input.executions.some((item) => isUndefined(item.async))) {
+          const complete = hasBackground
+            ? Promise.all(pending.filter((_, index) => !isTrue(input.executions[index].async)))
+            : finalized
+          if (bounded && input.executions.some((item) => isUndefined(item.async))) {
+            await Promise.all(pending.filter((_, index) => isFalse(input.executions[index].async)))
+            if (returnSignal.aborted) return
             await Promise.race([
-              hasBackground
-                ? Promise.all(pending.filter((_, index) => !isTrue(input.executions[index].async)))
-                : finalized,
+              complete,
               timers.sleep(Math.max(0, this.config.yieldAfterMs - (Date.now() - startedAt)), {
                 signal: returnSignal,
               }),
             ])
-          } else if (!hasBackground) await finalized
+          } else await complete
         }
-        // 前台偏好只约束返回时机；新输入和并行工作的终态不能被长程序遮蔽。
-        const progress = [foreground(), interrupted]
-        if (input.executions.some((item) => isFalse(item.async))) {
+        // 默认与显式前台都只在工作完成或有新事件时返回，不用模型轮询。
+        const progress = [foreground(), interrupted, this.waitDecision(returnSignal)]
+        if (
+          input.executions.some((item) => isFalse(item.async) || (!bounded && !isTrue(item.async)))
+        ) {
           const concurrent = [
             ...otherWork,
             ...pending.filter((_, index) => isTrue(input.executions[index].async)),
@@ -3511,7 +3639,7 @@ export class RuntimeSession implements VelarosSession {
     parentRef?: string,
     basis?: LooseOptional<ModelView>,
     timeoutMs?: number,
-    executionControl = false
+    executionControl?: NativeExecutionControl
   ): Promise<CodeSurfaceOutcome> {
     if (signal.aborted) throw new AppError('CANCELLED', '程序已取消')
     const executionId = identity ?? crypto.randomUUID()
@@ -3558,17 +3686,37 @@ export class RuntimeSession implements VelarosSession {
         : modules
       const packages = this.dependencies.packages(allowedModules)
       const session = createKernelScriptSession({
+        projectRoots: executionControl
+          ? undefined
+          : (this.frameProjects ?? projectRoots(frameEnvironment(this.dependencies.environment))),
         packages: executionControl
           ? packages.filter((pkg) => !isEmpty(Object.keys(pkg.exports)))
           : packages,
         allowedModules,
         runtime: this.dependencies.kernel,
-        runner: mode === 'execute' ? this.executionRunner : this.dependencies.runner,
+        runner: executionControl
+          ? controlRunner(executionControl)
+          : mode === 'execute'
+            ? this.executionRunner
+            : this.dependencies.runner,
         sessionId: this.id,
         executionId,
         mode,
         timeoutMs: effectiveTimeoutMs,
         events: {
+          decision:
+            mode === 'execute' && this.modelRunning && !executionControl
+              ? (event) => {
+                  if (signal.aborted || !this.jobs.has(executionId))
+                    throw new AppError('CANCELLED', '执行信号已失效')
+                  if (event.handoff) {
+                    this.decisions.delete(executionId)
+                    this.transfers.set(executionId, event)
+                  } else if (!this.transfers.has(executionId)) {
+                    this.decisions.set(executionId, { ...event, revision: ++this.decisionRevision })
+                  }
+                }
+              : undefined,
           logged: (text, stream) => this.executionProgress.append(executionId, text, stream),
         },
       })

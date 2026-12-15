@@ -51,6 +51,8 @@ export interface NodeRuntimeLease {
 
 /** 同一 Kernel 上的一次脚本会话配置。 */
 export interface KernelScriptSessionOptions {
+  /** 本次调用可见的项目目录，仅用于定位，不授予访问权限。 */
+  readonly projectRoots?: readonly string[]
   /** 宿主装配的虚拟包，声明与运行对象使用同一投影。 */
   readonly packages?: readonly ScriptPackageDefinition[]
   /** 由宿主设定，本次脚本不能通过参数改变执行权限。 */
@@ -137,6 +139,12 @@ export interface CodeSurfaceEventSink {
    * 宿主可展示实时输出，也可按执行身份合并为有界过程快照；输出自身不获得指令权限。
    */
   logged?(line: string, stream?: 'stdout' | 'stderr' | 'combined'): void
+  /** 当前执行的有界状态或已回收的终止交接；交接须待作业落定再交付。 */
+  decision?(event: {
+    readonly handoff: boolean
+    readonly state?: unknown
+    readonly data?: unknown
+  }): void
 }
 
 /**
@@ -162,6 +170,11 @@ export interface CodeRunnerApi {
     request: CodeRunRequest,
     dispatch: CodeRunDispatch,
     onLog: (line: string, stream?: 'stdout' | 'stderr' | 'combined') => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onDecision?: (event: {
+      readonly handoff: boolean
+      readonly state?: unknown
+      readonly data?: unknown
+    }) => void
   ): Promise<CodeRunOutcome>
 }

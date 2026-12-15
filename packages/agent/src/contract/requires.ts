@@ -111,7 +111,11 @@ export interface ActContextPort {
   /** 运行结束后的租约生命周期。 */
   end?(status: Optional<string>): Promise<void>
   /** 每个新业务回合运行稳定观察。 */
-  prepare(signal: AbortSignal): Promise<void | { readonly sources: readonly ContextRef[] }>
+  prepare(
+    signal: AbortSignal,
+    interrupt?: AbortSignal,
+    hasInput?: boolean
+  ): Promise<void | { readonly sources: readonly ContextRef[] }>
   /** 本轮仍有可见租约的执行身份。 */
   visibleExecutions(): Promise<readonly string[]>
   /** 单次组帧共用稳定材料；只发布最终选中的正文，事实变化抛 STALE_VIEW。 */
@@ -132,13 +136,22 @@ export interface ActContextPort {
       dynamic?: ModelDynamicInput
       history?: readonly ModelHistoryMessage[]
       segment?: ActFrameSegment
+      /** 宿主允许追加状态。scope 绑定可重发边界；观察另须代次，临时交付不进入下一前缀。 */
+      appendState?: {
+        scope: string
+        observationScope?: string
+        observed: boolean
+        transient: boolean
+      }
     }>
     /** 依本次实际历史核对正文覆盖，并生成最终请求中的完整正文或变化。 */
     reconcile(
       body: string,
       history: readonly ModelHistoryMessage[],
       previous: Optional<string>,
-      signal: AbortSignal
+      signal: AbortSignal,
+      /** 上一帧状态仍在实际历史中，可据 previous 生成增量并绑定实际交付证明。 */
+      appendState?: boolean
     ): Promise<{ body: string; prompt: string; dynamic?: ModelDynamicInput }>
     /** 只发布选中的最终正文与证明；租约仍在响应接纳后消费。 */
     publish(body: string, signal: AbortSignal): Promise<void | ContextRef>

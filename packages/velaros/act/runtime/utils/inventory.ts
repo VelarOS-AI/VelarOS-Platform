@@ -178,7 +178,7 @@ export function visibleWorkflow<Branch extends WorkflowBranch>(
 export function platformWorkflow(
   language: 'en' | 'zh',
   packages: RuntimeInventory['packages'],
-  { execute, observe }: { execute: boolean; observe: boolean },
+  { execute, observe, node }: { execute: boolean; observe: boolean; node: boolean },
   depth?: VelarosRuntimeOptions['executionDepth']
 ): WorkflowBranch[] {
   const branch = (
@@ -187,8 +187,9 @@ export function platformWorkflow(
       | 'recall'
       | 'store'
       | 'sessions'
-      | 'execa'
-      | 'ripgrep'
+      | 'dev-run'
+      | 'dev'
+      | 'dev-edit'
       | 'project'
       | 'remember'
       | 'forget'
@@ -232,7 +233,13 @@ export function platformWorkflow(
           operation: 'get',
         }),
         branch('sessions', 'execute', { module: 'velaros:sessions', operation: 'ask' }),
-        branch('project', 'execute', { module: 'velaros:project', operation: 'commit' }),
+        {
+          ...branch(node ? 'dev-edit' : 'project', 'execute', {
+            module: 'velaros:project',
+            operation: 'commit',
+          }),
+          id: 'platform/project',
+        },
         branch('advanced-search', 'investigate', { module: SearchModuleId, operation: 'search' }),
         branch('package-environment', 'execute', {
           module: SystemPackageSpecifier,
@@ -250,14 +257,14 @@ export function platformWorkflow(
       })
     )
 
-  const execa = packages.find(({ name, error }) => name === 'execa' && !error)?.runtimeImport
-  if (execa) {
-    if (execute) branches.push(branch('execa', 'execute', undefined, execa))
-    const ripgrep = packages.find(
-      ({ name, error }) => name === '@vscode/ripgrep' && !error
-    )?.runtimeImport
-    if (ripgrep && (execute || observe))
-      branches.push(branch('ripgrep', 'investigate', undefined, ripgrep, execa))
+  // 开发工具是 Node 标准模块；底层包仍可通过依赖目录发现，不再并列推荐。
+  if (node && (execute || observe)) {
+    const available = (name: string) => packages.some((pkg) => pkg.name === name && !pkg.error)
+    const commands = available('execa')
+    const search = commands && available('@vscode/ripgrep')
+    const example = search ? 'p.files(glob) / await p.rg(String.raw`\\bTODO\\(`) → stdout. ' : ''
+    branches.push(branch('dev', 'investigate', undefined, example))
+    if (commands && execute) branches.push(branch('dev-run', 'execute'))
   }
   return branches
 }

@@ -12,7 +12,7 @@
  * 编译器那一侧的活全在 `utils/compiler.ts`，本类只负责按什么顺序用它们。
  */
 
-import { ProgramModuleDeclarations } from '../contract/surface.js'
+import { DevModuleDeclarations, ProgramModuleDeclarations } from '../contract/surface.js'
 import type { CodeProgramCheckResult } from '../types/script.js'
 import type { GrantedModule } from '../types/script.js'
 import { rejectWithDiagnostics } from '../utils/budget.js'
@@ -59,7 +59,10 @@ class CodeProgramChecker implements CodeProgramCheckerApi {
   }): CodeProgramCheckResult {
     const target = {
       source: input.source,
-      declarations: joinGrantedDeclarations(ProgramModuleDeclarations, input.granted),
+      declarations: joinGrantedDeclarations(
+        ProgramModuleDeclarations + '\n' + DevModuleDeclarations,
+        input.granted
+      ),
       path: input.path,
       modules: input.modules,
     }
@@ -89,7 +92,10 @@ class CodeProgramChecker implements CodeProgramCheckerApi {
   }): string[] {
     return missingCapabilityModules({
       source: input.source,
-      declarations: joinGrantedDeclarations(ProgramModuleDeclarations, input.granted),
+      declarations: joinGrantedDeclarations(
+        ProgramModuleDeclarations + '\n' + DevModuleDeclarations,
+        input.granted
+      ),
       path: input.path,
       modules: input.modules,
     })
@@ -101,7 +107,10 @@ class CodeProgramChecker implements CodeProgramCheckerApi {
   }): CodeProgramCheckResult {
     const diagnostics = typecheckTemplate({
       source: input.source,
-      declarations: joinGrantedDeclarations(ProgramModuleDeclarations, input.granted),
+      declarations: joinGrantedDeclarations(
+        ProgramModuleDeclarations + '\n' + DevModuleDeclarations,
+        input.granted
+      ),
     })
     return diagnostics.length === 0 ? { ok: true } : rejectWithDiagnostics(diagnostics)
   }

@@ -203,7 +203,8 @@ class CodeSurfaceSession implements CodeSurfaceSessionApi {
           return result
         },
         (line, stream) => this.events.logged?.(line, stream),
-        input.signal
+        input.signal,
+        input.mode === 'execute' ? this.events.decision : undefined
       )
     } catch (error) {
       run.abort(error)

@@ -354,10 +354,14 @@ test('INV-57 首帧后备包版本与执行进程实际工作区解析身份分�
   )
   assert.equal(Object.hasOwn(hint, 'version'), false)
   assert.equal(hint.runtimeImport, 'velaros:npm/execa')
-  const execa = inventory(frames[0]).workflow.execute.branches.find(
-    ({ id }) => id === 'platform/execa'
+  const tree = inventory(frames[0]).workflow
+  const run = tree.execute.branches.find(({ id }) => id === 'platform/dev-run')
+  assert.match(run.guidance, /velaros:dev.*p.run/)
+  const edit = routes(tree.execute, 'velaros:project', 'commit').find(
+    ({ id }) => id === 'platform/project'
   )
-  assert.match(execa.guidance, /import \{execa\} from "velaros:npm\/execa"/)
+  assert.match(edit.guidance, /velaros:dev.*p.edit/)
+  assert.doesNotMatch(JSON.stringify(tree), /platform\/(execa|ripgrep)/)
   const history = JSON.stringify(frames[1].history)
   for (const value of [
     'workspace-export',
@@ -1389,7 +1393,7 @@ test('workflow shows registered resources on the first request and removes them 
   for await (const event of f.session.submit('Continue the project'))
     assert.notEqual(event.type, 'error')
   const remaining = inventory(frames.at(-1)).workflow.investigate.branches
-  assert.ok(remaining.some(({ id }) => id === 'platform/ripgrep'))
+  assert.ok(remaining.some(({ id }) => id === 'platform/dev'))
   assert.ok(remaining.every(({ id }) => !id.startsWith('product/')))
 })
 
@@ -1700,11 +1704,13 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.match(messages.at(-1).content, status)
     assert.doesNotMatch(JSON.stringify(messages.slice(0, retainablePrefixLength)), status)
     const { investigate, execute } = inventory(initial).workflow
-    const rg = investigate.branches.find(({ id }) => id === 'platform/ripgrep')
-    assert.match(rg.when, zh ? /检索本地文件/ : /Search local files/)
-    assert.match(rg.guidance, /velaros:npm\/@vscode\/ripgrep.*String\.raw`\\bTODO\\\(`/)
-    const execa = execute.branches.find(({ id }) => id === 'platform/execa')
-    assert.match(execa.guidance, /velaros:npm\/execa.*stdin:"ignore".*exitCode/)
+    const dev = investigate.branches.find(({ id }) => id === 'platform/dev')
+    assert.match(dev.guidance, zh ? /优先用内置封装/ : /Prefer built-ins/)
+    assert.match(dev.guidance, /velaros:dev.*p.files.*p.rg.*String\.raw/)
+    const run = execute.branches.find(({ id }) => id === 'platform/dev-run')
+    assert.match(run.guidance, /p.run.*exitCode.*timedOut/)
+    assert.match(initial.instructions, zh ? /仅在缺少所需功能时/ : /only for missing features/)
+    assert.doesNotMatch(JSON.stringify([investigate.branches, execute.branches]), /rgPath|execa/)
     assert.doesNotMatch(
       initial.protocol.split('\n').find((line) => line.includes(marker(initial))),
       /\bblobs\b/

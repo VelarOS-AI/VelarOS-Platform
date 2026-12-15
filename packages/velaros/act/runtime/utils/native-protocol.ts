@@ -69,9 +69,6 @@ export function nativeProtocolRules(
         )
       : '',
     observationPrograms ? prompt(promptLanguage, 'protocol.native.observe', name('observe')) : '',
-    allowed.includes('observe') && allowed.includes('execute')
-      ? prompt(promptLanguage, 'protocol.native.observe-separate', name('observe'), name('execute'))
-      : '',
     allowed.includes('observe')
       ? prompt(
           promptLanguage,

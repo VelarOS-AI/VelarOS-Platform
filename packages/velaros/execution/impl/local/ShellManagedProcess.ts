@@ -91,7 +91,8 @@ export class ShellManagedProcess implements ManagedShellProcess {
   private readonly hooks: ShellManagedProcessHooks
   private readonly onAbort = (): void => {
     this.aborted = true
-    this.requestStop()
+    // 终止式交接不允许旧程序的信号处理器在宽限期内继续写入。
+    this.requestStop(this.options.abortSignal?.reason === 'SIGKILL' ? 'SIGKILL' : 'SIGTERM')
   }
 
   constructor(

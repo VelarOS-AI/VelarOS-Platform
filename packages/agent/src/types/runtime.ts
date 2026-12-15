@@ -4,8 +4,10 @@ import type { ActChildSession } from '../contract/requires.js'
 
 import type { ActImage, ActInteraction } from './act.js'
 
-/** 已接受出线的稳定前缀，不含动态观察和协议尾区；图片只在当前投影仍授权展示时复用。 */
+/** 已接受出线的稳定前缀，含经宿主授权的状态事件；图片只在当前投影仍授权展示时复用。 */
 export interface ActRequestTranscript {
+  /** 即使当轮尾部不可留，历史中的事件也必须持续核对授权。 */
+  readonly journal?: { scope: string; observationScope?: string; complete: boolean }
   readonly logical: readonly ModelHistoryMessage[]
   /** 编码器标明可保留的完整消息，不能从消息正文截取。 */
   readonly sent: readonly ModelHistoryMessage[]

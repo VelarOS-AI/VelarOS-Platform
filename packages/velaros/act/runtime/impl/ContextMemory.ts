@@ -153,6 +153,7 @@ export interface ContextMemoryApi {
     dynamic?: ModelDynamicInput
     history: readonly ModelHistoryMessage[]
     segment: SegmentStatus
+    authorizationReset: number
   }>
   /** 只以实际接收成功的快照更新分区变化基线，并冻结本帧新交付的段内历史。 */
   acknowledge(
@@ -165,7 +166,8 @@ export interface ContextMemoryApi {
     body: string,
     history: readonly ModelHistoryMessage[],
     previous: Optional<string>,
-    signal: AbortSignal
+    signal: AbortSignal,
+    appendState?: boolean
   ): Promise<{ body: string; prompt: string; dynamic?: ModelDynamicInput }>
   /** 把段内较早的历史封成一卷并开始新的一段，不调用模型；能封的不足一个响应时返回 false。 */
   fold(reason: SegmentReason, maxChars: number, signal: AbortSignal): Promise<boolean>
@@ -556,6 +558,22 @@ export class ContextMemory implements ContextMemoryApi {
     original: boolean,
     signal: AbortSignal
   ): Promise<ModelImage> {
+    // 序号绑定不可变批次，后续其他上传不会改变既有编号。仍经原有附件授权链。
+    const selection = /^([^#]+)#([1-9]\d*)$/u.exec(id)
+    if (selection) {
+      const { record: batch } = await this.materialSnapshot(
+        { sessionId: this.id, id: selection[1]! },
+        signal
+      )
+      if (batch?.title !== 'user:image-batch')
+        throw new AppError('NOT_FOUND', '当前任务中没有这批上传图片')
+      const manifest = await this.storage.get(this.id, batch.objectId)
+      const entries: Array<{ ref: ContextRef }> = manifest ? JSON.parse(manifest) : []
+      const selected = entries[Number(selection[2]) - 1]?.ref
+      if (!selected || selected.sessionId !== this.id)
+        throw new AppError('NOT_FOUND', '上传图片序号越界')
+      id = selected.id
+    }
     const ref = { sessionId: this.id, id }
     const { record } = await this.materialSnapshot(ref, signal)
     if (record?.title !== 'user:image')
@@ -757,6 +775,11 @@ export class ContextMemory implements ContextMemoryApi {
       audits.set(JSON.parse(audit.body).frameId, audit)
     }
     const version = await this.frameVersion(signal)
+    // 自动采集可能在准备帧时因封段退役；显式投影的结果引用不依赖持续观察登记。
+    if (observation && !(await this.programs.state()).observation) {
+      observation = undefined
+      images = []
+    }
     const project = (budget: number, maxImages?: number) =>
       this.projectFrame(view, observation, images, signal, budget, true, prepared, save, maxImages)
     let initial: { budget: number; maxImages?: number; result: ReturnType<typeof project> }
@@ -778,10 +801,10 @@ export class ContextMemory implements ContextMemoryApi {
           ? first
           : project(budget, maxImages)
       },
-      reconcile: (body, history, previous, currentSignal) => {
+      reconcile: (body, history, previous, currentSignal, appendState) => {
         const audit = audits.get(JSON.parse(body).frameId)
         if (!audit) throw new AppError('NOT_FOUND', '候选上下文帧不属于本周期')
-        return this.reconcile(body, history, previous, currentSignal, {
+        return this.reconcile(body, history, previous, currentSignal, appendState, {
           audit,
           save: (proof) => proofs.set(body, proof),
         }).then((result) => {
@@ -1589,6 +1612,7 @@ export class ContextMemory implements ContextMemoryApi {
     else await this.context.append(audit, signal)
     return {
       body,
+      authorizationReset: reset,
       images: resetAfterStart ? [] : frame.images,
       history: this.policy.recentRecords
         ? memoryTaskHistory(goals, history, base, this.promptLanguage)
@@ -1966,6 +1990,7 @@ export class ContextMemory implements ContextMemoryApi {
     history: readonly ModelHistoryMessage[],
     previous: Optional<string>,
     signal: AbortSignal,
+    appendState = false,
     draft?: {
       audit: Parameters<ContextRuntime['append']>[0]
       save(input: Parameters<ContextRuntime['append']>[0]): void
@@ -1987,7 +2012,8 @@ export class ContextMemory implements ContextMemoryApi {
       return {
         body,
         prompt: memoryPrompt(body, previous, this.promptLanguage),
-        dynamic: memoryFrameTail(body, this.promptLanguage).dynamic,
+        dynamic: memoryFrameTail(body, this.promptLanguage, appendState ? previous : undefined)
+          .dynamic,
       }
     const delivered = selected?.records.findLast((item) => item.title === 'context:delivered')
     const accepted = delivered
@@ -2060,7 +2086,11 @@ export class ContextMemory implements ContextMemoryApi {
       }
     )
     projected.memoryStatus.footprint.runtime = JSON.stringify(projected.partitions.runtime).length
-    const observation = memoryFrameTail(JSON.stringify(projected), this.promptLanguage)
+    const observation = memoryFrameTail(
+      JSON.stringify(projected),
+      this.promptLanguage,
+      appendState ? previous : undefined
+    )
     saved.observation = {
       ...saved.observation,
       snapshotId: projected.partitions.observation.snapshotId,

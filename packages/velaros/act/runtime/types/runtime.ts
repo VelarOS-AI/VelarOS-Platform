@@ -155,7 +155,7 @@ export interface ScriptProtocolOptions {
   readonly maxBlocks?: number
   /** 会话后台执行并发上限，所有任务共享。 */
   readonly concurrency?: number
-  /** 模型普通执行的返回窗口，默认 10000 毫秒、最多 60000；程序计时独立。 */
+  /** 显式指定普通执行的返回窗口（1..60000 毫秒）；省略时只在完成或有效事件时返回。程序计时独立。 */
   readonly yieldAfterMs?: number
 }
 
@@ -171,6 +171,12 @@ export interface ProgramLeaseState extends ObservationDynamicState {
   /** 新进入租约集合的结果代次，区分新到达材料与容量省略。 */
   readonly resultsRevision?: number
   readonly observation?: string
+  /** 模型登记时绑定当前任务和授权重置水位，计数跨进程恢复。 */
+  readonly observationLease?: {
+    readonly expiresAfter: number
+    readonly owner: string
+    readonly id: string
+  }
   /** 本任务的纯快照观察随阶段结束退役。 */
   readonly observationSnapshot?: boolean
   /** 快照计划所属的任务与授权重置水位；变化后整段计划退役。 */

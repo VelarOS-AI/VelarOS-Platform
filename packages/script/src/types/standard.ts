@@ -1,5 +1,5 @@
 /**
- * 两个标准模块给模型看的形状：`velaros`（输出通道）与 `velaros:program`（这次程序随身带来的数据）。
+ * 标准模块给模型看的形状：`velaros`（输出通道）与 `velaros:program`（这次程序随身带来的数据）与 `velaros:dev`（项目工具）。
  * 都不经 Kernel、不占授权名额，生成器从这里写出 `contract/surface.ts` 里的声明；包内外的公开签名都不用它们。
  */
 import type { ScriptOutput } from './output.js'
@@ -11,6 +11,10 @@ import type { ScriptOutput } from './output.js'
  */
 export interface ScriptStandardLibrary {
   readonly output: ScriptOutput
+  /** 仅 exec。替换局部 JSON 快照或同步取值函数，在 handoff 或正常结束时取最新值。调用 observe.publish() 可主动刷新后台快照，不唤醒。 */
+  readonly observe: { (value: unknown): void; publish(): Promise<void> }
+  /** 仅 exec。封存快照和数据（含封装共 2048 字符），终止执行并交还模型；不返回，先保存检查点。 */
+  readonly handoff: (data?: unknown) => never
 }
 
 /**
@@ -25,4 +29,83 @@ export interface ScriptProgramData {
   readonly blobs: Record<string, string>
   /** 本次程序的 input 参数（任意 JSON 值），没给是 undefined。 */
   readonly input: any
+}
+
+/** @AgentView
+ * Node 内置开发工具。顶层使用执行目录，project(name) 选择绑定目录、其子目录或绝对路径。不切换全局 cwd。
+ */
+export interface ScriptDevLibrary {
+  readonly cwd: string
+  readonly project: (name: string) => DevProject
+  /** UTF-8 文本。截断的结果不能用作全文编辑基线。 */
+  readonly read: DevProject['read']
+  /** 从 1 开始，首尾行均包含。 */
+  readonly lines: DevProject['lines']
+  readonly ls: DevProject['ls']
+  /** ripgrep 正则，退出码 1 表示没有命中。 */
+  readonly rg: DevProject['rg']
+  readonly files: DevProject['files']
+  /** 不启动 shell。复杂参数传 [程序, ...参数]；核对 exitCode、timedOut 和 stderr。 */
+  readonly run: DevProject['run']
+  /** 仅执行模式且需要宿主授权项目事务。传单个变更或数组，原样返回 commit 回执。 */
+  readonly edit: DevProject['edit']
+  /** Git 工作树与索引之间的差异。 */
+  readonly diff: DevProject['diff']
+}
+
+/** @AgentView 项目实例上的所有方法均以 cwd 为根。 */
+export interface DevProject {
+  readonly cwd: string
+  read(path: string, options?: DevBudget): Promise<DevText>
+  lines(path: string, start: number, end: number, options?: DevBudget): Promise<DevText>
+  ls(path?: string, options?: DevBudget): Promise<DevText>
+  rg(pattern: string, options?: DevCommandOptions): Promise<DevCommandResult>
+  files(glob?: string, options?: DevCommandOptions): Promise<DevCommandResult>
+  run(command: string | string[], options?: DevCommandOptions): Promise<DevCommandResult>
+  edit(changes: DevChange | DevChange[]): Promise<DevReceipt>
+  diff(options?: DevCommandOptions): Promise<DevCommandResult>
+}
+
+/** @AgentView 文本预算。 */
+export interface DevBudget {
+  /** UTF-16 字符数，默认 8000；命令两个输出流分别计。 */
+  limit?: number
+}
+
+/** @AgentView 命令的输出和时间预算。 */
+export interface DevCommandOptions extends DevBudget {
+  /** 默认 30000 ms，受外层执行期限约束。 */
+  timeoutMs?: number
+}
+
+/** @AgentView 读取或列目录的结果。 */
+export interface DevText {
+  text: string
+  truncated: boolean
+}
+
+/** @AgentView 命令执行结果。 */
+export interface DevCommandResult {
+  stdout: string
+  stderr: string
+  exitCode: number | null
+  signal: string | null
+  timedOut: boolean
+  truncated: boolean
+}
+
+/** @AgentView 单文件唯一片段或全文变更。 */
+export type DevChange =
+  | { path: string; oldText: string; newText: string }
+  | { path: string; before: string | null; after: string | null }
+
+/** @AgentView 项目提交回执中的主要字段。 */
+export interface DevReceipt {
+  changeRef: string
+  requestId: string
+  status: string
+  changed: boolean
+  changedFiles: string[]
+  diff: string
+  diffTruncated: boolean
 }

@@ -4,7 +4,24 @@ import { OperationLimits } from '@velaros-ai/kernel'
 
 import { ObservationLimits } from '../contract/constants.js'
 import type { ObservationHistoryRequest } from '../types/observation.js'
-import type { SnapshotObservationCapture } from '../types/runtime.js'
+import type { ProgramLeaseState, SnapshotObservationCapture } from '../types/runtime.js'
+
+/** 释放当前采集与展示基线，保留另行授权的历史目录和待交付回执。 */
+export function retireObservation(state: ProgramLeaseState): ProgramLeaseState {
+  return {
+    ...state,
+    observation: undefined,
+    observationLease: undefined,
+    observationSnapshot: undefined,
+    observationSnapshotReset: undefined,
+    observationRefresh: undefined,
+    observationCollection: undefined,
+    health: undefined,
+    previousObservation: undefined,
+    previousObservationSource: undefined,
+    previousOutputPresentation: undefined,
+  }
+}
 
 /** 普通观察只按实际材料判定内容身份，执行号、计时和成本不产生新快照。 */
 export function observationResultValue(value: unknown): unknown {

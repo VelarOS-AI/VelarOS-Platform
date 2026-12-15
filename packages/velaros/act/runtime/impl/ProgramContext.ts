@@ -37,6 +37,7 @@ import {
   type ScriptOutputSummary,
 } from '@velaros-ai/script'
 
+import { imageOverview } from '../../../images/local.js'
 import { ScriptLeaseLimits } from '../../system/contract/constants.js'
 import type { ProgramCatalogPort } from '../../system/contract/requires.js'
 import type { ResultReleased, ResultRetained } from '../../system/types/memory.js'
@@ -48,6 +49,7 @@ import type {
   ProgramQuery,
 } from '../../system/types/programs.js'
 import { ObservationLimits } from '../contract/constants.js'
+import { retireObservation } from '../utils/snapshot-observation.js'
 import type { ProgramCatalogValidator } from '../contract/requires.js'
 import type { ExecutionOutputState } from '../types/execution-output.js'
 import type { MemoryReadDelivery } from '../types/memory.js'
@@ -154,7 +156,9 @@ export interface ProgramContextApi {
     activate: boolean,
     visible: boolean,
     signal: AbortSignal,
-    plan?: PreparedTaskPlan
+    plan?: PreparedTaskPlan,
+    modelObservation?: boolean,
+    observationTurns?: number
   ): Promise<{ receipt: ScriptSubmissionReceipt; claimed: boolean }>
   /** 原子发布仅改变展示规则的观察源码版本，不运行采集。 */
   editObservation(
@@ -219,6 +223,8 @@ export interface ProgramContextApi {
   release(ref: string, signal?: AbortSignal): Promise<ResultReleased>
   /** 释放已随历史封段的 segment 租约，不影响显式轮数和 task 租约。 */
   endSegment(refs: readonly string[], signal: AbortSignal): Promise<void>
+  /** 采集前退役已用尽的观察，允许最后一轮提交显式续期。 */
+  expireObservation(signal: AbortSignal): Promise<void>
   /** 结束逻辑任务的 segment 和 task 期限。 */
   endTask(): Promise<void>
   /** 历史投影进一步裁剪后，只确认实际携带正文的引用。 */
@@ -229,6 +235,8 @@ export interface ProgramContextApi {
 
 /** 程序选择与可见租约使用原有会话审计记录，正文始终按引用召回。 */
 export class ProgramContext implements ProgramContextApi {
+  // 同一帧可能因预算反复投影。只缓存最近一次拼图，不保留解码后的像素。
+  private overview?: { batchId: string; image: ModelImage | null }
   public readonly catalog: ProgramCatalogPort = {
     publish: (input, signal) => this.catalogPublish(input, signal),
     list: (input, signal) => this.catalogList(input, signal),
@@ -984,18 +992,25 @@ export class ProgramContext implements ProgramContextApi {
           }
         : {}
     if (record.sequence <= reset) Object.assign(dynamic, { observationHistoryHead: undefined })
-    return state.observationSnapshot && state.observationSnapshotReset !== reset
-      ? {
-          ...state,
-          ...dynamic,
-          observation: undefined,
-          observationSnapshot: undefined,
-          observationSnapshotReset: undefined,
-          observationRefresh: undefined,
-          observationCollection: undefined,
-          health: undefined,
-        }
-      : { ...state, ...dynamic }
+    const current = { ...state, ...dynamic }
+    return (state.observationSnapshot && state.observationSnapshotReset !== reset) ||
+      (state.observationLease && state.observationLease.owner !== this.dynamicOwner(snapshot))
+      ? retireObservation(current)
+      : current
+  }
+
+  public async expireObservation(signal: AbortSignal): Promise<void> {
+    const state = await this.state()
+    const lease = state.observationLease
+    if (!lease || lease.expiresAfter > state.completedTurns) return
+    await this.update(
+      (current) =>
+        current.observationLease?.id === lease.id && current.completedTurns >= lease.expiresAfter
+          ? retireObservation(current)
+          : current,
+      [],
+      signal
+    )
   }
 
   private async update(
@@ -1169,7 +1184,9 @@ export class ProgramContext implements ProgramContextApi {
     activate: boolean,
     visible: boolean,
     signal: AbortSignal,
-    plan?: PreparedTaskPlan
+    plan?: PreparedTaskPlan,
+    modelObservation?: boolean,
+    observationTurns?: number
   ): Promise<{ receipt: ScriptSubmissionReceipt; claimed: boolean }> {
     const receipt = JSON.parse(JSON.stringify(input)) as ScriptSubmissionReceipt
     const history =
@@ -1265,6 +1282,19 @@ export class ProgramContext implements ProgramContextApi {
             ...(activating
               ? {
                   observation: receipt.observe!.sourceRef,
+                  observationLease: !receipt.observe!.sourceRef
+                    ? undefined
+                    : modelObservation
+                      ? {
+                          id: control.id,
+                          owner,
+                          expiresAfter:
+                            state.completedTurns +
+                            (observationTurns ?? ObservationLimits.leaseTurns),
+                        }
+                      : prepared.some((item) => item.version?.presentationOnly)
+                        ? state.observationLease
+                        : undefined,
                   observationSnapshot: prepared.find(
                     (item) => item.version?.sourceRef === receipt.observe!.sourceRef
                   )?.version?.snapshot
@@ -1530,10 +1560,10 @@ export class ProgramContext implements ProgramContextApi {
 
   public async endSegment(refs: readonly string[], signal: AbortSignal): Promise<void> {
     const retired = new Set(refs)
-    if (!retired.size) return
+    if (!retired.size && !(await this.state()).observationLease) return
     await this.update(
       (state) => ({
-        ...state,
+        ...(state.observationLease ? retireObservation(state) : state),
         leases: state.leases.filter((item) => !item.segment || !retired.has(item.ref)),
       }),
       [],
@@ -1543,18 +1573,8 @@ export class ProgramContext implements ProgramContextApi {
 
   public async endTask(): Promise<void> {
     await this.update((state) => ({
-      ...state,
+      ...(state.observationSnapshot || state.observationLease ? retireObservation(state) : state),
       leases: state.leases.filter((item) => !item.task && !item.segment),
-      ...(state.observationSnapshot
-        ? {
-            observation: undefined,
-            observationSnapshot: undefined,
-            observationSnapshotReset: undefined,
-            observationRefresh: undefined,
-            observationCollection: undefined,
-            health: undefined,
-          }
-        : {}),
       released: undefined,
     }))
   }
@@ -1655,17 +1675,53 @@ export class ProgramContext implements ProgramContextApi {
     const previousPreview =
       state.userImagePreview?.batchId === batch?.ref.id ? state.userImagePreview : undefined
     let shown = 0
-    if (uploads.length === 1 || !previousPreview) {
-      const requested = uploads.slice(0, maxImages)
-      if (!isEmpty(requested)) {
-        const records = await this.snapshot(requested.map(({ ref }) => ({ refId: ref.id })))
-        const byId = new Map(records?.records.map((record) => [record.ref.id, record.objectId]))
-        for (const { ref } of requested) {
-          const objectId = byId.get(ref.id)
-          const body = objectId && (await this.storage.get(this.sessionId, objectId))
-          if (!body) throw new AppError('NOT_FOUND', '用户图片记录缺失')
-          const { image } = JSON.parse(body) as UserImageArchive
-          if (!attachImage(image)) break
+    let overviewAttached = false
+    if (maxImages > 0 && uploads.length && (uploads.length === 1 || !previousPreview)) {
+      const records = await this.snapshot(uploads.map(({ ref }) => ({ refId: ref.id })))
+      const byId = new Map(records?.records.map((record) => [record.ref.id, record.objectId]))
+      const readPreview = async (index: number): Promise<ModelImage> => {
+        signal.throwIfAborted()
+        const objectId = byId.get(uploads[index]!.ref.id)
+        const body = objectId && (await this.storage.get(this.sessionId, objectId))
+        if (!body) throw new AppError('NOT_FOUND', '用户图片记录缺失')
+        return (JSON.parse(body) as UserImageArchive).image
+      }
+      if (batch && uploads.length > 1) {
+        const batchId = batch.ref.id
+        if (this.overview?.batchId !== batchId) {
+          let data: string | null = null
+          try {
+            data = await imageOverview.render(
+              uploads.length,
+              async (index) => (await readPreview(index)).data,
+              signal
+            )
+          } catch (error) {
+            signal.throwIfAborted()
+            Log.tag('ActRuntime').caught('上传图片总览不可用，改用逐张预览', error)
+          }
+          signal.throwIfAborted()
+          this.overview = {
+            batchId,
+            image: data
+              ? {
+                  type: 'image-data',
+                  origin: 'user',
+                  mediaType: 'image/jpeg',
+                  data,
+                  label: `#1–#${uploads.length} (${batchId})`,
+                }
+              : null,
+          }
+        }
+        if (this.overview.image && attachImage(this.overview.image)) {
+          overviewAttached = true
+          shown = uploads.length
+        }
+      }
+      if (!overviewAttached) {
+        for (let index = 0; index < Math.min(maxImages, uploads.length); index++) {
+          if (!attachImage(await readPreview(index))) break
           shown++
         }
       }
@@ -2247,6 +2303,12 @@ export class ProgramContext implements ProgramContextApi {
           return job
         }),
       observation: {
+        lease: state.observationLease
+          ? {
+              remainingTurns: state.observationLease.expiresAfter - state.completedTurns,
+              renew: 'observe refresh:true',
+            }
+          : undefined,
         snapshotId:
           state.observationHistoryHead?.sourceRef === state.observation
             ? state.observationHistoryHead?.snapshotId
@@ -2374,6 +2436,10 @@ export class ProgramContext implements ProgramContextApi {
         userImages: batch && {
           total: uploads.length,
           previewsInRequest: shown,
+          overview:
+            uploads.length > 1
+              ? { attached: overviewAttached, attachmentPrefix: batch.ref.id + '#' }
+              : undefined,
           previewed: previousPreview?.count ?? shown,
           read: {
             module: 'velaros:system',
@@ -2381,7 +2447,10 @@ export class ProgramContext implements ProgramContextApi {
             operation: 'read',
             input: { ref: batch.ref },
           },
-          advice: prompt(this.promptLanguage, 'context.program.user-images'),
+          advice: prompt(
+            this.promptLanguage,
+            uploads.length > 1 ? 'context.program.image-overview' : 'context.program.user-images'
+          ),
         },
         imageDelivery: {
           attached: images.length,
@@ -2515,5 +2584,6 @@ export class ProgramContext implements ProgramContextApi {
       [],
       signal
     )
+    this.overview = undefined
   }
 }

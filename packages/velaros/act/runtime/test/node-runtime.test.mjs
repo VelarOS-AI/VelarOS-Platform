@@ -114,6 +114,301 @@ const noCalls = async () => {
   throw Error('unexpected host call')
 }
 
+for (const mode of ['handoff', 'finish', 'batch'])
+  test('execution-local ' + mode, async (t) => {
+    const f = await fixture(t)
+    const requests = []
+    const code = `import {observe,handoff} from 'velaros';
+    import {writeFileSync} from 'node:fs';
+    import {writeFile} from 'node:fs/promises';
+    import assert from 'node:assert/strict';
+    const local={n:0};observe(()=>({n:local.n}));
+    for(let i=1;i<=100;i++)local.n=i;
+    ${
+      mode === 'finish'
+        ? ''
+        : `if(local.n===100){
+      const mark=()=>writeFileSync('finished','unsafe');
+      process.on('SIGTERM',mark);process.on('exit',mark);
+      setTimeout(mark,0);
+      try {
+        ${mode === 'batch' ? '' : 'await '}handoff({question:local.n+1});
+        mark();
+      } catch { mark() } finally { mark() }
+    }`
+    }
+    await writeFile('finished','yes')`
+    const runtime = await createRuntime({
+      node: f.node,
+      storage: localContextStorage({ path: join(f.root, 'decisions.sqlite') }),
+      context: { maintenance: false },
+      model: {
+        id: 'local-decision',
+        nativeTools: true,
+        limits: { contextTokens: 100000, inputTokens: 90000, outputTokens: 4000 },
+        estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
+        async *stream(req) {
+          requests.push(req)
+          if (requests.length === 1) {
+            yield {
+              type: 'tool-call',
+              value: { id: 'job', name: 'exec', input: { code, options: { async: false } } },
+            }
+            if (mode === 'batch')
+              yield {
+                type: 'tool-call',
+                value: {
+                  id: 'queued',
+                  name: 'exec',
+                  input: {
+                    code: `import {writeFileSync} from 'node:fs';writeFileSync('finished','queued')`,
+                  },
+                },
+              }
+          } else {
+            if (requests.length === 2 && mode !== 'finish')
+              await assert.rejects(readFile(join(f.cwd, 'finished')), { code: 'ENOENT' })
+            assert(requests.length <= 4)
+            yield {
+              ...nativeDone('ok'),
+              value: { ...nativeDone('ok').value, id: 'finish-' + requests.length },
+            }
+          }
+          yield { type: 'finish', reason: 'stop' }
+        },
+      },
+    })
+    t.after(() => runtime.close())
+    const session = await runtime.openSession('local')
+    const events = []
+    for await (const event of session.submit('inspect program')) events.push(event)
+    assert.equal(
+      events.at(-1).status,
+      'completed',
+      JSON.stringify(events.filter((e) => e.type === 'error')).slice(-600)
+    )
+    const frames = requests.map(
+      (req) =>
+        JSON.parse(req.materials.findLast((x) => x.origin === 'runtime-view').text).partitions
+          .runtime
+    )
+    const items = frames.flatMap((frame) => frame.decisions ?? [])
+    assert.equal(items.length, 1, JSON.stringify(frames.map((f) => f.jobs)).slice(-530))
+    assert.equal(items[0].handoff, mode !== 'finish')
+    assert.deepEqual(items[0].state, { n: 100 })
+    if (mode !== 'finish') assert.deepEqual(items[0].data, { question: 101 })
+    if (mode === 'finish') assert.equal(await readFile(join(f.cwd, 'finished'), 'utf8'), 'yes')
+    else {
+      await assert.rejects(readFile(join(f.cwd, 'finished')), { code: 'ENOENT' })
+      assert.equal(
+        frames
+          .find((f) => f.decisions)
+          ?.jobs.find((job) => job.executionId === items[0].executionId)?.status,
+        'succeeded'
+      )
+    }
+  })
+
+test('execution-local snapshot publishing is silent, task bound and read-only denied', async (t) => {
+  const f = await fixture(t)
+  const requests = []
+  const code = `import {observe,handoff} from 'velaros';
+    let value=0;observe(()=>({value}));
+    for(value=1;value<=3;value++)await observe.publish();
+    await handoff({checkpoint:value});`
+  const runtime = await createRuntime({
+    node: f.node,
+    storage: localContextStorage({ path: join(f.root, 'parallel.sqlite') }),
+    context: { maintenance: false },
+    model: {
+      id: 'local-parallel',
+      nativeTools: true,
+      limits: { contextTokens: 100000, inputTokens: 90000, outputTokens: 4000 },
+      estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
+      async *stream(req) {
+        requests.push(req)
+        if (requests.length === 1) {
+          for (const id of ['a', 'b'])
+            yield {
+              type: 'tool-call',
+              value: { id, name: 'exec', input: { code, options: { async: true } } },
+            }
+        } else {
+          assert(requests.length < 10)
+          yield {
+            type: 'tool-call',
+            value: { id: 'end-' + requests.length, name: 'done', input: { message: 'ok' } },
+          }
+        }
+        yield { type: 'finish', reason: 'stop' }
+      },
+    },
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('parallel')
+  const events = []
+  for await (const event of session.submit('parallel')) events.push(event)
+  assert.equal(
+    events.at(-1).status,
+    'completed',
+    JSON.stringify(events.filter((e) => e.type === 'error')).slice(-360)
+  )
+  const readItems = (req) =>
+    JSON.parse(req.materials.findLast((x) => x.origin === 'runtime-view').text).partitions.runtime
+      .decisions ?? []
+  const items = requests.flatMap(readItems).filter((x) => x.handoff)
+  assert.equal(items.length, 2)
+  assert.equal(new Set(items.map((x) => x.executionId)).size, 2)
+  for (const item of items) {
+    assert.deepEqual(item.state, { value: 4 })
+    assert.deepEqual(item.data, { checkpoint: 4 })
+  }
+  for await (const event of session.submit('new request')) events.push(event)
+  assert.deepEqual(readItems(requests.at(-1)), [])
+  if (f.node.observationSupport().available) {
+    const runner = createNodeCodeRunner(f.node)
+    let called = false
+    const result = await runner.run(
+      { ...request("import {handoff} from 'velaros';await handoff('denied')"), mode: 'observe' },
+      noCalls,
+      () => {},
+      undefined,
+      () => {
+        called = true
+      }
+    )
+    assert.equal(called, false)
+    assert.equal(result.ok, false)
+  }
+})
+
+test('execution-local handoff terminates a managed child before delivery', async (t) => {
+  const f = await fixture(t)
+  const runner = createNodeCodeRunner(f.node)
+  const code = `import {handoff} from 'velaros';
+    import {spawn} from 'node:child_process';
+    import {once} from 'node:events';
+    const child=spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});console.log('ready');setTimeout(()=>require('fs').writeFileSync('escaped','yes'),500)"],{stdio:['ignore','pipe','ignore']});
+    await once(child.stdout,'data');handoff({pid:child.pid});`
+  const items = []
+  const result = await runner.run(
+    { ...request(code), mode: 'execute' },
+    noCalls,
+    () => {},
+    undefined,
+    (event) => items.push(event)
+  )
+  assert(result.ok, JSON.stringify(result).slice(-650))
+  assert.equal(result.process.handoff, true)
+  assert.equal(result.process.aborted, false)
+  assert.equal(items.length, 1)
+  await new Promise((resolve) => setTimeout(resolve, 650))
+  await assert.rejects(readFile(join(f.cwd, 'escaped')), { code: 'ENOENT' })
+})
+
+for (const mode of ['settled', 'cancelled', 'incomplete', 'expired'])
+  test('execution-local handoff bridge ' + mode, async (t) => {
+    const f = await fixture(t)
+    const controller = new AbortController()
+    const steps = []
+    let finish
+    const call = new Promise((resolve) => {
+      finish = resolve
+    })
+    const runner = createNodeCodeRunner({
+      cwd: f.cwd,
+      directory: f.root,
+      execute: async (req, output, signal) => {
+        const { request: post } = await import('node:http')
+        const send = (path, input) =>
+          new Promise((resolve, reject) => {
+            const r = post(
+              {
+                socketPath: req.environment.VELAROS_HOST_SOCKET,
+                path,
+                method: 'POST',
+                headers: { authorization: 'Bearer ' + req.environment.VELAROS_HOST_TOKEN },
+              },
+              (res) => {
+                res.resume()
+                resolve(res.statusCode)
+              }
+            )
+            r.on('error', reject)
+            r.end(JSON.stringify(input))
+          })
+        const invoke = () =>
+          send('/', { namespace: 'sample', operation: 'read', input: {} }).catch(() => 0)
+        const waiting = invoke()
+        await new Promise((resolve) => {
+          const check = () => (steps.length ? resolve() : setTimeout(check, 5))
+          check()
+        })
+        const stop = new Promise((resolve) =>
+          signal.addEventListener('abort', resolve, { once: true })
+        )
+        const transfer = send('/decision', { handoff: true, state: { n: 2 } }).catch(() => 0)
+        await stop
+        assert.equal(await invoke(), 409)
+        steps.push('closed')
+        if (mode !== 'expired')
+          setTimeout(() => {
+            if (mode === 'cancelled') controller.abort()
+            finish({ value: 2 })
+          }, 60)
+        t.after(async () => {
+          finish({})
+          await Promise.all([waiting, transfer])
+        })
+        return {
+          signal: 'SIGKILL',
+          exitCode: null,
+          stdout: '',
+          stderr: '',
+          aborted: true,
+          cleanupIncomplete: mode === 'incomplete',
+        }
+      },
+    })
+    const outcome = await runner.run(
+      { ...request('', 3000, { sample: ['read'] }), mode: 'execute' },
+      async () => {
+        steps.push('issued')
+        const value = await call
+        steps.push('settled')
+        return value
+      },
+      () => {},
+      controller.signal,
+      () => steps.push('delivered')
+    )
+    assert.equal(outcome.ok, mode === 'settled', JSON.stringify(outcome))
+    assert.deepEqual(steps.slice(0, 2), ['issued', 'closed'])
+    if (mode === 'settled') assert.deepEqual(steps, ['issued', 'closed', 'settled', 'delivered'])
+    else assert(!steps.includes('delivered'))
+    if (mode === 'expired') assert.deepEqual(outcome.pendingCalls, [1])
+  })
+
+test('execution-local invalid handoff fails closed and wake is not exported', async (t) => {
+  const f = await fixture(t)
+  const runner = createNodeCodeRunner(f.node)
+  for (const source of [
+    "import {wake} from 'velaros';wake()",
+    `import {handoff} from 'velaros'; import {writeFileSync} from 'node:fs';try{handoff('x'.repeat(2100))}finally{writeFileSync('after','unsafe')}`,
+  ]) {
+    const result = await runner.run(
+      { ...request(source), mode: 'execute' },
+      noCalls,
+      () => {},
+      undefined,
+      () => assert.fail()
+    )
+    assert.equal(result.ok, false)
+    assert.equal(result.process.handoff, undefined)
+    await assert.rejects(readFile(join(f.cwd, 'after')), { code: 'ENOENT' })
+  }
+})
+
 test('package environment assembly forwards live observation support with its original receiver', async (t) => {
   const f = await fixture(t)
   assert.deepEqual(
@@ -334,6 +629,152 @@ for (const explicit of [false, true])
     assert(recalled.rawValue.text.includes(evidence.replaceAll('\n', '\\n')))
   })
 
+for (const mode of ['permissions', 'lease', 'handoff'])
+  test('gateway append: ' + mode, {
+    skip: mode !== 'permissions' && !platformHasDefaultConfinement,
+  }, async (t) => {
+    const observe = mode !== 'permissions'
+    const count = mode === 'handoff' ? 3 : observe ? ObservationLimits.leaseTurns + 2 : 4
+    const f = await fixture(t)
+    const bodies = []
+    t.mock.method(globalThis, 'fetch', async (_url, init) => {
+      const index = bodies.push(JSON.parse(init.body))
+      assert(index <= count)
+      const last = index === count
+      const call = {
+        index: 0,
+        id: `call_${index}`,
+        type: 'function',
+        function: {
+          name: last ? 'done' : mode === 'lease' && index === 1 ? 'observe' : 'exec',
+          arguments: JSON.stringify(
+            observe && index === 1
+              ? {
+                  code:
+                    mode === 'handoff'
+                      ? `import {observe,handoff} from 'velaros';let x=7;observe(()=>({x}));await handoff({n:x+1})`
+                      : "import {output} from 'velaros'; output('LEASE_'+'PAYLOAD')",
+                }
+              : last
+                ? { message: 'Done.' }
+                : { code: `console.log('gateway-result-${index}')` }
+          ),
+        },
+      }
+      const chunk = {
+        id: `resp_${index}`,
+        object: 'chat.completion.chunk',
+        created: index,
+        model: 'fixture',
+      }
+      const chunks = [
+        {
+          ...chunk,
+          choices: [
+            { index: 0, delta: { role: 'assistant', tool_calls: [call] }, finish_reason: null },
+          ],
+        },
+        {
+          ...chunk,
+          choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
+          usage: {
+            prompt_tokens: 5000,
+            completion_tokens: 20,
+            total_tokens: 5020,
+            prompt_tokens_details: { cached_tokens: index === 1 ? 0 : 4000 },
+          },
+        },
+      ]
+      return new Response(
+        chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+    const composition = createModelRuntimeComposition({
+      environment: {},
+      providerScripts: { configPaths: [] },
+    })
+    const provider = composition.agentModelRuntime.createAgentProvider({
+      provider: 'openai-compatible-gateway',
+      apiKey: 'offline',
+      baseURL: 'https://offline.invalid/v1',
+    })
+    const model = createAiSdkModelDriver({
+      id: 'openai-compatible-gateway/fixture',
+      model: provider('fixture'),
+      limits: { contextTokens: 128000, inputTokens: 120000, outputTokens: 4000 },
+    })
+    const runtime = await createRuntime({
+      node: f.node,
+      model,
+      context: { maintenance: false },
+      storage: localContextStorage({ path: join(f.root, 'gateway.sqlite') }),
+    })
+    t.after(() => runtime.close())
+    if (!observe)
+      runtime.registerWorkflow('gateway-access', () =>
+        bodies.length === 1 ? [{ id: 'permission', stage: 'verify', when: 'ONLY_THIS_FRAME' }] : []
+      )
+    const session = await runtime.openSession('gateway')
+    const events = []
+    for await (const event of session.submit('Print three results and finish.')) events.push(event)
+    assert.equal(events.filter((e) => e.type === 'usage').at(-1)?.cacheReadTokens, 4000)
+    assert.equal(events.at(-1).status, 'completed')
+    assert.equal(bodies.length, count)
+    for (const [i, body] of bodies.entries()) {
+      if (!i) continue
+      if (observe) {
+        const current = body.messages.findLast(
+          (m) => m.role === 'user' && String(m.content).startsWith('{"origin":"runtime-')
+        )
+        const parsed = JSON.parse(current.content)
+        const observation = parsed.current ?? parsed.replace?.current
+        if (i === count - 1) {
+          assert(!JSON.stringify(body.messages).includes('LEASE_PAYLOAD'))
+          assert(!observation?.sourceRef)
+          continue
+        }
+        if (mode === 'handoff') {
+          const decision = (parsed.runtime?.decisions ?? parsed.replace?.decisions)?.[0]
+          assert.equal(decision?.handoff, true, JSON.stringify(parsed).slice(-600))
+          assert.deepEqual(decision.state, { x: 7 })
+          assert.deepEqual(decision.data, { n: 8 })
+          continue
+        }
+        assert.equal(observation?.lease?.remainingTurns, count - i - 1)
+        if (i === 1) {
+          assert(JSON.stringify(body.messages).includes('LEASE_PAYLOAD'))
+          continue
+        }
+        if (i === 2) continue
+      }
+      const previous = bodies[i - 1]
+      assert.deepEqual(body.tools, previous.tools)
+      assert(
+        JSON.stringify(body.messages.slice(0, previous.messages.length)) ===
+          JSON.stringify(previous.messages)
+      )
+      const addition = body.messages.slice(previous.messages.length)
+      assert(addition.some((m) => m.role === 'tool' && m.tool_call_id === `call_${i}`))
+      const delta = addition.find((m) =>
+        String(m.content).startsWith('{"origin":"runtime-state-delta"')
+      )
+      assert(delta)
+      const state = JSON.parse(delta.content)
+      if (!observe) {
+        if (i === 1) assert(JSON.stringify(state.replace.inventory).includes('ONLY_THIS_FRAME'))
+        if (i === 2) assert.equal(state.replace.inventory, null)
+        if (i === 3)
+          assert(
+            delta.content.length <
+              previous.messages.find((m) =>
+                String(m.content).startsWith('{"origin":"runtime-state"')
+              ).content.length
+          )
+      }
+    }
+  })
+
 test('real Node requests keep an append-only prefix during automatic caching', async (t) => {
   const owned = { runtime: null }
   // 先关闭 SQLite 所有者，再由 fixture 删除目录；Windows 不允许删除打开的数据库。
@@ -451,7 +892,7 @@ test('real Node requests keep an append-only prefix during automatic caching', a
   assert(system.includes('Node.js ESM'))
   assert(system.includes(`默认 ${CodeSurfaceLimits.timeoutMs}ms`))
   assert(system.includes('options.timeoutMs'))
-  assert.match(system, /async:true，立即返回身份/)
+  assert.match(system, /仅有独立工作时用 async:true；省略默认等完成/)
   assert(system.includes('后台工作仍属于当前任务'))
   assert(system.includes('完成声明不会停止或分离仍在运行的程序'))
   assert(system.includes('execution'))
@@ -2064,14 +2505,13 @@ test('read-only Node uses the same standard library and capability bridge with p
 
 test('runtime observation uses real Node and retains structured input and output', async (t) => {
   const f = await fixture(t)
-  let observed = ''
+  let liveFrame
   const model = {
     id: 'native-observe',
     limits: { contextTokens: 100000, inputTokens: 90000, outputTokens: 2000 },
     estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
     async *stream(req) {
-      observed = JSON.parse(req.materials.find((item) => item.origin === 'runtime-view').text)
-        .partitions.observation.text
+      liveFrame = JSON.parse(req.materials.find((item) => item.origin === 'runtime-view').text)
       const marker = req.protocol.match(/(@@s\w+) execute/)[1]
       yield { type: 'text', text: `${marker} done\nVerified.` }
       yield { type: 'finish', reason: 'stop' }
@@ -2106,7 +2546,10 @@ test('runtime observation uses real Node and retains structured input and output
   const frameRecord = trace.records.find((record) => record.ref.id === request.frameRef.id)
   const frame = JSON.parse(frameRecord.body)
   assert.equal(frameRecord.title, `context:frame:${frame.frameId}`)
-  const observation = frame.partitions.observation
+  assert.equal(frame.frameId, liveFrame.frameId)
+  assert(!Object.hasOwn(frame, 'partitions'))
+  const observation = liveFrame.partitions.observation
+  const observed = observation.text
   const sourceRecord = trace.records.find((record) => record.ref.id === observation.sourceRef)
   const resultRecord = trace.records.find((record) => record.ref.id === observation.resultRef)
   const saved = JSON.parse(sourceRecord.body)
@@ -2211,11 +2654,18 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     runtimeImport: pkg.runtimeImport,
     error: pkg.error?.message,
   }))
-  const example = platformWorkflow('en', packages, { execute: true, observe: false }).find(
-    ({ id }) => id === 'platform/ripgrep'
-  )
-  const rgCall = example.guidance.match(/await execa\(rgPath,.*\)/u)?.[0]
-  assert.ok(rgCall)
+  const workflow = platformWorkflow('en', packages, { node: true, execute: true, observe: false })
+  const example = workflow.find(({ id }) => id === 'platform/dev')
+  const rgCall = example.guidance.match(/await p\.rg\(String\.raw`[^`]+`\)/u)?.[0]
+  assert.ok(rgCall, example.guidance)
+  assert.ok(!workflow.some(({ id }) => ['platform/ripgrep', 'platform/execa'].includes(id)))
+  const observe = platformWorkflow('en', packages, { node: true, execute: false, observe: true })
+  assert.ok(observe.some(({ id }) => id === 'platform/dev'))
+  assert.ok(!observe.some(({ id }) => ['platform/project', 'platform/dev-run'].includes(id)))
+  const limited = platformWorkflow('en', [], { node: true, execute: true, observe: false })
+  assert.doesNotMatch(JSON.stringify(limited), /p\.rg|p\.run/)
+  const other = platformWorkflow('en', [], { node: false, execute: true, observe: false })
+  assert.doesNotMatch(JSON.stringify(other), /velaros:dev/)
   const source = `
     import {execa} from 'velaros:npm/execa';
     import {diffLines} from 'diff';
@@ -2233,8 +2683,9 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     if(!openInput.timedOut) throw Error('Expected the native open-stdin child to wait for EOF');
     const closedInput=await execa(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>console.log('eof'))"],{stdin:'ignore',timeout:2000});
     if(closedInput.stdout!=='eof') throw Error('Noninteractive child did not observe EOF');
+    import * as p from 'velaros:dev';
     const searched=${rgCall};
-    if(!searched.stdout.endsWith('fixture.txt:TODO(')) throw Error('Unexpected search result: '+JSON.stringify(searched.stdout));
+    if(!searched.stdout.trimEnd().endsWith('fixture.txt:2:TODO(')) throw Error('Unexpected search result: '+JSON.stringify(searched.stdout));
     const rgOptions={stdin:'ignore',timeout:2000,reject:false};
     const noMatch=await execa(rgPath,['-F','-e','absent-text','--','fixture.txt'],rgOptions);
     const badPath=await execa(rgPath,['-F','-e','42','--','absent-file.txt'],rgOptions);
@@ -2596,6 +3047,121 @@ test('workspace npm packages take precedence and broken workspace packages repor
   const privateSubpath = await runner.run(request("import 'globby/private'"), noCalls, () => {})
   assert.equal(privateSubpath.ok, false)
   assert.equal(privateSubpath.error.code, 'ERR_PACKAGE_PATH_NOT_EXPORTED')
+})
+
+test('velaros:dev resolves independent bound projects, limits output and respects grants', async (t) => {
+  const f = await fixture(t)
+  const left = join(f.root, 'left'),
+    right = join(f.root, 'right')
+  await mkdir(join(left, 'same'), { recursive: true })
+  await mkdir(join(right, 'same'), { recursive: true })
+  await mkdir(join(left, 'child'))
+  await writeFile(join(left, 'child', 'data.txt'), 'first\r\nneedle\nlast')
+  await writeFile(join(right, 'data.txt'), 'right')
+  await writeFile(join(f.cwd, 'data.txt'), 'local')
+  const runtime = await createRuntime({
+    node: f.node,
+    storage: await createTestStorage(join(f.root, 'dev')),
+    environment: () => ({ projects: JSON.stringify([left, right]) }),
+  })
+  try {
+    const session = await runtime.openSession('dev')
+    await session.context.append({ kind: 'user', body: 'Inspect projects' })
+    const receipt = await session.execute({
+      source: String.raw`
+      import assert from 'node:assert/strict';
+      import {readFile,realpath} from 'node:fs/promises';
+      import * as dev from 'velaros:dev';
+      const index = JSON.parse(await readFile(process.env.VELAROS_HOST_DIR+'/index.json','utf8'));
+      const doc = index.standard.find(item => item.module === 'velaros:dev');
+      assert.match(await readFile(doc.documentationPath,'utf8'), /export const project/);
+      assert.equal(Object.keys(dev).length,10);
+      const p = dev.project('child'), other = dev.project('right');
+      assert.equal(dev.project(p.cwd).cwd, p.cwd);
+      assert.equal(await realpath(dev.cwd),process.cwd());
+      assert.equal((await dev.read('data.txt')).text,'local');
+      assert.equal((await other.read('data.txt')).text,'right');
+      assert.deepEqual(await p.read('data.txt',{limit:4}),{text:'firs',truncated:true});
+      assert.deepEqual(await p.lines('data.txt',1,2),{text:'first\r\nneedle\n',truncated:false});
+      assert.equal((await p.lines('data.txt',2,2)).text,'needle\n');
+      assert.match((await p.ls()).text,/data.txt/);
+      assert.throws(()=>dev.project('same'),{code:'CONFLICT'});
+      assert.throws(()=>dev.project('unknown'),{code:'NOT_FOUND'});
+      await assert.rejects(p.read('../data.txt'),{code:'VALIDATION'});
+      await assert.rejects(p.lines('data.txt',2,1),{code:'VALIDATION'});
+      await assert.rejects(p.edit({path:'data.txt',oldText:'needle',newText:'x'}),{code:'PERMISSION'});
+      const hit = await p.rg('needle');
+      assert.match(hit.stdout,/data.txt:2:needle/,JSON.stringify(hit));
+      assert.equal((await p.rg('absent')).exitCode,1);
+      assert.match((await p.files('*.txt')).stdout,/data.txt/);
+      assert.equal((await p.run('git init -q')).exitCode,0);
+      assert.equal((await p.run(['git','add','data.txt'])).exitCode,0);
+      assert.equal((await p.diff()).exitCode,0);
+      const result = await p.run([process.execPath,'-e',"console.log('a'.repeat(100000));console.error('oops');process.exitCode=3"],{limit:5});
+      assert.equal(result.exitCode,3);
+      assert.equal(result.stdout,'aaaaa');
+      assert.equal(result.stderr.trim(),'oops');
+      assert.equal(result.truncated,true);
+      assert.equal((await p.run([process.execPath,'-e','setTimeout(()=>{},5000)'],{timeoutMs:100})).timedOut,true);
+      console.log('dev-ok');`,
+    })
+    assert.equal(receipt.result.process.stdout.trim(), 'dev-ok', JSON.stringify(receipt.result))
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('velaros:dev denies edit in observe mode even with a commit bridge', async (t) => {
+  if (!platformHasDefaultConfinement) return t.skip('requires process confinement')
+  const f = await fixture(t)
+  const result = await createNodeCodeRunner(f.node).run(
+    {
+      ...request(
+        `import {edit} from 'velaros:dev';
+      try {await edit({path:'no.txt',before:null,after:'no'})} catch(error) {console.log(error.code)}`,
+        10000,
+        { 'velaros:project': ['commit'] }
+      ),
+      mode: 'observe',
+    },
+    noCalls,
+    () => {}
+  )
+  assert.equal(result.process.stdout.trim(), 'PERMISSION', JSON.stringify(result))
+})
+
+test('velaros:dev edit preserves the project transaction and undo receipt', async (t) => {
+  const f = await fixture(t)
+  const root = await realpath(f.cwd)
+  await writeFile(join(root, 'value.txt'), 'before')
+  const runtime = await createRuntime(
+    await withProjectFixture(
+      { node: f.node, storage: await createTestStorage(join(f.root, 'dev-tx')) },
+      {
+        root,
+        resolveProject: async (path, { currentProject }) => {
+          assert.equal(await realpath(path), root)
+          return currentProject
+        },
+      }
+    )
+  )
+  try {
+    const session = await runtime.openSession('dev-tx')
+    await session.context.append({ kind: 'user', body: 'Edit file' })
+    const receipt = await session.execute({
+      source: `
+      import {edit,read} from 'velaros:dev';
+      import {undo} from 'velaros:project';
+      const tx=await edit({path:'value.txt',oldText:'before',newText:'after'});
+      console.log(tx.changedFiles,(await read('value.txt')).text);
+      await undo({changeRef:tx.changeRef});`,
+    })
+    assert.match(receipt.result.process.stdout, /value.txt.*after/, JSON.stringify(receipt.result))
+    assert.equal(await readFile(join(root, 'value.txt'), 'utf8'), 'before')
+  } finally {
+    await runtime.close()
+  }
 })
 
 test('only explicit Project modules receive project transaction capabilities', async (t) => {

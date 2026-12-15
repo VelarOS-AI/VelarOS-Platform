@@ -4,6 +4,15 @@
 declare module 'velaros' {
   export const output: ScriptOutput
 
+  /** 仅 exec。替换局部 JSON 快照或同步取值函数，在 handoff 或正常结束时取最新值。调用 observe.publish() 可主动刷新后台快照，不唤醒。 */
+  export const observe: {
+      (value: unknown): void;
+      publish(): Promise<void>;
+  }
+
+  /** 仅 exec。封存快照和数据（含封装共 2048 字符），终止执行并交还模型；不返回，先保存检查点。 */
+  export const handoff: (data?: unknown) => never
+
   /**
    * 交出一个值给下一轮看：按 JSON 保存，对象里值为 undefined 的字段省略，数组里的空位或 undefined 变成 null，只有交出 undefined 本身会报错；一次执行最多 64 块。
    * 原始 JSON 输出合计最多 1000000 个字符；超限块拒绝采集，不会截断后保存为完整原值。

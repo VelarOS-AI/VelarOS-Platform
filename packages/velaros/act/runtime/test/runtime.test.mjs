@@ -410,6 +410,9 @@ test('INV-32 长任务连续 80 次状态推进，观察和租约保持有界，
   let calls = 0
   let spaceId
   let previous = -1
+  let renewals = 0
+  let registrations = 0
+  let remaining = 0
   const bodies = []
   const statuses = []
   let largestFrame
@@ -454,24 +457,51 @@ test('INV-32 长任务连续 80 次状态推进，观察和租约保持有界，
         const id = frame.partitions.runtime.stores.active.items[0].id
         spaceId ??= id
         assert.equal(id, spaceId)
-        if (calls > 2) {
-          assert.equal(frame.partitions.observation.presentation.format, 'text')
-          const lines = frame.partitions.observation.text.split('\n')
-          assert.equal(JSON.parse(lines[1]).key, 'counter')
-          const value = JSON.parse(lines.slice(2).join('\n')).value
-          assert.equal(value, calls - 2)
-          previous = value
-        }
+        const obs = frame.partitions.observation
         const expression = `await store.get({store:${JSON.stringify(id)},key:'counter'})`
-        if (calls === 2)
+        if (!obs.lease) {
+          // 封段后不推进计数，先显式重新登记，确保每个值都由新采集核对。
+          if (calls > 2) {
+            assert.notEqual(request.contextStatus.segment.index, statuses.at(-2).segment.index)
+            assert(!obs.resultRef && !obs.text && !obs.sourceRef)
+          }
+          registrations++
+          remaining = 6
           yield {
             type: 'text',
             text: block(
               'observe',
-              `import {store} from 'velaros:system';import {output} from 'velaros';// 持续观察实际计数\noutput(${expression},{key:'counter',purpose:'Track actual progress'});`
+              `import {store} from 'velaros:system';import {output} from 'velaros';// 持续观察实际计数\noutput({value:(${expression}).value},{key:'counter',purpose:'Track actual progress',required:true});`
             ),
           }
-        if (calls <= 81)
+          yield { type: 'finish', reason: 'stop' }
+          return
+        }
+        assert.equal(obs.lease.remainingTurns, remaining)
+        remaining--
+        assert.equal(obs.presentation.format, 'text')
+        const lines = obs.text.split('\n')
+        assert(
+          lines.length >= 3,
+          JSON.stringify({
+            text: obs.text,
+            presentation: obs.presentation,
+            segment: request.contextStatus.segment,
+          }).slice(0, 750)
+        )
+        assert.equal(JSON.parse(lines[1]).key, 'counter')
+        const value = JSON.parse(lines.slice(2).join('\n')).value
+        assert.equal(value, previous + 1)
+        previous = value
+        if (!remaining && value < 80) {
+          renewals++
+          remaining = 6
+          yield {
+            type: 'text',
+            text: `${tag} observe({sourceRef:"${obs.sourceRef}",refresh:true})\n${tag}\n`,
+          }
+        }
+        if (previous < 80)
           yield {
             type: 'text',
             text: block(
@@ -500,9 +530,23 @@ test('INV-32 长任务连续 80 次状态推进，观察和租约保持有界，
   for await (const event of session.submit(
     'Advance the counter 80 times and verify the final observation'
   ))
-    if (event.type === 'state') events.push(event)
-  assert.equal(events.at(-1).status, 'completed')
-  assert.equal(calls, 82)
+    if (event.type === 'state' || event.type === 'error') events.push(event)
+  assert.equal(
+    events.at(-1).status,
+    'completed',
+    JSON.stringify({
+      calls,
+      previous,
+      renewals,
+      registrations,
+      errors: events.filter((e) => e.type === 'error'),
+    })
+  )
+  assert(renewals > 0)
+  assert(registrations > 1)
+  // 创建一次，独立登记，逐一观察 0 到 80，续期与计数更新同轮提交。
+  assert.equal(calls, 1 + registrations + 81)
+  t.diagnostic(JSON.stringify({ renewals, registrations }))
   assert.equal(previous, 80)
   // 每帧都在窗口内；本帧尾不随轮数变长；中间确实封过段
   assert(statuses.every((status) => status.inputTokens <= status.inputLimit))

@@ -109,7 +109,7 @@ test('model execution wait coalesces short polls without changing the execution 
 })
 test('INV-20 声明里写给模型的上限与常量表一致', () => {
   documented(VelarExecutionsModule, [
-    `waitMs 为整数毫秒 1..${ExecutionWaitLimits.maxMs}，默认 ${ExecutionWaitLimits.defaultMs}`,
+    `waitMs 为整数毫秒 1..${ExecutionWaitLimits.maxMs}，省略时等待终态`,
     `模型的短等待按最少 ${ExecutionWaitLimits.modelMinMs} 毫秒处理`,
   ])
   assert.equal(VelarExecutionsModule.operations.wait.effects, 'none')

@@ -4,7 +4,7 @@ import type { ModuleBinding } from '@velaros-ai/kernel'
 
 import { CodeProgramEditLimits, CodeSurfaceErrorCodes } from '../contract/constants.js'
 import type { KernelScriptSessionOptions } from '../contract/requires.js'
-import { ProgramModuleDeclarations } from '../contract/surface.js'
+import { DevModuleDeclarations, ProgramModuleDeclarations } from '../contract/surface.js'
 import type { CodeSurfaceOutcome } from '../types/outcome.js'
 import type {
   CodeProgramCheckResult,
@@ -125,7 +125,10 @@ class KernelScriptSession implements KernelScriptSessionApi {
       const diagnostics = diagnoseSyntax(
         {
           ...program,
-          declarations: joinGrantedDeclarations(ProgramModuleDeclarations, surface.granted),
+          declarations: joinGrantedDeclarations(
+            ProgramModuleDeclarations + '\n' + DevModuleDeclarations,
+            surface.granted
+          ),
           nativeImports: true,
         },
         false
@@ -195,7 +198,12 @@ class KernelScriptSession implements KernelScriptSessionApi {
         packages: this.options.packages,
         mode: this.options.mode,
         timeoutMs: this.options.timeoutMs,
-        host: { sessionId: this.options.sessionId, executionId: this.options.executionId, modules },
+        host: {
+          sessionId: this.options.sessionId,
+          executionId: this.options.executionId,
+          projectRoots: this.options.projectRoots,
+          modules,
+        },
       })
     }
     const surface = scriptPackageCompiler.compile(
@@ -223,6 +231,8 @@ class KernelScriptSession implements KernelScriptSessionApi {
   /** 依赖报告和兼容检查共享组合包的授权展开。 */
   private invocationPort(specifiers: readonly string[]): KernelInvocationPortApi {
     const imported = new Set(specifiers)
+    // 项目写入通过标准模块延迟导入，同样记录已挂载的项目依赖。
+    if (imported.has('velaros:dev')) imported.add('velaros:project')
     for (const pkg of this.options.packages ?? [])
       if (imported.has(pkg.specifier))
         for (const target of Object.values(pkg.exports)) imported.add(target)

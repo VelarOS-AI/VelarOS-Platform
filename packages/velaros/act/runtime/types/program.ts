@@ -1,12 +1,14 @@
 import type { TaskPlan, TaskPlanStep } from '@velaros-ai/context'
 import type { CodeProgramRequest } from '@velaros-ai/script'
 
+import type { NativeExecutionControl } from './native-tools.js'
 import type { ObservationHistoryRequest } from './observation.js'
 import type { ScriptControlReceipt, ScriptProgramVersion } from './runtime.js'
 import type { ScriptSubmission } from './session.js'
 
 /** 完整响应内已经绑定原文与参数的程序提交。 */
 export interface ScriptProtocolSubmission {
+  readonly observationTurns?: number
   /** 模型提交的可选计划快照，同一完整响应只允许一个。 */
   readonly plan?: readonly TaskPlanStep[]
   /** 稳定观察更新或显式清除。 */
@@ -14,10 +16,10 @@ export interface ScriptProtocolSubmission {
   /** 按原文出现顺序执行的程序。 */
   readonly executions: ReadonlyArray<{
     readonly program: NonNullable<ScriptSubmission['execute']>
-    /** 省略使用有界返回；true 立即后台，false 优先完整等待，新输入或并行工作进展可提前返回作业身份。 */
+    /** 省略默认等待完成，宿主可指定返回窗口；true 立即后台，false 优先完整等待，新输入或并行工作进展可提前返回作业身份。 */
     readonly async?: boolean
     /** 仅共用编译器验证结构化控制后签发，不能由程序载荷设置。 */
-    readonly control?: true | 'wait'
+    readonly control?: NativeExecutionControl
   }>
 }
 

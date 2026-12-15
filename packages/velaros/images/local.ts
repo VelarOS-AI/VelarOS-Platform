@@ -3,4 +3,5 @@
  * 系统空间给 `velaros:images` 用它。它的配置从根入口取。
  */
 
+export { imageOverview, type ImageOverviewApi } from './impl/ImageOverview.js'
 export { createImageRasterResizer, createLocalImagePort } from './impl/LocalImagePort.js'

@@ -115,6 +115,7 @@ const ollamaBaseURL = modelCatalog.resolveOllamaBaseURL('http://localhost:11434'
 
 - 各适配器按协议翻译产品选择的思考档，并以供应商返回的错误判定兼容方式。未登记的模型别名走同一套协议。
 - 原生 Responses 的完整文本输出保留加密推理、原始文本分段及消息阶段，只有同驱动、同供应商型号且正文逐字匹配才以 `store: false` 重放。密文不拼进材料文本，容量按原响应推理用量独立预留（未报告时保守取输出用量或上限），文本密度校准不缩小这部分。
+- Chat Completions 流以 SDK 最终总量为准；最后一个完整原始用量块的输入、输出均匹配时，优先读取 `prompt_tokens_details.cached_tokens`（包括明确的零），缺席时识别兼容网关的 `prompt_cache_hit_tokens`、`input_tokens_details.cached_tokens` 或 `cache_read_input_tokens`。缓存写入独立校验，未报告读取时保持未知，不把写入量或 SDK 默认零当成命中事实。
 - 请求编译的会话估算校准支持 `textRatio` 与可选固定开销 `overheadTokens`，结果以原始文本估算为上限；精确计数、图片和不透明状态的预留独立处理。固定开销必须是非负安全整数。驱动已标记 `calibration: 'provider-usage'` 的实测校准估算保持原值，避免再次缩小。
 - 加密推理状态、签名或 `reasoning.context` 被拒时直接保留原错误，不按思考档位不兼容降档重试。
 - 思考退档只在同一供应商、型号、已解析端点与凭据之间记忆；切换端点或账户后重新尝试所选档位，同一连接的并发迟到拒绝不会抬高已经确认的低档上限。

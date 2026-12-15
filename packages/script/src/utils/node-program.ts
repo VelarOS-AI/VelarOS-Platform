@@ -9,12 +9,14 @@ import { AppError } from '@velaros-ai/core/error'
 import {
   CodeSurfaceLimits,
   NodeDefaultPackages,
+  NodeExecutionLimits,
   NodeRuntimePackagePrefix,
   ScriptOutputLimits,
 } from '../contract/constants.js'
 import type { NodeRuntimeEnvironment } from '../types/environment.js'
 import type { CodeRunRequest } from '../types/runner.js'
 
+import { nodeDevModule } from './node-dev.js'
 import { createOutputCollector, validateOutputOptions } from './output-capture.js'
 
 /** 默认 npm 包拥有整个导入命名空间，子路径仍由 Node 的 exports 规则核对。 */
@@ -40,6 +42,43 @@ const collector = (${createOutputCollector.toString()})(${JSON.stringify(ScriptO
   appendFileSync(process.env.VELAROS_OUTPUT_FILE, JSON.stringify(event)+'\\n');
 });
 export const output = collector.output;
+const sendDecision=async body=>(await import('./bridge.mjs')).send('/decision',body);
+import {Worker} from 'node:worker_threads';
+let sample, version=0, published=0;
+let queue=Promise.resolve();
+export const observe = value => {
+  if (typeof value === 'function') sample=value;
+  else { const snapshot=JSON.stringify(value); if(snapshot===undefined) throw new TypeError('observe requires JSON'); sample=()=>JSON.parse(snapshot); }
+  version++;
+};
+function snapshot(handoff,data){
+  const state=sample?.();
+  if(sample && (state===undefined || typeof state?.then==='function'))throw new TypeError('observe requires a synchronous JSON snapshot');
+  const body=JSON.stringify({handoff,state,data});
+  if(body.length>${NodeExecutionLimits.decisionChars})throw new RangeError('Decision snapshot too large');
+  return JSON.parse(body);
+}
+function publish(){
+  const body=snapshot(false);
+  const current=version;
+  const delivery=queue.then(()=>sendDecision(body)).then(()=>{published=current;});
+  queue=delivery.catch(()=>{});
+  return delivery;
+}
+observe.publish=async()=>{if(!sample)throw new TypeError('No observation');await publish();};
+// 交接不能靠异常或悬空 Promise：调用栈不再让出给用户代码，独立线程只负责送达宿主。
+export function handoff(data){
+  try {
+    const body=snapshot(true,data);
+    const gate=new Int32Array(new SharedArrayBuffer(4));
+    new Worker(new URL('./handoff.mjs',import.meta.url),{execArgv:[],workerData:{body,gate}});
+    Atomics.wait(gate,0,0,10000);
+    console.error('Host did not terminate the program for handoff');
+  } catch (error) { console.error(error); }
+  // 宿主拒绝、数据无效或通信中断：失败退出，不恢复原控制流。
+  process.exit(1);
+}
+export async function finishObservation(){await queue;if(version!==published)await observe.publish();}
 `
 }
 
@@ -105,7 +144,7 @@ export async function nodeProgramSource(
   for (const [name, file] of Object.entries(capabilities)) {
     if (
       isBuiltin(name) ||
-      ['velaros', 'velaros:program'].includes(name) ||
+      ['velaros', 'velaros:program', 'velaros:dev', 'dev'].includes(name) ||
       name.startsWith(NodeRuntimePackagePrefix) ||
       `velaros:${name}`.startsWith(NodeRuntimePackagePrefix) ||
       isRuntimePackage(name) ||
@@ -121,6 +160,17 @@ export async function nodeProgramSource(
   }
   await writeFile(join(catalog, 'output.mjs'), outputModule(), { mode: 0o600 })
   await writeFile(
+    join(catalog, 'handoff.mjs'),
+    `import {workerData} from 'node:worker_threads';
+import {send} from './bridge.mjs';
+const {body,gate}=workerData;
+try { await send('/decision',body); }
+catch(error) { console.error(error); }
+finally { Atomics.store(gate,0,1); Atomics.notify(gate,0); }
+`,
+    { mode: 0o600 }
+  )
+  await writeFile(
     join(catalog, 'program.mjs'),
     `
 const freeze = value => { if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); } return value; };
@@ -129,11 +179,17 @@ export const blobs = freeze(JSON.parse(${JSON.stringify(JSON.stringify(request.b
 `,
     { mode: 0o600 }
   )
+  await writeFile(join(catalog, 'dev.mjs'), nodeDevModule(request, cwd), { mode: 0o600 })
+  specifiers['velaros:dev'] = url(join(catalog, 'dev.mjs'))
   specifiers['velaros:program'] = url(join(catalog, 'program.mjs'))
   specifiers.velaros = url(join(catalog, 'standard.mjs'))
-  await writeFile(join(catalog, 'standard.mjs'), "export {output} from './output.mjs';\n", {
-    mode: 0o600,
-  })
+  await writeFile(
+    join(catalog, 'standard.mjs'),
+    "export {output,observe,handoff} from './output.mjs';\n",
+    {
+      mode: 0o600,
+    }
+  )
   const packages = new Set<string>()
   for (const [index, pkg] of (request.packages ?? []).entries()) {
     if (
@@ -152,7 +208,9 @@ export const blobs = freeze(JSON.parse(${JSON.stringify(JSON.stringify(request.b
     await writeFile(
       join(catalog, file),
       [
-        ...(pkg.specifier === 'velaros' ? ["export {output} from './output.mjs';"] : []),
+        ...(pkg.specifier === 'velaros'
+          ? ["export {output,observe,handoff} from './output.mjs';"]
+          : []),
         ...members.map(
           ([name, target]) => `export * as ${JSON.stringify(name)} from ${JSON.stringify(target)};`
         ),
@@ -240,6 +298,8 @@ registerHooks({resolve,load});
 try {
   await send('/packages',{packages:discoverPackages(${JSON.stringify(join(catalog, 'index.json'))},${JSON.stringify(entry)}),execution:discoverExecution()});
   const {exports} = await import(${JSON.stringify(url(wrapper))});
+  const {finishObservation}=await import(${JSON.stringify(url(join(catalog, 'output.mjs')))});
+  await finishObservation();
   const names = Object.keys(exports);
   const value = names.length === 1 && names[0] === 'default' ? exports.default : names.length ? exports : undefined;
   await send('/result', {value});

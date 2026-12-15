@@ -753,6 +753,110 @@ test('INV-49 accepted request prefixes survive sequential submissions only while
   }
 })
 
+test.each(['resume', 'new-task', 'changed-model', 'no-usage', 'already-calibrated'] as const)(
+  'INV-40 byte calibration survives reopening only for matching accepted measurements: %s',
+  async (mode) => {
+    const f = runFixture()
+    const sent: ModelTurnRequest[] = []
+    const folds: string[] = []
+    f.options.frames.policy = { windowTokens: 983_904 }
+    f.options.frames.boundary = async () => sent.length > 0
+    f.options.frames.fold = async (reason) => {
+      folds.push(reason)
+      return true
+    }
+    let bytes = 784_922
+    f.options.model = {
+      id: 'gateway/long-context',
+      limits: { contextTokens: 1_000_000, inputTokens: 983_904, outputTokens: 12_000 },
+      estimate: async () => ({
+        tokens: bytes + 2_000,
+        precision: 'estimate',
+        basis: 'UTF-8',
+        composition: {
+          unit: 'utf8-bytes',
+          system: 0,
+          tools: 0,
+          userHistory: bytes,
+          assistantHistory: 0,
+          toolResults: 0,
+          current: 0,
+          framing: 0,
+          total: bytes,
+        },
+        images: { count: 1, tokens: 2_000 },
+        calibration: mode === 'already-calibrated' ? 'provider-usage' : undefined,
+      }),
+      async *stream(request) {
+        sent.push(request)
+        if (mode !== 'no-usage')
+          yield {
+            type: 'usage',
+            inputTokens: sent.length === 1 ? 204_325 : 245_563,
+            outputTokens: 1,
+          }
+        yield { type: 'text', text: 'accepted' }
+        yield { type: 'finish', reason: 'stop' }
+      },
+    }
+    async function submit(task: 'continue' | 'new') {
+      const service = createActRunService(f.options)
+      try {
+        for await (const _event of service.submit({ text: 'next', task })) {
+          /* drain to terminal */
+        }
+        expect((await service.inspect()).status).toBe('completed')
+      } finally {
+        await service.close()
+      }
+    }
+    await submit('continue')
+    if (mode === 'changed-model') f.options.model = { ...f.options.model, id: 'other' }
+    bytes = 937_089
+    await submit(mode === 'new-task' ? 'new' : 'continue')
+    expect(sent).toHaveLength(2)
+    if (mode === 'resume') {
+      expect(folds).toEqual([])
+      expect(sent[1]!.contextStatus?.inputTokens).toBe(
+        Math.ceil(bytes * ((204_325 / 784_922) * 1.1)) + 2_000
+      )
+      bytes = 1_500_000
+      await submit('continue')
+      expect(sent[2]!.contextStatus?.inputTokens).toBe(
+        Math.ceil(bytes * ((245_563 / 937_089) * 1.1)) + 2_000
+      )
+      expect(folds).toEqual([])
+    } else {
+      expect(folds).toEqual(['runway'])
+      expect(sent[1]!.contextStatus?.inputTokens).toBe(939_089)
+    }
+  }
+)
+
+test.each([3_600, 8_099, 8_100, 8_900])(
+  'INV-40 cold boundary forecasting needs 90 percent capacity: %d',
+  async (tokens) => {
+    const f = runFixture()
+    const folds: string[] = []
+    f.options.frames.boundary = async () => true
+    f.options.frames.fold = async (reason) => {
+      folds.push(reason)
+      return true
+    }
+    f.options.model.estimate = async () => ({ tokens, precision: 'exact', basis: 'boundary' })
+    const service = createActRunService(f.options)
+    try {
+      for await (const _event of service.submit('next')) {
+        /* drain to terminal */
+      }
+      expect(folds).toEqual(tokens < 8100 ? [] : [tokens === 8100 ? 'boundary' : 'runway'])
+      expect((await service.inspect()).status).toBe('completed')
+    } finally {
+      await service.close()
+    }
+  }
+)
+
 test('INV-40 accepted provider usage drives growth while calibrated admission remains independent', async () => {
   const f = runFixture()
   const requests: ModelTurnRequest[] = []
@@ -1068,6 +1172,113 @@ test.each(['ready', 'not-ready', 'execution-failed', 'completion-blocked', 'pend
     }
   }
 )
+
+test.each([
+  'append',
+  'revoke',
+  'observe',
+  'protocol',
+  'other',
+  'budget',
+  'lease',
+  'transient',
+  'access',
+] as const)('INV-48 gateway prefix across changing clocks: %s', async (mode) => {
+  const f = runFixture()
+  const requests: ModelTurnRequest[] = []
+  const logical: ModelHistoryMessage[] = []
+  f.frame.delta = (body) => body
+  f.options.frames.fold = async () => false
+  f.options.model = {
+    ...f.options.model,
+    id: mode === 'other' ? 'openai/fixture' : 'openai-compatible-gateway/fixture',
+  }
+  f.options.frames.policy = { retainedFrameRatio: mode === 'budget' ? 0.01 : 1 }
+  f.options.model.estimate = async (request) => ({
+    tokens: 500 + JSON.stringify(request.history ?? []).length,
+    precision: 'exact',
+    basis: 'fixture',
+  })
+  f.frame.project = async () => {
+    const n = requests.length
+    const runtime = {
+      environment: { cwd: '/workspace', time: `clock-${n}` },
+      executionTime: { observedAt: n, remainingMs: 100 - n, deadline: 100 },
+      inventory: { access: (mode === 'revoke' || mode === 'access') && n > 0 ? 'new' : 'old' },
+    }
+    const state =
+      ['observe', 'lease', 'transient'].includes(mode) && n === 0
+        ? { origin: 'runtime-observation', current: { text: 'PRIVATE_OBSERVATION' }, runtime }
+        : { origin: 'runtime-state', runtime }
+    return {
+      body: `frame ${n}`,
+      appendState:
+        mode === 'other'
+          ? undefined
+          : {
+              scope: mode === 'revoke' && n > 0 ? 'reset' : 'task',
+              observationScope: mode === 'observe' ? undefined : n === 2 ? 'new-scope' : 'scope',
+              observed: ['observe', 'lease', 'transient'].includes(mode),
+              transient: mode === 'transient' && n === 1,
+            },
+      history: [...logical],
+      images: [],
+      dynamic: { id: `${n}`, text: JSON.stringify(state) },
+    }
+  }
+  f.options.protocol.open = () => ({
+    instructions: mode === 'protocol' && requests.length > 0 ? 'changed' : 'same',
+    response: {
+      type: 'tools',
+      tools: [{ name: 'fixture', description: 'fixture', schema: { type: 'object' } }],
+    },
+    reset() {},
+    push() {
+      return []
+    },
+    finish() {
+      return requests.length === 3
+        ? { done: true, message: 'done', events: [] }
+        : { done: false, message: 'step', submission: {}, events: [] }
+    },
+  })
+  f.options.model.stream = async function* (request) {
+    requests.push(request)
+    yield { type: 'text', text: 'step' }
+    yield { type: 'finish', reason: 'stop' }
+  }
+  f.options.execution.invoke = async () => {
+    logical.push(
+      { role: 'assistant', content: 'step' },
+      { role: 'user', content: `result ${requests.length}` }
+    )
+  }
+  const service = createActRunService(f.options)
+  try {
+    for await (const _event of service.submit('run')) {
+      /* consume all frames */
+    }
+    expect(requests).toHaveLength(3)
+    const wire = requests.map((request) =>
+      modelRequestEncoder.messages(request).map(({ cacheBreakpoint: _, ...msg }) => msg)
+    )
+    if (mode === 'append' || mode === 'access') {
+      expect(requests[1]!.protocol).toBe('')
+      for (let i = 1; i < 3; i++)
+        expect(wire[i]!.slice(0, wire[i - 1]!.length)).toEqual(wire[i - 1]!)
+    } else if (mode === 'lease' || mode === 'transient') {
+      expect(JSON.stringify(wire[1])).toContain('PRIVATE_OBSERVATION')
+      expect(JSON.stringify(wire[2])).not.toContain('PRIVATE_OBSERVATION')
+    } else {
+      expect(JSON.stringify(wire[1])).not.toContain('clock-0')
+      expect(JSON.stringify(wire[1])).not.toContain('PRIVATE_OBSERVATION')
+    }
+    expect(JSON.stringify(wire[2])).toContain('clock-2')
+    if (mode === 'revoke') expect(JSON.stringify(wire[2])).not.toContain('old')
+  } finally {
+    await service.close()
+  }
+})
 
 test('dynamic native exchanges stage the original persisted receipt and remain outside retained prefixes', async () => {
   const f = runFixture()

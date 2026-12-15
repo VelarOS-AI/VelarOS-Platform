@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { localContextStorage } from '@velaros-ai/context/node'
+import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
 import { ProgramContext } from '../../../dist/act/runtime/impl/ProgramContext.js'
 import { createNodeExecutionEnvironment } from '../../../dist/act/runtime/node.js'
@@ -46,7 +47,7 @@ async function fixture(t, transport, onRequest, config = {}, extra = {}) {
     node,
     storage,
 
-    protocol: { transport, yieldAfterMs: 40, ...config },
+    protocol: { transport, ...(config === null ? {} : { yieldAfterMs: 40, ...config }) },
     context: { maintenance: false },
     ...extra,
     model: {
@@ -573,7 +574,65 @@ for (const transport of ['tools', 'text']) {
     assert.equal(f.events.at(-1).status, 'completed')
   })
 
-  test(`${transport}: ordinary execution returns all queued identities before dependency completion`, async (t) => {
+  for (const background of [false, true])
+    test(`${transport}: no periodic model turn or extra Node process (wait control=${background})`, {
+      timeout: 10000,
+    }, async (t) => {
+      let entered = false
+      let launches = 0
+      // 监测旧的 30 秒前台、60 秒等待和 65 秒控制壁钟，不靠真实长延时判断。
+      const sleep = t.mock.method(TimerScope.prototype, 'sleep')
+      const after = t.mock.method(TimerScope.prototype, 'after')
+      const f = await fixture(
+        t,
+        transport,
+        async (f) => {
+          if (f.requests.length === 1) {
+            const runner = f.session.executionRunner
+            const run = runner.run.bind(runner)
+            runner.run = (...args) => {
+              launches++
+              return run(...args)
+            }
+            return [background ? { code: held, options: { async: true } } : { code: held }]
+          }
+          if (background && f.requests.length === 2) {
+            const executionId = f.frames.at(-1).jobs[0].executionId
+            const wait = f.session.executions.wait
+            f.session.executions.wait = (...args) => {
+              entered = true
+              return wait(...args)
+            }
+            return [{ code: '', options: { control: { kind: 'wait', executionId } } }]
+          }
+          assert(f.frames.at(-1).jobs.every((job) => job.status === 'succeeded'))
+        },
+        null
+      )
+      const running = f.collect()
+      try {
+        await waitFile(f.root, 'started')
+        if (background) await until(() => entered)
+        await pause(60)
+        for (const timer of [sleep, after]) {
+          assert.deepEqual(
+            timer.mock.calls
+              .map((call) => call.arguments[0])
+              .filter((ms) => ms >= 29500 && ms <= 65000),
+            []
+          )
+        }
+        assert.equal(launches, 1)
+        assert.equal(f.requests.length, background ? 2 : 1)
+      } finally {
+        await writeFile(join(f.root, 'release'), 'go')
+        await running
+      }
+      assert.equal(f.requests.length, background ? 3 : 2)
+      assert.equal(launches, 1)
+    })
+
+  test(`${transport}: explicitly configured bounded execution returns all queued identities before dependency completion`, async (t) => {
     const f = await fixture(t, transport, async (f) => {
       if (f.requests.length === 1) return [{ code: held }, { code: dependent }]
       if (f.requests.length === 2) {
@@ -893,7 +952,7 @@ for (const transport of ['text', 'tools'])
     )
   })
 
-test('a real control process stops one of four occupied slots and advances a queued program within its deadline', {
+test('an inline control stops one of four occupied slots and advances a queued program within its deadline', {
   timeout: 60000,
 }, async (t) => {
   let target
@@ -941,7 +1000,7 @@ test('a real control process stops one of four occupied slots and advances a que
       }
       if (f.requests.length === 4) {
         elapsed = performance.now() - started
-        assert(elapsed < 5000, `control preparation, process start and stop took ${elapsed} ms`)
+        assert(elapsed < 5000, `control preparation and stop took ${elapsed} ms`)
         await until(
           async () =>
             (await f.programs.state()).jobs.find((job) => job.executionId === queued)?.status ===
@@ -964,9 +1023,7 @@ test('a real control process stops one of four occupied slots and advances a que
     (await f.programs.state()).jobs.find((job) => job.executionId === queued)?.status,
     'succeeded'
   )
-  t.diagnostic(
-    `real four-slot stop including host directory and process preparation: ${Math.round(elapsed)} ms`
-  )
+  t.diagnostic(`inline four-slot stop: ${Math.round(elapsed)} ms`)
 })
 
 test('stopping an execution does not wait behind the write lock held by its in-flight call', async (t) => {
@@ -1143,14 +1200,8 @@ for (const transport of ['tools', 'text']) {
     )
     t.after(() => clearTimeout(release))
     await f.collect()
-    // Parallel completion may wake the model while the wait control records its own result.
     assert((await f.programs.state()).jobs.every((job) => job.status === 'succeeded'))
-    // The target and its wait control can finish separately. Every follow-up above must
-    // already see the target complete; one later control-result turn is not polling.
-    assert(
-      f.requests.length >= 3 && f.requests.length <= 4,
-      'only target completion and wait-control completion may wake the model'
-    )
+    assert.equal(f.requests.length, 3, 'deliver target and control result together')
     const snapshot = await f.session.executions.wait(
       { executionId: target },
       'host',

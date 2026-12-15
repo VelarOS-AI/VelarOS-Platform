@@ -263,7 +263,8 @@ export function protocolProgramRules(
             promptLanguage,
             'protocol.program.observe',
             ObservationLimits.defaultChars,
-            ObservationLimits.maxChars
+            ObservationLimits.maxChars,
+            ObservationLimits.leaseTurns
           )
       : '',
     allowed.includes('blobs') ? prompt(promptLanguage, 'protocol.program.blob-identity') : '',

@@ -29,6 +29,10 @@ export const NodeEnvironmentVariables = Object.freeze({
 
 /** 标准进程与宿主桥的内存、磁盘预算。 */
 export const NodeExecutionLimits = Object.freeze({
+  /** 单个执行内信号的 JSON 字符上限与最大主动快照次数。 */
+  decisionChars: 2048,
+  /** 每次执行最多接受的普通状态更新次数。 */
+  decisionUpdates: 64,
   /** 单次能力参数上限；覆盖大文本合同与 JSON 转义，最终仍由领域核验数据预算。 */
   requestBytes: 128 * 1024 * 1024,
   /** 结构化 JSON 归档的 UTF-8 字节上限，覆盖多字节文本与元数据。 */

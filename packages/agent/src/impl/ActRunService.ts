@@ -98,6 +98,7 @@ class ActRunService implements ActRunServiceApi {
             if (!restored) {
               const state = await this.options.storage.selectSnapshot(this.options.sessionId, [
                 { kind: 'user' },
+                { title: 'model-request', latest: true },
                 { title: 'act:event' },
               ])
               const startedSequence = state?.metadata.task?.startedSequence ?? 0
@@ -112,6 +113,10 @@ class ActRunService implements ActRunServiceApi {
                   )
                   .map((record) => record.ref.id)
               )
+              // 只查看同一任务最近的请求；不越过失败、超窗或换模去捡旧样本。
+              const latest = state?.records.find((record) => record.title === 'model-request')
+              let usage: Optional<Extract<ActRunEvent, { type: 'usage' }>>
+              let accepted = false
               const applied = new Set<string>()
               const inputs: Array<Extract<ActRunEvent, { type: 'input' }>> = []
               for (const record of state?.records ?? [])
@@ -119,9 +124,38 @@ class ActRunService implements ActRunServiceApi {
                   const event = JSON.parse(
                     (await this.options.storage.get(this.options.sessionId, record.objectId))!
                   ) as ActRunEvent
+                  if (latest && record.sequence > latest.sequence) {
+                    if (
+                      event.type === 'usage' &&
+                      event.requestId === `${event.runId}:${latest.ref.id}`
+                    )
+                      usage = event
+                    if (event.type === 'accepted' && event.turnId === latest.ref.id) accepted = true
+                  }
                   if (event.type === 'input-applied') applied.add(event.ref.id)
                   if (event.type === 'input' && taskInputs.has(event.ref.id)) inputs.push(event)
                 }
+              if (latest && latest.sequence > startedSequence && accepted && usage) {
+                const body = await this.options.storage.get(this.options.sessionId, latest.objectId)
+                if (body) {
+                  const prior = JSON.parse(body) as {
+                    runId: string
+                    textBytes?: number
+                    requestAudit?: { model: string; modelTruncated: boolean }
+                  }
+                  if (
+                    prior.runId === usage.runId &&
+                    prior.requestAudit?.model === this.options.model.id &&
+                    !prior.requestAudit.modelTruncated &&
+                    prior.textBytes &&
+                    Number.isSafeInteger(prior.textBytes) &&
+                    prior.textBytes > 0 &&
+                    Number.isSafeInteger(usage.inputTokens) &&
+                    usage.inputTokens > 0
+                  )
+                    run.restoreMeasurement(prior.textBytes, usage.inputTokens)
+                }
+              }
               for (const event of inputs)
                 if (
                   event.ref.sessionId === this.options.sessionId &&

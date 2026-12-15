@@ -272,6 +272,8 @@ export interface NodeProcessResult {
 
 /** 包含失败现场的模型回执；进程成功退出不代替任务验收。 */
 export interface NodeProcessReceipt extends NodeProcessResult {
+  /** 宿主确认进程回收与调用结算后才授予的交接标记。 */
+  readonly handoff?: true
   readonly launched: boolean
   readonly logPath: string
   readonly logBytes: number

@@ -1,6 +1,92 @@
 import assert from 'node:assert/strict'
 
-test('a 200-image upload attaches only a budgeted preview and can recall the remaining originals', async (t) => {
+import { createCanvas, loadImage } from '@napi-rs/canvas'
+import { imageOverview } from '../../../dist/images/local.js'
+
+test('upload sheet preserves row order, aspect ratio, labels and cancellation', async () => {
+  const inputs = ['red', 'green', 'blue'].map((color, i) => {
+    const canvas = createCanvas(i === 1 ? 20 : 40, 20)
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    return canvas.toBuffer('image/png').toString('base64')
+  })
+  const data = await imageOverview.render(3, async (i) => inputs[i], signal())
+  assert(data.length <= 4 * 1024 * 1024)
+  const image = await loadImage(Buffer.from(data, 'base64'))
+  const ctx = createCanvas(image.width, image.height).getContext('2d')
+  ctx.drawImage(image, 0, 0)
+  const pixel = (x, y) => ctx.getImageData(x, y, 1, 1).data
+  assert(pixel(500, 500)[0] > 240)
+  assert(pixel(1500, 500)[1] > 110)
+  assert(pixel(500, 1500)[2] > 240)
+  assert(pixel(500, 100)[1] > 240, 'wide source remains letterboxed')
+  assert(
+    ctx.getImageData(0, 0, 140, 44).data.some((n, i) => i % 4 === 0 && n > 210),
+    'number painted above preview'
+  )
+  await assert.rejects(
+    imageOverview.render(2, async () => assert.fail(), AbortSignal.abort()),
+    { name: 'AbortError' }
+  )
+})
+
+test('single image stays unchanged, unsupported batch falls back to a truthful budgeted prefix', async (t) => {
+  const f = await fixture(t)
+  const view = {
+    id: 'images',
+    scope: { sessionId: 's', revision: 0 },
+    goals: [await f.context.projectInput(f.goal.ref, 6000)],
+    capsule: {},
+    mandatory: [],
+    evidence: [],
+    gaps: [],
+    readSet: [],
+    progress: { step: 0, repeatedSteps: 0, stalled: false, evidence: [] },
+  }
+  const entries = []
+  for (let i = 1; i <= 2; i++) {
+    const image = {
+      type: 'image-data',
+      origin: 'user',
+      label: `${i}. png`,
+      mediaType: 'image/png',
+      data: 'YWJj',
+    }
+    const record = await f.context.append({
+      kind: 'audit',
+      title: 'user:image',
+      sources: [f.goal.ref],
+      body: JSON.stringify({ image, originals: [] }),
+    })
+    entries.push({ ref: record.ref, label: 'png' })
+    await f.context.append({
+      kind: 'audit',
+      title: 'user:image-batch',
+      sources: [f.goal.ref],
+      body: JSON.stringify(entries),
+    })
+    const frame = await f.programs.project(view, undefined, [], signal(), 100000, [], true, 1)
+    const status = JSON.parse(frame.body).materialStatus
+    assert.equal(frame.images.length, 1)
+    assert.equal(frame.images[0].data, 'YWJj')
+    assert.equal(frame.images[0].label, '1. png')
+    assert.equal(status.userImages.previewsInRequest, 1)
+    assert.equal(status.userImages.overview?.attached, i === 1 ? undefined : false)
+    assert.equal(status.imagesOmitted, i === 2)
+  }
+  const none = await f.programs.project(view, undefined, [], signal(), 100000, [], true, 0)
+  assert.equal(none.images.length, 0)
+  const prefix = JSON.parse(none.body).materialStatus.userImages.overview.attachmentPrefix
+  await f.view.end('completed')
+  const next = await f.context.append({ kind: 'user', body: 'new task' })
+  await f.view.begin(next.ref, signal(), 'new')
+  await assert.rejects(f.memory.readImageAttachment(prefix + '1', false, signal()), {
+    code: 'NOT_FOUND',
+  })
+})
+
+test('a 200-image upload delivers one numbered overview and recalls image 200 by number', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'runtime-image-batch-'))
   const storage = localContextStorage({ path: join(root, 'context.sqlite') })
   const requests = []
@@ -21,18 +107,30 @@ test('a 200-image upload attaches only a budgeted preview and can recall the rem
       if (requests.length === 1) {
         const batch = runtimeFrame(request).materialStatus.userImages
         assert.equal(batch.total, 200)
-        assert(request.images.length > 1 && request.images.length < 20)
-        assert.equal(batch.previewsInRequest, request.images.length)
-        assert.deepEqual(
-          request.images.map((image) => image.data),
-          request.images.map(() => preview)
-        )
-        assert.equal(request.images[0].label, '1. image-1.png')
+        assert.equal(request.images.length, 1)
+        assert.equal(batch.overview.attached, true)
+        assert.equal(batch.previewsInRequest, 200)
+        assert.equal(request.images[0].origin, 'user')
+        assert.equal(request.images[0].mediaType, 'image/jpeg')
+        assert.match(request.images[0].label, /^#1–#200/)
+        assert.equal(runtimeFrame(request).materialStatus.imagesOmitted, false)
         const { text } = await session.context.read(batch.read.input.ref, { limit: 60_000 })
         const manifest = JSON.parse(text)
         assert.equal(manifest.length, 200)
         const tag = marker(request)
-        const chosen = manifest.at(-1).ref.id
+        const chosen = batch.overview.attachmentPrefix + 200
+        const signal = new AbortController().signal
+        assert.equal(
+          (await session.readImageAttachment(manifest.at(-1).ref.id, true, signal)).data,
+          original
+        )
+        await assert.rejects(
+          session.readImageAttachment(batch.overview.attachmentPrefix + 201, true, signal),
+          { code: 'NOT_FOUND' }
+        )
+        await assert.rejects(session.readImageAttachment(manifest[0].ref.id + '#1', true, signal), {
+          code: 'NOT_FOUND',
+        })
         yield {
           type: 'text',
           text:

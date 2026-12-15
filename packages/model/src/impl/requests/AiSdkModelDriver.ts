@@ -26,6 +26,7 @@ import {
 import { withPromptCacheKey } from '../../utils/wire/prompt-cache.js'
 import { readChatCompletionReasoning } from '../../utils/wire/reasoning.js'
 import {
+  chatChunkUsage,
   responseTerminalFailure,
   responseTerminalKind,
   responseTerminalUsage,
@@ -93,6 +94,7 @@ class AiSdkModelDriver implements ModelDriver {
     beforeDispatch?: () => Promise<void>
   ): AsyncIterable<ModelTurnDelta> {
     let reportedUsage: Optional<Extract<ModelTurnDelta, { type: 'usage' }>>
+    let chatUsage: Optional<Extract<ModelTurnDelta, { type: 'usage' }>>
     let usagePublished = false
     let responseTerminal: Optional<string>
     let responseFailure: Optional<AppError>
@@ -192,6 +194,8 @@ class AiSdkModelDriver implements ModelDriver {
         if (next.done) break
         const part = next.value
         // 先保存已到达的供应商事实；取消不能抹掉终端里明确报告的用量。
+        if (part.type === 'raw' && !usesResponseContinuation(this.options.model))
+          chatUsage = chatChunkUsage(part.rawValue) ?? chatUsage
         if (part.type === 'raw' && usesResponseContinuation(this.options.model)) {
           responseTerminal ??= responseTerminalKind(part.rawValue)
           reportedUsage ??= responseTerminalUsage(part.rawValue)
@@ -204,13 +208,19 @@ class AiSdkModelDriver implements ModelDriver {
           !isUndefined(part.totalUsage.inputTokens) &&
           !isUndefined(part.totalUsage.outputTokens)
         )
-          reportedUsage = {
-            type: 'usage',
-            inputTokens: part.totalUsage.inputTokens,
-            outputTokens: part.totalUsage.outputTokens,
-            cacheReadTokens: part.totalUsage.inputTokenDetails.cacheReadTokens,
-            cacheWriteTokens: part.totalUsage.inputTokenDetails.cacheWriteTokens,
-          }
+          // Chat 多块用量取最后一笔，只有总数一致才用原始分项，避免 SDK 把缺失读数补零。
+          reportedUsage =
+            chatUsage &&
+            chatUsage.inputTokens === part.totalUsage.inputTokens &&
+            chatUsage.outputTokens === part.totalUsage.outputTokens
+              ? chatUsage
+              : {
+                  type: 'usage',
+                  inputTokens: part.totalUsage.inputTokens,
+                  outputTokens: part.totalUsage.outputTokens,
+                  cacheReadTokens: part.totalUsage.inputTokenDetails.cacheReadTokens,
+                  cacheWriteTokens: part.totalUsage.inputTokenDetails.cacheWriteTokens,
+                }
         if (reportedUsage && !usagePublished) {
           usagePublished = true
           this.inputEstimator.record(sample, reportedUsage.inputTokens)

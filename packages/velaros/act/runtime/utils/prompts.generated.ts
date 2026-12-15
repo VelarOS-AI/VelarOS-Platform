@@ -136,6 +136,10 @@ const messages = {
     "zh": "deferred 图片本帧没有交付，不能声称已看。先用 materials.release({ref: resultRef}) 释放旧结果（包括本批来源）的租约，再按原路径分批 images.view，每帧合计最多 20 张/20 MiB，单图最多 4 MiB；超大图先缩小。read 仅回读归档 JSON，不展示像素。持续观察的图像需修改 observe 减少数量或 clear 后分批查看；release 不会清除持续观察。用户图片占满时本轮没有剩余图像容量，需在新任务仅附必要图片；仅释放工具结果不能解决。不会自动补送。",
     "en": "Deferred images were not delivered in this frame. Release old result leases with materials.release({ref: resultRef}), including the source of this batch, then use images.view in batches from the original paths. The per-frame limit is 20 images and 20 MiB. Resize oversized images first. read returns archived JSON only. For observation images, reduce or clear observe before reviewing in batches; release does not clear it. If user images fill the budget there is no room for other images; attach only necessary images in a new task. Deferred images are not delivered automatically."
   },
+  "context.program.image-overview": {
+    "zh": "overview.attached 为真时只附一张编号总览，按上传顺序从左至右逐行排列；否则本帧仅有前 previewsInRequest 张单图。总览不证明细节。看第 N 张直接用 velaros:images 的 view({files:[{attachmentId:overview.attachmentPrefix+N,original:true}]})，N 从 1 开始，可传 region 看原图局部。未交付的图不得当作已看。",
+    "en": "When overview.attached, one numbered sheet covers all uploads in row order; otherwise only the first previewsInRequest previews are attached. A sheet does not prove details. For image N (1-based), use velaros:images view({files:[{attachmentId:overview.attachmentPrefix+N,original:true}]}); region crops the original. Treat undelivered images as unread."
+  },
   "context.program.user-images": {
     "zh": "清单数组按上传顺序编号。本帧随请求交付前 previewsInRequest 张预览。分批调用 velaros:images 的 view({files:[{attachmentId:ref.id}]}) 看预览；需要细节时加 original:true 或 region。全量检查要逐批记录每张的结果及失败，先释放已完成批次的结果租约再读下一批；未附图不得当作已看。",
     "en": "The manifest is ordered by upload. This request delivers the first previewsInRequest previews. Use velaros:images view({files:[{attachmentId:ref.id}]}) to view in batches, adding original:true or region for detail. Record each image and failure during a full review and release the completed batch's leases before reading the next. Treat unshown images as unread."
@@ -457,8 +461,8 @@ const messages = {
     "en": "current observation reference"
   },
   "protocol.native.execute": {
-    "zh": "{0} 等作业：{1}。查/停用 read/stop。retain 默认 {2}。",
-    "en": "Wait for an execution with {0}: {1}. Use read/stop to inspect or cancel. retain defaults to {2}."
+    "zh": "{0} 等作业：{1}。省略 waitMs 等终态；仅需中间输出时用 read，停止用 stop。retain 默认 {2}。",
+    "en": "Wait for an execution with {0}: {1}. Omit waitMs to wait for completion. Use read only for intermediate output and stop to cancel. retain defaults to {2}."
   },
   "protocol.native.intro": {
     "zh": "按工具 Schema 提交 JSON 对象。",
@@ -483,10 +487,6 @@ const messages = {
   "protocol.native.observe-refresh": {
     "zh": "{0} 强制刷新参数：{1}。固定快照使用空 code 和 options.snapshot:{provider,plan,input}，值从已授权目录及领域合同取得。",
     "en": "Example refresh for {0}: {1}. A fixed snapshot uses empty code and options.snapshot:{provider,plan,input} from the authorized catalog and contract."
-  },
-  "protocol.native.observe-separate": {
-    "zh": "{0} 与 {1} 必须分开响应，混用时整批不执行。",
-    "en": "Submit {0} and {1} in separate responses. A mixed response executes neither."
   },
   "protocol.native.options": {
     "zh": "options.input 与 options.inputRef 二选一。程序通过 import {input} from \"velaros:program\" 读取。",
@@ -525,20 +525,20 @@ const messages = {
     "en": "Request completion last. Runtime verifies it before finishing. An active goal needs non-empty completion evidence. A completion declaration does not stop or detach running programs; Runtime waits for their terminal states."
   },
   "protocol.program.observe": {
-    "zh": "会话一份持续只读观察，适合跨轮及时核对的小状态、摘要、差异与引用，不必每轮调用。每响应至多更新一次，下个业务轮采集；可靠依赖版本未变可复用。校验通过才替换，失败保留原版；清除停采集。观察正文只进当前 dynamic，默认 {0}、最多 {1} 字符；普通大材料和动作结果正常走执行增量。history 只选下一帧的局部历史，不替换持续观察。只读采集不可用时不得用普通执行冒充。",
-    "en": "Use one ongoing read-only observation per session for small changing state, summaries, diffs, or references. Update at most once per response; collect next work turn. The host may reuse a result when reliable dependency revisions are unchanged. Replacement follows validation; failure preserves the old version, and clearing ends collection. Text appears only in current dynamic, default {0}, maximum {1} characters. Large materials and action results use ordinary execution history. history selects only a slice for the next frame and does not replace observation. Do not substitute ordinary execution for unavailable read-only support."
+    "zh": "观察每响应限一份，仅组帧采集，不唤醒。lease:\"once\"或默认{2}轮，refresh:true续期，封段停。默认{0}、最多{1}字符。history仅下一帧。update改字段，replace替整项，null清除。",
+    "en": "One read-only view per response; sampled before decisions, never wakes. lease:\"once\" or {2} turns; renew via refresh:true. Sealing retires it. Default {0}, max {1} chars. History only selects the next frame. update patches fields, replace supersedes sections, null clears."
   },
   "protocol.program.observe-unavailable": {
     "zh": "只读程序观察不可用：{0}；持续只读观察入口仍支持局部 history 选择或 clear:true 退订，不接受源码、刷新或其他持续观察选项，不能用普通执行冒充。",
     "en": "Read-only program observation is unavailable: {0}. The observation entry still supports a local history selection or clear:true. Do not submit source, refresh, or other sustained observation options, or substitute ordinary execution."
   },
   "protocol.program.ordering": {
-    "zh": "同批顺序执行。在脚本内直接 await 子进程和依赖操作。下一步依赖本次完整结果时（如验证成功后才执行写入），提交时明确设 async:false，等结果再推进。仅还有独立工作时用 async:true，立即返回身份；省略时最多等 {0} ms。新输入、并行程序收束或子任务进展可提前返回身份及状态，原程序继续。结果未知不重跑。后台工作仍属于当前任务；临时服务器验收后用 stop 停止并确认退出。跨任务保留须使用目录明确提供的持久后台能力。",
-    "en": "Operations execute in order. Await child processes and dependencies inside the script. When the next step needs the full result, such as a write after verification, submit with async:false and wait for the result. Use async:true only when independent work can proceed; it returns the execution ID immediately. Omit async to wait up to {0} ms. New input, parallel completion or subtask progress may return the ID and status early while the program continues. Do not replay unknown results. Background work belongs to the task. Stop temporary servers after verification and confirm exit. Retain work across tasks only through an explicitly advertised persistent background capability."
+    "zh": "同批顺序执行，脚本内 await 子进程和依赖。从 velaros 导入 observe,handoff：observe(()=>状态)在结束或交接时取值。handoff(数据)终止执行并跳过同批待执行程序；先存检查点。下一步依赖本次完整结果时明确设 async:false。仅有独立工作时用 async:true；省略默认等完成，宿主可设 {0} ms 返回窗口。新输入、并行程序收束或子任务进展可提前返回身份及状态，原程序继续。结果未知不重跑。后台工作仍属于当前任务；临时服务器验收后用 stop 停止并确认退出。跨任务保留须使用目录明确提供的持久后台能力。",
+    "en": "Operations execute in order. Await dependencies in JS. Import {observe,handoff} from \"velaros\": observe(()=>state) samples at exit or handoff. Checkpoint before handoff(data): it ends exec and skips queued batch steps. When the next step needs the full result, such as a write after verification, submit with async:false and wait for the result. Use async:true only when independent work can proceed; it returns the execution ID immediately. Omitting async waits for completion unless the host explicitly sets a {0} ms return window. New input, parallel completion or subtask progress may return the ID and status early while the program continues. Do not replay unknown results. Background work belongs to the task. Stop temporary servers after verification and confirm exit. Retain work across tasks only through an explicitly advertised persistent background capability."
   },
   "protocol.program.plain": {
-    "zh": "仅需等待时返回普通进度文本，Runtime 等进展或新输入再恢复。专项工具按各自合同交付。",
-    "en": "When only waiting remains, return progress text. Runtime resumes on progress or new input. Specialized tools follow their own completion contracts."
+    "zh": "仅需等待时返回普通进度文本，不轮询。进展或新输入会唤醒模型。专项工具按各自合同交付。",
+    "en": "When only waiting remains, return progress text. Do not poll with read or repeated waits. Runtime resumes on progress or new input. Specialized tools follow their own completion contracts."
   },
   "protocol.program.readonly-unsupported": {
     "zh": "宿主未声明只读程序约束支持",
@@ -581,8 +581,8 @@ const messages = {
     "en": "Select history with empty {0}({history:{kind:\"list\"}}). Page with cursor; limit defaults to {1}, maximum {2}. Read by returned ID using {3}({history:{kind:\"read\",snapshotId:\"snapshot ID from catalog\",pointer:\"/result\",offset:0,limit:{4}}}); maximum {5} characters. history is the only header option. It appears only in the next dynamic frame, does not replace observation, and cannot accompany source, blobs, snapshot, refresh, or clear. Narrow oversized requests; use execution results for larger material."
   },
   "protocol.text.jobs": {
-    "zh": "空段 control:{kind:\"wait\",executionId:\"作业身份\",waitMs:60000}：waitMs 整数 1..60000ms（默认60000），等结束或到期返状态，单槽。kind:\"read\"/\"stop\" 查或停，5000ms。read/wait 用 cursor 续读，limit 默认 {1}、最多 {2} 个 UTF-16 字符。等待与查或停独立，普通槽满可用，无需轮询或定时器。timeoutMs 程序计时；retain:1..32 为曝光次数，\"segment\" 随封段退役，\"task\" 到任务结束，默认 {0}。",
-    "en": "For an existing job use an empty block with control:{kind:\"wait\",executionId:\"job ID\",waitMs:60000}. waitMs is an integer from 1 to 60000, default 60000. One wait is accepted at a time, returning completion or current status at timeout. kind:\"read\"/\"stop\" inspects or stops within 5000 ms. Continue read/wait with cursor. limit defaults to {1} and accepts up to {2} UTF-16 characters. Wait and inspect/stop use separate slots and work when ordinary slots are full. No polling or timers are needed. timeoutMs times the program. retain:1..32 counts deliveries. \"segment\" expires at folding and \"task\" at task end, default {0}."
+    "zh": "空段 control:{kind:\"wait\",executionId:\"作业身份\"} 等终态，显式 waitMs 整数 1..60000ms（下限按 15000ms），到期返状态。read/stop 查或停，5000ms。read/wait 用 cursor 续读，limit 默认 {1}、最多 {2} 个 UTF-16 字符。等待单槽，独立于查停和普通槽。timeoutMs 程序计时；retain:1..32 为曝光次数，\"segment\" 随封段退役，\"task\" 到任务结束，默认 {0}。",
+    "en": "For an existing job use an empty block with control:{kind:\"wait\",executionId:\"job ID\"}. Omit waitMs to wait for completion. Explicit waitMs accepts 1..60000 (minimum effective wait 15000 ms). One wait is accepted at a time, returning completion or current status at timeout. kind:\"read\"/\"stop\" inspects or stops within 5000 ms. Continue read/wait with cursor. limit defaults to {1} and accepts up to {2} UTF-16 characters. Wait and inspect/stop use separate slots and work when ordinary slots are full. No polling or timers are needed. timeoutMs times the program. retain:1..32 counts deliveries. \"segment\" expires at folding and \"task\" at task end, default {0}."
   },
   "protocol.text.observe": {
     "zh": "{0}(options?) 登记/整体替换只读源码；空段 {1}({clear:true}) 退订，{2}({edits:[{oldText:\"原\",newText:\"新\"}]}) 编辑；省略 sourceRef 编辑当前观察。",
@@ -645,8 +645,8 @@ const messages = {
     "en": "Node.js ESM with top-level await."
   },
   "runtime.node.inventory": {
-    "zh": "runtime.inventory:runtimeImport/fallbackVersion=宿主依赖；裸名按工作区解析。",
-    "en": "runtime.inventory runtimeImport/fallbackVersion describe host dependencies. Bare imports resolve from the workspace."
+    "zh": "优先用工作流中的封装；仅在缺少所需功能时用底层 API，不绕过权限。runtime.inventory:runtimeImport/fallbackVersion=宿主依赖；裸名按工作区解析。",
+    "en": "Prefer workflow helpers. Use lower-level APIs only for missing features, never to bypass permissions. runtime.inventory runtimeImport/fallbackVersion describe host dependencies. Bare imports resolve from the workspace."
   },
   "runtime.node.process-state": {
     "zh": "工作目录见当前 runtime.environment.cwd。跨轮状态存文件或 store。",
@@ -808,13 +808,29 @@ const messages = {
     "zh": "复杂任务有可独立完成的交付物，适合让子 Agent 自行调查、修改和验证。",
     "en": "A complex task has an independent deliverable a subagent can investigate, edit, and verify."
   },
-  "runtime.workflow.tools.execa.guidance": {
-    "zh": "import {execa} from \"{0}\"。await execa(command,args,{stdin:\"ignore\",timeout:5000,reject:false})。检查 exitCode 和 timedOut。",
-    "en": "import {execa} from \"{0}\". await execa(command,args,{stdin:\"ignore\",timeout:5000,reject:false}). Check exitCode and timedOut."
+  "runtime.workflow.tools.dev-edit.guidance": {
+    "zh": "文本优先用 velaros:dev 的 p.edit({path,oldText,newText})，原文须唯一；多项传数组。全文用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 才直接用 commit。权限拒绝时停止。",
+    "en": "Prefer velaros:dev p.edit({path,oldText,newText}) for unique text or pass an array. Use complete before/after for full files, never truncated text. Use commit directly for bytes, moves or custom requestId. Stop on permission denial."
   },
-  "runtime.workflow.tools.execa.when": {
-    "zh": "运行本机命令。",
-    "en": "Run local commands."
+  "runtime.workflow.tools.dev-edit.when": {
+    "zh": "通过项目事务修改文件。",
+    "en": "Edit files in a project transaction."
+  },
+  "runtime.workflow.tools.dev-run.guidance": {
+    "zh": "优先用 velaros:dev 的 await p.run([\"git\",\"status\",\"--short\"]) 或 p.diff()。核对 exitCode、timedOut、stderr。仅在需要管道、自定义环境等选项时用底层包。",
+    "en": "Prefer velaros:dev await p.run([\"git\",\"status\",\"--short\"]) or p.diff(). Check exitCode, timedOut and stderr. Use lower-level packages only for options such as pipes or custom env."
+  },
+  "runtime.workflow.tools.dev-run.when": {
+    "zh": "运行命令或检查工作树差异。",
+    "en": "Run commands or check worktree changes."
+  },
+  "runtime.workflow.tools.dev.guidance": {
+    "zh": "优先用内置封装，不另写工具库。import {project} from \"velaros:dev\"; const p=project(\"目录名或绝对路径\"); console.log(await p.ls()); p.read/lines/ls → text。{0}检查 truncated。顶层方法使用执行目录。声明见 index.json 的 standard。",
+    "en": "Prefer built-ins over custom helpers. import {project} from \"velaros:dev\"; const p=project(\"name-or-absolute-path\"); console.log(await p.ls()); p.read/lines/ls → text. {0}Check truncated. Top-level helpers use execution cwd. See index.json standard."
+  },
+  "runtime.workflow.tools.dev.when": {
+    "zh": "读取和检索项目文件。",
+    "en": "Read and search project files."
   },
   "runtime.workflow.tools.forget.guidance": {
     "zh": "需要时先召回，memory.remove({id}) 用命中 ID。",
@@ -855,14 +871,6 @@ const messages = {
   "runtime.workflow.tools.remember.when": {
     "zh": "用户要求记住或更新一条跨会话信息。",
     "en": "The user asks to remember or update information for future sessions."
-  },
-  "runtime.workflow.tools.ripgrep.guidance": {
-    "zh": "正则用 String.raw 保留反斜线。import {rgPath} from \"{0}\"; import {execa} from \"{1}\"; await execa(rgPath,[\"-e\",String.raw`\\bTODO\\(`,\"--\",\".\"],{stdin:\"ignore\",timeout:5000,reject:false})",
-    "en": "Preserve regex escapes with String.raw. import {rgPath} from \"{0}\"; import {execa} from \"{1}\"; await execa(rgPath,[\"-e\",String.raw`\\bTODO\\(`,\"--\",\".\"],{stdin:\"ignore\",timeout:5000,reject:false})"
-  },
-  "runtime.workflow.tools.ripgrep.when": {
-    "zh": "检索本地文件和内容。",
-    "en": "Search local files and content."
   },
   "runtime.workflow.tools.sessions.guidance": {
     "zh": "ask 等结果；tell 给运行中的会话追加引导。",

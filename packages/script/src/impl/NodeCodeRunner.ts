@@ -31,7 +31,9 @@ import type {
   NodeCodeRunnerOptions,
   NodeRuntimeLease,
 } from '../contract/requires.js'
+import { DevModuleDeclarations } from '../contract/surface.js'
 import type { CodeRunDispatch, CodeRunOutcome, CodeRunRequest } from '../types/runner.js'
+import { CodeSurfaceTuning } from '../utils/tuning.js'
 import { shapeExecutionStop, shapeOperationFailure } from '../utils/capability-failure.js'
 import {
   nodeCapabilityBridge,
@@ -112,7 +114,12 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     request: CodeRunRequest,
     dispatch: CodeRunDispatch,
     onLog: (text: string, stream?: 'stdout' | 'stderr' | 'combined') => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onDecision?: (event: {
+      readonly handoff: boolean
+      readonly state?: unknown
+      readonly data?: unknown
+    }) => void
   ): Promise<CodeRunOutcome> {
     const failure = (code: string, message: string): CodeRunOutcome => ({
       ok: false,
@@ -148,6 +155,11 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     let stopping = false
     let timedOut = false
     let calls = 0
+    const transfer = new AbortController()
+    let terminal: { handoff: true; state: unknown; data: unknown } | undefined
+    let drained: (() => void) | undefined
+    let dispatchFailed = false
+    let updates = 0
     const pending = new Set<number>()
     let pendingAtStop: number[] | undefined
     controller.signal.addEventListener(
@@ -217,7 +229,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       }
       if (
         incoming.method !== 'POST' ||
-        !['/', '/result', '/packages'].includes(incoming.url ?? '') ||
+        !['/', '/result', '/packages', '/decision'].includes(incoming.url ?? '') ||
         (incoming.url === '/packages' && packagesPublished) ||
         incoming.headers.authorization !== `Bearer ${token}`
       ) {
@@ -259,6 +271,37 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           input = JSON.parse(body)
         } catch {
           reply(400, { error: { code: 'VALIDATION', message: '需要 JSON 请求。' } })
+          return
+        }
+        if (incoming.url === '/decision') {
+          if (request.mode !== 'execute' || !onDecision) {
+            reply(403, { error: { code: 'PERMISSION', message: '仅支持模型执行内的状态更新' } })
+            return
+          }
+          if (
+            !isPlainObject(input) ||
+            typeof input.handoff !== 'boolean' ||
+            body.length > NodeExecutionLimits.decisionChars ||
+            (!input.handoff &&
+              (!Object.hasOwn(input, 'state') || ++updates > NodeExecutionLimits.decisionUpdates))
+          ) {
+            reply(400, { error: { code: 'LIMIT', message: '执行状态无效或超限' } })
+            return
+          }
+          if (input.handoff) {
+            // 先封锁连接和已收首部但未读完的请求。只停止进程，不取消在途宿主操作。
+            stopping = true
+            timer?.cancel()
+            terminal = { handoff: true, state: input.state, data: input.data }
+            transfer.abort('SIGKILL')
+            return
+          }
+          try {
+            onDecision({ handoff: false, state: input.state })
+            reply(200, {})
+          } catch (error) {
+            reply(400, { error: shapeOperationFailure(error) })
+          }
           return
         }
         if (incoming.url !== '/' && isPlainObject(input)) {
@@ -345,9 +388,15 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         )
           .then(
             (value) => reply(200, value),
-            (error) => reply(500, { error: { code: 'OPERATION_FAILED', message: String(error) } })
+            (error) => {
+              dispatchFailed = true
+              reply(500, { error: { code: 'OPERATION_FAILED', message: String(error) } })
+            }
           )
-          .finally(() => pending.delete(callId))
+          .finally(() => {
+            pending.delete(callId)
+            if (!pending.size) drained?.()
+          })
       })
     })
     server.requestTimeout = 30_000
@@ -474,6 +523,8 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         }
       }
       controller.signal.throwIfAborted()
+      const devPath = join(catalog, 'dev.d.ts')
+      await writeFile(devPath, DevModuleDeclarations, { mode: 0o600, signal: controller.signal })
       await writeFile(
         join(catalog, 'index.json'),
         stringifyPretty({
@@ -495,6 +546,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               ),
             })
           ),
+          standard: [{ module: 'velaros:dev', documentationPath: devPath }],
           capabilities: index,
         }),
         { mode: 0o600, signal: controller.signal }
@@ -576,32 +628,68 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
             controller.abort(error)
           }
         },
-        controller.signal
+        AbortSignal.any([controller.signal, transfer.signal])
       )
+      stopping = true
       processSettled = !result.cleanupIncomplete
+      if (terminal && pending.size && !controller.signal.aborted) {
+        // 时钟曾因宿主调用暂停，收尾另设上限。超时或取消沿用未决调用回执。
+        const wait = new Promise<void>((resolve) => {
+          drained = resolve
+        })
+        const deadline = timers.after(CodeSurfaceTuning.handoffDrainMs, drained!)
+        controller.signal.addEventListener('abort', drained!, { once: true })
+        try {
+          await wait
+        } finally {
+          deadline.cancel()
+          controller.signal.removeEventListener('abort', drained!)
+          drained = undefined
+        }
+        if (pending.size) pendingAtStop ??= [...pending]
+      }
       try {
         await collectOutput()
       } catch (error) {
         Log.tag('NodeCodeRunner').caught('结构化输出归档校验失败', error)
         programError = shapeOperationFailure(error)
       }
+      const handedOff = Boolean(
+        terminal &&
+          processSettled &&
+          !controller.signal.aborted &&
+          !signal?.aborted &&
+          !result.timedOut &&
+          !programError &&
+          !logTruncated &&
+          !dispatchFailed &&
+          !pendingAtStop?.length &&
+          !pending.size &&
+          result.aborted &&
+          (result.signal === 'SIGKILL' ||
+            (process.platform === 'win32' && result.exitCode !== null))
+      )
       const code =
         timedOut || result.timedOut
           ? 'TIMEOUT'
           : logTruncated || /heap out of memory|Allocation failed/u.test(result.stderr)
             ? 'TOO_LARGE'
-            : signal?.aborted || result.aborted
-              ? 'ABORTED'
-              : result.cleanupIncomplete
-                ? 'RUNNER_CRASHED'
-                : 'PROGRAM_ERROR'
+            : terminal && !signal?.aborted
+              ? 'RUNNER_CRASHED'
+              : signal?.aborted || result.aborted
+                ? 'ABORTED'
+                : result.cleanupIncomplete
+                  ? 'RUNNER_CRASHED'
+                  : 'PROGRAM_ERROR'
       const ok =
-        result.exitCode === 0 &&
-        !controller.signal.aborted &&
-        !result.aborted &&
-        !result.timedOut &&
-        !result.cleanupIncomplete &&
-        !programError
+        handedOff ||
+        (!terminal &&
+          result.exitCode === 0 &&
+          !controller.signal.aborted &&
+          !result.aborted &&
+          !result.timedOut &&
+          !result.cleanupIncomplete &&
+          !programError)
       const diagnostic =
         !ok && code === 'PROGRAM_ERROR'
           ? readChildProcessDiagnostic(result.stderr, result.stdout)
@@ -615,6 +703,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               ? captured.blocks[0]!.value
               : captured.blocks.map((block) => block.value),
         }
+      if (handedOff && terminal) onDecision?.(terminal)
       return {
         ok,
         value,
@@ -628,6 +717,8 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         pendingCalls: pendingAtStop ?? [...pending],
         process: {
           ...result,
+          handoff: handedOff ? true : undefined,
+          ...(handedOff ? { aborted: false } : {}),
           stdout: result.stdout.slice(-NodeExecutionLimits.previewChars),
           stderr: result.stderr.slice(-NodeExecutionLimits.previewChars),
           logPath,

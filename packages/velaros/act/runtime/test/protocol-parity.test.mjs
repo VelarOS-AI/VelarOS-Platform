@@ -286,7 +286,7 @@ test('history rejects mixed program options, invalid ranges and unknown fields b
   }
 })
 
-test('native mixed controls require repair while text and host retain atomic submissions', () => {
+test('native, text and host accept atomic mixed controls', () => {
   for (const observer of [
     { kind: 'observe', code: source },
     { kind: 'observe', options: { clear: true } },
@@ -305,7 +305,7 @@ test('native mixed controls require repair while text and host retain atomic sub
       else if (Object.hasOwn(observer.options ?? {}, 'history'))
         assert.deepEqual(text.observe, { history: { kind: 'list' } })
       else assert.equal(text.observe.source, source)
-      assert.throws(() => decode('tools', records), { code: 'SCRIPT_PROTOCOL' })
+      assert.deepEqual(decode('tools', records).submission, text)
     }
   }
   for (const observe of [{ source }, { history: { kind: 'list' } }])
@@ -363,7 +363,11 @@ test('unavailable program observations keep history and clear controls in both t
     { kind: 'execute', code: source },
   ]
   assert.equal(decode('text', clearAndExecute, config).submission.observe, null)
-  assert.throws(() => decode('tools', clearAndExecute, config), { code: 'SCRIPT_PROTOCOL' })
+  assert.deepEqual(
+    decode('tools', clearAndExecute, config).submission,
+    decode('text', clearAndExecute, config).submission
+  )
+  assert.throws(() => protocolConfig({ allowed: ['execute', 'next'] }), { code: 'SCRIPT_PROTOCOL' })
   assert.throws(() => protocolConfig({ observationPrograms: 'yes' }), { code: 'SCRIPT_PROTOCOL' })
   assert.throws(() => protocolConfig({ observationUnavailableReason: false }), {
     code: 'SCRIPT_PROTOCOL',

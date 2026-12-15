@@ -27,7 +27,7 @@ import type {
   ActInput,
   ActRunEvent,
 } from '../types/act.js'
-import type { ActRequestPrefix } from '../types/runtime.js'
+import type { ActRequestPrefix, ActRequestTranscript } from '../types/runtime.js'
 import { sessionCacheKey } from '../utils/cache-key.js'
 import { framedRequest, remainingFrameImages, requestChars } from '../utils/frame-prompt.js'
 import { boundedModelStream } from '../utils/model-stream.js'
@@ -43,6 +43,8 @@ export interface ActLoopApi {
   submit(input: string | ActInput, signal?: AbortSignal): AsyncIterable<ActRunEvent>
   /** 使用当前运行的校准、窗口与输出预留，核对候选上下文，不调用模型。 */
   validateContext(request: ModelTurnRequest, signal: AbortSignal): Promise<void>
+  /** 恢复同模型上一笔已接纳的字节计量。 */
+  restoreMeasurement(bytes: number, inputTokens: number): void
   /** 取消当前运行。 */
   cancel(): void
 }
@@ -121,6 +123,10 @@ export class ActLoop implements ActLoopApi {
     )
     if (!compiled.okToSend || compiled.estimate.tokens > this.capacity().window)
       throw new AppError('CONTEXT_BUDGET', '候选上下文超过当前运行的模型输入窗口')
+  }
+
+  public restoreMeasurement(bytes: number, inputTokens: number): void {
+    this.planner.measure({ text: bytes, images: 0 }, inputTokens)
   }
 
   public cancel(): void {
@@ -235,7 +241,14 @@ export class ActLoop implements ActLoopApi {
         sinceRenewal++
         await this.options.control?.beforeTurn(controller.signal)
         const preparationStarted = performance.now()
-        const prepared = await this.options.frames.prepare(controller.signal)
+        const preparationSignal = this.options.control?.turnSignal()
+        const prepared = await this.options.frames.prepare(
+          controller.signal,
+          preparationSignal,
+          this.options.control?.pending()
+        )
+        // 观察等待期间到达的引导先合入本轮，不重做已完成的采集。
+        if (preparationSignal?.aborted) await this.options.control?.beforeTurn(controller.signal)
         const observationMs = performance.now() - preparationStarted
         const projectionStarted = performance.now()
         const decoder = this.options.protocol.open()
@@ -302,6 +315,14 @@ export class ActLoop implements ActLoopApi {
             const promptIds = protocolRepair
               ? [...frame.promptIds, 'frame.repair.retry']
               : frame.promptIds
+            // 只记录同源文本字节，不能把准入估算（可能已缩小）当作下一轮的原始计量。
+            const textBytes =
+              compiled.estimate.precision === 'estimate' &&
+              !compiled.estimate.calibration &&
+              compiled.estimate.composition?.unit === 'utf8-bytes' &&
+              compiled.estimate.composition.total === compiled.measured.text
+                ? compiled.measured.text
+                : undefined
             const auditPayload = {
               prompts: {
                 language: compiled.request.promptLanguage ?? 'en',
@@ -316,6 +337,7 @@ export class ActLoop implements ActLoopApi {
               preparation: repair === 0 ? { observationMs, contextMs } : undefined,
               retention: frame.retention,
               requestAudit: compiled.requestAudit,
+              textBytes,
               frameRef: frame.frameRef,
               context: compiled.request.contextStatus
                 ? {
@@ -408,7 +430,14 @@ export class ActLoop implements ActLoopApi {
                 if (delta.type === 'usage') {
                   if (measured) throw new AppError('PROTOCOL', '模型重复返回用量')
                   measured = true
-                  this.planner.measure(compiled.measured, delta.inputTokens)
+                  // 字节计量使用整笔用量作为文本上界，不从实测值猜减图片或密文成本。
+                  // 后续准入仍独立预留两者；已由驱动校准的估算不回灌为字节样本。
+                  if (textBytes) this.restoreMeasurement(textBytes, delta.inputTokens)
+                  else if (
+                    !compiled.estimate.calibration &&
+                    compiled.estimate.precision === 'estimate'
+                  )
+                    this.planner.measure(compiled.measured, delta.inputTokens)
                   if (!isUndefined(delta.cacheReadTokens) || !isUndefined(delta.cacheWriteTokens)) {
                     const summary: { readTokens?: number; writeTokens?: number } = {}
                     if (!isUndefined(delta.cacheReadTokens))
@@ -513,13 +542,32 @@ export class ActLoop implements ActLoopApi {
               acceptedInputTokens = usage?.inputTokens
               acceptedText = received
               acceptedResponseRef = accepted.ref
-              // 只保留完整稳定消息；动态观察、待交付观察往返与本轮协议不进入下一轮前缀。
+              // 接纳后才推进前缀；截掉临时尾部也不能丢掉此前观察的授权边界。
               // 图片仍在投影授权集合内时沿用稳定出线，下一帧仅追加新图片；过期后退回纯文本基线。
               // 两份基线都受逻辑历史核对与独立历史预算约束，不能通过保留前缀延长附件寿命。
               const layout = modelRequestEncoder.layout(compiled.request)
-              const sent = layout.messages.slice(0, layout.retainablePrefixLength)
               if (frame.retainFrames) {
+                const status = compiled.request.contextStatus
+                const journal = frame.journal
+                const complete = Boolean(
+                  journal?.append &&
+                    !protocolRepair &&
+                    status?.automaticHistory &&
+                    !status.overload &&
+                    !status.stall
+                )
+                const sent = complete
+                  ? layout.messages
+                  : layout.messages.slice(0, layout.retainablePrefixLength)
                 const transcript = {
+                  journal:
+                    journal && (complete || journal.inherited || journal.continued)
+                      ? {
+                          scope: journal.scope,
+                          observationScope: complete ? journal.observationScope : journal.inherited,
+                          complete,
+                        }
+                      : undefined,
                   logical: frame.logical,
                   sent,
                   positions: frame.positions,
@@ -682,7 +730,7 @@ export class ActLoop implements ActLoopApi {
                     protocol: prompt(
                       this.options.promptLanguage,
                       'frame.repair.retry',
-                      frame.request.protocol ?? '',
+                      frame.request.protocol || decoder.instructions,
                       message.slice(0, 4000)
                     ),
                   },
@@ -1023,13 +1071,37 @@ export class ActLoop implements ActLoopApi {
       const projected = await cycle.project(maxChars, maxImages)
       const phase = frames.phase?.() ?? { phase: 'work' as const, instructions: '', promptIds: [] }
       const logical = projected.history ?? []
-      const retained = retain ? this.retained(logical, projected.images) : undefined
+      const protocol = `${protocolInstructions}\n${phase.instructions}${completionRecovery}${reflection}`
+      const state = projected.appendState
+      const scope =
+        state?.scope &&
+        frames.fold &&
+        decoder.response?.type === 'tools' &&
+        phase.phase === 'work' &&
+        !reflection &&
+        !completionRecovery
+          ? JSON.stringify([
+              model.id,
+              decoder.response,
+              this.options.promptLanguage,
+              frames.mode,
+              protocol,
+              projected.segment?.id,
+              projected.segment?.revision,
+              state.scope,
+            ])
+          : undefined
+      const retained = retain
+        ? this.retained(logical, projected.images, scope, state?.observationScope)
+        : undefined
+      const continued = Boolean(retained?.journal?.complete && !state?.transient)
       const history = retained ? retained.history : projected.history
       const reconciled = await cycle.reconcile(
         projected.body,
         history ?? [],
         retained?.body,
-        signal
+        signal,
+        continued
       )
       const body = reconciled.body
       const request = framedRequest(
@@ -1052,8 +1124,9 @@ export class ActLoop implements ActLoopApi {
           outputTokens,
           cacheKey,
         },
-        `${protocolInstructions}\n${phase.instructions}${completionRecovery}${reflection}`,
-        this.options.promptLanguage
+        protocol,
+        this.options.promptLanguage,
+        continued
       )
       const compiled = await this.compiler.compileModelTurn(
         request,
@@ -1064,6 +1137,22 @@ export class ActLoop implements ActLoopApi {
       const layout = modelRequestEncoder.layout(compiled.request)
       return {
         publication: cycle,
+        journal:
+          scope && state
+            ? {
+                scope,
+                continued,
+                inherited: retained?.journal?.observationScope,
+                observationScope: state.observed
+                  ? state.observationScope
+                  : retained?.journal?.observationScope,
+                append:
+                  !state.transient &&
+                  (!state.observed || Boolean(state.observationScope)) &&
+                  !reconciled.dynamic?.exchanges?.length &&
+                  Boolean(reconciled.dynamic),
+              }
+            : undefined,
         segment: projected.segment,
         phase,
         request,
@@ -1236,10 +1325,13 @@ export class ActLoop implements ActLoopApi {
         return this.frame(signal, decoder, repair, attempt + 1)
       runway = this.planner.runway(current.compiled.estimate.tokens, window, current.retained)
     }
-    // 无可延续前缀时仍按剩余轮数规划；预算内的完整前缀继续沿用。
+    // 新提交首帧的增长种子不能单独触发回收；保留前缀和真实超窗仍走各自的容量检查。
+    const forecastEligible = () =>
+      !current.retained &&
+      current.compiled.estimate.tokens >= window * ContextPlanTuning.forecastFloor
     if (
       !repair.provider &&
-      (!fits(current) || (!current.retained && runway < this.policy.foldTurns)) &&
+      (!fits(current) || (forecastEligible() && runway < this.policy.foldTurns)) &&
       (await frames.retire?.(signal))
     ) {
       retain = false
@@ -1259,7 +1351,7 @@ export class ActLoop implements ActLoopApi {
     if (
       !folded &&
       !repair.provider &&
-      (!fits(current) || (!current.retained && !this.planner.thrashing()))
+      (!fits(current) || (forecastEligible() && !this.planner.thrashing()))
     ) {
       const reason = !fits(current)
         ? ('overflow' as const)
@@ -1418,7 +1510,13 @@ export class ActLoop implements ActLoopApi {
     return {
       frameRef: frameRef || undefined,
       promptIds: [
-        compiled.request.response.type === 'tools' ? 'frame.heading.tools' : 'frame.heading.text',
+        ...(current.journal?.continued
+          ? []
+          : [
+              compiled.request.response.type === 'tools'
+                ? 'frame.heading.tools'
+                : 'frame.heading.text',
+            ]),
         'context.status',
         ...(current.phase.promptIds ?? []),
         ...(completionRecovery ? ['frame.feedback.completion'] : []),
@@ -1438,6 +1536,7 @@ export class ActLoop implements ActLoopApi {
       positions: current.positions,
       retained: current.retained,
       retainFrames: current.publication.retainFrames,
+      journal: current.journal,
       retention: {
         limitTokens: retainedFrameLimit,
         historyTokens: retainedTokens,
@@ -1455,8 +1554,11 @@ export class ActLoop implements ActLoopApi {
    */
   private retained(
     logical: readonly ModelHistoryMessage[],
-    images: readonly ActImage[]
+    images: readonly ActImage[],
+    scope: Optional<string>,
+    observationScope: Optional<string>
   ): Optional<{
+    journal?: ActRequestTranscript['journal']
     history: readonly ModelHistoryMessage[]
     body: string
     images: readonly ActImage[]
@@ -1467,6 +1569,10 @@ export class ActLoop implements ActLoopApi {
     const transcript = [this.prefix.visualTranscript, this.prefix.transcript].find(
       (candidate) =>
         candidate &&
+        (!candidate.journal ||
+          (candidate.journal.scope === scope &&
+            (!candidate.journal.observationScope ||
+              candidate.journal.observationScope === observationScope))) &&
         logical.length >= candidate.logical.length &&
         candidate.logical.every(
           (message, index) => identity(message) === identity(logical[index]!)
@@ -1484,6 +1590,7 @@ export class ActLoop implements ActLoopApi {
       index === last || marked.has(index) ? { ...message, cacheBreakpoint: true } : message
     )
     return {
+      journal: transcript.journal,
       history: [...sent, ...logical.slice(transcript.logical.length)],
       body: transcript.body,
       images: remainingFrameImages(images, transcript.images)!,

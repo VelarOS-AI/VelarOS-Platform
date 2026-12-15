@@ -438,6 +438,13 @@ export const GovernedModules = [
   {
     directory: 'velaros',
     unit: 'images',
+    lazyImports: [
+      {
+        specifier: '@napi-rs/canvas',
+        file: 'images/impl/ImageOverview.ts',
+        reason: '仅多图上传首帧需要本地画布，缺少原生组件时保留原预览路径',
+      },
+    ],
     name: '@velaros-ai/velaros/images',
     design: 'docs/architecture/product-capabilities.md#images',
     contract: 'images/contract',
@@ -454,7 +461,7 @@ export const GovernedModules = [
     surfaceFile: 'images/impl/ImageOperations.ts',
     layers: [
       // 代码面 images 命名空间的 view，与本机看图端口，互不依赖
-      ['ImageOperations.ts', 'LocalImagePort.ts', 'ImageUpload.ts'],
+      ['ImageOperations.ts', 'LocalImagePort.ts', 'ImageUpload.ts', 'ImageOverview.ts'],
     ],
     invariants: 'images/spec/invariants.md',
     acceptance: 'images/spec/acceptance.test.ts',

@@ -7,7 +7,7 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { expect, test } from 'bun:test'
 
-import { createModelRuntimeComposition } from '../src/index.js'
+import { createAiSdkModelDriver, createModelRuntimeComposition } from '../src/index.js'
 import type { ChatProviderId } from '../src/types/model.js'
 
 const request: LanguageModelV3CallOptions = {
@@ -205,6 +205,91 @@ test('Anthropic changes an explicitly rejected adaptive format to the numeric bu
   expect(bodies[1]).toEqual(bodies[2])
   expect(bodies[1]?.messages).toEqual(bodies[0]?.messages)
 })
+
+test.each([
+  ['missing', {}, undefined, undefined],
+  ['only write', { prompt_tokens_details: { cache_write_tokens: 997 } }, undefined, 997],
+  [
+    'explicit zero wins',
+    {
+      prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 997 },
+      prompt_cache_hit_tokens: 810,
+    },
+    0,
+    997,
+  ],
+  [
+    'standard',
+    { prompt_tokens_details: { cached_tokens: 810, cache_write_tokens: 170 } },
+    810,
+    170,
+  ],
+  ['hit extension', { prompt_cache_hit_tokens: 810 }, 810, undefined],
+  ['input details', { input_tokens_details: { cached_tokens: 810 } }, 810, undefined],
+  ['gateway buckets', { cache_read_input_tokens: 810, cache_creation_input_tokens: 170 }, 810, 170],
+  ['invalid hit', { prompt_cache_hit_tokens: 1001 }, undefined, undefined],
+  [
+    'inconsistent write',
+    { prompt_tokens_details: { cached_tokens: 810, cache_write_tokens: 997 } },
+    810,
+    undefined,
+  ],
+] as const)(
+  'INV-17 streamed chat cache usage respects wire facts: %s',
+  async (_name, fields, read, write) => {
+    const composition = createModelRuntimeComposition({
+      fetch: async () => {
+        const counts = { prompt_tokens: 1000, completion_tokens: 3, total_tokens: 1003 }
+        const chunks = [
+          {
+            choices: [
+              { index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' },
+            ],
+            usage: { ...counts, prompt_tokens_details: { cached_tokens: 1 } },
+          },
+          { choices: [], usage: { ...counts, ...fields } },
+        ]
+        return new Response(
+          chunks
+            .map(
+              (chunk) =>
+                `data: ${JSON.stringify({ id: 'test', model: 'alias', created: 1, object: 'chat.completion.chunk', ...chunk })}\n\n`
+            )
+            .join('') + 'data: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } }
+        )
+      },
+    })
+    const model = composition.agentModelRuntime.createAgentProvider({
+      provider: 'openai-compatible-gateway',
+      baseURL: 'https://wire.invalid/v1',
+      apiKey: 'fixture',
+    })('alias')
+    const driver = createAiSdkModelDriver({
+      id: 'fixture',
+      model,
+      limits: { inputTokens: 30000, outputTokens: 1000, contextTokens: 32000 },
+    })
+    const events = []
+    for await (const event of driver.stream(
+      {
+        instructions: 'fixture',
+        materials: [],
+        mode: 'work',
+        response: { type: 'text' },
+        outputTokens: 100,
+      },
+      new AbortController().signal
+    ))
+      events.push(event)
+    expect(events.at(-1)?.type).toBe('finish')
+    const usages = events.filter((event) => event.type === 'usage')
+    expect(usages).toHaveLength(1)
+    expect(usages[0]).toMatchObject({ inputTokens: 1000, outputTokens: 3 })
+    expect(usages[0]?.cacheReadTokens).toBe(read)
+    expect(usages[0]?.cacheWriteTokens).toBe(write)
+  }
+)
 
 test('unsupported structured output keeps the same schema and switches to text once', async () => {
   const bodies: Record<string, unknown>[] = []

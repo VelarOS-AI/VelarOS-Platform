@@ -27,6 +27,8 @@ export const ContextPlanTuning = Object.freeze({
   growthSamples: 8,
   /** 还没有增长样本时，每轮增长按窗口的这个比例估计。 */
   growthSeed: 0.04,
+  /** 预测性退卡和封段的最低准入占用；不限制实际超窗、供应商拒绝和显式整理。 */
+  forecastFloor: 0.9,
   /** 字符密度取最近多少帧。 */
   densitySamples: 8,
   /** 已找到可发送的恢复投影后，最多本地试算几次较大正文。 */

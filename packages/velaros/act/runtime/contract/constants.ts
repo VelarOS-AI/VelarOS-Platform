@@ -65,7 +65,7 @@ export const ScriptProtocolLimits = Object.freeze({
   maxBlocks: 32,
   /** 后台脚本默认并发数。 */
   concurrency: 4,
-  /** 模型普通执行的返回窗口，超时后程序继续运行。 */
+  /** 并行事件的合并窗口。只有宿主显式设置时才启用普通执行的定时返回。 */
   yieldAfterMs: 30_000,
 })
 
@@ -81,6 +81,8 @@ export const ObservationReuseLimits = Object.freeze({
 
 /** observe 当前状态与显式历史片段的动态展示边界。 */
 export const ObservationLimits = Object.freeze({
+  /** 模型登记的持续观察最多占用的已接纳业务轮数。 */
+  leaseTurns: 6,
   /** 当前观察业务材料的默认 UTF-16 字符数。 */
   defaultChars: 2_048,
   /** 当前观察与显式历史材料合计的最大 UTF-16 字符数。 */

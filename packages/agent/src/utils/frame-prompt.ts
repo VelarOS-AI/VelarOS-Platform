@@ -26,19 +26,21 @@ export function remainingFrameImages(
 }
 
 /**
- * 稳定材料与本轮协议分别编码；协议和动态观察处于不保留的尾区，
- * 不随已接受的稳定帧进入下一轮缓存前缀。
+ * 稳定材料与本轮协议分别编码；增量帧可沿用已核对的原生工具协议。
  */
 export function framedRequest(
   request: ModelTurnRequest,
   frame: string,
-  promptLanguage?: 'en' | 'zh'
+  promptLanguage?: 'en' | 'zh',
+  reuseProtocol = false
 ): ModelTurnRequest {
   return {
     ...request,
     promptLanguage,
     compiledPrompt: modelRequestEncoder.encode({ ...request, promptLanguage }),
-    protocol: `${request.response.type === 'tools' ? prompt(promptLanguage, 'frame.heading.tools') : prompt(promptLanguage, 'frame.heading.text')}\n${frame}`,
+    protocol: reuseProtocol
+      ? ''
+      : `${request.response.type === 'tools' ? prompt(promptLanguage, 'frame.heading.tools') : prompt(promptLanguage, 'frame.heading.text')}\n${frame}`,
   }
 }
 

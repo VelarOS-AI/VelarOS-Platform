@@ -10,16 +10,34 @@ import {
   isUndefined,
 } from '@velaros-ai/core'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
+import type { CodeRunnerApi } from '@velaros-ai/script'
 
-import { ExecutionWaitLimits } from '../../system/contract/constants.js'
-import { ExecutionObservabilityLimits } from '../contract/constants.js'
-import type { NativeExecutionInput } from '../types/native-tools.js'
+import { ExecutionsModuleId, ExecutionWaitLimits } from '../../system/contract/constants.js'
+import { ExecutionObservabilityLimits, ObservationLimits } from '../contract/constants.js'
+import type { NativeExecutionControl, NativeExecutionInput } from '../types/native-tools.js'
 import type { ScriptProtocolRecord, ScriptProtocolSubmission } from '../types/program.js'
 import type { ScriptSubmission } from '../types/session.js'
 
 import { scriptInputCopy } from './program-context.js'
 import { type protocolConfig, protocolFailure } from './script-protocol.js'
 import { checkScriptSubmission } from './script-submission.js'
+
+/** 仅分发已校验的结构化控制，固定源码用于展示与归档。保留 Kernel 授权与回执，壁钟由调度器管理。 */
+export function controlRunner(control: NativeExecutionControl): CodeRunnerApi {
+  const { kind, ...input } = control
+  return {
+    environment: 'node',
+    async run(_request, dispatch, _log, signal) {
+      signal?.throwIfAborted()
+      const { value, error } = await dispatch(
+        { callId: 1, namespace: ExecutionsModuleId, operation: kind, input },
+        () => () => {}
+      )
+      signal?.throwIfAborted()
+      return error ? { ok: false, error, logs: [] } : { ok: true, value, logs: [] }
+    },
+  }
+}
 
 /** 两种传输共用声明绑定与预检，完整响应通过后才交给运行时。 */
 export function compileScriptRecords(
@@ -38,6 +56,7 @@ export function compileScriptRecords(
   }
   let observe: ScriptProtocolSubmission['observe']
   let plan: ScriptProtocolSubmission['plan']
+  let observationTurns: number | undefined
   let planOnly = false
   const executions: Array<ScriptProtocolSubmission['executions'][number]> = []
   for (const record of records.filter((record) => record.kind !== 'blobs')) {
@@ -45,6 +64,7 @@ export function compileScriptRecords(
     const options = !isEmpty(record.args) ? record.args[0] : {}
     if (!isPlainObject(options)) throw protocolFailure('程序选项必须是对象', record.line)
     const {
+      lease,
       async: background,
       retain,
       timeoutMs,
@@ -56,6 +76,25 @@ export function compileScriptRecords(
       plan: steps,
       ...fields
     } = options as Record<string, unknown>
+    if (!isUndefined(lease)) {
+      const turns =
+        lease === 'once'
+          ? 1
+          : isPlainObject(lease) && Object.keys(lease).length === 1
+            ? lease.turns
+            : undefined
+      if (
+        record.kind !== 'observe' ||
+        history ||
+        clear ||
+        typeof turns !== 'number' ||
+        !Number.isSafeInteger(turns) ||
+        turns < 1 ||
+        turns > ObservationLimits.leaseTurns
+      )
+        throw protocolFailure('观察租约无效', record.line)
+      observationTurns = turns
+    }
     if (!isUndefined(steps)) {
       if (record.kind !== 'execute' || !isUndefined(control) || !isUndefined(plan))
         throw protocolFailure('只允许为一次业务执行提交计划，执行控制不接受计划', record.line)
@@ -148,26 +187,37 @@ export function compileScriptRecords(
           record.line
         )
       }
-      const { kind, ...target } = checked.options!.control!
+      const command = checked.options!.control!
+      const { kind, ...target } = command
       const controlTimeout =
-        ExecutionObservabilityLimits.controlTimeoutMs +
-        (kind === 'wait' ? ExecutionWaitLimits.maxMs : 0)
-      const source = `import {executions} from 'velaros:system'; export default await executions.${kind}(${JSON.stringify(target)});`
+        command.kind === 'wait' && isUndefined(command.waitMs)
+          ? undefined
+          : ExecutionObservabilityLimits.controlTimeoutMs +
+            (kind === 'wait' ? ExecutionWaitLimits.maxMs : 0)
+      const title = { read: '读取执行状态', wait: '等待执行完成', stop: '停止指定执行' }[kind]
+      const source = `// ${title}\nimport {executions} from 'velaros:system'; export default await executions.${kind}(${JSON.stringify(target)});`
       const candidate = {
         execute: {
           source,
           retainTurns: retain ?? config.defaultRetain,
-          timeoutMs: timeoutMs ?? controlTimeout,
+          ...(isUndefined(timeoutMs) ? {} : { timeoutMs }),
         },
       }
       checkScriptSubmission(candidate)
       executions.push({
         program: {
           ...candidate.execute,
-          timeoutMs: Math.min(candidate.execute.timeoutMs as number, controlTimeout),
+          ...(isUndefined(controlTimeout)
+            ? {}
+            : {
+                timeoutMs: Math.min(
+                  (timeoutMs as number | undefined) ?? controlTimeout,
+                  controlTimeout
+                ),
+              }),
         },
         async: false,
-        control: kind === 'wait' ? 'wait' : true,
+        control: command,
       })
       continue
     }
@@ -247,5 +297,10 @@ export function compileScriptRecords(
   }
   if (planOnly && (!isEmpty(executions) || !isUndefined(observe)))
     throw protocolFailure('独立更新计划时只提交一个空源码声明')
-  return isUndefined(plan) ? { observe, executions } : { observe, executions, plan }
+  return {
+    observe,
+    executions,
+    ...(isUndefined(plan) ? {} : { plan }),
+    ...(observationTurns ? { observationTurns } : {}),
+  }
 }

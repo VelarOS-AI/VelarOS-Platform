@@ -27,7 +27,7 @@
     },
     "packages/agent": {
       "name": "@velaros-ai/agent",
-      "version": "11.0.0",
+      "version": "11.0.1",
       "dependencies": {
         "@velaros-ai/context": "workspace:*",
         "@velaros-ai/core": "workspace:*",
@@ -85,7 +85,7 @@
     },
     "packages/model": {
       "name": "@velaros-ai/model",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "dependencies": {
         "@ai-sdk/anthropic": "^3.0.71",
         "@ai-sdk/google": "^3.0.64",
@@ -104,7 +104,7 @@
     },
     "packages/script": {
       "name": "@velaros-ai/script",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "dependencies": {
         "@velaros-ai/core": "workspace:*",
         "@velaros-ai/kernel": "workspace:*",
@@ -120,7 +120,7 @@
     },
     "packages/velaros": {
       "name": "@velaros-ai/velaros",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "dependencies": {
         "@codemirror/lang-python": "^6.2.1",
         "@modelcontextprotocol/sdk": "^1.31.0",
