@@ -70,6 +70,15 @@ export interface CapabilityModuleOptions<T extends object> {
 /** 宿主只选择实例资源，公共机制由 Velaros 统一装配。 */
 /** 任务事实与只读证据源的配置，宿主装配领域只读源。 */
 export interface VelarosContextOptions {
+  /** 宿主提供多图总览；未挂载时按原有预览预算分批交付。 */
+  readonly imageOverview?: {
+    /** 按序读取预览，合成编号 JPEG 的 base64；无法合成返回 null。 */
+    render(
+      count: number,
+      read: (index: number) => Promise<string>,
+      signal: AbortSignal
+    ): Promise<string | null>
+  }
   /** 领域拥有的纯快照目录；逐轮真实捕获，只复用相同完整值的固定派生。宿主显式装配。 */
   readonly snapshots?: readonly SnapshotObservationProvider[]
   /** 仅对宿主预登记、完整覆盖依赖的观察启用可靠代次复用；省略时每个业务轮实际采集。 */

@@ -629,7 +629,8 @@ export class RuntimeSession implements VelarosSession {
           return script.dependencies(program)
         },
       },
-      this.promptLanguage
+      this.promptLanguage,
+      dependencies.contextOptions?.imageOverview
     )
     this.executionProgress = new ExecutionProgress(this.programs, (error) => {
       this.backgroundFailure = error

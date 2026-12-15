@@ -157,7 +157,12 @@ test('a 200-image upload delivers one numbered overview and recalls image 200 by
       attachImage: (image) => call.attach({ type: 'image-data', ...image }),
     }),
   })
-  const runtime = await createTestRuntime({ storage, model, modules: [module] })
+  const runtime = await createTestRuntime({
+    storage,
+    model,
+    context: { imageOverview },
+    modules: [module],
+  })
   t.after(async () => {
     await runtime.close()
     await rm(root, { recursive: true, force: true })

@@ -37,7 +37,6 @@ import {
   type ScriptOutputSummary,
 } from '@velaros-ai/script'
 
-import { imageOverview } from '../../../images/local.js'
 import { ScriptLeaseLimits } from '../../system/contract/constants.js'
 import type { ProgramCatalogPort } from '../../system/contract/requires.js'
 import type { ResultReleased, ResultRetained } from '../../system/types/memory.js'
@@ -50,7 +49,7 @@ import type {
 } from '../../system/types/programs.js'
 import { ObservationLimits } from '../contract/constants.js'
 import { retireObservation } from '../utils/snapshot-observation.js'
-import type { ProgramCatalogValidator } from '../contract/requires.js'
+import type { ProgramCatalogValidator, VelarosContextOptions } from '../contract/requires.js'
 import type { ExecutionOutputState } from '../types/execution-output.js'
 import type { MemoryReadDelivery } from '../types/memory.js'
 import type {
@@ -248,7 +247,8 @@ export class ProgramContext implements ProgramContextApi {
     private readonly context: ContextRuntime,
     private readonly storage: ContextStorage,
     private readonly catalogValidator?: ProgramCatalogValidator,
-    private readonly promptLanguage?: 'en' | 'zh'
+    private readonly promptLanguage?: 'en' | 'zh',
+    private readonly imageOverview?: VelarosContextOptions['imageOverview']
   ) {}
 
   private async catalogPublish(
@@ -1686,12 +1686,12 @@ export class ProgramContext implements ProgramContextApi {
         if (!body) throw new AppError('NOT_FOUND', '用户图片记录缺失')
         return (JSON.parse(body) as UserImageArchive).image
       }
-      if (batch && uploads.length > 1) {
+      if (batch && uploads.length > 1 && this.imageOverview) {
         const batchId = batch.ref.id
         if (this.overview?.batchId !== batchId) {
           let data: string | null = null
           try {
-            data = await imageOverview.render(
+            data = await this.imageOverview.render(
               uploads.length,
               async (index) => (await readPreview(index)).data,
               signal
