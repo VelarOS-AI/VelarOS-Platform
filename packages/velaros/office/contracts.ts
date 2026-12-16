@@ -8,7 +8,6 @@
 export * from './contract/constants.js'
 export {
   VelarMarkitdownModule,
-  VelarOfficeDocumentsModule,
   VelarOfficeModule,
 } from './contract/surface.js'
 export type * from './types/office.js'

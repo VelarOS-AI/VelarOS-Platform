@@ -62,13 +62,7 @@ export const CodeSurfaces = [
     interfaces: ['MemoryOperationsApi'],
     templates: 'template.js',
   },
-  {
-    namespace: 'office-documents',
-    directory: 'velaros',
-    unit: 'office',
-    interfaces: ['OfficeOperationsDocumentsApi'],
-    templates: 'documents-template.js',
-  },
+
   {
     namespace: 'markitdown',
     directory: 'velaros',
