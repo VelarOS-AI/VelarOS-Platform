@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
 
+import type { MergedFileChange } from '../utils/commit-file-merge.js'
 import { mergeCommitFile } from '../utils/commit-file-merge.js'
 
-const empty = () => ({
-  status: 'modified' as const,
+const empty = (): MergedFileChange => ({
+  status: 'modified',
   additions: 0,
   deletions: 0,
   patchOmitted: false,
