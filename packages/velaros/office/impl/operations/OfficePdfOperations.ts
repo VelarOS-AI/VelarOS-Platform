@@ -78,10 +78,15 @@ export class OfficePdfOperations implements OfficePdfOperationsApi {
   ): Promise<OfficePdfText> {
     ctx.abortSignal.throwIfAborted()
     const path = await this.workspace.resolveInput(ctx, input.inputPath, ['.pdf'])
+    // 一次读的页数超过上限时静默收窄：模型给的页数多不报错，读到的页由 hasMore 继续。
+    const pages = input.pages?.slice(0, OfficePdfLimits.readPages)
+    const maxPages = input.pages
+      ? undefined
+      : Math.min(input.maxPages ?? OfficePdfLimits.defaultReadPages, OfficePdfLimits.readPages)
     const extracted = await this.pdfjs.extractTextPages(path, {
       signal: ctx.abortSignal,
-      pages: input.pages,
-      maxPages: input.pages ? undefined : (input.maxPages ?? OfficePdfLimits.defaultReadPages),
+      pages,
+      maxPages,
     })
     return {
       path,

@@ -69,7 +69,7 @@ export interface OfficeSpreadsheetInput {
 
 /**
  * @AgentView
- * 读 PDF 的可选择文本：inputPath 是 .pdf。pages 指定页码（从 1 起，最多 100 个），maxPages 从第一页起读几页（最多 100）；
+ * 读 PDF 的可选择文本：inputPath 是 .pdf。pages 指定页码（从 1 起），maxPages 从第一页起读几页，都不给就读前 20 页；一次读的页数超过上限时只读上限内的页，不报错，剩下的按 hasMore 用 pages 接着读；
  * 两样只能给一样，都不给就读前 20 页。扫描件或图片型 PDF 读不出文字（这里不做 OCR）。
  */
 export interface OfficeReadPdfInput {
@@ -119,7 +119,7 @@ export interface OfficeEditPdfInput {
 
 /**
  * @AgentView
- * 预览 Office 文档：inputPath 是 .docx、.doc、.pptx 或 .xlsx（.doc 要本机装了 LibreOffice）。maxItems 是大纲、幻灯片、工作表最多列几条（缺省 80，最多 200）。
+ * 预览 Office 文档：inputPath 是 .docx、.doc、.pptx 或 .xlsx（.doc 要本机装了 LibreOffice）。maxItems 是大纲、幻灯片、工作表最多列几条（缺省 80），给得比上限大时按上限返回，summary 仍是整份计数。
  * 要预览文件就给 outputPath：.html 写净化过的 HTML 页（没写扩展名就是它），.png 写一张预览图；已在时要 overwrite: true。
  * autoRefresh: true 才往 HTML 里加定时刷新的脚本。
  */

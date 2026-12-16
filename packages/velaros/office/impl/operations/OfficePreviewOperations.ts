@@ -8,7 +8,7 @@ import { extname } from 'node:path'
 
 import { toNullable } from '@velaros-ai/core'
 
-import { OfficeErrorCodes } from '../../contract/constants.js'
+import { OfficeErrorCodes, OfficePreviewLimits } from '../../contract/constants.js'
 import type { OfficeOperationContext } from '../../contract/requires.js'
 import type {
   NormalizedWordInput,
@@ -60,10 +60,11 @@ export class OfficePreviewOperations implements OfficePreviewOperationsApi {
     const normalized = await this.normalizeInput(ctx, inputPath)
 
     try {
+      // 条目数超过上限时静默收窄；summary 仍是整份计数，不受影响。
       const parsed = await this.renderer.parsePreview(
         normalized.path,
         normalized.kind,
-        input.maxItems ?? OfficeTuning.preview.items
+        Math.min(input.maxItems ?? OfficeTuning.preview.items, OfficePreviewLimits.maxItems)
       )
       const html = this.renderer.buildPreviewHtml({
         parsed,

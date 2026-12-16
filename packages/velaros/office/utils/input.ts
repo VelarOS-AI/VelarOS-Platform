@@ -7,12 +7,7 @@ import { z } from 'zod'
 
 import { isNonBlankString, isPresent } from '@velaros-ai/core'
 
-import {
-  OfficeInputLimits,
-  OfficeMarkdownLimits,
-  OfficePdfLimits,
-  OfficePreviewLimits,
-} from '../contract/constants.js'
+import { OfficeInputLimits, OfficeMarkdownLimits, OfficePdfLimits } from '../contract/constants.js'
 import type {
   OfficeEditPdfInput,
   OfficeLatexInput,
@@ -286,8 +281,8 @@ const spreadsheetInputSchema = z
 const readPdfInputSchema = z
   .strictObject({
     inputPath: pathSchema,
-    pages: z.array(pageNumberSchema).min(1).max(OfficePdfLimits.readPages).optional(),
-    maxPages: z.number().int().min(1).max(OfficePdfLimits.readPages).optional(),
+    pages: z.array(pageNumberSchema).min(1).optional(),
+    maxPages: z.number().int().min(1).optional(),
   })
   .refine((input) => !(isPresent(input.pages) && isPresent(input.maxPages)), {
     path: ['pages'],
@@ -350,7 +345,7 @@ const editPdfInputSchema = z.strictObject({
 
 const previewInputSchema = z.strictObject({
   inputPath: pathSchema,
-  maxItems: z.number().int().min(1).max(OfficePreviewLimits.maxItems).optional(),
+  maxItems: z.number().int().min(1).optional(),
   outputPath: pathSchema.optional(),
   overwrite: z.boolean().optional(),
   autoRefresh: z.boolean().optional(),
