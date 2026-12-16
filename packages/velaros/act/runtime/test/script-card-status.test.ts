@@ -12,9 +12,12 @@ test('a settled summary wins over the calls', () => {
 })
 
 test('an unknown summary falls back to the failures first', () => {
-  expect(scriptCardStatus({ status: 'unknown', failure: { code: 'SCRIPT_CHECK', message: 'x', line: 1 } }, [])).toBe(
-    'failed'
-  )
+  expect(
+    scriptCardStatus(
+      { status: 'unknown', failure: { code: 'SCRIPT_CHECK', message: 'x', line: 1 } },
+      []
+    )
+  ).toBe('failed')
   expect(scriptCardStatus({ status: 'unknown', failure: null }, [call('failed')])).toBe('failed')
 })
 
