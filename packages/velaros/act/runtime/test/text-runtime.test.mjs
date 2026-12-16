@@ -201,6 +201,237 @@ test('INV-14 opaque blobs and host input arrive unchanged and frozen inside the 
   assert.match(f.frames[1].results[0].text, /result.txt/)
 })
 
+test('preflight fixes a literal log once and records both immutable sources', async (t) => {
+  const source = '// sample\nconsole.log([1,2]))'
+  const f = await fixture(t, async function* (request, state) {
+    if (state.calls === 1) {
+      yield { type: 'text', text: block(request, 'execute', source) }
+      yield finish
+    } else yield* done(request)
+  })
+  assertDone(await collect(f))
+  const page = await f.runtime.trace('s', { fullContent: true })
+  const [result] = page.turns[0].executions
+  assert.equal(result.status, 'succeeded', JSON.stringify(result.failure))
+  assert.equal(result.source, source.slice(0, -1))
+  const original = result.preflight.applied.originalRef
+  assert.equal(
+    JSON.parse((await f.session.context.read({ sessionId: 's', id: original })).text).source,
+    source
+  )
+  assert.equal(page.accounting.programs.initialSyntaxErrorRate, 1)
+  assert.equal(page.accounting.programs.localRepairSuccessRate, 1)
+  assert.equal(page.accounting.programs.repairTokens, 0)
+  assert.equal(page.accounting.programs.visibleFailureRate, 0)
+})
+
+test('preflight requires confirmation for calls and accepts draft edits with a known repair cost', async (t) => {
+  const source = "import {write} from 'test:ops';await write('once'))"
+  const f = await fixture(t, async function* (request, state) {
+    if (state.calls === 1) {
+      yield { type: 'text', text: block(request, 'execute', source) }
+      yield finish
+    } else if (state.calls === 2) {
+      assert.deepEqual(state.writes, [])
+      const receipt = JSON.parse(state.frames[1].results[0].text)
+      const [failed] = receipt.executions
+      assert.equal(failed.suggestedEdits.length, 1)
+      const { programFailure } = await import('../../../dist/act/runtime/utils/program-context.js')
+      const summary = programFailure({
+        executions: [{ status: 'rejected', code: 'CANCELLED' }, failed],
+      })
+      assert.equal(summary.draftRef, failed.draftRef)
+      assert.deepEqual(summary.suggestedEdits, failed.suggestedEdits)
+      const edit = { sourceRef: failed.draftRef, edits: failed.suggestedEdits }
+      yield { type: 'text', text: block(request, `execute(${JSON.stringify(edit)})`) }
+      yield { type: 'usage', inputTokens: 80, outputTokens: 20 }
+      yield finish
+    } else yield* done(request)
+  })
+  assertDone(await collect(f))
+  assert.deepEqual(f.writes, ['once'])
+  const page = await f.runtime.trace('s', { fullContent: true })
+  assert.equal(
+    page.turns[1].executions[0].preflight.retryOf,
+    page.turns[0].executions[0].preflight.draftRef
+  )
+  assert.deepEqual(page.accounting.programs, {
+    initial: 1,
+    syntaxErrors: 1,
+    initialSyntaxErrorRate: 1,
+    automatic: 0,
+    retries: 1,
+    localRepairSuccessRate: 1,
+    repairTokens: 100,
+    visible: 1,
+    failures: 0,
+    visibleFailureRate: 0,
+  })
+})
+
+test('repair accounting handles missing and mixed usage, runtime failures remain visible', async () => {
+  const { programAccounting } = await import('../../../dist/act/runtime/utils/trace-accounting.js')
+  const retry = {
+    status: 'failed',
+    preflight: { retryOf: 'd', syntaxError: false },
+    failure: { code: 'PROGRAM_ERROR' },
+  }
+  const turn = {
+    runId: 'r',
+    executions: [retry],
+    observation: { registration: null },
+    modelAccounting: { usage: { inputTokens: null, outputTokens: null } },
+  }
+  const unknown = programAccounting([turn])
+  assert.equal(unknown.repairTokens, null)
+  assert.equal(unknown.initialSyntaxErrorRate, null)
+  assert.equal(unknown.visibleFailureRate, 1)
+  assert.equal(unknown.localRepairSuccessRate, 1)
+  const mixed = {
+    ...turn,
+    executions: [retry, { status: 'succeeded', preflight: { syntaxError: false } }],
+    modelAccounting: { usage: { inputTokens: 5, outputTokens: 3 } },
+  }
+  assert.equal(programAccounting([mixed]).repairTokens, null)
+  assert.equal(programAccounting([mixed]).visibleFailureRate, 0.5)
+  assert.equal(programAccounting([]).localRepairSuccessRate, null)
+})
+
+test('ambiguous repair blocks the batch and leaves the failed draft available', async (t) => {
+  const f = await fixture(t, async function* (request, state) {
+    if (state.calls === 1) {
+      yield {
+        type: 'text',
+        text:
+          block(request, 'execute', write) +
+          block(request, 'execute', 'console.log(42))') +
+          block(request, 'execute', 'send(format(a,b)'),
+      }
+      yield finish
+    } else yield* done(request)
+  })
+  assertDone(await collect(f))
+  assert.deepEqual(f.writes, [])
+  const receipt = JSON.parse(f.frames[1].results[0].text)
+  assert.equal(receipt.executed, false)
+  assert.equal(receipt.executions[1].code, 'SCRIPT_CHECK')
+  assert(!receipt.executions[1].preflight.applied)
+  assert.equal(receipt.executions[1].suggestedEdits.length, 1)
+  assert(receipt.executions[2].draftRef)
+  assert(!receipt.executions[2].suggestedEdits)
+})
+
+// 六个历史失败的脱敏最小复现：只解析，不执行脚本内的文件编辑或部署命令。
+test('repair candidates reproduce historical edits or defer ambiguous intent', async () => {
+  const { createKernelScriptSession } = await import('@velaros-ai/script')
+  const { proposeRepair } = await import('../../../dist/act/runtime/utils/program-repair.js')
+  const script = createKernelScriptSession({
+    runner: { environment: 'node' },
+    runtime: { list: () => ({ items: [], nextOffset: null }) },
+    sessionId: 'offline',
+    executionId: 'dry',
+    allowedModules: [],
+    packages: [],
+    mode: 'execute',
+  })
+  const prefix = "import {project} from 'velaros:dev'; const p=project('example'); await p.edit(["
+  const edits = "{path:'a',oldText:'first','one'},{path:'a',oldText:'second','two'}])"
+  const fixtures = [
+    [
+      prefix + edits,
+      prefix + edits.replace("'one'", "newText:'one'").replace("'two'", "newText:'two'"),
+    ],
+    ['console.log(lines.filter(l=>l.includes(1)))}', 'console.log(lines.filter(l=>l.includes(1)))'],
+    ["edits.push({path:'a'}])", "edits.push({path:'a'})"],
+    ["const edit={[...[]+'tests/'+p]:[]}", undefined],
+    ['console.log({items:xs.map(x=>x?1:0})', 'console.log({items:xs.map(x=>x?1:0)})'],
+    ['const cmd=`"${compose[@]}" ps`', 'const cmd=`"\\${compose[@]}" ps`'],
+  ]
+  for (const [source, expected] of fixtures) {
+    const check = script.check({ source })
+    assert(!check.ok)
+    const candidate = proposeRepair({ source }, check.diagnostics, script)
+    assert.equal(candidate?.program.source, expected, source)
+    assert(!candidate?.automatic)
+  }
+})
+
+test('nested language: shell interpolation is not a JS binding, actual variables and raw strings remain intact', async () => {
+  const { checkModelProgram } = await import('../../../dist/act/runtime/utils/program-checks.js')
+  const { diagnosticContext } = await import('../../../dist/act/runtime/utils/program-repair.js')
+  const source = 'const text=`echo ${PIPESTATUS[0]}`'
+  assert.match(checkModelProgram({ source }).message, /blobs.script/)
+  for (const code of [
+    'const PIPESTATUS=[42];' + source,
+    'const text=`echo \\${PIPESTATUS[0]}`',
+    "const text='echo ${PIPESTATUS[0]}'",
+    'const text=`${Math.PI}`',
+  ])
+    assert(!checkModelProgram({ source: code }))
+  const long = ' '.repeat(900) + 'const cmd=`echo ${compose[@]}`'
+  const item = diagnosticContext(long, {
+    code: 1109,
+    line: 1,
+    column: long.indexOf('@') + 1,
+    message: 'Expression expected.',
+  })
+  assert.match(item.message, /blobs.script/)
+  assert.match(item.frame, /compose\[@\].*\n.*\^/)
+  assert(item.frame.length <= 240)
+})
+
+test('raw payloads survive shell Python SQL and JS nesting without evaluating the inner languages', async (t) => {
+  const body = [
+    'echo "${compose[@]}" ${PIPESTATUS[0]}',
+    'print(r"a\\b\\d+")',
+    'SELECT `type` FROM `events`',
+    'const x = `${notJS}`',
+  ].join('\n')
+  const f = await fixture(t, async function* (request, state) {
+    if (state.calls === 1) {
+      yield {
+        type: 'text',
+        text:
+          block(request, 'blobs("script")', body) +
+          block(
+            request,
+            'execute',
+            "import {blobs} from 'velaros:program';import {write} from 'test:ops';await write(blobs.script)"
+          ),
+      }
+      yield finish
+    } else yield* done(request)
+  })
+  assertDone(await collect(f))
+  assert.deepEqual(f.writes, [body])
+})
+
+test('static checks reject unbound calls and invalid structured batches before execution', async () => {
+  const { checkModelProgram } = await import('../../../dist/act/runtime/utils/program-checks.js')
+  const source =
+    "import {project} from 'velaros:dev';import {input} from 'velaros:program';const p=project('demo');await p.edit(input.edits)"
+  const valid = { path: 'a', oldText: 'x', newText: '' }
+  assert.match(
+    checkModelProgram({ source, input: { edits: [valid, { path: 'b', oldText: 'x' }] } }).message,
+    /edits\[1\].*newText/
+  )
+  assert(
+    !checkModelProgram({
+      source,
+      input: { edits: [valid, { path: 'b', before: null, after: 'ok' }] },
+    })
+  )
+  assert(!checkModelProgram({ source: 'const p={edit(){}};await p.edit(input.edits)' }))
+  assert.match(checkModelProgram({ source: 'await wait(1)' }).message, /wait/)
+  assert(!checkModelProgram({ source: 'await wait(1);function wait(){}' }))
+  assert(!checkModelProgram({ source: "import {read} from 'test:ops'; await read()" }))
+  assert.match(
+    checkModelProgram({ source: "import {blobs} from 'velaros:program';blobs.missing.trim()" })
+      .message,
+    /缺少原文绑定/
+  )
+})
+
 test('whole-response preflight rejects later invalid code without executing an earlier valid block', async (t) => {
   const f = await fixture(t, async function* (request, f) {
     if (f.calls === 1) {

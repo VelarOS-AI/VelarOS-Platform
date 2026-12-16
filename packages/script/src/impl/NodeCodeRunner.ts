@@ -40,6 +40,7 @@ import {
   nodeCapabilityClient,
   nodeCapabilityDocumentation,
 } from '../utils/node-client.js'
+import { explainDevFailure } from '../utils/diagnostics.js'
 import { nodeProgramSource } from '../utils/node-program.js'
 import { createOutputCollector, validateOutputOptions } from '../utils/output-capture.js'
 import { describeChildExit, readChildProcessDiagnostic } from '../utils/process-error.js'
@@ -357,7 +358,11 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               if (isPlainObject(input.error))
                 programError = {
                   code: String(input.error.code),
-                  message: String(input.error.message),
+                  message: explainDevFailure(
+                    request.source,
+                    String(input.error.message),
+                    input.error.line
+                  ),
                   line: optionalWhen(
                     Number.isSafeInteger(input.error.line),
                     Number(input.error.line)

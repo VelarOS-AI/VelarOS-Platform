@@ -405,6 +405,12 @@ if (githubRelease) {
   )
 }
 
+// VELAROS_RELEASE_OUT_DIR：把已验明的 tarball 另存一份到本地目录，供宿主用 file: 安装做跨仓验证。
+// 用环境变量而不是新参数，避免改动发布参数合同；只在验明之后复制，不跳过任何校验。
+const outDirectory = process.env.VELAROS_RELEASE_OUT_DIR
+  ? path.resolve(root, process.env.VELAROS_RELEASE_OUT_DIR)
+  : undefined
+
 for (const item of selected) {
   const packDirectory = await mkdtemp(path.join(tmpdir(), 'velaros-release-pack-'))
   try {
@@ -442,6 +448,12 @@ for (const item of selected) {
     // 这道门检查真正将要发布的 tarball，防止有人绕过 bun 的 workspace 重写或换回目录发布，
     // 造出 registry 接受、消费者却因 EUNSUPPORTEDPROTOCOL 无法安装的永久坏版本。
     assertRegistryManifest(item, tarballPath, workspaceVersions)
+    if (outDirectory) {
+      await mkdir(outDirectory, { recursive: true })
+      const savedName = `${item.manifest.name.replace('@', '').replace('/', '-')}-${item.manifest.version}.tgz`
+      await copyFile(tarballPath, path.join(outDirectory, savedName))
+      console.info(`saved ${path.join(outDirectory, savedName)}`)
+    }
     if (
       item.manifest.files?.includes('dist') &&
       !tarballEntries.some((entry) => entry.startsWith('package/dist/'))

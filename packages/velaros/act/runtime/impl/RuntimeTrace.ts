@@ -42,7 +42,7 @@ import {
   executionOutcome,
   executionProcessOutput,
 } from '../utils/execution-outcome.js'
-import { modelAccounting } from '../utils/trace-accounting.js'
+import { modelAccounting, programAccounting } from '../utils/trace-accounting.js'
 import {
   childAnswerText,
   summarizeInvocation,
@@ -202,6 +202,7 @@ export class RuntimeTrace implements RuntimeTraceApi {
       turns,
       sessionActivity,
       accounting: {
+        programs: programAccounting(turns),
         modelRequests: {
           known: turns.filter((turn) => turn.modelAccounting.usage.coverage === 'known').length,
           unknown: turns.filter((turn) => turn.modelAccounting.usage.coverage === 'unknown').length,
@@ -413,6 +414,8 @@ export class RuntimeTrace implements RuntimeTraceApi {
     const executions = new Set<string>()
     // 本回合响应派发的一次性执行，按声明顺序；取每次派发的最后一份控制回执
     const dispatched: Array<ScriptControlReceipt | ScriptExecutionReceipt> = []
+    // 终态回执只包含执行结果；预检信息取同一执行身份最初的控制回执。
+    const preflights = new Map<string, ActExecutionSummary['preflight']>()
     // 本回合响应登记的观察，同样取最后一份控制回执
     let registered: Optional<ScriptControlReceipt>
     // 喂进本回合请求的那次观察运行
@@ -456,6 +459,8 @@ export class RuntimeTrace implements RuntimeTraceApi {
         }
         for (const item of [receipt.observe, receipt.execute, ...(receipt.executions ?? [])])
           if (item) {
+            if ('preflight' in item && item.preflight && item.executionId)
+              preflights.set(item.executionId, { ...item.preflight, draftRef: item.draftRef })
             select(byRef(item.sourceRef))
             select(byRef(item.parentRef))
             select(byRef('draftRef' in item ? item.draftRef : undefined))
@@ -739,6 +744,7 @@ export class RuntimeTrace implements RuntimeTraceApi {
       )
       remaining -= processOutput?.length ?? 0
       summaries.push({
+        preflight: preflights.get(item.executionId),
         executionId: item.executionId,
         position,
         ...outcome,

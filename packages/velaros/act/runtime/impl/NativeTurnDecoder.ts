@@ -99,10 +99,15 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
                 : NativeExecutionSchema,
       })),
     }
+    // 文字答复与工具执行是并行的两条路：只写“直接回复文字”会让模型以为本轮不能执行。
+    const actionNames = this.config.allowed
+      .map((kind) => name(kind))
+      .filter((tool) => tool !== name('done'))
+      .join(', ')
     this.instructions = [
       this.config.allowed.includes('done')
         ? allowPlainReply
-          ? prompt(promptLanguage, 'protocol.native-tools.plain', name('done'))
+          ? prompt(promptLanguage, 'protocol.native-tools.plain', name('done'), actionNames)
           : prompt(promptLanguage, 'protocol.native-tools.finish', name('done'))
         : '',
       !isEmpty(Object.keys(this.inputs))

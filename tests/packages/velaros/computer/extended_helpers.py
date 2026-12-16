@@ -61,6 +61,100 @@ class DesktopBackend:
     def set_value(self, element, value): self.values.append((element, value))
 
 
+class BackgroundAdapters(unittest.TestCase):
+    def setUp(self):
+        from computer_atspi import AtSpi, ROOT, ACTION, COMPONENT, EDITABLE
+        self.app = (":1.2", "/app")
+        self.win = (":1.2", "/window")
+        self.node = (":1.2", "/button")
+        self.info = {"processId": 21, "title": "Target", "bounds": dict(x=-40, y=20, width=500, height=400)}
+        self.children = {ROOT: [self.app], self.app: [self.win], self.win: [self.node], self.node: []}
+        self.parent = self.win
+        self.pid = 21
+        self.flags = 1 << 8 | 1 << 7
+        self.actions = [("menu", "", ""), ("click", "", "")]
+        self.sent = []
+
+        def call(ref, interface, method, signature=None, body=()):
+            if method == "GetChildren": return self.children[ref]
+            if method == "GetConnectionUnixProcessID": return self.pid
+            if method == "Get":
+                if body == (ACTION, "NActions"): return "i", len(self.actions)
+                if body[1] == "Parent": return "(so)", self.parent
+                return "s", "Target" if ref == self.win else "Save"
+            if method == "GetExtents": return (-40, 20, 500, 400)
+            if method == "GetInterfaces": return [ACTION, COMPONENT, EDITABLE]
+            if method == "GetState": return [self.flags, 0]
+            if method == "GetRoleName": return "push button"
+            if method == "GetName": return self.actions[body[0]][0]
+            if method in ("DoAction", "SetTextContents"):
+                self.sent.append((ref, method, body))
+                return True
+            self.fail((interface, method))
+
+        self.api = AtSpi(call)
+
+    def test_linux_background_actions_are_object_bound(self):
+        root = self.api.root(self.info)
+        button, = self.api.children(root)
+        self.assertEqual(self.api.describe_element(button)["name"], "Save")
+        self.api.invoke(button)
+        self.api.set_value(button, "测试")
+        self.assertEqual(self.sent, [(self.node, "DoAction", (1,)), (self.node, "SetTextContents", ("测试",))])
+        self.parent = (":1.2", "/other")
+        with self.assertRaises(ComputerHelperError): self.api.invoke(button)
+        self.parent = self.win
+        self.flags = 1 << 8
+        with self.assertRaises(ComputerHelperError): self.api.set_value(button, "blocked")
+        self.actions.append(("press", "", ""))
+        with self.assertRaises(ComputerHelperError): self.api.invoke(button)
+        self.pid = 99
+        with self.assertRaises(ComputerHelperError): self.api.invoke(button)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_linux_binding_fails_closed(self):
+        root = self.api.root(self.info)
+        self.children[self.win] = [(":1.3", "/foreign")]
+        with self.assertRaises(ComputerHelperError): self.api.children(root)
+        self.children[self.app].append(self.win)
+        with self.assertRaises(ComputerHelperError): self.api.root(self.info)
+        self.children[self.app].pop()
+        for wrong in ({"processId": 10}, {"title": "Other"}, {"bounds": {}}):
+            with self.assertRaises(ComputerHelperError): self.api.root({**self.info, **wrong})
+        self.assertFalse(self.sent)
+
+    def test_x11_missing_bus_and_wayland(self):
+        from computer_x11 import X11Desktop
+        with patch.dict(os.environ, {"DISPLAY": ":1", "WAYLAND_DISPLAY": "wayland-0"}):
+            with self.assertRaises(ComputerHelperError): X11Desktop()
+        with patch.dict(os.environ, {"DISPLAY": ":1"}, clear=True), patch.dict(sys.modules, {
+            "Xlib.display": types.SimpleNamespace(Display=object)
+        }), patch("computer_atspi.AtSpi.connect", side_effect=TimeoutError):
+            desktop = X11Desktop()
+            self.assertFalse(desktop.supports_tree)
+            with self.assertRaisesRegex(ComputerHelperError, "AT-SPI"): desktop.root(None)
+            host = ComputerDesktop(ScreenSnapshotRegistry(), lambda: DISPLAY, InputBackend, str)
+            host.desktop = desktop
+            result = host.capabilities({})
+            self.assertTrue(result["windows"])
+            self.assertFalse(result["uiTree"])
+            self.assertIn("AT-SPI", result["limitations"][0])
+
+    def test_windows_background_uses_invoke_and_value_not_input(self):
+        from computer_windows import WindowsDesktop
+        desktop = WindowsDesktop.__new__(WindowsDesktop)
+        element = types.SimpleNamespace(is_enabled=lambda: True,
+            iface_invoke=types.SimpleNamespace(Invoke=lambda: self.sent.append("invoke")),
+            iface_value=types.SimpleNamespace(CurrentIsReadOnly=False, SetValue=self.sent.append))
+        desktop.invoke(element)
+        desktop.set_value(element, "测试")
+        element.iface_value.CurrentIsReadOnly = True
+        with self.assertRaises(ComputerHelperError): desktop.set_value(element, "ignored")
+        element.is_enabled = lambda: False
+        with self.assertRaises(ComputerHelperError): desktop.invoke(element)
+        self.assertEqual(self.sent, ["invoke", "测试"])
+
+
 class Helpers(unittest.TestCase):
     def setUp(self):
         self.backend = InputBackend()

@@ -104,21 +104,42 @@ export function programFailure(value: unknown) {
     result?: { failed?: unknown }
     error?: unknown
   }
-  const rejected = [receipt.observe, receipt.execute, ...(receipt.executions ?? [])].find(
+  // 同批前一段可能只是被取消；优先交付带草稿的真实检查失败。
+  const failures = [receipt.observe, receipt.execute, ...(receipt.executions ?? [])].filter(
     (item) => isObject(item) && Reflect.get(item, 'status') === 'rejected'
   )
+  const rejected =
+    failures.find((item) => isObject(item) && Reflect.get(item, 'draftRef')) ??
+    failures.find((item) => isObject(item) && Reflect.get(item, 'code') !== 'CANCELLED') ??
+    failures[0]
   const failure = rejected ?? receipt.result?.failed ?? receipt.error
   if (!isObject(failure)) return isString(failure) ? { message: failure.slice(0, 800) } : undefined
   const data = failure as {
     code?: unknown
     message?: unknown
     draftRef?: unknown
+    suggestedEdits?: unknown
     diagnostics?: Array<{ line?: number; column?: number; message?: unknown; frame?: unknown }>
   }
   return {
     code: isString(data.code) ? data.code.slice(0, 80) : undefined,
     message: isString(data.message) ? data.message.slice(0, 800) : '执行失败，请读取完整回执',
     draftRef: optionalWhen(isString, data.draftRef),
+    // 引用化时仍保留完整的短补丁；不截断 oldText，否则无法唯一匹配。
+    suggestedEdits:
+      rejected &&
+      isArray(data.suggestedEdits) &&
+      data.suggestedEdits.length <= 3 &&
+      data.suggestedEdits.every(
+        (edit): edit is { oldText: string; newText: string } =>
+          isPlainObject(edit) &&
+          isString(edit.oldText) &&
+          edit.oldText.length <= 40 &&
+          isString(edit.newText) &&
+          edit.newText.length <= 48
+      )
+        ? data.suggestedEdits.map(({ oldText, newText }) => ({ oldText, newText }))
+        : undefined,
     diagnostics: data.diagnostics?.slice(0, 3).map((item) => ({
       line: item.line,
       column: item.column,

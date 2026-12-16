@@ -747,6 +747,9 @@ test('actual requests carry only their selected transport syntax with scoped nam
             instructions.set(transport, request.instructions)
             assert.match(request.instructions, /完整响应全部校验后才执行/)
             assert.match(request.instructions, /大段原文用 blobs/)
+            assert.match(request.instructions, /禁止压成一行/)
+            assert.match(request.instructions, /String.raw 不阻止插值/)
+            assert.match(request.instructions, /suggestedEdits.*draftRef.*sourceRef/)
             assert.match(request.instructions, /import \{blobs\} from "velaros:program"/)
             if (transport === 'tools') {
               assert.equal(request.response.type, 'tools')

@@ -39,11 +39,12 @@ const InstructionReviewBudgets = {
   // Node、预装库、协作发现和项目原文保护示例；不为省字删除合同。
   prefixChars: 2200,
   // 在前缀之上保留完整执行协议、控制语义与错误恢复说明。
-  fullChars: 3800,
+  // 为多语言原文、换行和草稿修复流程保留独立空间。
+  fullChars: 5000,
   // 工作树从目标到完成的选路说明。
   workflowChars: 2000,
   // 项目空间常驻可直接调用的事务合同，用于省掉查目录与声明的模型往返。
-  projectChars: 1100,
+  projectChars: 1350,
 }
 test('基础 Node 提示不因挂载领域模块而自动注入工作区任务规则', () => {
   const ordinary = nodeRuntimeInstructions('zh')
@@ -1709,6 +1710,8 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.match(dev.guidance, /velaros:dev.*p.files.*p.rg.*String\.raw/)
     const run = execute.branches.find(({ id }) => id === 'platform/dev-run')
     assert.match(run.guidance, /p.run.*exitCode.*timedOut/)
+    assert.match(dev.guidance, /readMany.*environment.*searchAndRead/)
+    assert.match(run.guidance, /git.status.*git.diff.*feedback/)
     assert.match(initial.instructions, zh ? /仅在缺少所需功能时/ : /only for missing features/)
     assert.doesNotMatch(JSON.stringify([investigate.branches, execute.branches]), /rgPath|execa/)
     assert.doesNotMatch(

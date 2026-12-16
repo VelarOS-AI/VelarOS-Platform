@@ -54,7 +54,7 @@ export function shutdown() {
 
 ## 约定
 
-- `capabilities` 报告实际后端与限制，`windows` 返回进程内不透明窗口 id，`focusWindow` 聚焦该窗口。Windows 用 pywinauto UIA；macOS 用 Quartz/Accessibility；Linux 窗口能力限 X11，未随包提供 AT-SPI 控件树，Wayland 不冒充完整桌面控制。
+- `capabilities` 报告实际后端与限制，`windows` 返回进程内不透明窗口 id，`focusWindow` 聚焦该窗口。Windows 用 pywinauto UIA；macOS 用 Quartz/Accessibility；Linux 在 X11 下通过 Jeepney 连接 AT-SPI，按进程、标题和几何唯一绑定窗口，支持明确的 Action 与 EditableText。总线不可用时保留 X11 窗口观察并报告限制；Wayland 不冒充 X11。
 - `screenshotWindow({ windowId })` 经同一图片通道交图，返回窗口 `snapshotId`；后续坐标写 `coordinateSpace: 'window'`。窗口移动、缩放或身份变化就拒绝旧绑定。Windows/X11 抓取屏幕可见区域，遮挡部分可能包含其他窗口；macOS 用系统窗口捕获。`capabilities.captureMode` 说明差异。
 - `scroll({ at, deltaX, deltaY })` 用滚轮刻度，正数向右/下，每轴绝对值不超过 100。`drag({ from, to, durationMs, button })` 先校验两端，原子执行并在异常时松开按钮，100–3000ms。Windows 横向滚轮使用 pywin32 的 HWHEEL，绕过 PyAutoGUI 将横向转发为纵向的实现。
 - `mouseDown`/`mouseUp` 与 `keyDown`/`keyUp` 管理当前 helper 自己持有的输入，按下后最多 5000ms 自动释放；必须在 `try/finally` 中配对。`releaseInputs` 可幂等清理全部持有项；正常进程关闭也清理。进程被操作系统强制终止无法保证清理，宿主退出先给 EOF 清理宽限。

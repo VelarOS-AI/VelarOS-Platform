@@ -9,7 +9,11 @@ import type {
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
 import { RuntimeTrace } from '../impl/RuntimeTrace.js'
-import { modelAccounting } from '../utils/trace-accounting.js'
+import {
+  modelAccounting,
+  ProgramAccountingLedger,
+  programAccounting,
+} from '../utils/trace-accounting.js'
 import { ActRuntimeTuning } from '../utils/tuning.js'
 
 test('request accounting retains rejected measured zero and never fills unknown cache fields', () => {
@@ -380,4 +384,54 @@ test('branch directory reads current-task ownership without loading request hist
     },
   }
   expect(await new RuntimeTrace('s', port, f.journal).branches()).toEqual([current])
+})
+
+function accountingTurn(
+  turnId: string,
+  executions: Array<{ id: string; retryOf?: string; draftRef?: string; status?: string }>
+) {
+  return {
+    runId: 'run-1',
+    turnId,
+    executions: executions.map((item) => ({
+      executionId: item.id,
+      status: item.status ?? 'succeeded',
+      preflight: item.retryOf
+        ? { retryOf: item.retryOf, ...(item.draftRef ? { draftRef: item.draftRef } : {}) }
+        : { syntaxError: true },
+      durationMs: 1,
+    })),
+    modelAccounting: { usage: { inputTokens: 10, outputTokens: 5 } },
+    observation: {},
+  } as never
+}
+
+test('paged accounting merges a run before scoring instead of adding pages', () => {
+  const ledger = new ProgramAccountingLedger()
+  // 第一页：初稿语法错误，卡片已可见。
+  ledger.add([accountingTurn('turn-1', [{ id: 'e1' }])])
+  // 第二页：同一运行的局部修复轮，初稿被替代。
+  ledger.add([accountingTurn('turn-2', [{ id: 'e2', retryOf: 'e1' }])])
+
+  const turns = [
+    accountingTurn('turn-1', [{ id: 'e1' }]),
+    accountingTurn('turn-2', [{ id: 'e2', retryOf: 'e1' }]),
+  ]
+  const snapshot = ledger.snapshot()
+  expect(ledger.size).toBe(2)
+  expect(snapshot).toEqual(programAccounting(turns))
+  expect(snapshot.initial).toBe(1)
+  expect(snapshot.retries).toBe(1)
+  expect(snapshot.syntaxErrors).toBe(1)
+  // 跨页结果必须与一次性算完同一批回合一致，而不是把两页相加。
+  expect(snapshot.initialSyntaxErrorRate).toBe(1)
+})
+
+test('paged accounting ignores a repeated read of the same turn', () => {
+  const ledger = new ProgramAccountingLedger()
+  const turn = accountingTurn('turn-1', [{ id: 'e1' }])
+  ledger.add([turn])
+  ledger.add([turn])
+  expect(ledger.size).toBe(1)
+  expect(ledger.snapshot().initial).toBe(1)
 })

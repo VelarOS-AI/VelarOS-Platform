@@ -32,6 +32,8 @@ Context 保存输入、证据对象、任务与状态投影，并把 SQLite 作�
 
 ## Script
 
+`velaros:dev` 在已有 Node 子进程按项目提供批读、上下文搜索、Git 只读查询和环境探测。`environment()` 只报告当前可用路径与候选，不执行候选、注入 PATH 或输出环境变量；项目脚本只列名称。批读复用真实路径边界，搜索用内置 ripgrep 的 JSON 行区分命中与上下文，限制记录数和文本预算。`run` 保留原有输出前缀和退出事实；长输出另做有界采样，诊断不是业务结论。只给可定位到标准工具调用的失败附返回形状提示，不重跑脚本。集成验收见 [Node Runtime 测试](../../packages/velaros/act/runtime/test/node-runtime.test.mjs)。
+
 Script 拥有程序验证、版本发布、模块声明切片和受管执行。Runtime 接纳一条程序后，Script 固定提交身份、源码及授权，以便重试时区分已有回执和新的执行。标准 Node 环境可运行普通库，注入的能力仍须通过绑定的 Kernel 桥。脚本增量修改按版本原子发布。[增量修改](script-incremental-edit.md) · [Script 不变量](../../packages/script/spec/invariants.md)
 
 本地传输、进程树控制和资源授权依赖实际宿主。新增宿主后端时要分别验证进程终态、命名管道或 Unix socket 清理，以及请求取消后的权限和实际效果。

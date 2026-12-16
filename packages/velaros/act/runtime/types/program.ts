@@ -35,6 +35,11 @@ export interface PreparedScript {
   readonly history?: ObservationHistoryRequest
   /** 准入时冻结的任务与授权水位，发布不能按晚到时的任务重新签发。 */
   readonly historyOwner?: string
+  /** 修正前原文和实际执行版本在同一发布事务入档。 */
+  readonly original?: {
+    readonly program: CodeProgramRequest
+    readonly version: ScriptProgramVersion
+  }
   /** 需要保存的完整候选代码。 */
   readonly program?: CodeProgramRequest
   /** 对应不可变源码版本的谱系。 */

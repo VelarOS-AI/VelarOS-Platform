@@ -144,6 +144,8 @@ import {
   presentInventory,
   visibleWorkflow,
 } from '../utils/inventory.js'
+import { checkModelProgram } from '../utils/program-checks.js'
+import { diagnosticContext, proposeRepair } from '../utils/program-repair.js'
 import { readMaterialField } from '../utils/materials.js'
 import { residentContracts, runtimeInstructions } from '../utils/model-instructions.js'
 import { nativeProtocolRules, nativeToolName } from '../utils/native-protocol.js'
@@ -2116,7 +2118,8 @@ export class RuntimeSession implements VelarosSession {
     control: ScriptControlIdentity,
     signal: AbortSignal,
     execute: boolean,
-    historyOwner?: string
+    historyOwner?: string,
+    modelExecution?: 'single' | 'batch'
   ): Promise<PreparedScript> {
     if ('history' in requested) {
       if (execute) throw new AppError('VALIDATION', '观察历史只能通过 observe 选择')
@@ -2143,7 +2146,7 @@ export class RuntimeSession implements VelarosSession {
     >
     let program = requestedProgram
     const active = toNullable((await this.programs.state()).observation)
-    const parentRef =
+    let parentRef =
       'sourceRef' in program
         ? program.sourceRef
         : execute
@@ -2215,7 +2218,48 @@ export class RuntimeSession implements VelarosSession {
         }
         candidate = edited.program
       }
-      const check = script.check(candidate)
+      let check = script.check(candidate)
+      let original: PreparedScript['original']
+      let preflight: ScriptControlReceipt['preflight']
+      let suggestedEdits: ScriptControlReceipt['suggestedEdits']
+      if (modelExecution) {
+        const retryOf =
+          'sourceRef' in program &&
+          program.edits &&
+          (await this.programs.version(program.sourceRef))?.kind === 'draft'
+            ? program.sourceRef
+            : undefined
+        const syntaxError =
+          !check.ok &&
+          check.diagnostics.some(
+            (d) => (d.code >= 1000 && d.code < 2000) || (d.code >= 8000 && d.code < 8100)
+          )
+        preflight = { syntaxError, retryOf }
+        if (check.ok && !check.wroteTypeScript) {
+          const issue = checkModelProgram(candidate)
+          if (issue) check = { ok: false, diagnostics: [issue] }
+        } else if (!check.ok && syntaxError && !check.omitted && 'source' in program) {
+          const repair = proposeRepair(candidate, check.diagnostics, script)
+          // 即使修正的是纯输出，也不能由此放行同批的其他写入或观察注册。
+          if (modelExecution === 'single' && repair?.automatic) {
+            const originalRef = (await createContextReference(this.dependencies.storage, this.id))
+              .id
+            original = {
+              program: candidate,
+              version: {
+                sourceRef: originalRef,
+                baseObservation: control.expectedObservation,
+                kind: 'draft',
+              },
+            }
+            parentRef = originalRef
+            preflight = { ...preflight, applied: { originalRef, ...repair.detail } }
+            candidate = repair.program
+            // 候选已经经过同一个 script.check 与静态校验；原来的整批发布闸门仍然有效。
+            check = repair.check
+          } else suggestedEdits = repair?.edits
+        }
+      }
       if (snapshot && script.dependencies(candidate).length)
         throw new AppError('VALIDATION', '固定纯快照派生不能调用 Kernel 能力')
       if (!check.ok) {
@@ -2229,13 +2273,17 @@ export class RuntimeSession implements VelarosSession {
           status: 'rejected',
           executed: false,
           code: execute ? 'SCRIPT_CHECK' : 'OBSERVATION_CHECK',
-          message: '候选代码检查失败；使用 draftRef 继续修复',
+          message: modelExecution
+            ? '未执行。以 draftRef 为 sourceRef 核对并提交最小 edits；同批其他段均未执行。'
+            : '候选代码检查失败；使用 draftRef 继续修复',
+          preflight,
+          suggestedEdits,
           parentRef,
           currentRef: active,
           draftRef: version.sourceRef,
           diagnostics: check.diagnostics
             .slice(0, 32)
-            .map((item) => ({ ...item, message: item.message.slice(0, 500) })),
+            .map((item) => diagnosticContext(candidate!.source, item)),
         }
         return { program: candidate, version, receipt }
       }
@@ -2281,7 +2329,9 @@ export class RuntimeSession implements VelarosSession {
       return {
         program: version ? candidate : undefined,
         version,
+        original,
         receipt: {
+          preflight,
           status: execute ? 'prepared' : unchanged ? 'unchanged' : 'updated',
           sourceRef,
           parentRef,
@@ -3272,7 +3322,18 @@ export class RuntimeSession implements VelarosSession {
           program,
           this.expectedObservation
         )
-        const prepared = await this.prepareProgram(program, child, signal, true)
+        const prepared = await this.prepareProgram(
+          program,
+          child,
+          signal,
+          true,
+          undefined,
+          input.executions[index].control
+            ? undefined
+            : input.executions.length === 1 && isUndefined(input.observe)
+              ? 'single'
+              : 'batch'
+        )
         executions.push({ ...prepared, receipt: { ...prepared.receipt, executionId: child.id } })
       }
       const all = [...(observe ? [observe] : []), ...executions]

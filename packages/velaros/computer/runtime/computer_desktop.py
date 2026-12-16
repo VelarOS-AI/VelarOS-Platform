@@ -47,11 +47,13 @@ class ComputerDesktop:
             desktop = self._desktop()
             supports_windows = True
             supports_tree = desktop.supports_tree
+            if not supports_tree and getattr(desktop, "tree_error", None):
+                limitations.append(desktop.tree_error)
             mode = desktop.capture_mode
         except Exception as error:
             limitations.append(str(error))
-        if not supports_tree:
-            limitations.append("No bundled accessibility tree backend for this session")
+        if not supports_tree and not limitations:
+            limitations.append("No accessibility tree backend for this session")
         if mode == "visible-region":
             limitations.append("Window captures include visible screen pixels; occluded areas may contain other windows")
         try:

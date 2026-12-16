@@ -136,8 +136,8 @@ export const prompts = {
               en: 'Read and search project files.',
             },
             guidance: {
-              zh: '优先用内置封装，不另写工具库。import {project} from "velaros:dev"; const p=project("目录名或绝对路径"); console.log(await p.ls()); p.read/lines/ls → text。{0}检查 truncated。顶层方法使用执行目录。声明见 index.json 的 standard。',
-              en: 'Prefer built-ins over custom helpers. import {project} from "velaros:dev"; const p=project("name-or-absolute-path"); console.log(await p.ls()); p.read/lines/ls → text. {0}Check truncated. Top-level helpers use execution cwd. See index.json standard.',
+              zh: '优先用内置封装，不另写工具库。import {project} from "velaros:dev"; const p=project("目录名或绝对路径"); console.log(await p.ls()); p.read/lines/ls 返回对象，字符串取 .text。多个文件用 await p.readMany(paths)，逐项核对 error。项目环境用 await p.environment()，只发现、不执行项目工具。{0}检查 truncated。顶层方法使用执行目录。声明见 index.json 的 standard。',
+              en: 'Prefer built-ins over custom helpers. import {project} from "velaros:dev"; const p=project("name-or-absolute-path"); console.log(await p.ls()); p.read/lines/ls return objects; use .text for strings. Use await p.readMany(paths) and check each error. await p.environment() discovers tools without running them. {0}Check truncated. Top-level helpers use execution cwd. See index.json standard.',
             },
           },
         },
@@ -238,8 +238,8 @@ export const prompts = {
               en: 'Edit files in a project transaction.',
             },
             guidance: {
-              zh: '文本优先用 velaros:dev 的 p.edit({path,oldText,newText})，原文须唯一；多项传数组。全文用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 才直接用 commit。权限拒绝时停止。',
-              en: 'Prefer velaros:dev p.edit({path,oldText,newText}) for unique text or pass an array. Use complete before/after for full files, never truncated text. Use commit directly for bytes, moves or custom requestId. Stop on permission denial.',
+              zh: '文本优先用 velaros:dev 的 p.edit({path,oldText,newText})，原文须唯一。批量把对象数组放在 input.edits，import {input} from "velaros:program" 后 await p.edit(input.edits)；多行文本用 blobs，在 JS 中逐项组装。全文用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 才直接用 commit。权限拒绝时停止。',
+              en: 'Prefer velaros:dev p.edit({path,oldText,newText}) for unique text. For batches pass an array as input.edits; import {input} from "velaros:program" and await p.edit(input.edits). For multiline values use blobs and assemble one edit per line. Use complete before/after for full files, never truncated text. Use commit directly for bytes, moves or custom requestId. Stop on permission denial.',
             },
           },
         },
@@ -253,8 +253,8 @@ export const prompts = {
               en: 'Run commands or check worktree changes.',
             },
             guidance: {
-              zh: '优先用 velaros:dev 的 await p.run(["git","status","--short"]) 或 p.diff()。核对 exitCode、timedOut、stderr。仅在需要管道、自定义环境等选项时用底层包。',
-              en: 'Prefer velaros:dev await p.run(["git","status","--short"]) or p.diff(). Check exitCode, timedOut and stderr. Use lower-level packages only for options such as pipes or custom env.',
+              zh: '优先用 velaros:dev 的 await p.run([程序,...参数])、p.git.status()、p.git.diff({staged:true}) 或 p.diff()。核对 exitCode、timedOut、stderr、truncated；长输出优先交出 feedback（诊断、统计、尾部），不据摘要判成功。缺命令先查 p.environment()；项目内候选先核对来源，不自动执行。仅在需要管道、自定义环境等选项时用底层包。',
+              en: 'Prefer velaros:dev await p.run([command,...args]), p.git.status(), p.git.diff({staged:true}) or p.diff(). Check exitCode, timedOut, stderr and truncated. For long logs return feedback (diagnostics, counts, tail); it does not prove success. For missing commands check p.environment(); verify local candidates before use. Use lower-level packages only for options such as pipes or custom env.',
             },
           },
         },
@@ -538,12 +538,12 @@ export const prompts = {
           en: 'Use unique names for raw text. Programs in the same batch share the bindings and archive them individually. New programs need their own bindings.',
         },
         'blob-guidance': {
-          zh: '新写的大段原文用 blobs；已有内容从原始来源读取，用实际读到的值生成和核验产物。import {blobs} from "velaros:program"。',
-          en: 'Use blobs for large new text. Read existing content from its source and use that value for the output and verification. import {blobs} from "velaros:program".',
+          zh: 'JS 禁止压成一行，每条语句和每个编辑对象单独换行，嵌套调用用中间变量。新写的大段原文用 blobs。嵌套 Shell/Python/SQL/模板也用 blobs 原样传递（包括反斜杠、反引号和 ${...}），不要拼进 JS 模板；参数另传 input 或 argv。JSON 层只编码一次，不对原文再做 JS 转义。String.raw 不阻止插值。例：把 Python 源码单独绑定为 py，用 ["python3","-c",blobs.py,input.path]，不要把路径拼进源码。改已有文件先检查截断；已有内容从原始来源读取，用实际读到的值生成和核验产物。import {blobs} from "velaros:program"。',
+          en: 'Do not minify JS. Put each statement and edit object on its own line; split nested calls with named variables. Use blobs for large new text, embedded shell/Python/SQL and templates. Keep backslashes, backticks and ${...} verbatim in blobs, not JS templates; pass data via input or argv. Encode raw text once for JSON; do not add JS escaping. String.raw still interpolates. Example: bind Python source as py, then use ["python3","-c",blobs.py,input.path] instead of embedding the path. Check truncation before editing. Read existing content from its source and use that value for the output and verification. import {blobs} from "velaros:program".',
         },
         'archive-edits': {
-          zh: '引用仅用当前会话归档；编辑原文需唯一匹配，冲突后按当前版本重改。',
-          en: "Reuse references only from this session's archive. Edits require a unique match. After conflicts, rebuild the edit against the current version.",
+          zh: '引用仅用当前会话归档；编辑原文需唯一匹配，冲突后按当前版本重改。预检拒绝且未执行时，核对 suggestedEdits 后用 draftRef 作 sourceRef 加 edits 局部修一次，检查行列、唯一匹配、括号和参数意图；建议不是执行授权。跨语言冲突优先移至 blobs，重传绑定时保留仍用的名称。核对同批未执行项，勿重放已执行操作。',
+          en: "Reuse references only from this session's archive. Edits require a unique match. After conflicts, rebuild the edit against the current version. On preflight rejection without execution, review suggestedEdits and try one minimal repair using draftRef as sourceRef plus edits. Check the diagnostic line and column, unique matches, grouping and intent; suggestions are not authorization. Move conflicting embedded code to blobs and keep required names when replacing bindings. Account for skipped siblings; never replay executed work.",
         },
         completion: {
           zh: '完成申请置末，经 Runtime 验收才完成；活动目标需非空完成依据。完成声明不会停止或分离仍在运行的程序；Runtime 等待本任务执行全部终态后才完成。',
@@ -777,8 +777,8 @@ export const prompts = {
           id: 'protocol.native-tools.plain',
           target: 'runtime',
           placement: 'protocol',
-          zh: '普通答复直接写文本；完成目标用 {0} 提交依据。',
-          en: 'Reply directly in plain text. To complete an active goal, submit evidence with {0}.',
+          zh: '文字答复直接写正文；需要动手时照常调用 {1}，不要只用文字描述计划；完成目标用 {0} 提交依据。',
+          en: 'Answer in prose directly; when work is needed, call {1} as usual instead of only describing it in text; to complete an active goal, submit evidence with {0}.',
         },
         finish: {
           id: 'protocol.native-tools.finish',

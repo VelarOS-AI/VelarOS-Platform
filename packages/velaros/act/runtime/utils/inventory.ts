@@ -262,7 +262,9 @@ export function platformWorkflow(
     const available = (name: string) => packages.some((pkg) => pkg.name === name && !pkg.error)
     const commands = available('execa')
     const search = commands && available('@vscode/ripgrep')
-    const example = search ? 'p.files(glob) / await p.rg(String.raw`\\bTODO\\(`) → stdout. ' : ''
+    const example = search
+      ? 'p.files(glob) / await p.rg(String.raw`\\bTODO\\(`) → stdout. await p.searchAndRead({pattern,include:["*.ts"],context:3}) → files[].lines; p.search(pattern) → files[].lines. '
+      : ''
     branches.push(branch('dev', 'investigate', undefined, example))
     if (commands && execute) branches.push(branch('dev-run', 'execute'))
   }

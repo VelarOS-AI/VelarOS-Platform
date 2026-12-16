@@ -37,6 +37,16 @@ export interface ScriptProgramData {
 export interface ScriptDevLibrary {
   readonly cwd: string
   readonly project: (name: string) => DevProject
+  /** 探测当前 Node、PATH、项目工具及包管理器；不执行候选，不改变 PATH。 */
+  readonly environment: DevProject['environment']
+  /** 按输入顺序读取，单项失败不丢失其他文件；逐项核对 error 和 truncated。 */
+  readonly readMany: DevProject['readMany']
+  /** 按文件分组的 ripgrep 命中；退出码 1 表示无匹配。 */
+  readonly search: DevProject['search']
+  /** 一次搜索连同上下文，默认前后各 3 行。 */
+  readonly searchAndRead: DevProject['searchAndRead']
+  /** 只读状态和差异，diff({staged:true}) 查看暂存区。 */
+  readonly git: DevProject['git']
   /** UTF-8 文本。截断的结果不能用作全文编辑基线。 */
   readonly read: DevProject['read']
   /** 从 1 开始，首尾行均包含。 */
@@ -56,6 +66,14 @@ export interface ScriptDevLibrary {
 /** @AgentView 项目实例上的所有方法均以 cwd 为根。 */
 export interface DevProject {
   readonly cwd: string
+  environment(names?: string[]): Promise<DevEnvironment>
+  readMany(paths: string[], options?: DevBudget): Promise<DevReadResult[]>
+  search(pattern: string, options?: DevSearchOptions): Promise<DevSearchResult>
+  searchAndRead(options: DevSearchOptions & { pattern: string }): Promise<DevSearchResult>
+  readonly git: {
+    status(options?: DevCommandOptions): Promise<DevCommandResult>
+    diff(options?: DevCommandOptions & { staged?: boolean }): Promise<DevCommandResult>
+  }
   read(path: string, options?: DevBudget): Promise<DevText>
   lines(path: string, start: number, end: number, options?: DevBudget): Promise<DevText>
   ls(path?: string, options?: DevBudget): Promise<DevText>
@@ -64,6 +82,61 @@ export interface DevProject {
   run(command: string | string[], options?: DevCommandOptions): Promise<DevCommandResult>
   edit(changes: DevChange | DevChange[]): Promise<DevReceipt>
   diff(options?: DevCommandOptions): Promise<DevCommandResult>
+}
+
+/** @AgentView 项目环境。最多指定 24 个简单命令名，默认 node、bun、npm、pnpm、git、python3、rg。只读清单，不运行项目命令。 */
+export interface DevEnvironment {
+  node: string
+  packageManager: string | null
+  scripts: string[]
+  tools: DevTool[]
+}
+
+/** @AgentView path 是进程 PATH 中的绝对路径；项目内候选单独列出，先核对可信来源。builtin 是当前 Node 或内置搜索工具。 */
+export interface DevTool {
+  name: string
+  path: string | null
+  builtin: string | null
+  projectCandidates: string[]
+}
+
+/** @AgentView 最多 32 个路径；limit 是每个文件的文本上限，默认 8000，总文本上限 256000。 */
+export interface DevReadResult extends DevText {
+  path: string
+  error?: { code: string; message: string }
+}
+
+/** @AgentView limit 是全部命中与上下文的文本总预算（默认 8000）；context 为前后行数 0..50，maxFiles 默认 20，至多 100。 */
+export interface DevSearchOptions extends DevCommandOptions {
+  include?: string[]
+  context?: number
+  maxFiles?: number
+  literal?: boolean
+}
+
+/** @AgentView 有界搜索结果，line 从 1 开始。truncated 也表示部分文件、长行或不可解码的记录被省略。 */
+export interface DevSearchResult {
+  files: Array<{ path: string; lines: Array<{ line: number; text: string; match: boolean }> }>
+  stderr: string
+  exitCode: number | null
+  signal: string | null
+  timedOut: boolean
+  truncated: boolean
+}
+
+/** @AgentView 按流保留诊断、尾部和实际字符数。只用于定位问题，不替代 stdout、stderr 和退出状态。 */
+export interface DevFeedback {
+  hint?: string
+  stdout: DevStreamSummary
+  stderr: DevStreamSummary
+}
+
+/** @AgentView 从完整输出流采样的首批错误、测试统计与截断时的尾部。 */
+export interface DevStreamSummary {
+  chars: number
+  diagnostics: string[]
+  summary: string[]
+  tail?: string
 }
 
 /** @AgentView 文本预算。 */
@@ -86,6 +159,8 @@ export interface DevText {
 
 /** @AgentView 命令执行结果。 */
 export interface DevCommandResult {
+  /** 长输出或命令失败时优先阅读。仅作线索，不据此推断业务成败。 */
+  feedback?: DevFeedback
   stdout: string
   stderr: string
   exitCode: number | null

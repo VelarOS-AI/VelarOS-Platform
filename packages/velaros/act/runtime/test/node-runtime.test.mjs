@@ -1925,7 +1925,8 @@ test('runtime delivers native output to the next model turn with a small standar
   assert.equal(requests.length, 2)
   const instructionReview = {
     // 无项目/子任务能力的基准场景；仅作评审预算。必要说明增长时可说明原因并调整，不截断运行时指令。
-    maxChars: 3000,
+    // 允许完整说明原文隔离和预检修复，不压缩示例。
+    maxChars: 4200,
     // 具名 ripgrep 导入和可直接运行的 execa 示例，单独保留评审空间。
     nativeToolExampleChars: 150,
   }
@@ -3075,7 +3076,7 @@ test('velaros:dev resolves independent bound projects, limits output and respect
       const index = JSON.parse(await readFile(process.env.VELAROS_HOST_DIR+'/index.json','utf8'));
       const doc = index.standard.find(item => item.module === 'velaros:dev');
       assert.match(await readFile(doc.documentationPath,'utf8'), /export const project/);
-      assert.equal(Object.keys(dev).length,10);
+      assert.deepEqual(Object.keys(dev).sort(),['cwd','diff','edit','environment','files','git','lines','ls','project','read','readMany','rg','run','search','searchAndRead']);
       const p = dev.project('child'), other = dev.project('right');
       assert.equal(dev.project(p.cwd).cwd, p.cwd);
       assert.equal(await realpath(dev.cwd),process.cwd());
@@ -3109,6 +3110,135 @@ test('velaros:dev resolves independent bound projects, limits output and respect
   } finally {
     await runtime.close()
   }
+})
+
+test('velaros:dev batches, grouped context, tool discovery and git stay scoped to the selected project', async (t) => {
+  const f = await fixture(t)
+  const repo = join(f.root, 'review')
+  await mkdir(join(repo, '.velaros-workspace', 'tools', 'bin'), { recursive: true })
+  await mkdir(join(repo, 'node_modules', '.bin'), { recursive: true })
+  await writeFile(
+    join(repo, 'package.json'),
+    JSON.stringify({ packageManager: 'bun@1.4.3', scripts: { build: 'do-not-report-contents' } })
+  )
+  await writeFile(join(repo, 'alpha.txt'), 'start\r\nneedle(1)\r\nend\n')
+  await writeFile(join(repo, 'beta.txt'), 'needle(2)')
+  await writeFile(join(repo, 'emoji.txt'), '😀😀')
+  await writeFile(join(repo, '.velaros-workspace/tools/bin/demo-tool'), 'not a program', {
+    mode: 0o755,
+  })
+  await writeFile(join(repo, 'node_modules/.bin/demo-tool'), 'not a program', { mode: 0o755 })
+  const runtime = await createRuntime({
+    node: f.node,
+    storage: await createTestStorage(join(f.root, 'dev-extended')),
+    environment: () => ({ projects: JSON.stringify([repo]) }),
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('dev-extended')
+  await session.context.append({ kind: 'user', body: 'Check project utilities' })
+  const result = await session.execute({
+    source: String.raw`
+ import assert from 'node:assert/strict'
+ import {project} from 'velaros:dev'
+ import {writeFile} from 'node:fs/promises'
+ const p=project('review')
+ const path=process.env.PATH
+ const env=await p.environment(['node','demo-tool','rg','no-velaros-command'])
+ assert.deepEqual(env.scripts,['build'])
+ assert.equal(env.packageManager,'bun@1.4.3')
+ assert.equal(env.tools[0].builtin,process.execPath)
+ assert.equal(env.tools[1].projectCandidates.length,2)
+ assert.equal(env.tools[1].path,null)
+ assert(env.tools[2].builtin)
+ assert.equal(env.tools[3].path,null)
+ assert.equal(process.env.PATH,path)
+ await assert.rejects(p.environment(['../unsafe']),{code:'VALIDATION'})
+ const batch=await p.readMany(['alpha.txt','alph.txt','../no','beta.txt','emoji.txt'],{limit:3})
+ assert.equal(batch[0].text,'sta')
+ assert.equal(batch[1].error.code,'ENOENT')
+ assert.match(batch[1].error.message,/alpha.txt/)
+ assert.equal(batch[2].error.code,'VALIDATION')
+ assert.equal(batch[3].text,'nee')
+ assert.equal(batch[4].text,'😀')
+ assert(batch[4].truncated)
+ await assert.rejects(p.readMany(Array(33).fill('a')),{code:'VALIDATION'})
+ const ctx=await p.searchAndRead({pattern:'needle(',literal:true,include:['alpha*.txt']})
+ assert.equal(ctx.exitCode,0,JSON.stringify(ctx))
+ assert.equal(ctx.truncated,false)
+ assert.deepEqual(ctx.files,[{path:'alpha.txt',lines:[{line:1,text:'start',match:false},{line:2,text:'needle(1)',match:true},{line:3,text:'end',match:false}]}])
+ const first=await p.search('needle',{maxFiles:1})
+ assert.equal(first.files.length,1)
+ assert.equal(first.files[0].lines.length,1)
+ assert(first.truncated)
+ const exact=await p.search('needle',{include:['beta.txt'],limit:9})
+ assert.equal(exact.truncated,false)
+ const cut=await p.search('needle',{limit:4})
+ assert(cut.truncated)
+ assert.equal(cut.files[0].lines[0].text,'need')
+ const none=await p.search('not-present')
+ assert.equal(none.exitCode,1)
+ assert.equal(none.stderr,'')
+ assert.deepEqual(none.files,[])
+ assert.equal((await p.search('[')).exitCode,2)
+ await assert.rejects(p.search('a',{context:-1}),{code:'VALIDATION'})
+ await assert.rejects(p.search('a',{maxFiles:101}),{code:'VALIDATION'})
+ assert.equal((await p.run(['git','init','-q'])).exitCode,0)
+ assert.equal((await p.run(['git','add','beta.txt'])).exitCode,0)
+ await writeFile(p.cwd+'/beta.txt','working-copy')
+ assert.match((await p.git.status()).stdout,/AM beta.txt/)
+ assert.match((await p.git.diff({staged:true})).stdout,/\+needle\(2\)/)
+ assert.match((await p.git.diff()).stdout,/\+working-copy/)
+ console.log('ok')`,
+  })
+  assert.equal(result.result.process.stdout.trim(), 'ok', JSON.stringify(result.result))
+  const bad = await session.execute({
+    source: `import {ls} from 'velaros:dev'\nconst files=await ls()\nconsole.log(files.slice(0,5))`,
+  })
+  assert.match(bad.result.failed.message, /is not a function.*\.text/)
+  assert.equal(bad.result.failed.line, 3)
+  const other = await session.execute({
+    source: `import {ls} from 'velaros:dev'\nconst data={}\ndata.slice(1)`,
+  })
+  assert.doesNotMatch(other.result.failed.message, /\.text/)
+})
+
+test('velaros:dev command feedback finds middle failures without replacing stream prefixes or exit facts', async (t) => {
+  const f = await fixture(t)
+  const runtime = await createRuntime({
+    node: f.node,
+    storage: await createTestStorage(join(f.root, 'feedback')),
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('feedback')
+  await session.context.append({ kind: 'user', body: 'Verify streaming diagnostics' })
+  const result = await session.execute({
+    source: String.raw`
+ import assert from 'node:assert/strict'
+ import {run} from 'velaros:dev'
+ const program="console.log('a'.repeat(120000));console.log('main.ts(2,3): error TS2322: invalid');console.log('b'.repeat(130000));console.log('ℹ pass 249');console.error('AssertionError: expected 1');process.exitCode=2"
+ const log=await run([process.execPath,'-e',program],{limit:128})
+ assert.equal(log.exitCode,2)
+ assert(log.truncated)
+ assert.equal(log.stdout,'a'.repeat(128))
+ assert(log.feedback.stdout.chars>250000)
+ assert.match(log.feedback.stdout.diagnostics[0],/TS2322/)
+ assert.match(log.feedback.stderr.diagnostics[0],/AssertionError/)
+ assert.match(log.feedback.stdout.tail,/pass 249/)
+ assert.deepEqual(log.feedback.stdout.summary,['ℹ pass 249'])
+ const success=await run([process.execPath,'-e',"console.log('Error: only text')"])
+ assert.equal(success.exitCode,0)
+ assert.equal(success.feedback,undefined)
+ const missing=await run(['no-velaros-command-4390'])
+ assert.equal(missing.exitCode,null)
+ assert.match(missing.feedback.hint,/environment/)
+ const timeout=await run([process.execPath,'-e','setTimeout(()=>{},10000)'],{timeoutMs:100})
+ assert(timeout.timedOut)
+ assert.match(timeout.feedback.hint,/超时/)
+ const identity=await run([process.execPath,'-e',"console.error('Author identity unknown');process.exitCode=1"])
+ assert.match(identity.feedback.hint,/Git/)
+ console.log('ok')`,
+  })
+  assert.equal(result.result.process.stdout.trim(), 'ok', JSON.stringify(result.result))
 })
 
 test('velaros:dev denies edit in observe mode even with a commit bridge', async (t) => {

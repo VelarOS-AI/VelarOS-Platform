@@ -138,6 +138,11 @@ function executionFailure(result: Record<string, unknown>): Nullable<ActExecutio
 function firstDiagnostic(diagnostics: unknown): Optional<{ line: number; message: string }> {
   const first = isArray(diagnostics) ? diagnostics[0] : undefined
   return isPlainObject(first) && isString(first.message) && isFiniteNumber(first.line)
-    ? { line: first.line, message: first.message }
+    ? {
+        line: first.line,
+        message: isFiniteNumber(first.column)
+          ? `第 ${first.column} 列：${first.message}`
+          : first.message,
+      }
     : undefined
 }

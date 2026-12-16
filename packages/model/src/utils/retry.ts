@@ -108,8 +108,11 @@ export function planProviderRetry(
     facts.statuses.has(429) ||
     facts.codes.has('RATE_LIMIT_EXCEEDED') ||
     includesAny(lower, ['rate limit', 'too many requests', 'resource exhausted'])
+  // 网关的心跳/保活帧被 SDK 当作补全响应解析时，会抛联合校验失败；这不是请求本身错了。
+  const heartbeatPayload = isHeartbeatPayload(lower, facts.codes)
   const network =
     gatewayStreamReset ||
+    heartbeatPayload ||
     [...facts.codes].some((code) => NetworkErrorCodes.has(code)) ||
     includesAny(lower, [
       'connection reset',
@@ -143,7 +146,10 @@ export function planProviderRetry(
   const decision: ModelProviderRetryDecision = {
     kind,
     delayMs,
-    message: retryMessage(kind, facts.messages[0]),
+    // 校验失败的原文是整段 schema 诊断，对用户没有意义，换成可核对的说明。
+    message: heartbeatPayload
+      ? '服务商返回了心跳帧而不是响应，正在重试'
+      : retryMessage(kind, facts.messages[0]),
   }
   return gatewayStreamReset
     ? { ...decision, maxRetries: ModelTuning.retry.gatewayStreamResetMaxRetries }
@@ -255,6 +261,17 @@ function retryAfter(headers: Record<string, string>, now: number): Nullable<numb
   if (isFiniteNumber(seconds) && seconds >= 0) return Math.ceil(seconds * 1_000)
   const at = Date.parse(value)
   return isFiniteNumber(at) && at > now ? at - now : null
+}
+
+/**
+ * 服务商在流里插入的心跳帧（如 {@code {"type":"ping"}}）被当成补全响应时，SDK 会给出联合校验
+ * 失败而不是 HTTP 错误。这类失败与请求内容无关，重试一次通常就能拿到真正的响应。
+ */
+function isHeartbeatPayload(message: string, codes: ReadonlySet<string>): boolean {
+  // 响应体是一条只有 type 的 JSON 时，只会在机器码里留下 PING，正文里没有可读证据。
+  if (['PING', 'HEARTBEAT', 'KEEPALIVE', 'KEEP_ALIVE'].some((code) => codes.has(code))) return true
+  if (!includesAny(message, ['invalid_union', 'invalid input', 'expected array'])) return false
+  return /"(?:type|event)"\s*:\s*"(?:ping|heartbeat|keep-?alive)"/u.test(message)
 }
 
 /** 这条失败文案是不是命中了「重试也没用」的名单。 */

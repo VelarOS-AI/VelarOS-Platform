@@ -4,6 +4,7 @@ Computer Use loads these upstream libraries through their public Python APIs. Th
 
 | Dependency | Use | License / upstream |
 | --- | --- | --- |
+| Jeepney 0.9.0 | Linux AT-SPI D-Bus client | MIT, [Jeepney](https://pypi.org/project/jeepney/) |
 | PyAutoGUI 0.9.54 | Pointer, dragging and named key input | BSD-3-Clause, [PyAutoGUI](https://github.com/asweigart/pyautogui) |
 | pywinauto 0.6.9 | Windows UI Automation and literal Unicode input | BSD-3-Clause, [pywinauto](https://github.com/pywinauto/pywinauto) |
 | pywin32 | Windows horizontal wheel event (transitive dependency of pywinauto) | PSF, [pywin32](https://github.com/mhammond/pywin32) |

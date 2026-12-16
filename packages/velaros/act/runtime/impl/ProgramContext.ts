@@ -1205,7 +1205,9 @@ export class ProgramContext implements ProgramContextApi {
           history.receipt.selectionRef
         )
       )
-    for (const { program, version } of prepared)
+    for (const { program, version } of prepared.flatMap((item) =>
+      item.original ? [item.original, item] : [item]
+    ))
       if (program && version) {
         additions.push(
           await this.record(

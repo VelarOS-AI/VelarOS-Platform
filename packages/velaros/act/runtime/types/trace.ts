@@ -2,7 +2,7 @@ import type { ContextRecord } from '@velaros-ai/context'
 import type { ProviderRequestAudit } from '@velaros-ai/model/contracts'
 
 import type { ModelToolBinding } from './model-tools.js'
-import type { ObservationCollection } from './runtime.js'
+import type { ObservationCollection, ScriptControlReceipt } from './runtime.js'
 
 /** 宿主诊断采样，不含正文、参数或资源路径；阶段可能嵌套，不能相加当作墙钟总耗时。 */
 export interface RuntimeMetric {
@@ -78,6 +78,10 @@ export interface ActExecutionFailure {
 
 /** 本回合响应派发的一段 execute；状态由持久结果与调用回执推出，宿主不必解析内部记录。 */
 export interface ActExecutionSummary {
+  /** 本次模型预检，包括未执行的拒绝草稿；重试只按引用关联。 */
+  readonly preflight?: NonNullable<ScriptControlReceipt['preflight']> & {
+    readonly draftRef?: string
+  }
   /** 原生进程的退出状态、日志路径与有界输出；与 Kernel 调用回执分开。 */
   readonly processOutput?: string
   /** 原生进程输出是否被本页正文预算裁剪。 */
@@ -302,6 +306,19 @@ export interface ActTracePage {
   readonly sessionActivity: ActSessionActivityPage
   /** 模型请求只统计本页；核查费用是指定会话快照的累计总账，同会话各页不可相加。 */
   readonly accounting: {
+    /** 模型脚本预检的本页样本，排除控制操作；分母为零或缺少用量时不填估算数。 */
+    readonly programs: {
+      readonly initial: number
+      readonly syntaxErrors: number
+      readonly initialSyntaxErrorRate: Nullable<number>
+      readonly automatic: number
+      readonly retries: number
+      readonly localRepairSuccessRate: Nullable<number>
+      readonly repairTokens: Nullable<number>
+      readonly visible: number
+      readonly failures: number
+      readonly visibleFailureRate: Nullable<number>
+    }
     /** 本页实际返回请求的用量覆盖数量。 */
     readonly modelRequests: {
       readonly known: number

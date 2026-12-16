@@ -285,6 +285,19 @@ export interface ScriptProgramVersion {
 
 /** 控制层检查与提交的可召回回执，执行结果仍使用 ScriptAct 原有结果。 */
 export interface ScriptControlReceipt {
+  /** 模型提交的预检结果。无副作用自动修正保留原文引用；需确认的补丁只能由模型重新提交。 */
+  readonly preflight?: {
+    readonly syntaxError: boolean
+    readonly retryOf?: string
+    readonly applied?: {
+      readonly originalRef: string
+      readonly line: number
+      readonly column: number
+      readonly removed: string
+      readonly inserted: string
+    }
+  }
+  readonly suggestedEdits?: ReadonlyArray<{ readonly oldText: string; readonly newText: string }>
   readonly status:
     | 'updated'
     | 'unchanged'

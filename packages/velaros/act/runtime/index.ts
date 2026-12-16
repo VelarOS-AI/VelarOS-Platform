@@ -152,3 +152,15 @@ export type {
   SearchRequest,
   SearchResult,
 } from '@velaros-ai/velaros/act/search'
+export { ProgramAccountingLedger } from './utils/trace-accounting.js'
+export { readTraceInvocations } from './utils/trace-invocations.js'
+export type {
+  TraceInvocationCursor,
+  TraceInvocationReadInput,
+  TraceInvocationRecord,
+} from './utils/trace-invocations.js'
+export {
+  projectRootKey,
+  readProjectCommitReceipt,
+} from './utils/project-commit-receipt.js'
+export type { ProjectCommitReceipt } from './utils/project-commit-receipt.js'
