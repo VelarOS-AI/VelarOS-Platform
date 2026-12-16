@@ -98,7 +98,8 @@ export async function readTraceInvocations(
         ...(!activityDone
           ? page.sessionActivity.entries
               .filter(
-                (entry) => !turnIds || sessionId !== rootSessionId || executionIds.has(entry.executionId)
+                (entry) =>
+                  !turnIds || sessionId !== rootSessionId || executionIds.has(entry.executionId)
               )
               .flatMap((entry) => entry.invocations)
           : []),

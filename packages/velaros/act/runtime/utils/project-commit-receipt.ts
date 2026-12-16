@@ -111,11 +111,7 @@ export function readProjectCommitReceipt(
         : fact.changedFiles
     return {
       key: `${sessionId}:${invocation.id}`,
-      transactionKey: JSON.stringify([
-        sessionId,
-        projectRootKey(fact.root),
-        fact.transactionId,
-      ]),
+      transactionKey: JSON.stringify([sessionId, projectRootKey(fact.root), fact.transactionId]),
       transactionId: fact.transactionId,
       root: fact.root,
       paths,

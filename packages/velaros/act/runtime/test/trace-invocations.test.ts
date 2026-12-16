@@ -11,7 +11,12 @@ function page(options: {
   rootSessionId?: string
   turns?: Array<{ turnId: string; sequence: number; invocations?: unknown[]; agents?: unknown[] }>
   nextAfter?: number | null
-  activity?: Array<{ executionId: string; startedSequence: number; resultRef?: string; invocations?: unknown[] }>
+  activity?: Array<{
+    executionId: string
+    startedSequence: number
+    resultRef?: string
+    invocations?: unknown[]
+  }>
   activityNext?: number | null
   branches?: unknown[]
 }) {
@@ -66,7 +71,9 @@ test('paged receipts follow both cursors, deduplicate calls and stop when both f
       page({
         turns: [{ turnId: 't2', sequence: 2, invocations: [invocation('c')] }],
         nextAfter: null,
-        activity: [{ executionId: 'eb', startedSequence: 6, resultRef: 'r', invocations: [invocation('d')] }],
+        activity: [
+          { executionId: 'eb', startedSequence: 6, resultRef: 'r', invocations: [invocation('d')] },
+        ],
         activityNext: null,
       }),
     ],
@@ -81,12 +88,22 @@ test('only the root turn ids are filtered and child sessions are followed when g
     root: [
       page({
         turns: [
-          { turnId: 'keep', sequence: 1, invocations: [invocation('a')], agents: [{ sessionId: 'child' }] },
+          {
+            turnId: 'keep',
+            sequence: 1,
+            invocations: [invocation('a')],
+            agents: [{ sessionId: 'child' }],
+          },
           { turnId: 'skip', sequence: 2, invocations: [invocation('b')] },
         ],
       }),
     ],
-    child: [page({ sessionId: 'child', turns: [{ turnId: 'c1', sequence: 1, invocations: [invocation('c')] }] })],
+    child: [
+      page({
+        sessionId: 'child',
+        turns: [{ turnId: 'c1', sequence: 1, invocations: [invocation('c')] }],
+      }),
+    ],
   })
 
   const result = await readTraceInvocations({ read, rootSessionId: 'root', turnIds: ['keep'] })
@@ -97,7 +114,16 @@ test('only the root turn ids are filtered and child sessions are followed when g
 test('without turn ids the reader stays on the root session', async () => {
   const { read, seen } = reader({
     root: [
-      page({ turns: [{ turnId: 't1', sequence: 1, invocations: [invocation('a')], agents: [{ sessionId: 'child' }] }] }),
+      page({
+        turns: [
+          {
+            turnId: 't1',
+            sequence: 1,
+            invocations: [invocation('a')],
+            agents: [{ sessionId: 'child' }],
+          },
+        ],
+      }),
     ],
   })
   const result = await readTraceInvocations({ read, rootSessionId: 'root' })
@@ -120,7 +146,9 @@ test('baseline moves the cursors to just before the last read sequence', async (
 
 test('a foreign session and a stuck cursor are protocol failures, not silent skips', async () => {
   const foreign = reader({ root: [page({ rootSessionId: 'other' })] })
-  await expect(readTraceInvocations({ read: foreign.read, rootSessionId: 'root' })).rejects.toMatchObject({
+  await expect(
+    readTraceInvocations({ read: foreign.read, rootSessionId: 'root' })
+  ).rejects.toMatchObject({
     code: 'PERMISSION',
   })
 

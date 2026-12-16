@@ -100,8 +100,6 @@ test('non-commit, unfinished and foreign receipts are rejected instead of guesse
       })
     )
   ).toBeNull()
-  expect(
-    readProjectCommitReceipt('s2', invocation({ body: bodyReceipt() }))
-  ).toBeNull()
+  expect(readProjectCommitReceipt('s2', invocation({ body: bodyReceipt() }))).toBeNull()
   expect(readProjectCommitReceipt('s1', invocation({ body: 'not json' }))).toBeNull()
 })
