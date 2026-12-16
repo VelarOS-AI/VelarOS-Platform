@@ -164,3 +164,6 @@ export {
   readProjectCommitReceipt,
 } from './utils/project-commit-receipt.js'
 export type { ProjectCommitReceipt } from './utils/project-commit-receipt.js'
+export { scriptCardStatus } from './utils/script-card-status.js'
+export { mergeCommitFile } from './utils/commit-file-merge.js'
+export type { MergedFileChange } from './utils/commit-file-merge.js'
