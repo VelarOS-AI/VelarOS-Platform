@@ -126,6 +126,36 @@ export const prompts = {
             },
           },
         },
+        ripgrep: {
+          id: 'runtime.workflow.tools.ripgrep',
+          target: 'runtime',
+          placement: 'frame:runtime.inventory.workflow.investigate',
+          messages: {
+            when: {
+              zh: '检索本地文件和内容。',
+              en: 'Search local files and content.',
+            },
+            guidance: {
+              zh: '正则用 String.raw 保留反斜线。import {rgPath} from "{0}"; import {execa} from "{1}"; await execa(rgPath,["-e",String.raw`\\bTODO\\(`,"--","."],{stdin:"ignore",timeout:5000,reject:false})',
+              en: 'Preserve regex escapes with String.raw. import {rgPath} from "{0}"; import {execa} from "{1}"; await execa(rgPath,["-e",String.raw`\\bTODO\\(`,"--","."],{stdin:"ignore",timeout:5000,reject:false})',
+            },
+          },
+        },
+        execa: {
+          id: 'runtime.workflow.tools.execa',
+          target: 'runtime',
+          placement: 'frame:runtime.inventory.workflow.execute',
+          messages: {
+            when: {
+              zh: '运行本机命令。',
+              en: 'Run local commands.',
+            },
+            guidance: {
+              zh: 'import {execa} from "{0}". await execa(command,args,{stdin:"ignore",timeout:5000,reject:false}). 检查 exitCode 和 timedOut。',
+              en: 'import {execa} from "{0}". await execa(command,args,{stdin:"ignore",timeout:5000,reject:false}). Check exitCode and timedOut.',
+            },
+          },
+        },
         dev: {
           id: 'runtime.workflow.tools.dev',
           target: 'runtime',
@@ -406,9 +436,13 @@ export const prompts = {
             zh: '优先用工作流中的封装；仅在缺少所需功能时用底层 API，不绕过权限。runtime.inventory:runtimeImport/fallbackVersion=宿主依赖；裸名按工作区解析。',
             en: 'Prefer workflow helpers. Use lower-level APIs only for missing features, never to bypass permissions. runtime.inventory runtimeImport/fallbackVersion describe host dependencies. Bare imports resolve from the workspace.',
           },
+          'preloaded-script': {
+            zh: '已预加载脚本 {0}：{1}。导出：{2}。直接 import 使用，不必先列目录或重查；清单也在本次 runtime.environment.preloadedScripts。',
+            en: 'Preloaded script {0}: {1}. Exports: {2}. Import directly without listing or rediscovering; also in runtime.environment.preloadedScripts.',
+          },
           'project-tools': {
-            zh: '会话工作目录的 ./scripts/ 是你自己的脚本目录，可直接读写、新建、修改、删除，会话之间隔离。项目读写、搜索、命令、diff、改文件用 import {project} from "./scripts/project-tools.js"；每个执行前脚本清单列在 process.env.VELAROS_HOST_DIR/index.json 的 standard（含 module、documentationPath、summary）。重复流程可沉淀成 ./scripts/<name>.js 再 import 复用；模型改过或删过的内置脚本平台不覆盖。',
-            en: 'The ./scripts/ directory in the working directory is your own script space: read, create, edit, delete freely, isolated per session. For project read/search/run/diff/edit use import {project} from "./scripts/project-tools.js". Each execution lists available scripts in process.env.VELAROS_HOST_DIR/index.json under standard (module, documentationPath, summary). Reusable workflows belong in ./scripts/<name>.js; builtin scripts edited or deleted by you are never overwritten.',
+            zh: '会话工作目录的 ./scripts/ 是你自己的脚本目录，可直接读写、新建、修改、删除，会话之间隔离；项目读写、搜索、命令、diff、改文件用 ./scripts/project-tools.js（预加载时直接 import {project} from "./scripts/project-tools.js"）。每个执行前可用脚本清单列在 process.env.VELAROS_HOST_DIR/index.json 的 standard（含 module、documentationPath、summary）。重复流程可沉淀成 ./scripts/<name>.js 再 import 复用；模型改过或删过的脚本平台不覆盖。',
+            en: 'The ./scripts/ directory in the working directory is your own script space: read, create, edit, delete freely, isolated per session; for project read/search/run/diff/edit use ./scripts/project-tools.js (when preloaded, import {project} from "./scripts/project-tools.js" directly). Each execution lists available scripts in process.env.VELAROS_HOST_DIR/index.json under standard (module, documentationPath, summary). Reusable workflows belong in ./scripts/<name>.js; scripts edited or deleted by you are never overwritten.',
           },
           capabilities: {
             zh: '需要补查声明时，从 process.env.{0}/index.json 按 module/member 查 operationPaths[操作名] 或整模块的 documentationPath。packages 查包，skills 的 directory/instructions 定位 Skill 说明。',

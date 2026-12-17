@@ -3,6 +3,8 @@ import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import type { WorkspaceScript } from '../types/environment.js'
+
 /** 内置脚本资源清单：单一真源随脚本包发布。 */
 interface BuiltinScript {
   readonly name: string
@@ -17,7 +19,7 @@ interface BuiltinManifest {
 }
 
 interface WorkspaceScriptState {
-  source: 'builtin'
+  source: 'builtin' | 'registered'
   version: number
   sha256: string
   deleted?: boolean
@@ -28,9 +30,20 @@ interface WorkspaceState {
   scripts: Record<string, WorkspaceScriptState>
 }
 
+interface ScriptSource {
+  readonly name: string
+  readonly type: 'builtin' | 'registered'
+  readonly version: number
+  readonly sha256: string
+  readonly description?: string
+  readonly preload: boolean
+  readonly load: () => Promise<string>
+}
+
 const ScriptsDirectory = 'scripts'
 const StateDirectory = '.velaros'
 const StateFileName = 'workspace.json'
+const DefaultPreloaded = new Set(['project-tools.js'])
 
 function resourcesDirectory(): string {
   return fileURLToPath(new URL('../../resources/scripts/', import.meta.url))
@@ -70,12 +83,9 @@ export interface WorkspaceScriptEntry {
   readonly module: string
   readonly documentationPath: string
   readonly summary?: string
+  readonly preload?: boolean
 }
 
-/**
- * 把内置脚本同步到会话工作区 `./scripts/`：缺失时写入；模型未修改过的内置脚本随版本刷新；
- * 模型修改或删除过的保留模型选择，不覆盖。返回该会话当前可导入的全部脚本。
- */
 /** 从脚本头部注释提取一行用途；无注释时不强制。 */
 async function scriptSummary(path: string): Promise<string | undefined> {
   try {
@@ -94,22 +104,68 @@ async function scriptSummary(path: string): Promise<string | undefined> {
   }
 }
 
+/** 宿主注册脚本与内置脚本合并为同一份来源表；同名时宿主注册优先。 */
+async function scriptSources(
+  registered: readonly WorkspaceScript[] | undefined
+): Promise<ReadonlyMap<string, ScriptSource>> {
+  const manifest = await readManifest()
+  const sources = new Map<string, ScriptSource>()
+  for (const entry of manifest.scripts) {
+    sources.set(entry.name, {
+      name: entry.name,
+      type: 'builtin',
+      version: entry.version,
+      sha256: entry.sha256,
+      description: entry.description,
+      preload: DefaultPreloaded.has(entry.name),
+      load: async () => readFile(join(resourcesDirectory(), entry.name), 'utf8'),
+    })
+  }
+  for (const entry of registered ?? []) {
+    if (
+      typeof entry?.name !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\.js$/u.test(entry.name) ||
+      typeof entry.content !== 'string'
+    )
+      continue
+    const digest = sha256(entry.content)
+    const existing = sources.get(entry.name)
+    if (existing && existing.sha256 === digest && !entry.description && !entry.preload) continue
+    sources.set(entry.name, {
+      name: entry.name,
+      type: 'registered',
+      version: existing?.version ?? 1,
+      sha256: digest,
+      description: entry.description ?? existing?.description,
+      preload: Boolean(entry.preload) || existing?.preload === true,
+      load: async () => entry.content,
+    })
+  }
+  return sources
+}
+
+/**
+ * 把内置脚本与宿主注册脚本同步到会话工作区 `./scripts/`：缺失时写入；
+ * 模型未修改过的脚本随版本刷新；模型修改或删除过的保留模型选择，不覆盖。
+ * 返回该会话当前可导入的全部脚本（含预加载标记）。
+ */
 export async function syncWorkspaceScripts(
   cwd: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  registered?: readonly WorkspaceScript[]
 ): Promise<readonly WorkspaceScriptEntry[]> {
   const scriptsDirectory = join(cwd, ScriptsDirectory)
   const statePath = join(cwd, StateDirectory, StateFileName)
   await mkdir(scriptsDirectory, { recursive: true, mode: 0o755 })
   await mkdir(dirname(statePath), { recursive: true, mode: 0o755 })
-  const manifest = await readManifest()
+  const sources = await scriptSources(registered)
   const state = await readState(statePath)
   let changed = false
 
-  for (const script of manifest.scripts) {
+  for (const source of sources.values()) {
     signal?.throwIfAborted()
-    const target = join(scriptsDirectory, script.name)
-    const previous = state.scripts[script.name]
+    const target = join(scriptsDirectory, source.name)
+    const previous = state.scripts[source.name]
     if (await exists(target)) {
       const current = await readFile(target)
       const currentHash = sha256(current)
@@ -117,35 +173,34 @@ export async function syncWorkspaceScripts(
         // 模型删掉后又自己创建了同名文件：归模型所有。
         delete previous.deleted
         previous.sha256 = currentHash
-        previous.version = script.version
+        previous.version = source.version
         changed = true
       } else if (previous) {
-        if (previous.sha256 === currentHash && currentHash !== script.sha256) {
-          // 模型未修改过：跟随平台刷新。
-          const content = await readFile(join(resourcesDirectory(), script.name))
-          await writeFile(target, content, { mode: 0o644, signal })
-          state.scripts[script.name] = {
-            source: 'builtin',
-            version: script.version,
-            sha256: script.sha256,
+        if (previous.sha256 === currentHash && currentHash !== source.sha256) {
+          // 模型未修改过：跟随来源刷新。
+          await writeFile(target, await source.load(), { mode: 0o644, signal })
+          state.scripts[source.name] = {
+            source: previous.source,
+            version: source.version,
+            sha256: source.sha256,
           }
           changed = true
-        } else if (previous.sha256 !== currentHash && currentHash !== script.sha256) {
+        } else if (previous.sha256 !== currentHash && currentHash !== source.sha256) {
           // 模型改过：保留模型版本，之后不再覆盖。
           previous.sha256 = currentHash
           changed = true
         }
-      } else if (currentHash === script.sha256) {
-        state.scripts[script.name] = {
-          source: 'builtin',
-          version: script.version,
-          sha256: script.sha256,
+      } else if (currentHash === source.sha256) {
+        state.scripts[source.name] = {
+          source: source.type,
+          version: source.version,
+          sha256: source.sha256,
         }
         changed = true
       } else {
-        state.scripts[script.name] = {
-          source: 'builtin',
-          version: script.version,
+        state.scripts[source.name] = {
+          source: source.type,
+          version: source.version,
           sha256: currentHash,
         }
         changed = true
@@ -156,12 +211,11 @@ export async function syncWorkspaceScripts(
       previous.deleted = true
       changed = true
     } else {
-      const content = await readFile(join(resourcesDirectory(), script.name))
-      await writeFile(target, content, { mode: 0o644, signal })
-      state.scripts[script.name] = {
-        source: 'builtin',
-        version: script.version,
-        sha256: script.sha256,
+      await writeFile(target, await source.load(), { mode: 0o644, signal })
+      state.scripts[source.name] = {
+        source: source.type,
+        version: source.version,
+        sha256: source.sha256,
       }
       changed = true
     }
@@ -175,14 +229,15 @@ export async function syncWorkspaceScripts(
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort()
-  const descriptions = new Map(manifest.scripts.map((entry) => [entry.name, entry.description]))
   return Promise.all(
     names.map(async (name) => {
-      const summary = descriptions.get(name) ?? (await scriptSummary(join(scriptsDirectory, name)))
+      const source = sources.get(name)
+      const summary = source?.description ?? (await scriptSummary(join(scriptsDirectory, name)))
       return {
         module: './scripts/' + name,
         documentationPath: join(scriptsDirectory, name),
         ...(summary ? { summary } : {}),
+        ...(source?.preload ? { preload: true } : {}),
       }
     })
   )

@@ -1,3 +1,4 @@
+export type { WorkspaceScript } from "@velaros-ai/script"
 export { ScriptLeaseLimits } from '../system/contract/constants.js'
 export type { ModulesModuleApi } from '../system/index.js'
 export type { ModulesHost } from '../system/index.js'

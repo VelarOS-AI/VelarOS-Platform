@@ -65,3 +65,15 @@ export interface NodeRuntimeEnvironment {
   /** 按需加载说明与资源的 Skill 卡片。 */
   readonly skills: readonly NodeRuntimeSkill[]
 }
+
+/** 宿主注册到会话工作区 `./scripts/` 的脚本；与内置脚本共用同步、模型可改、删除尊重规则。 */
+export interface WorkspaceScript {
+  /** 落盘文件名（如 project-tools.js），不允许路径分隔符。 */
+  readonly name: string
+  /** 脚本源码；模型首次没有该文件时写入，模型改过或删过之后不再覆盖。 */
+  readonly content: string
+  /** 一句话用途，进入执行前脚本目录与上下文提示。 */
+  readonly description?: string
+  /** 场景预加载：包含在宿主公布的项目目录/场景时直接进入上下文，不必先查询。 */
+  readonly preload?: boolean
+}

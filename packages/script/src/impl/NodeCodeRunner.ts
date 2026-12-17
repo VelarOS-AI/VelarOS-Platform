@@ -529,7 +529,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       }
       controller.signal.throwIfAborted()
       // 会话工作区 ./scripts 里的脚本归模型自己管理；内置脚本按清单同步，不覆盖模型改动。
-      const standardScripts = await syncWorkspaceScripts(this.options.cwd, controller.signal)
+      const standardScripts = await syncWorkspaceScripts(this.options.cwd, controller.signal, this.options.scripts)
       await writeFile(
         join(catalog, 'index.json'),
         stringifyPretty({

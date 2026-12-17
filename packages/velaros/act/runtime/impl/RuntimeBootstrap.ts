@@ -177,6 +177,7 @@ class RuntimeBootstrap implements RuntimeBootstrapApi {
             directory: node.directory,
             packageDirectory: node.packageDirectory,
             runtime: node.runtime,
+            scripts: node.scripts,
             get observationSupport() {
               return node.observationSupport?.bind(node)
             },

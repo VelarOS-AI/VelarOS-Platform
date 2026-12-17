@@ -51,3 +51,9 @@ function hostEntries(
   }
   return {}
 }
+
+/** 是否已绑定项目：宿主显式给出 projects（可能为空数组）时按它判断；未给时保持原有项目工具行为。 */
+export function projectsBound(environment: Readonly<Record<string, string>>): boolean {
+  if (!Object.hasOwn(environment, 'projects')) return true
+  return projectRoots(environment).length > 0
+}

@@ -7,7 +7,7 @@
 
 import type { OperationRuntimeApi } from '@velaros-ai/kernel'
 
-import type { NodeRuntimeEnvironment } from '../types/environment.js'
+import type { NodeRuntimeEnvironment, WorkspaceScript } from '../types/environment.js'
 import type { CodeAttachment } from '../types/outcome.js'
 import type { CodeRunDispatch, CodeRunOutcome, CodeRunRequest } from '../types/runner.js'
 import type { CodeCallNotice, ScriptPackageDefinition } from '../types/script.js'
@@ -23,6 +23,8 @@ export interface NodeCodeRunnerOptions {
   readonly packageDirectory?: string
   /** 当前会话锁定的 Skill 与标准依赖环境。 */
   readonly runtime?: NodeRuntimeEnvironment
+  /** 宿主注册到会话工作区 ./scripts 的脚本；与内置脚本共用同步与预加载规则。 */
+  readonly scripts?: readonly WorkspaceScript[]
   /** 宿主只读约束的真实规格检测；装饰器须保留 receiver 并实时转发，省略时不宣称程序观察可用。 */
   readonly observationSupport?: CodeRunnerApi['observationSupport']
   /** 每次执行固定新的依赖快照；优先于静态 runtime，进程树收束后释放。 */

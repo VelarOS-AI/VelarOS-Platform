@@ -201,7 +201,12 @@ function workflowGuidance(guidance: string, use?: WorkflowOperation): string {
 export function platformWorkflow(
   language: 'en' | 'zh',
   packages: RuntimeInventory['packages'],
-  { execute, observe, node }: { execute: boolean; observe: boolean; node: boolean },
+  {
+    execute,
+    observe,
+    node,
+    projectsBound = node,
+  }: { execute: boolean; observe: boolean; node: boolean; projectsBound?: boolean },
   depth?: VelarosRuntimeOptions['executionDepth']
 ): WorkflowBranch[] {
   const branch = (
@@ -214,6 +219,8 @@ export function platformWorkflow(
       | 'dev'
       | 'dev-edit'
       | 'project'
+      | 'execa'
+      | 'ripgrep'
       | 'remember'
       | 'forget'
       | 'advanced-search'
@@ -260,7 +267,7 @@ export function platformWorkflow(
         }),
         branch('sessions', 'execute', { module: 'velaros:sessions', operation: 'ask' }),
         {
-          ...branch(node ? 'dev-edit' : 'project', 'execute', {
+          ...branch(node && projectsBound ? 'dev-edit' : 'project', 'execute', {
             module: 'velaros:project',
             operation: 'commit',
           }),
@@ -283,16 +290,24 @@ export function platformWorkflow(
       })
     )
 
-  // 开发工具是 Node 标准模块；底层包仍可通过依赖目录发现，不再并列推荐。
+  // 绑定项目时用预加载的会话脚本；未绑定项目时保留底层 execa / ripgrep 的原始用法。
   if (node && (execute || observe)) {
     const available = (name: string) => packages.some((pkg) => pkg.name === name && !pkg.error)
     const commands = available('execa')
     const search = commands && available('@vscode/ripgrep')
-    const example = search
-      ? 'p.files(glob) / await p.rg(String.raw`\\bTODO\\(`) → stdout. await p.searchAndRead({pattern,include:["*.ts"],context:3}) → files[].lines; p.search(pattern) → files[].lines. '
-      : ''
-    branches.push(branch('dev', 'investigate', undefined, example))
-    if (commands && execute) branches.push(branch('dev-run', 'execute'))
+    const execaImport = packages.find((pkg) => pkg.name === 'execa' && !pkg.error)?.runtimeImport ?? 'execa'
+    const ripgrepImport =
+      packages.find((pkg) => pkg.name === '@vscode/ripgrep' && !pkg.error)?.runtimeImport ?? '@vscode/ripgrep'
+    if (projectsBound) {
+      const example = search
+        ? 'p.files(glob) / await p.rg(String.raw`\\bTODO\\(`) → stdout. await p.searchAndRead({pattern,include:["*.ts"],context:3}) → files[].lines; p.search(pattern) → files[].lines. '
+        : ''
+      branches.push(branch('dev', 'investigate', undefined, example))
+      if (commands && execute) branches.push(branch('dev-run', 'execute'))
+    } else if (commands) {
+      if (execute) branches.push(branch('execa', 'execute', undefined, execaImport))
+      if (search) branches.push(branch('ripgrep', 'investigate', undefined, ripgrepImport, execaImport))
+    }
   }
   return branches
 }

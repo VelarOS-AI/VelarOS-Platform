@@ -133,7 +133,7 @@ import type {
 } from '../types/session.js'
 import type { ActTurnTrace } from '../types/trace.js'
 import { memoryFrameTail, memoryPrompt } from '../utils/context-memory.js'
-import { frameEnvironment, projectRoots } from '../utils/environment.js'
+import { frameEnvironment, projectRoots, projectsBound as hasBoundProjects } from '../utils/environment.js'
 import { executionOutcome, isCompletedProcessFailure } from '../utils/execution-outcome.js'
 import { readExecutionOutput } from '../utils/execution-output.js'
 import { assembleInstructionManifest } from '../utils/instruction-manifest.js'
@@ -150,6 +150,7 @@ import { readMaterialField } from '../utils/materials.js'
 import { residentContracts, runtimeInstructions } from '../utils/model-instructions.js'
 import { nativeProtocolRules, nativeToolName } from '../utils/native-protocol.js'
 import { nodeRuntimeInstructions } from '../utils/node-instructions.js'
+import { selectPreloadedScripts } from '../utils/preloaded-scripts.js'
 import {
   recoverScriptSubmission,
   scriptControlIdentity,
@@ -496,6 +497,7 @@ export class RuntimeSession implements VelarosSession {
   private readonly lifetime = new AbortController()
   private modelRunning = false
   private frameProjects?: readonly string[]
+  private frameBoundProjects = true
   private runDeadline?: number
   private submissionDeadline?: number
   private runController?: AbortController
@@ -1204,7 +1206,12 @@ export class RuntimeSession implements VelarosSession {
       for (const branch of platformWorkflow(
         this.promptLanguage,
         packages,
-        { execute, observe, node: this.executionRunner.environment === 'node' },
+        {
+          execute,
+          observe,
+          node: this.executionRunner.environment === 'node',
+          projectsBound: this.frameBoundProjects,
+        },
         depth
       ))
         routes.set(branch.id, branch)
@@ -1451,6 +1458,11 @@ export class RuntimeSession implements VelarosSession {
       ...frameEnvironment(this.dependencies.environment),
     }
     this.frameProjects = projectRoots(environment)
+    this.frameBoundProjects = hasBoundProjects(environment)
+    if (this.executionRunner.environment === 'node') {
+      const preloaded = selectPreloadedScripts(this.dependencies.node?.scripts, this.frameBoundProjects)
+      if (preloaded.length) environment.preloadedScripts = JSON.stringify(preloaded)
+    }
     const cwd = this.executionRunner.cwd
     if (this.executionRunner.environment === 'node' && !isUndefined(cwd)) environment.cwd = cwd
     if (this.dependencies.parentTask) environment.parentTask = this.dependencies.parentTask
