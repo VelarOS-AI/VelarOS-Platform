@@ -1936,11 +1936,9 @@ test('runtime delivers native output to the next model turn with a small standar
     .blocks.find(({ id }) => id === 'platform.runtime.workflow').text
   assert.equal(requests[0].instructions.split(workflow).length, 2)
   assert.ok(!requests[0].instructions.includes(JSON.stringify(f.cwd)))
-  // project-tools.js 源码按设计整份放进说明，单独计量。
-  const baseInstructions = requests[0].instructions.replace(
-    /(project-tools\.js[^\n]*\n```js\n)[\s\S]*?\n```/u,
-    '$1```'
-  )
+  // 可编辑脚本源码放在当轮数据里，不是系统指令。
+  const baseInstructions = requests[0].instructions
+  assert.doesNotMatch(baseInstructions, /export function project/)
   assert.ok(
     baseInstructions.length <=
       instructionReview.maxChars + instructionReview.nativeToolExampleChars,
@@ -2039,8 +2037,10 @@ test('runtime delivers native output to the next model turn with a small standar
   const projectedObservation = memoryFrameTail(JSON.stringify(recovery))
   assert.ok(projectedObservation.dynamic)
   assert.equal(projectedObservation.dynamic.id, recovery.frameId)
-  assert.ok(projectedObservation.dynamic.text.length <= ObservationLimits.defaultChars)
-  const dynamicObservation = JSON.parse(projectedObservation.dynamic.text).current
+  const { runtime: runtimeData, ...observationData } = JSON.parse(projectedObservation.dynamic.text)
+  assert.ok(JSON.stringify(observationData).length <= ObservationLimits.defaultChars)
+  assert.equal(runtimeData.environment.preloadedScripts, live.runtime.environment.preloadedScripts)
+  const dynamicObservation = observationData.current
   assert.deepEqual(dynamicObservation.safety, ['observation-protection-missing'])
   assert.equal(dynamicObservation.failure, observationFailure.slice(0, 256))
   const projectedState = JSON.parse(recovered.split('runtime：\n')[1].split('\n')[0])
@@ -3054,248 +3054,74 @@ test('workspace npm packages take precedence and broken workspace packages repor
   assert.equal(privateSubpath.error.code, 'ERR_PACKAGE_PATH_NOT_EXPORTED')
 })
 
-test('project-tools.js resolves independent bound projects, limits output and respects grants', async (t) => {
-  const f = await fixture(t)
-  const left = join(f.root, 'left'),
-    right = join(f.root, 'right')
-  await mkdir(join(left, 'same'), { recursive: true })
-  await mkdir(join(right, 'same'), { recursive: true })
-  await mkdir(join(left, 'child'))
-  await writeFile(join(left, 'child', 'data.txt'), 'first\r\nneedle\nlast')
-  await writeFile(join(right, 'data.txt'), 'right')
-  await writeFile(join(f.cwd, 'data.txt'), 'local')
+test('the model receives actual preloaded script source, including edits and deletions', async (t) => {
+  const f = await fixture(t, {
+    scripts: [{ name: 'sample.js', content: 'export const original = 1\n', preload: true }],
+  })
+  const frames = []
   const runtime = await createRuntime({
     node: f.node,
-    storage: await createTestStorage(join(f.root, 'dev')),
-    environment: () => ({ projects: JSON.stringify([left, right]) }),
-  })
-  try {
-    const session = await runtime.openSession('dev')
-    await session.context.append({ kind: 'user', body: 'Inspect projects' })
-    const receipt = await session.execute({
-      source: String.raw`
-      import assert from 'node:assert/strict';
-      import {readFile,realpath} from 'node:fs/promises';
-      import * as dev from './scripts/project-tools.js';
-      const index = JSON.parse(await readFile(process.env.VELAROS_HOST_DIR+'/index.json','utf8'));
-      const doc = index.standard.find(item => item.module === './scripts/project-tools.js');
-      assert.match(await readFile(doc.documentationPath,'utf8'), /export function project/);
-      assert.deepEqual(Object.keys(dev).sort(),['cwd','diff','edit','environment','files','git','lines','ls','project','read','readMany','rg','run','search','searchAndRead']);
-      const p = dev.project('child'), other = dev.project('right');
-      assert.equal(dev.project(p.cwd).cwd, p.cwd);
-      assert.equal(await realpath(dev.cwd),process.cwd());
-      assert.equal((await dev.read('data.txt')).text,'local');
-      assert.equal((await other.read('data.txt')).text,'right');
-      assert.deepEqual(await p.read('data.txt',{limit:4}),{text:'firs',truncated:true});
-      assert.deepEqual(await p.lines('data.txt',1,2),{text:'first\r\nneedle\n',truncated:false});
-      assert.equal((await p.lines('data.txt',2,2)).text,'needle\n');
-      assert.match((await p.ls()).text,/data.txt/);
-      assert.throws(()=>dev.project('same'),{code:'CONFLICT'});
-      assert.throws(()=>dev.project('unknown'),{code:'NOT_FOUND'});
-      await assert.rejects(p.read('../data.txt'),{code:'VALIDATION'});
-      await assert.rejects(p.lines('data.txt',2,1),{code:'VALIDATION'});
-      await assert.rejects(p.edit({path:'data.txt',oldText:'needle',newText:'x'}),{code:'PERMISSION'});
-      const hit = await p.rg('needle');
-      assert.match(hit.stdout,/data.txt:2:needle/,JSON.stringify(hit));
-      assert.equal((await p.rg('absent')).exitCode,1);
-      assert.match((await p.files('*.txt')).stdout,/data.txt/);
-      assert.equal((await p.run('git init -q')).exitCode,0);
-      assert.equal((await p.run(['git','add','data.txt'])).exitCode,0);
-      assert.equal((await p.diff()).exitCode,0);
-      const result = await p.run([process.execPath,'-e',"console.log('a'.repeat(100000));console.error('oops');process.exitCode=3"],{limit:5});
-      assert.equal(result.exitCode,3);
-      assert.equal(result.stdout,'aaaaa');
-      assert.equal(result.stderr.trim(),'oops');
-      assert.equal(result.truncated,true);
-      assert.equal((await p.run([process.execPath,'-e','setTimeout(()=>{},5000)'],{timeoutMs:100})).timedOut,true);
-      console.log('dev-ok');`,
-    })
-    assert.equal(receipt.result.process.stdout.trim(), 'dev-ok', JSON.stringify(receipt.result))
-  } finally {
-    await runtime.close()
-  }
-})
-
-test('project-tools.js batches, grouped context, tool discovery and git stay scoped to the selected project', async (t) => {
-  const f = await fixture(t)
-  const repo = join(f.root, 'review')
-  await mkdir(join(repo, '.velaros-workspace', 'tools', 'bin'), { recursive: true })
-  await mkdir(join(repo, 'node_modules', '.bin'), { recursive: true })
-  await writeFile(
-    join(repo, 'package.json'),
-    JSON.stringify({ packageManager: 'bun@1.4.3', scripts: { build: 'do-not-report-contents' } })
-  )
-  await writeFile(join(repo, 'alpha.txt'), 'start\r\nneedle(1)\r\nend\n')
-  await writeFile(join(repo, 'beta.txt'), 'needle(2)')
-  await writeFile(join(repo, 'emoji.txt'), '😀😀')
-  await writeFile(join(repo, '.velaros-workspace/tools/bin/demo-tool'), 'not a program', {
-    mode: 0o755,
-  })
-  await writeFile(join(repo, 'node_modules/.bin/demo-tool'), 'not a program', { mode: 0o755 })
-  const runtime = await createRuntime({
-    node: f.node,
-    storage: await createTestStorage(join(f.root, 'dev-extended')),
-    environment: () => ({ projects: JSON.stringify([repo]) }),
-  })
-  t.after(() => runtime.close())
-  const session = await runtime.openSession('dev-extended')
-  await session.context.append({ kind: 'user', body: 'Check project utilities' })
-  const result = await session.execute({
-    source: String.raw`
- import assert from 'node:assert/strict'
- import {project} from './scripts/project-tools.js'
- import {writeFile} from 'node:fs/promises'
- const p=project('review')
- const path=process.env.PATH
- const env=await p.environment(['node','demo-tool','rg','no-velaros-command'])
- assert.deepEqual(env.scripts,['build'])
- assert.equal(env.packageManager,'bun@1.4.3')
- assert.equal(env.tools[0].builtin,process.execPath)
- assert.equal(env.tools[1].projectCandidates.length,2)
- assert.equal(env.tools[1].path,null)
- assert(env.tools[2].builtin)
- assert.equal(env.tools[3].path,null)
- assert.equal(process.env.PATH,path)
- await assert.rejects(p.environment(['../unsafe']),{code:'VALIDATION'})
- const batch=await p.readMany(['alpha.txt','alph.txt','../no','beta.txt','emoji.txt'],{limit:3})
- assert.equal(batch[0].text,'sta')
- assert.equal(batch[1].error.code,'ENOENT')
- assert.match(batch[1].error.message,/alpha.txt/)
- assert.equal(batch[2].error.code,'VALIDATION')
- assert.equal(batch[3].text,'nee')
- assert.equal(batch[4].text,'😀')
- assert(batch[4].truncated)
- await assert.rejects(p.readMany(Array(33).fill('a')),{code:'VALIDATION'})
- const ctx=await p.searchAndRead({pattern:'needle(',literal:true,include:['alpha*.txt']})
- assert.equal(ctx.exitCode,0,JSON.stringify(ctx))
- assert.equal(ctx.truncated,false)
- assert.deepEqual(ctx.files,[{path:'alpha.txt',lines:[{line:1,text:'start',match:false},{line:2,text:'needle(1)',match:true},{line:3,text:'end',match:false}]}])
- const first=await p.search('needle',{maxFiles:1})
- assert.equal(first.files.length,1)
- assert.equal(first.files[0].lines.length,1)
- assert(first.truncated)
- const exact=await p.search('needle',{include:['beta.txt'],limit:9})
- assert.equal(exact.truncated,false)
- const cut=await p.search('needle',{limit:4})
- assert(cut.truncated)
- assert.equal(cut.files[0].lines[0].text,'need')
- const none=await p.search('not-present')
- assert.equal(none.exitCode,1)
- assert.equal(none.stderr,'')
- assert.deepEqual(none.files,[])
- assert.equal((await p.search('[')).exitCode,2)
- await assert.rejects(p.search('a',{context:-1}),{code:'VALIDATION'})
- await assert.rejects(p.search('a',{maxFiles:101}),{code:'VALIDATION'})
- assert.equal((await p.run(['git','init','-q'])).exitCode,0)
- assert.equal((await p.run(['git','add','beta.txt'])).exitCode,0)
- await writeFile(p.cwd+'/beta.txt','working-copy')
- assert.match((await p.git.status()).stdout,/AM beta.txt/)
- assert.match((await p.git.diff({staged:true})).stdout,/\+needle\(2\)/)
- assert.match((await p.git.diff()).stdout,/\+working-copy/)
- console.log('ok')`,
-  })
-  assert.equal(result.result.process.stdout.trim(), 'ok', JSON.stringify(result.result))
-  const bad = await session.execute({
-    source: `import {ls} from './scripts/project-tools.js'\nconst files=await ls()\nconsole.log(files.slice(0,5))`,
-  })
-  assert.match(bad.result.failed.message, /is not a function.*\.text/)
-  assert.equal(bad.result.failed.line, 3)
-  const other = await session.execute({
-    source: `import {ls} from './scripts/project-tools.js'\nconst data={}\ndata.slice(1)`,
-  })
-  assert.doesNotMatch(other.result.failed.message, /\.text/)
-})
-
-test('project-tools.js command feedback finds middle failures without replacing stream prefixes or exit facts', async (t) => {
-  const f = await fixture(t)
-  const runtime = await createRuntime({
-    node: f.node,
-    storage: await createTestStorage(join(f.root, 'feedback')),
-  })
-  t.after(() => runtime.close())
-  const session = await runtime.openSession('feedback')
-  await session.context.append({ kind: 'user', body: 'Verify streaming diagnostics' })
-  const result = await session.execute({
-    source: String.raw`
- import assert from 'node:assert/strict'
- import {run} from './scripts/project-tools.js'
- const program="console.log('a'.repeat(120000));console.log('main.ts(2,3): error TS2322: invalid');console.log('b'.repeat(130000));console.log('ℹ pass 249');console.error('AssertionError: expected 1');process.exitCode=2"
- const log=await run([process.execPath,'-e',program],{limit:128})
- assert.equal(log.exitCode,2)
- assert(log.truncated)
- assert.equal(log.stdout,'a'.repeat(128))
- assert(log.feedback.stdout.chars>250000)
- assert.match(log.feedback.stdout.diagnostics[0],/TS2322/)
- assert.match(log.feedback.stderr.diagnostics[0],/AssertionError/)
- assert.match(log.feedback.stdout.tail,/pass 249/)
- assert.deepEqual(log.feedback.stdout.summary,['ℹ pass 249'])
- const success=await run([process.execPath,'-e',"console.log('Error: only text')"])
- assert.equal(success.exitCode,0)
- assert.equal(success.feedback,undefined)
- const missing=await run(['no-velaros-command-4390'])
- assert.equal(missing.exitCode,null)
- assert.match(missing.feedback.hint,/environment/)
- const timeout=await run([process.execPath,'-e','setTimeout(()=>{},10000)'],{timeoutMs:100})
- assert(timeout.timedOut)
- assert.match(timeout.feedback.hint,/超时/)
- const identity=await run([process.execPath,'-e',"console.error('Author identity unknown');process.exitCode=1"])
- assert.match(identity.feedback.hint,/Git/)
- console.log('ok')`,
-  })
-  assert.equal(result.result.process.stdout.trim(), 'ok', JSON.stringify(result.result))
-})
-
-test('project-tools.js denies edit in observe mode even with a commit bridge', async (t) => {
-  if (!platformHasDefaultConfinement) return t.skip('requires process confinement')
-  const f = await fixture(t)
-  const result = await createNodeCodeRunner(f.node).run(
-    {
-      ...request(
-        `import {edit} from './scripts/project-tools.js';
-      try {await edit({path:'no.txt',before:null,after:'no'})} catch(error) {console.log(error.code)}`,
-        10000,
-        { 'velaros:project': ['commit'] }
-      ),
-      mode: 'observe',
+    storage: await createTestStorage(join(f.root, 'script-source')),
+    environment: () => ({ projects: JSON.stringify([f.cwd]) }),
+    model: {
+      id: 'preloaded-script-source',
+      limits: { contextTokens: 100_000, inputTokens: 90_000, outputTokens: 2000 },
+      estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
+      async *stream(req) {
+        frames.push(JSON.parse(req.dynamic.text).runtime.environment)
+        const marker = req.protocol.match(/(@@s\w+) execute/)[1]
+        yield { type: 'text', text: `${marker} done\nVerified.` }
+        yield { type: 'finish', reason: 'stop' }
+      },
     },
-    noCalls,
-    () => {}
-  )
-  assert.equal(result.process.stdout.trim(), 'PERMISSION', JSON.stringify(result))
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('script-source')
+  const send = async (message) => {
+    for await (const event of session.submit(message)) void event
+    return JSON.parse(frames.at(-1).preloadedScripts)
+  }
+  const samplePath = join(f.cwd, 'scripts', 'sample.js')
+  const sample = (entries) => entries.find(({ module }) => module === './scripts/sample.js')
+  const first = await send('Read the initial script catalog.')
+  assert.equal(sample(first).source, 'export const original = 1\n')
+  const updated = '// Local edit\nexport const replacement = 2\n'
+  await writeFile(samplePath, updated)
+  const modified = sample(await send('Check the edited script catalog.'))
+  assert.equal(modified.source, updated)
+  assert.deepEqual(modified.exports, ['replacement'])
+  await rm(samplePath)
+  assert.equal(sample(await send('Check the script catalog after deletion.')), undefined)
 })
 
-test('project-tools.js edit preserves the project transaction and undo receipt', async (t) => {
-  const f = await fixture(t)
-  const root = await realpath(f.cwd)
-  await writeFile(join(root, 'value.txt'), 'before')
-  const runtime = await createRuntime(
-    await withProjectFixture(
-      { node: f.node, storage: await createTestStorage(join(f.root, 'dev-tx')) },
-      {
-        root,
-        resolveProject: async (path, { currentProject }) => {
-          assert.equal(await realpath(path), root)
-          return currentProject
-        },
-      }
-    )
-  )
-  try {
-    const session = await runtime.openSession('dev-tx')
-    await session.context.append({ kind: 'user', body: 'Edit file' })
-    const receipt = await session.execute({
-      source: `
-      import {edit,read} from './scripts/project-tools.js';
-      import {undo} from 'velaros:project';
-      const tx=await edit({path:'value.txt',oldText:'before',newText:'after'});
-      console.log(tx.changedFiles,(await read('value.txt')).text);
-      await undo({changeRef:tx.changeRef});`,
-    })
-    assert.match(receipt.result.process.stdout, /value.txt.*after/, JSON.stringify(receipt.result))
-    assert.equal(await readFile(join(root, 'value.txt'), 'utf8'), 'before')
-  } finally {
-    await runtime.close()
-  }
+test('a task-specific session script may be edited or deleted freely', async (t) => {
+  const scriptWorkspace = await mkdtemp(join(tmpdir(), 'velaros-task-scripts-'))
+  fixtureRoots.add(scriptWorkspace)
+  const f = await fixture(t, { scriptWorkspace })
+  const runtime = await createRuntime({
+    node: f.node,
+    storage: await createTestStorage(join(f.root, 'task-scripts')),
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('task-scripts')
+  await session.context.append({ kind: 'user', body: 'Use a reusable script' })
+  const setup = await session.execute({
+    source: String.raw`
+      import {writeFile} from 'node:fs/promises'
+      import {join} from 'node:path'
+      const {scriptWorkspace} = JSON.parse(await readFile(join(process.env.VELAROS_HOST_DIR,'index.json'),'utf8'))
+      await writeFile(join(scriptWorkspace,'scripts','demo.js'), [
+        '// @preload',
+        'export const answer = 42',
+        '',
+      ].join('\\n'))
+      console.log('helper-ready')`,
+  })
+  assert.equal(setup.result.process.stdout.trim(), 'helper-ready', JSON.stringify(setup.result))
+  const run = await session.execute({
+    source: "import {answer} from './scripts/demo.js'; console.log(answer)",
+  })
+  assert.equal(run.result.process.stdout.trim(), '42', JSON.stringify(run.result))
 })
 
 test('only explicit Project modules receive project transaction capabilities', async (t) => {

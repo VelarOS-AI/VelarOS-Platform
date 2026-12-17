@@ -187,6 +187,13 @@ export function boundedSkeleton(lines: readonly string[], promptLanguage?: 'en' 
   ].join('\n')
 }
 
+/** 较早的卷在目录里保留一段摘要或骨架节选；最新一卷已有完整骨架和叙事。 */
+function earlierVolumeDigest(view: VolumeView): Optional<string> {
+  const source = view.narrative?.summary || view.volume.skeleton || ''
+  const text = source.replace(/\s+/gu, ' ').trim()
+  return text ? clipped(text, ActRuntimeTuning.volumeDigestChars) : undefined
+}
+
 /**
  * 段底座正文：卷目录、最近一卷的骨架与叙事、长期单、段起点之前的任务目标、段起点的笔记快照。
  * 整段请求里它逐字不变，笔记的新版本出现在最后一条消息里。
@@ -214,8 +221,14 @@ export function segmentBase(
     ...(!isEmpty(input.volumes)
       ? [
           prompt(promptLanguage, 'context.segment.volumes'),
-          ...input.volumes.map(({ ref, volume }) =>
-            JSON.stringify({
+          ...input.volumes.map((view, index) => {
+            const { ref, volume, narrative } = view
+            const latest = input.volumes.length - 1
+            const digest =
+              index < latest && index >= latest - ActRuntimeTuning.volumeDigests
+                ? earlierVolumeDigest(view)
+                : undefined
+            return JSON.stringify({
               level: volume.level,
               from: volume.from,
               through: volume.through,
@@ -226,8 +239,9 @@ export function segmentBase(
               inputs: volume.inputs,
               notes: volume.notes,
               ref,
+              ...(digest ? { digest } : {}),
             })
-          ),
+          }),
           prompt(
             promptLanguage,
             'context.segment.latest',

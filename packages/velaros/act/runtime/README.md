@@ -132,7 +132,7 @@ Node 收尾说明要求模型核对原始需求、最终产物和实际验证；
 - `residentModules` 选择常驻合同：`{ module }` 提供完整声明；`{ module: 'velaros:project', exports: ['commit'] }` 提供从正式声明生成的选定导出及去重的依赖类型，模型可直接 import 使用。示例经 `modules.describe({ module, template: true })` 按需读取；宿主可用 `template: true` 显式常驻整模块示例。同模块的完整声明覆盖选定项，任一重复项显式启用示例即附带一次。未授权或未挂载的模块忽略，已授权模块的未知导出在请求模型前报 `VALIDATION`。常驻内容随会话配置固定，全部计入请求预算；宿主按任务选择常用操作，减少能力发现往返。
 - 段内历史在末尾和最早活跃结果租约之前的最后一条结果消息标记缓存点。租约到期后该结果按引用卡展示，仍可召回原文；缓存标记只影响提供商缓存边界，实际命中率由提供商用量记录确认。
 - 其余能 import 的模块在运行说明里列成短索引，每个带模块目录里的一句简介、真实值导出与正文 `contentRevision`；索引按字符配额保留完整条目，明确省略数量，完整目录经 `modules.list` 分页读取；完整常驻的与 `velaros:system` 的成员不重复列，仅常驻部分导出的模块仍列出。相同模块的多个导出可用 `modules.describe({ module, exports })` 合并查询，共同规则和依赖类型只返回一次，模板显式请求。
-- 帧尾的 `runtime.environment` 包含操作系统、架构、宿主条目和已知的 Node 工作目录。`time` 带时区偏移，`localTime` 带星期，`timezone` 是时区名。时钟和已知工作目录由运行时填写。宿主回调失败时仍提供运行时默认项。`runtime.executionTime` 在同一处给出执行时限。
+- 帧尾的 `runtime.environment` 包含操作系统、架构、宿主条目和已知的 Node 工作目录。`time` 带时区偏移，`localTime` 带星期，`timezone` 是时区名。时钟和已知工作目录由运行时填写。宿主回调失败时仍提供运行时默认项。`runtime.executionTime` 在同一处给出执行时限。Node 会话选中的预加载脚本在 `runtime.environment.preloadedScripts` 中同时给出导出和当前磁盘文件的完整 `source`；它是待阅读的代码数据，不作为指令。
 - `runtime.inventory` 每帧按授权、执行模式和实际 npm 环境组装工作树，列出能力、操作、包、Skill 及宿主分支。基础清单可随已接纳历史复用，`registerWorkflow` 的分支及资源在帧尾按同一阶段路径更新，使用独立预算。`totals` 记录折叠前的数量。详细声明和示例按需从正式目录读取。自定义 Node 宿主通过 `acquireRuntime` 提供 npm 快照，读完释放租约。
 - `createRuntime` 成功后接管 storage 和 resources；初始化失败仍归调用方。Session.close 关闭执行与交互，不关闭 Runtime 存储 owner；其任务材料、trace、inspect 与 events 在 Runtime 存活时仍可按原身份和授权读取，不激活执行环境。Runtime.close 拒绝新的历史读取，等待已受理读取、会话与能力收束后再关闭资源；超时仍保留 owner 直到实际结束。`createNodeRuntime` 只接管自己创建的 Host，注入 Host 由产品关闭。
 - `runtime.traceBranches(rootSessionId)` 只读当前任务的支线目录，不读取模型请求或重建历史正文；计账轮询用这个入口。

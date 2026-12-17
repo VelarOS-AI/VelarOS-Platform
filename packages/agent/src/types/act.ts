@@ -169,7 +169,7 @@ export interface ActRunLimits {
   readonly timeoutMs: number
 }
 
-/** 准入占用达到工作窗口 90% 后才按剩余轮数预测封段；实际超窗独立处理。 */
+/** 准入占用达到水位后按容量与剩余轮数主动封段；实际超窗独立处理。 */
 export interface ActContextPolicy {
   /** 无可延续的可发送前缀且剩余不足这么多轮时封段；同时作为严重预警阈值，默认 2。 */
   readonly foldTurns?: number
@@ -179,6 +179,8 @@ export interface ActContextPolicy {
   readonly minTurns?: number
   /** 工作窗口上限（token），与模型输入上限取较小值，默认 200000。 */
   readonly windowTokens?: number
+  /** 已保留前缀的工作占用达到窗口这个比例就主动封段，默认 0.8；即使前缀缓存命中也不等到超窗。 */
+  readonly compactRatio?: number
   /** 已接受历史帧占输入工作窗口的上限比例，默认 1，缓存优先、仅受总容量限制；可显式降低比例，超额从逻辑历史与当前帧重建，0 每次重建。按同一驱动校准后的边际输入估算，非供应商账单。 */
   readonly retainedFrameRatio?: number
   /** 供应商超窗拒绝与完成检查的修复次数，默认 2。 */

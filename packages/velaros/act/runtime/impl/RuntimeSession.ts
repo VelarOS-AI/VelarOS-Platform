@@ -1281,7 +1281,6 @@ export class RuntimeSession implements VelarosSession {
       Log.tag('ActRuntime').debug('观察权限代次未知，历史不获得额外授权', { error })
       return undefined
     } finally {
-      timers.dispose()
     }
   }
 
@@ -1468,10 +1467,7 @@ export class RuntimeSession implements VelarosSession {
       const node = this.dependencies.node
       const cwd = node?.scriptWorkspace ?? this.executionRunner.cwd
       const preloaded = cwd
-        ? selectPreloadedScripts(
-            await syncWorkspaceScripts(cwd, signal, node?.scripts),
-            this.frameBoundProjects
-          )
+        ? selectPreloadedScripts(await syncWorkspaceScripts(cwd, signal, node?.scripts, true))
         : []
       if (preloaded.length) environment.preloadedScripts = JSON.stringify(preloaded)
     }
@@ -3128,7 +3124,6 @@ export class RuntimeSession implements VelarosSession {
       try {
         await Promise.race([settled, timers.sleep(waitMs, { signal })])
       } finally {
-        timers.dispose()
       }
     }
     signal.throwIfAborted()
@@ -3575,7 +3570,6 @@ export class RuntimeSession implements VelarosSession {
         returnController.signal,
         ...(waitSignal ? [waitSignal] : []),
       ])
-      const timers = new TimerScope({ name: 'RuntimeSession.returnWindow' })
       let wake!: () => void
       const interrupted = new Promise<void>((resolve) => {
         wake = resolve
@@ -3583,55 +3577,33 @@ export class RuntimeSession implements VelarosSession {
         if (returnSignal.aborted) wake()
       })
       try {
-        const bounded = !isUndefined(this.dependencies.protocol?.yieldAfterMs)
         const foreground = async (): Promise<void> => {
           const hasBackground = input.executions.some((item) => isTrue(item.async))
           const complete = hasBackground
             ? Promise.all(pending.filter((_, index) => !isTrue(input.executions[index].async)))
             : finalized
-          if (bounded && input.executions.some((item) => isUndefined(item.async))) {
-            await Promise.all(pending.filter((_, index) => isFalse(input.executions[index].async)))
-            if (returnSignal.aborted) return
-            await Promise.race([
-              complete,
-              timers.sleep(Math.max(0, this.config.yieldAfterMs - (Date.now() - startedAt)), {
-                signal: returnSignal,
-              }),
-            ])
-          } else await complete
+          // 脚本内的 await 决定是否阻塞；只有显式 async 执行提前返回句柄，由运行时自动回注结果。
+          await complete
         }
-        // 默认与显式前台都只在工作完成或有新事件时返回，不用模型轮询。
         const progress = [foreground(), interrupted, this.waitDecision(returnSignal)]
-        if (
-          input.executions.some((item) => isFalse(item.async) || (!bounded && !isTrue(item.async)))
-        ) {
-          const concurrent = [
-            ...otherWork,
-            ...pending.filter((_, index) => isTrue(input.executions[index].async)),
-          ]
-          if (this.dependencies.agents)
-            concurrent.push(this.dependencies.agents.waitAny(this.id, returnSignal, true))
-          if (!isEmpty(concurrent))
-            progress.push(
-              (async () => {
-                await Promise.race(concurrent)
-                if (returnSignal.aborted) return
-                // 先给当前短程序同一个返回窗口，避免子任务刚结束就抢在结果落盘前多问一轮模型。
-                await timers.sleep(
-                  Math.max(0, this.config.yieldAfterMs - (Date.now() - startedAt)),
-                  {
-                    signal: returnSignal,
-                  }
-                )
-              })()
-            )
-        }
+        const concurrent = [
+          ...otherWork,
+          ...pending.filter((_, index) => isTrue(input.executions[index].async)),
+        ]
+        if (this.dependencies.agents)
+          concurrent.push(this.dependencies.agents.waitAny(this.id, returnSignal, true))
+        if (!isEmpty(concurrent))
+          progress.push(
+            (async () => {
+              await Promise.race(concurrent)
+              if (returnSignal.aborted) return
+            })()
+          )
         await Promise.race(progress)
         signal.throwIfAborted()
       } finally {
         returnSignal.removeEventListener('abort', wake)
         returnController.abort()
-        timers.dispose()
       }
       return !failed
     } catch (error) {

@@ -1,13 +1,8 @@
 import type { WorkspaceScriptEntry } from '@velaros-ai/script'
 
-/** 只推荐实际存在的文件。项目绑定决定是否默认推荐项目工具。 */
-export function selectPreloadedScripts(
-  entries: readonly WorkspaceScriptEntry[],
-  boundProjects: boolean
-) {
+/** 将当前会话可导入的预加载脚本原文交给模型，目录路径仍只由执行索引公布。 */
+export function selectPreloadedScripts(entries: readonly WorkspaceScriptEntry[]) {
   return entries
-    .filter(
-      (entry) => entry.preload && (boundProjects || entry.module !== './scripts/project-tools.js')
-    )
-    .map(({ module, summary, exports }) => ({ module, summary, exports }))
+    .filter((entry) => entry.preload)
+    .map(({ module, summary, exports, source }) => ({ module, summary, exports, source }))
 }

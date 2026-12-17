@@ -56,25 +56,29 @@ export const ActRuntimeTuning = Object.freeze({
   /** 原始输出历史前缀扣除须覆盖范围元数据的额外成本。 */
   materialDeltaSavings: 128,
   /** 一卷规则骨架的字符上限，超出保留首尾。 */
-  volumeSkeletonChars: 6_000,
+  volumeSkeletonChars: 12_000,
   /** 段起点机械交接的总字符上限，不复制执行正文。 */
-  handoffChars: 6_000,
+  handoffChars: 8_000,
   /** 交接每类只选最近几条，额外材料按引用召回。 */
-  handoffItems: 4,
+  handoffItems: 6,
   /** 骨架里每条说明文字的字符上限。 */
   volumeLineChars: 160,
   /** 一卷最多记下多少个改过的笔记键。 */
-  volumeNotes: 16,
+  volumeNotes: 24,
+  /** 底座为较早的卷保留多少条摘要/骨架节选，避免每次封段只剩最新一卷。 */
+  volumeDigests: 12,
+  /** 每卷摘要/骨架节选最多显示多少字符。 */
+  volumeDigestChars: 400,
   /** 目录里同一级的卷超过这么多就合并最老的一批。 */
-  volumeIndex: 24,
+  volumeIndex: 32,
   /** 一次合并多少卷。 */
   volumeMerge: 12,
   /** 底座每张长期单最多列几条。 */
-  ledgerItems: 16,
+  ledgerItems: 24,
   /** 长期单每条最多显示的字符数；原文按出处召回。 */
-  ledgerItemChars: 400,
+  ledgerItemChars: 600,
   /** 长期单超出条数时最多保留几个出处引用。 */
-  ledgerSources: 8,
+  ledgerSources: 12,
   /** 底座最多列几条段起点之前的任务目标。 */
   foldedGoals: 16,
   /** 一段里某个分区缺页达到这么多次，封段时按它调整笔记份额。 */

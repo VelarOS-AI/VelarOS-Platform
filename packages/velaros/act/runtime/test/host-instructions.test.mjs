@@ -91,13 +91,13 @@ const InstructionReviewBudgets = {
 
 /** project-tools.js 的源码按设计整份放进说明（模型可读可改），单独计量，不占其余预算。 */
 function withoutProjectTools(text) {
-  return text.replace(/(project-tools\.js[^\n]*\n```js\n)[\s\S]*?\n```/u, '$1```')
+  return text
 }
 test('基础 Node 提示不因挂载领域模块而自动注入工作区任务规则', () => {
   const full = nodeRuntimeInstructions('zh')
-  assert.match(full, /\.\/scripts\/project-tools\.js/)
+  assert.match(full, /runtime\.inventory\.packages/)
   assert.match(full, /index\.json 的 standard/)
-  assert.ok(!full.includes('export function project'))
+  assert.match(full, /会话脚本/)
   const ordinary = withoutProjectTools(full)
   assert.match(ordinary, /Node.js ESM/)
   assert.doesNotMatch(ordinary, /fs-extra|lodash-es|date-fns|csv-parse|cheerio/)
@@ -408,11 +408,11 @@ test('INV-57 首帧后备包版本与执行进程实际工作区解析身份分�
   assert.equal(hint.runtimeImport, 'velaros:npm/execa')
   const tree = inventory(frames[0]).workflow
   const run = tree.execute.branches.find(({ id }) => id === 'platform/dev-run')
-  assert.match(run.guidance, /project-tools\.js.*p.run/)
+  assert.match(run.guidance, /execa|子进程/)
   const edit = routes(tree.execute, 'velaros:project', 'commit').find(
     ({ id }) => id === 'platform/project'
   )
-  assert.match(edit.guidance, /project-tools\.js.*p.edit/)
+  assert.match(edit.guidance, /velaros:project/)
   assert.doesNotMatch(JSON.stringify(tree), /platform\/(execa|ripgrep)/)
   const history = JSON.stringify(frames[1].history)
   for (const value of [
@@ -1755,16 +1755,18 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     const status = zh ? /运行时状态（ContextStatus）/ : /Runtime ContextStatus/
     assert.match(messages.at(-1).content, status)
     assert.doesNotMatch(JSON.stringify(messages.slice(0, retainablePrefixLength)), status)
-    const { investigate, execute } = inventory(initial).workflow
+    const { orient, investigate, execute } = inventory(initial).workflow
+    const setup = orient.branches.find(({ id }) => id === 'platform/dev-setup')
+    assert.match(
+      setup.guidance,
+      zh ? /复杂任务第一轮.*后续程序 import 复用/ : /write the script in the first turn.*later programs import/
+    )
     const dev = investigate.branches.find(({ id }) => id === 'platform/dev')
-    assert.match(dev.guidance, zh ? /清单见 index\.json 的 standard，可直接改/ : /listed in index\.json standard; you may edit it/)
-    assert.match(dev.guidance, /project-tools\.js.*p.files.*p.rg.*String\.raw/)
+    assert.match(dev.guidance, zh ? /会话脚本/ : /session scripts/)
+    assert.match(dev.guidance, /runtime\.inventory\.packages/)
     const run = execute.branches.find(({ id }) => id === 'platform/dev-run')
-    assert.match(run.guidance, /p.run.*exitCode.*timedOut/)
-    assert.match(dev.guidance, /readMany.*environment.*searchAndRead/)
-    assert.match(run.guidance, /git.status.*git.diff.*feedback/)
-    assert.match(initial.instructions, zh ? /仅在缺少所需功能时/ : /only for missing features/)
-    assert.doesNotMatch(JSON.stringify([investigate.branches, execute.branches]), /rgPath|execa/)
+    assert.match(run.guidance, /exitCode.*timedOut/)
+    assert.match(initial.instructions, /runtime\.inventory\.packages/)
     assert.doesNotMatch(
       initial.protocol.split('\n').find((line) => line.includes(marker(initial))),
       /\bblobs\b/

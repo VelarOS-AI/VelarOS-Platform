@@ -215,6 +215,7 @@ export function platformWorkflow(
       | 'recall'
       | 'store'
       | 'sessions'
+      | 'dev-setup'
       | 'dev-run'
       | 'dev'
       | 'dev-edit'
@@ -295,10 +296,13 @@ export function platformWorkflow(
     const available = (name: string) => packages.some((pkg) => pkg.name === name && !pkg.error)
     const commands = available('execa')
     const search = commands && available('@vscode/ripgrep')
-    const execaImport = packages.find((pkg) => pkg.name === 'execa' && !pkg.error)?.runtimeImport ?? 'execa'
+    const execaImport =
+      packages.find((pkg) => pkg.name === 'execa' && !pkg.error)?.runtimeImport ?? 'execa'
     const ripgrepImport =
-      packages.find((pkg) => pkg.name === '@vscode/ripgrep' && !pkg.error)?.runtimeImport ?? '@vscode/ripgrep'
+      packages.find((pkg) => pkg.name === '@vscode/ripgrep' && !pkg.error)?.runtimeImport ??
+      '@vscode/ripgrep'
     if (projectsBound) {
+      if (execute) branches.push(branch('dev-setup', 'orient'))
       const example = search
         ? 'p.files(glob) / await p.rg(String.raw`\\bTODO\\(`) → stdout. await p.searchAndRead({pattern,include:["*.ts"],context:3}) → files[].lines; p.search(pattern) → files[].lines. '
         : ''
@@ -306,7 +310,8 @@ export function platformWorkflow(
       if (commands && execute) branches.push(branch('dev-run', 'execute'))
     } else if (commands) {
       if (execute) branches.push(branch('execa', 'execute', undefined, execaImport))
-      if (search) branches.push(branch('ripgrep', 'investigate', undefined, ripgrepImport, execaImport))
+      if (search)
+        branches.push(branch('ripgrep', 'investigate', undefined, ripgrepImport, execaImport))
     }
   }
   return branches
@@ -328,7 +333,7 @@ export function capabilityHints(
               (operation.allowedModes?.includes(mode) ?? true)
           )
         )
-        .map(([name, operation]) => [name, operation.summary])
+        .map(([name, operation]) => [name, operation.summary?.trim() || name])
     )
     if (isEmpty(Object.keys(operations))) return []
     const entries = packages.flatMap((pkg) =>
@@ -338,7 +343,7 @@ export function capabilityHints(
           module: pkg.specifier,
           member,
           stage: capabilityStage(pkg.specifier, member),
-          summary: description.summary,
+          summary: description.summary?.trim() || description.binding.moduleId,
           operations,
           import: capabilityImport(pkg.specifier, member),
         }))
@@ -351,7 +356,7 @@ export function capabilityHints(
             {
               module: description.binding.moduleId,
               stage: capabilityStage(description.binding.moduleId),
-              summary: description.summary,
+              summary: description.summary?.trim() || description.binding.moduleId,
               operations,
               import: capabilityImport(description.binding.moduleId),
             },

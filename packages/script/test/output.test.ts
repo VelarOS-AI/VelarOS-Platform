@@ -1780,3 +1780,29 @@ output({exitCode:missing.exitCode,failed:missing.failed,code:missing.code,messag
     rmSync(directory, { recursive: true, force: true })
   }
 }, 20000)
+
+test('output accepts a promise, returns awaitable task, and flushes resolved value before finish', async () => {
+  const result = await run(
+    `const task = output(new Promise(resolve => setTimeout(() => resolve({ state: 'ready' }), 20)), { key: 'async-result' });
+     console.log('continued');
+     await task;`,
+    5000
+  )
+  if (!result.checked) throw Error(JSON.stringify(result))
+  expect(result.result.failed).toBeUndefined()
+  expect(result.output?.blocks.find((block) => block.key === 'async-result')?.value).toEqual({
+    state: 'ready',
+  })
+})
+
+test('output converts a rejected promise into a visible text block', async () => {
+  const result = await run(
+    `await output(Promise.reject(new Error('boom')), { key: 'rejected-result' })`,
+    5000
+  )
+  if (!result.checked) throw Error(JSON.stringify(result))
+  expect(result.result.failed).toBeUndefined()
+  expect(result.output?.blocks.find((block) => block.key === 'rejected-result')?.value).toBe(
+    'promise rejected: boom'
+  )
+})

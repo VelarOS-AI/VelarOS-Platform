@@ -1,6 +1,5 @@
 import ts from 'typescript'
 
-import { isPlainObject, isString, isNull, isArray } from '@velaros-ai/core'
 import type { CodeProgramDiagnostic, CodeProgramRequest } from '@velaros-ai/script'
 
 /** 只识别具名导入和直接 const 绑定，不推断别名链、动态接收者或函数体内的遮蔽。 */
@@ -19,57 +18,6 @@ function imports(file: ts.SourceFile, module: string, member: string) {
         if ((binding.propertyName ?? binding.name).text === member) names.add(binding.name.text)
   }
   return names
-}
-
-/** 绑定到标准开发工具的 edit 调用名，不按任意对象的同名方法匹配。 */
-export function devProjectNames(file: ts.SourceFile) {
-  const factories = imports(file, './scripts/project-tools.js', 'project')
-  const names = imports(file, './scripts/project-tools.js', 'edit')
-  for (const statement of file.statements) {
-    if (
-      !ts.isVariableStatement(statement) ||
-      !(statement.declarationList.flags & ts.NodeFlags.Const)
-    )
-      continue
-    for (const { name, initializer } of statement.declarationList.declarations) {
-      if (
-        ts.isIdentifier(name) &&
-        initializer &&
-        ts.isCallExpression(initializer) &&
-        ts.isIdentifier(initializer.expression) &&
-        factories.has(initializer.expression.text)
-      )
-        names.add(`${name.text}.edit`)
-    }
-  }
-  return names
-}
-
-/** 对约定的 JSON 批次执行必要条件检查。实际路径、内容和权限仍由项目事务核验。 */
-function invalidBatch(data: unknown) {
-  // 单项也是合法 DevChange；不能因为变量名是复数就要求数组。
-  const batch = isArray(data) ? data : [data]
-  if (!batch.length) return 'input.edits 需要非空数组'
-  for (const [index, item] of batch.entries()) {
-    const where = `input.edits[${index}]`
-    if (!isPlainObject(item) || !isString(item.path) || !item.path.trim())
-      return `${where}: 需要 path`
-    if ('oldText' in item || 'newText' in item) {
-      if (
-        !isString(item.oldText) ||
-        !item.oldText ||
-        !isString(item.newText) ||
-        'before' in item ||
-        'after' in item
-      )
-        return `${where}: 需要 {path,oldText,newText}`
-    } else if (
-      !(isString(item.before) || isNull(item.before)) ||
-      !(isString(item.after) || isNull(item.after))
-    )
-      return `${where}: 需要 {path,before,after}`
-  }
-  return undefined
 }
 
 /** 仅为顶层 await 名称调用做词法绑定，不加载磁盘声明、依赖或执行模块。 */
@@ -127,7 +75,6 @@ export function checkModelProgram(program: CodeProgramRequest): Optional<CodePro
   const { source, input } = program
   if (
     !source.includes('${') &&
-    !source.includes('project-tools.js') &&
     !source.includes('velaros:program') &&
     !/\bawait\s+[$\w]+\s*\(/u.test(source) &&
     !/[\d'"]\s*\(/u.test(source)
@@ -147,8 +94,6 @@ export function checkModelProgram(program: CodeProgramRequest): Optional<CodePro
     const conflict = shellConflict(file, bound)
     if (conflict) return conflict
   }
-  const edit = devProjectNames(file)
-  const inputs = imports(file, 'velaros:program', 'input')
   const blobs = imports(file, 'velaros:program', 'blobs')
   for (const statement of file.statements) {
     if (ts.isImportDeclaration(statement)) continue
@@ -188,18 +133,6 @@ export function checkModelProgram(program: CodeProgramRequest): Optional<CodePro
       !ts.isOptionalChain(expr)
     )
       return issue(callee, `缺少原文绑定： ${callee.expression.name.text}`)
-    const arg = expr.arguments[0]
-    if (
-      !edit.has(callee.getText(file)) ||
-      !arg ||
-      !ts.isPropertyAccessExpression(arg) ||
-      !ts.isIdentifier(arg.expression) ||
-      !inputs.has(arg.expression.text) ||
-      arg.name.text !== 'edits'
-    )
-      continue
-    const message = invalidBatch(isPlainObject(input) ? input.edits : undefined)
-    if (message) return issue(arg, message)
   }
   return undefined
 }

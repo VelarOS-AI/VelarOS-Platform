@@ -56,7 +56,11 @@ export interface ScriptOutputConfig {
  * configure 要在第一次 output 之前调用。
  */
 export interface ScriptOutput {
-  (value: unknown, options?: ScriptOutputOptions): void
+  /**
+   * 交出一个值：同步值立即输出；传入 Promise 时脚本继续执行，Promise 解析后的值自动作为输出进入后续上下文，
+   * 返回的 Promise 可显式 await 来阻塞等待。Promise 失败时以文本输出失败信息。
+   */
+  (value: unknown, options?: ScriptOutputOptions): void | Promise<void>
   configure(config: ScriptOutputConfig): void
 }
 /** 隔离运行器在 output 调用时捕获的不可变值。 */

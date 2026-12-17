@@ -4629,7 +4629,8 @@ test.each(['available', 'forecast', 'capacity'] as const)(
         // Exercise acceptance, retention, admission, and normal completion together.
       }
       expect(requests).toHaveLength(3)
-      expect(reclaimed).toBe(0)
+      // 已保留前缀在 80% 水位会主动尝试封段；预测模式走到该分支但夹具拒绝封段，前缀保持。
+      expect(reclaimed).toBe(mode === 'forecast' ? 1 : 0)
       const prefixes = requests.map((request) => {
         const { messages, retainablePrefixLength } = modelRequestEncoder.layout(request)
         return messages

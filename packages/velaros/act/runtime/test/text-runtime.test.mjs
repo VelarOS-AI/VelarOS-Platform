@@ -334,14 +334,7 @@ test('repair candidates reproduce historical edits or defer ambiguous intent', a
     packages: [],
     mode: 'execute',
   })
-  const prefix =
-    "import {project} from './scripts/project-tools.js'; const p=project('example'); await p.edit(["
-  const edits = "{path:'a',oldText:'first','one'},{path:'a',oldText:'second','two'}])"
   const fixtures = [
-    [
-      prefix + edits,
-      prefix + edits.replace("'one'", "newText:'one'").replace("'two'", "newText:'two'"),
-    ],
     ['console.log(lines.filter(l=>l.includes(1)))}', 'console.log(lines.filter(l=>l.includes(1)))'],
     ["edits.push({path:'a'}])", "edits.push({path:'a'})"],
     ["const edit={[...[]+'tests/'+p]:[]}", undefined],
@@ -407,22 +400,8 @@ test('raw payloads survive shell Python SQL and JS nesting without evaluating th
   assert.deepEqual(f.writes, [body])
 })
 
-test('static checks reject unbound calls and invalid structured batches before execution', async () => {
+test('static checks reject unbound calls before execution', async () => {
   const { checkModelProgram } = await import('../../../dist/act/runtime/utils/program-checks.js')
-  const source =
-    "import {project} from './scripts/project-tools.js';import {input} from 'velaros:program';const p=project('demo');await p.edit(input.edits)"
-  const valid = { path: 'a', oldText: 'x', newText: '' }
-  assert.match(
-    checkModelProgram({ source, input: { edits: [valid, { path: 'b', oldText: 'x' }] } }).message,
-    /edits\[1\].*newText/
-  )
-  assert(
-    !checkModelProgram({
-      source,
-      input: { edits: [valid, { path: 'b', before: null, after: 'ok' }] },
-    })
-  )
-  assert(!checkModelProgram({ source: 'const p={edit(){}};await p.edit(input.edits)' }))
   assert.match(checkModelProgram({ source: 'await wait(1)' }).message, /wait/)
   assert(!checkModelProgram({ source: 'await wait(1);function wait(){}' }))
   assert(!checkModelProgram({ source: "import {read} from 'test:ops'; await read()" }))

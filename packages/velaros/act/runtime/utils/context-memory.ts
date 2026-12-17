@@ -580,7 +580,9 @@ export function memoryFrameTail(
       dynamic: runtime && {
         id: frame.frameId,
         text: JSON.stringify({ origin: 'runtime-state', runtime }),
-        ...(liveInventory || decisions ? {} : { hostStateOnly: true as const }),
+        ...(liveInventory || decisions || environment?.preloadedScripts
+          ? {}
+          : { hostStateOnly: true as const }),
       },
       limited: false,
     }
@@ -666,6 +668,7 @@ export function memoryFrameTail(
   const hostStateOnly =
     !liveInventory &&
     !decisions &&
+    !environment?.preloadedScripts &&
     !observation.history &&
     !observation.dynamicExchanges?.length &&
     Object.entries(current).every(

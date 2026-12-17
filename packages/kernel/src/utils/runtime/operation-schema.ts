@@ -108,16 +108,141 @@ export function isParameterlessOperation(schema: OperationSchema): boolean {
   return schema.type === 'null' && isUndefined(schema.anyOf) && isUndefined(schema.$ref)
 }
 
+/** 解析当前合同内的 $ref；循环引用保持原样，避免递归失控。 */
+function resolveSchema(
+  schema: OperationSchema,
+  definitions: Readonly<Record<string, OperationSchema>>,
+  seen: ReadonlySet<string> = new Set()
+): OperationSchema {
+  if (!schema.$ref) return schema
+  const name = schema.$ref.slice('#/definitions/'.length)
+  if (seen.has(name)) return {}
+  const next = definitions[name]
+  return next ? resolveSchema(next, definitions, new Set([...seen, name])) : schema
+}
+
+function acceptsNull(schema: OperationSchema, definitions: Readonly<Record<string, OperationSchema>>): boolean {
+  const resolved = resolveSchema(schema, definitions)
+  if (resolved.type === 'null' || resolved.const === null) return true
+  return (resolved.anyOf ?? []).some((branch) => acceptsNull(branch, definitions))
+}
+
+function enumValue(
+  schema: OperationSchema,
+  input: unknown
+): unknown {
+  if (!schema.enum || !isString(input)) return input
+  if (schema.enum.some((value) => value === input)) return input
+  const matches = schema.enum.filter(
+    (value) => isString(value) && value.toLowerCase() === input.toLowerCase()
+  )
+  return matches.length === 1 ? matches[0] : input
+}
+
 /**
- * 无参操作的宽松入口，声明、检查器与运行时共用这一条规则：`list()`、`list(undefined)`、`list({})` 都按 null 处理。
- * 只放宽不需要参数的操作；收 null 也收对象的操作，`{}` 是合法对象，原样交给 schema。
+ * 入参宽松归一化：模型按 TS 声明调用时常见的偏差异常在这里补齐，而不是让调用失败。
+ * 只放宽无歧义写法（缺省、单字段直接传值、单个数组元素、常见标量转换、忽略多余字段）；
+ * 仍有歧义的值原样交给 schema 校验并给出说明。
  */
 export function normalizeOperationInput(schema: OperationSchema, input: unknown): unknown {
-  if (isUndefined(input)) return null
-  if (isParameterlessOperation(schema) && isPlainObject(input) && isEmpty(Object.keys(input)))
-    return null
-  return input
+  if (isParameterlessOperation(schema)) {
+    if (isUndefined(input)) return null
+    if (isPlainObject(input) && isEmpty(Object.keys(input))) return null
+    return input
+  }
+  const definitions = schema.definitions ?? {}
+  const coerce = (child: OperationSchema, value: unknown): unknown => {
+    const current = resolveSchema(child, definitions)
+    if (current.anyOf) {
+      const exact = current.anyOf.find((item) => item.const !== undefined && item.const === value)
+      if (exact) return value
+      const branches = current.anyOf.filter(
+        (item) => item.type !== 'null' && item.const !== null
+      )
+      // 多分支且有歧义时保持原样，交给 schema 校验；只对唯一分支做归一化。
+      return branches.length === 1 ? coerce(branches[0]!, value) : enumValue(current, value)
+    }
+    if (isUndefined(value)) {
+      if (current.type === 'null') return null
+      if (current.type === 'object') return {}
+      if (current.type === 'array') return []
+      return value
+    }
+    if (isNull(value)) {
+      if (current.type === 'null' || acceptsNull(current, definitions)) return null
+      if (current.type === 'object') return {}
+      return value
+    }
+    const matched = enumValue(current, value)
+    if (matched !== value) return matched
+    if (current.const !== undefined) return current.const
+    switch (current.type) {
+      case 'object': {
+        if (isArray(value) && value.length === 1 && isPlainObject(value[0])) value = value[0]
+        const properties = current.properties ?? {}
+        if (!isPlainObject(value)) {
+          const required = current.required ?? []
+          if (required.length === 1 && Object.hasOwn(properties, required[0]!))
+            return { [required[0]!]: coerce(properties[required[0]!]!, value) }
+          return value
+        }
+        const source = value as Record<string, unknown>
+        const result: Record<string, unknown> = {}
+        for (const [key, field] of Object.entries(properties)) {
+          if (Object.hasOwn(source, key)) result[key] = coerce(field, source[key])
+          else if (!isUndefined(field.default)) result[key] = field.default
+        }
+        if (current.additionalProperties === false) {
+          for (const key of Object.keys(source))
+            if (!Object.hasOwn(properties, key)) continue
+        } else {
+          for (const [key, item] of Object.entries(source))
+            if (!Object.hasOwn(result, key)) result[key] = item
+        }
+        return result
+      }
+      case 'array': {
+        const items = isArray(current.items) ? undefined : (current.items as OperationSchema | undefined)
+        const list = isArray(value) ? value : [value]
+        if (!items) return isArray(value) ? [...value] : value
+        return list.map((item, index) => {
+          if (isArray(current.items)) {
+            const tuple = current.items as readonly OperationSchema[]
+            let rest: OperationSchema | undefined
+            let schemaForItem: OperationSchema | undefined = tuple[index]
+            if (!schemaForItem && current.additionalItems !== false) {
+              rest = current.items as unknown as OperationSchema
+            }
+            return schemaForItem ? coerce(schemaForItem, item) : rest ? coerce(rest, item) : item
+          }
+          return coerce(items, item)
+        })
+      }
+      case 'string':
+        if (isNumberOrBoolean(value)) return String(value)
+        return value
+      case 'number':
+      case 'integer':
+        if (isString(value) && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value)
+        return value
+      case 'boolean':
+        if (isString(value)) {
+          const lower = value.trim().toLowerCase()
+          if (lower === 'true') return true
+          if (lower === 'false') return false
+        }
+        return value
+      default:
+        return value
+    }
+  }
+  return coerce(schema, input)
 }
+
+function isNumberOrBoolean(value: unknown): value is number | boolean {
+  return typeof value === 'number' || typeof value === 'boolean'
+}
+
 
 /** 签名里类型过长时只留开头，完整声明另由模块描述给出。 */
 const UsageTypeChars = 600
@@ -131,7 +256,45 @@ export function operationUsage(name: string, schema: OperationSchema): string {
   const optional = schema.anyOf?.some((branch) => branch.type === 'null') ? '?' : ''
   const type = operationSchemaType(schema)
   const shown = type.length > UsageTypeChars ? `${type.slice(0, UsageTypeChars)}…` : type
-  return `正确写法：${name}(input${optional}: ${shown})`
+  const example = operationExample(schema)
+  const sample = example === undefined ? '' : `；示例：await ${name}(${example})`
+  return `正确写法：${name}(input${optional}: ${shown})${sample}`
+}
+
+/** 生成最小可运行入参示例：只填必填字段，值按类型占位。 */
+function operationExample(schema: OperationSchema): Optional<string> {
+  const definitions = schema.definitions ?? {}
+  const sample = (child: OperationSchema, depth: number): string => {
+    if (depth > 4) return '…'
+    const current = resolveSchema(child, definitions)
+    if (current.anyOf) {
+      const branch = current.anyOf.find((item) => item.type !== 'null') ?? current.anyOf[0]
+      return branch ? sample(branch, depth + 1) : 'null'
+    }
+    if (current.const !== undefined) return JSON.stringify(current.const)
+    if (current.enum?.length) return JSON.stringify(current.enum[0])
+    switch (current.type) {
+      case 'string': return '"…"'
+      case 'number':
+      case 'integer': return '0'
+      case 'boolean': return 'true'
+      case 'null': return 'null'
+      case 'array': {
+        const items = isArray(current.items) ? undefined : current.items as OperationSchema | undefined
+        return items && (current.minItems ?? 0) > 0 ? `[${sample(items, depth + 1)}]` : '[]'
+      }
+      case 'object': {
+        const properties = current.properties ?? {}
+        const required = current.required ?? []
+        const keys = required.length ? required : Object.keys(properties).slice(0, 1)
+        const body = keys.map((key) => `${JSON.stringify(key)}: ${sample(properties[key] ?? {}, depth + 1)}`).join(', ')
+        return body ? `{ ${body} }` : '{}'
+      }
+      default: return 'undefined'
+    }
+  }
+  if (isParameterlessOperation(schema)) return undefined
+  return sample(schema, 0)
 }
 
 /**

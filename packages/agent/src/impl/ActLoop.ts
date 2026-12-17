@@ -66,6 +66,7 @@ export class ActLoop implements ActLoopApi {
       boundaryTurns: ContextPlanTuning.boundaryTurns,
       minTurns: ContextPlanTuning.minTurns,
       windowTokens: ContextPlanTuning.windowTokens,
+      compactRatio: ContextPlanTuning.compactRatio,
       retainedFrameRatio: ContextPlanTuning.retainedFrameRatio,
       recoveryAttempts: ContextPlanTuning.recoveryAttempts,
       ...options.frames.policy,
@@ -75,6 +76,7 @@ export class ActLoop implements ActLoopApi {
       boundaryTurns,
       minTurns,
       windowTokens,
+      compactRatio,
       recoveryAttempts,
       retainedFrameRatio,
     } = this.policy
@@ -89,6 +91,9 @@ export class ActLoop implements ActLoopApi {
         boundaryTurns <= 64
       ) ||
       windowTokens < 1024 ||
+      !Number.isFinite(compactRatio) ||
+      compactRatio <= 0 ||
+      compactRatio > 1 ||
       !Number.isFinite(retainedFrameRatio) ||
       retainedFrameRatio < 0 ||
       retainedFrameRatio > 1 ||
@@ -1481,13 +1486,25 @@ export class ActLoop implements ActLoopApi {
         return this.frame(signal, decoder, repair, attempt + 1)
       runway = this.planner.runway(current.compiled.estimate.tokens, window, current.retained)
     }
-    // 新提交首帧的增长种子不能单独触发回收；保留前缀和真实超窗仍走各自的容量检查。
+    // 预测性改写前缀会打断供应商缓存：缓存命中高时只做容量水位驱动的整段封存，
+    // 不做退役/重建这类零碎改写；缓存本来就冷时才允许提前退卡。
+    const occupancy = () => current.compiled.estimate.tokens / window
+    const cacheHitRatio = () => {
+      const read = this.cache?.readTokens
+      return isUndefined(read) || read <= 0
+        ? 0
+        : Math.min(1, read / Math.max(1, current.compiled.estimate.tokens))
+    }
     const forecastEligible = () =>
-      !current.retained &&
-      current.compiled.estimate.tokens >= window * ContextPlanTuning.forecastFloor
+      !current.retained && occupancy() >= ContextPlanTuning.forecastFloor
+    const proactiveEligible = () =>
+      current.retained && occupancy() >= this.policy.compactRatio
     if (
       !repair.provider &&
-      (!fits(current) || (forecastEligible() && runway < this.policy.foldTurns)) &&
+      (!fits(current) ||
+        (forecastEligible() &&
+          runway < this.policy.foldTurns &&
+          cacheHitRatio() < ContextPlanTuning.cacheWarmRatio)) &&
       (await frames.retire?.(signal))
     ) {
       retain = false
@@ -1503,19 +1520,24 @@ export class ActLoop implements ActLoopApi {
       current = await recoverProjection()
       runway = this.planner.runway(current.compiled.estimate.tokens, window, current.retained)
     }
+    // 保留前缀也参与提前封段：工作占用越过上限或剩余轮数不足时主动封段，
+    // 让缓存前缀只在一处、一次改写，并把后续轮次压回可接受的长上下文区间。
     // 抖动只抑制预测性的提前封段；实际超窗仍尝试回收已可封存的历史，每次组帧最多成功封一次。
     if (
       !folded &&
       !repair.provider &&
-      (!fits(current) || (forecastEligible() && !this.planner.thrashing()))
+      (!fits(current) ||
+        ((proactiveEligible() || forecastEligible()) && !this.planner.thrashing()))
     ) {
       const reason = !fits(current)
         ? ('overflow' as const)
-        : runway < this.policy.foldTurns
+        : proactiveEligible()
           ? ('runway' as const)
-          : runway < this.policy.boundaryTurns && (await frames.boundary?.(signal))
-            ? ('boundary' as const)
-            : undefined
+          : runway < this.policy.foldTurns
+            ? ('runway' as const)
+            : runway < this.policy.boundaryTurns && (await frames.boundary?.(signal))
+              ? ('boundary' as const)
+              : undefined
       if (reason && (await this.fold(reason, budget, signal))) {
         folded = true
         cycle = undefined

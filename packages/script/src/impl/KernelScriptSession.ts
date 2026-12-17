@@ -233,9 +233,6 @@ class KernelScriptSession implements KernelScriptSessionApi {
   /** 依赖报告和兼容检查共享组合包的授权展开。 */
   private invocationPort(specifiers: readonly string[]): KernelInvocationPortApi {
     const imported = new Set(specifiers)
-    // project-tools.js 的 edit 延迟导入项目事务，同样记录已挂载的项目依赖。
-    if ([...imported].some((specifier) => specifier.endsWith('/project-tools.js')))
-      imported.add('velaros:project')
     for (const pkg of this.options.packages ?? [])
       if (imported.has(pkg.specifier))
         for (const target of Object.values(pkg.exports)) imported.add(target)

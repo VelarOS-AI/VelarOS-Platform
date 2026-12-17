@@ -1,11 +1,4 @@
 {
   "version": 1,
-  "scripts": [
-    {
-      "name": "project-tools.js",
-      "version": 1,
-      "sha256": "f2945fc9b5e43ecf7c71dc532b359c7061930fb14e2f185daca0bb1f26df26c0",
-      "description": "项目读写、搜索、命令、diff 与文件事务编辑工具，主入口 import { project } from './scripts/project-tools.js'"
-    }
-  ]
+  "scripts": []
 }

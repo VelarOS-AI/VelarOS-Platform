@@ -45,7 +45,6 @@ interface ScriptSource {
 const ScriptsDirectory = 'scripts'
 const StateDirectory = '.velaros'
 const StateFileName = 'workspace.json'
-const DefaultPreloaded = new Set(['project-tools.js'])
 
 function resourcesDirectory(): string {
   return fileURLToPath(new URL('../../resources/scripts/', import.meta.url))
@@ -91,6 +90,7 @@ export interface WorkspaceScriptEntry {
   readonly documentationPath: string
   readonly summary?: string
   readonly preload?: boolean
+  readonly source?: string
   readonly exports: readonly string[]
 }
 
@@ -143,7 +143,7 @@ async function scriptSources(
       version: entry.version,
       sha256: entry.sha256,
       description: entry.description,
-      preload: DefaultPreloaded.has(entry.name),
+      preload: false,
       load: async () => readFile(join(resourcesDirectory(), entry.name), 'utf8'),
     })
   }
@@ -178,7 +178,8 @@ async function scriptSources(
 export async function syncWorkspaceScripts(
   cwd: string,
   signal?: AbortSignal,
-  registered?: readonly WorkspaceScript[]
+  registered?: readonly WorkspaceScript[],
+  includePreloadedSource: boolean = false
 ): Promise<readonly WorkspaceScriptEntry[]> {
   const scriptsDirectory = join(cwd, ScriptsDirectory)
   const statePath = join(cwd, StateDirectory, StateFileName)
@@ -252,12 +253,14 @@ export async function syncWorkspaceScripts(
       const documentationPath = join(scriptsDirectory, name)
       const content = await readFile(documentationPath, 'utf8')
       const summary = scriptSummary(content) ?? source?.description
+      const preload = source?.preload || /^\/\/ @preload\s*(?:\r?\n|$)/u.test(content)
       return {
         module: './scripts/' + name,
         documentationPath,
         exports: scriptExports(content),
         ...(summary ? { summary } : {}),
-        ...(source?.preload ? { preload: true } : {}),
+        ...(preload ? { preload: true } : {}),
+        ...(preload && includePreloadedSource ? { source: content } : {}),
       }
     })
   )

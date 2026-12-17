@@ -8,7 +8,7 @@ import type {
   KernelScriptSessionApi,
 } from '@velaros-ai/script'
 
-import { checkModelProgram, devProjectNames } from './program-checks.js'
+import { checkModelProgram } from './program-checks.js'
 
 /** 长行按出错列居中，保留唯一定位所需上下文，不让行首吃掉整段反馈。 */
 export function diagnosticContext(
@@ -68,43 +68,6 @@ function safeLog(file: ts.SourceFile): boolean {
   )
 }
 
-/** 只在确定来自 project-tools.js 的顶层 edit 调用里定位缺少 newText 的末项；只建议、不代写。 */
-function missingEditKeys(file: ts.SourceFile): number[] {
-  const names = devProjectNames(file)
-  const offsets: number[] = []
-  for (const statement of file.statements) {
-    const value = ts.isExpressionStatement(statement)
-      ? statement.expression
-      : ts.isVariableStatement(statement)
-        ? statement.declarationList.declarations[0]?.initializer
-        : undefined
-    const call = value && ts.isAwaitExpression(value) ? value.expression : value
-    if (
-      !call ||
-      !ts.isCallExpression(call) ||
-      !names.has(call.expression.getText(file)) ||
-      call.arguments.length !== 1
-    )
-      continue
-    const arg = call.arguments[0]
-    for (const item of ts.isArrayLiteralExpression(arg) ? arg.elements : [arg]) {
-      if (!ts.isObjectLiteralExpression(item) || item.properties.length !== 3) continue
-      const [path, old, dangling] = item.properties
-      if (
-        ts.isPropertyAssignment(path) &&
-        path.name.getText(file) === 'path' &&
-        ts.isPropertyAssignment(old) &&
-        old.name.getText(file) === 'oldText' &&
-        ts.isPropertyAssignment(dangling) &&
-        ts.isStringLiteral(dangling.name) &&
-        !dangling.initializer.getWidth(file)
-      )
-        offsets.push(dangling.name.getStart(file))
-    }
-  }
-  return offsets
-}
-
 /** 只在解析器报错点附近生成单标点候选；不闭合代码块，不猜嵌套实参归属。 */
 function candidates(file: ts.SourceFile, diagnostics: readonly CodeProgramDiagnostic[]) {
   const source = file.text
@@ -124,12 +87,6 @@ function candidates(file: ts.SourceFile, diagnostics: readonly CodeProgramDiagno
     }
     const spanMatch = (node: ts.Node): true | undefined => (span(node) ? true : undefined)
     return span(file) ? [[{ start: head, remove: '', insert: '\\' }]] : []
-  }
-  if (diagnostics.every((item) => item.code === 1005 && item.message.includes("':'"))) {
-    const keys = missingEditKeys(file)
-    return keys.length === diagnostics.length
-      ? [keys.map((start) => ({ start, remove: '', insert: 'newText:' }))]
-      : []
   }
   if (diagnostics.length !== 1) return []
   const [{ code, line, column, message }] = diagnostics

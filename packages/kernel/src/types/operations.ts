@@ -7,6 +7,8 @@ export interface OperationSchema {
   readonly not?: OperationSchema
   readonly type?: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null'
   readonly description?: string
+  /** 省略时由运行时补上的默认值，不进入模型声明。 */
+  readonly default?: unknown
   readonly properties?: Readonly<Record<string, OperationSchema>>
   readonly required?: readonly string[]
   readonly additionalProperties?: boolean | OperationSchema

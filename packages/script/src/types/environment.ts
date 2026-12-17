@@ -68,7 +68,7 @@ export interface NodeRuntimeEnvironment {
 
 /** 宿主注册到会话工作区 `./scripts/` 的脚本；与内置脚本共用同步、模型可改、删除尊重规则。 */
 export interface WorkspaceScript {
-  /** 落盘文件名（如 project-tools.js），不允许路径分隔符。 */
+  /** 落盘文件名（如 task-project.js），不允许路径分隔符。 */
   readonly name: string
   /** 脚本源码；模型首次没有该文件时写入，模型改过或删过之后不再覆盖。 */
   readonly content: string

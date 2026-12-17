@@ -15,6 +15,6 @@ export function nodeRuntimeInstructions(promptLanguage?: 'en' | 'zh'): string {
     ),
     prompt(promptLanguage, 'runtime.node.inventory'),
     prompt(promptLanguage, 'runtime.node.capabilities', NodeEnvironmentVariables.directory.name),
-    prompt(promptLanguage, 'runtime.node.project-tools'),
+    prompt(promptLanguage, 'runtime.node.session-scripts'),
   ].join('\n')
 }

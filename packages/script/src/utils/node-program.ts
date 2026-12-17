@@ -41,7 +41,33 @@ ${guards}
 const collector = (${createOutputCollector.toString()})(${JSON.stringify(ScriptOutputLimits)}, (${validateOutputOptions.toString()}), event => {
   appendFileSync(process.env.VELAROS_OUTPUT_FILE, JSON.stringify(event)+'\\n');
 });
-export const output = collector.output;
+const emitOutput = collector.output;
+const pendingOutputs = new Set();
+let outputKeepAlive;
+export function output(value, options) {
+  if (value && typeof value.then === 'function') {
+    const task = (async () => {
+      let resolved;
+      try { resolved = await value; }
+      catch (error) {
+        const message = String(error && error.message ? error.message : error);
+        try { emitOutput('promise rejected: ' + message, Object.assign({}, options, { type: 'text' })); }
+        catch (outputError) { console.error(outputError); }
+        return;
+      }
+      try { emitOutput(resolved, options); }
+      catch (outputError) { console.error(outputError); }
+    })().finally(() => {
+      pendingOutputs.delete(task);
+      if (pendingOutputs.size === 0 && outputKeepAlive) { clearInterval(outputKeepAlive); outputKeepAlive = undefined; }
+    });
+    pendingOutputs.add(task);
+    if (!outputKeepAlive) outputKeepAlive = setInterval(() => {}, 1000);
+    return task;
+  }
+  return emitOutput(value, options);
+}
+output.configure = collector.output.configure;
 const sendDecision=async body=>(await import('./bridge.mjs')).send('/decision',body);
 import {Worker} from 'node:worker_threads';
 let sample, version=0, published=0;
@@ -78,7 +104,7 @@ export function handoff(data){
   // 宿主拒绝、数据无效或通信中断：失败退出，不恢复原控制流。
   process.exit(1);
 }
-export async function finishObservation(){await queue;if(version!==published)await observe.publish();}
+export async function finishObservation(){while(pendingOutputs.size>0)await Promise.allSettled([...pendingOutputs]);await queue;if(version!==published)await observe.publish();}
 `
 }
 
