@@ -8,6 +8,7 @@ interface BuiltinScript {
   readonly name: string
   readonly version: number
   readonly sha256: string
+  readonly description?: string
 }
 
 interface BuiltinManifest {
@@ -68,12 +69,31 @@ async function exists(path: string): Promise<boolean> {
 export interface WorkspaceScriptEntry {
   readonly module: string
   readonly documentationPath: string
+  readonly summary?: string
 }
 
 /**
  * 把内置脚本同步到会话工作区 `./scripts/`：缺失时写入；模型未修改过的内置脚本随版本刷新；
  * 模型修改或删除过的保留模型选择，不覆盖。返回该会话当前可导入的全部脚本。
  */
+/** 从脚本头部注释提取一行用途；无注释时不强制。 */
+async function scriptSummary(path: string): Promise<string | undefined> {
+  try {
+    const head = (await readFile(path, 'utf8')).slice(0, 2048)
+    const block = /^\s*\/\*+[\s\S]*?\*\//u.exec(head)?.[0]
+    const line = block
+      ? block
+          .replace(/^\s*\/\*+|\*\/\s*$/gu, '')
+          .split('\n')
+          .map((item) => item.replace(/^\s*\*+\s?/u, '').trim())
+          .find(Boolean)
+      : /^\s*\/\/(.+)$/mu.exec(head)?.[1]?.trim()
+    return line ? line.slice(0, 160) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function syncWorkspaceScripts(
   cwd: string,
   signal?: AbortSignal
@@ -155,9 +175,16 @@ export async function syncWorkspaceScripts(
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort()
-  return names.map((name) => ({
-    module: './scripts/' + name,
-    documentationPath: join(scriptsDirectory, name),
-  }))
+  const descriptions = new Map(manifest.scripts.map((entry) => [entry.name, entry.description]))
+  return Promise.all(
+    names.map(async (name) => {
+      const summary = descriptions.get(name) ?? (await scriptSummary(join(scriptsDirectory, name)))
+      return {
+        module: './scripts/' + name,
+        documentationPath: join(scriptsDirectory, name),
+        ...(summary ? { summary } : {}),
+      }
+    })
+  )
 }
 

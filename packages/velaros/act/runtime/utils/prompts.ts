@@ -136,8 +136,8 @@ export const prompts = {
               en: 'Read and search project files.',
             },
             guidance: {
-              zh: '用工作目录 scripts/project-tools.js，源码见系统说明，可以直接改。import {project} from "./scripts/project-tools.js"; const p=project("目录名或绝对路径"); console.log(await p.ls()); p.read/lines/ls 返回对象，字符串取 .text。多个文件用 await p.readMany(paths)，逐项核对 error。项目环境用 await p.environment()，只发现、不执行项目工具。{0}检查 truncated。顶层方法使用执行目录。',
-              en: 'Use project-tools.js in the working directory; its source is in the system instructions and you may edit it. import {project} from "./scripts/project-tools.js"; const p=project("name-or-absolute-path"); console.log(await p.ls()); p.read/lines/ls return objects; use .text for strings. Use await p.readMany(paths) and check each error. await p.environment() discovers tools without running them. {0}Check truncated. Top-level helpers use execution cwd.',
+              zh: '用工作目录 ./scripts/project-tools.js（清单见 index.json 的 standard，可直接改）。import {project} from "./scripts/project-tools.js"; const p=project("目录名或绝对路径"); console.log(await p.ls()); p.read/lines/ls 返回对象，字符串取 .text。多个文件用 await p.readMany(paths)，逐项核对 error。项目环境用 await p.environment()，只发现、不执行项目工具。{0}检查 truncated。顶层方法使用执行目录。',
+              en: 'Use ./scripts/project-tools.js in the working directory (listed in index.json standard; you may edit it). import {project} from "./scripts/project-tools.js"; const p=project("name-or-absolute-path"); console.log(await p.ls()); p.read/lines/ls return objects; use .text for strings. Use await p.readMany(paths) and check each error. await p.environment() discovers tools without running them. {0}Check truncated. Top-level helpers use execution cwd.',
             },
           },
         },
@@ -407,8 +407,8 @@ export const prompts = {
             en: 'Prefer workflow helpers. Use lower-level APIs only for missing features, never to bypass permissions. runtime.inventory runtimeImport/fallbackVersion describe host dependencies. Bare imports resolve from the workspace.',
           },
           'project-tools': {
-            zh: '工作目录里的 project-tools.js 是项目工具模板（读、搜、跑命令、看差异、改文件），用 import {project} from "./scripts/project-tools.js" 导入。它归本会话所有：可以直接改它的实现，平台升级不会覆盖。当前源码：\n```js\n{0}\n```',
-            en: 'project-tools.js in the working directory is the project tools template (read, search, run commands, diff, edit). Import it with import {project} from "./scripts/project-tools.js". It belongs to this session: edit its implementation freely; platform upgrades never overwrite it. Current source:\n```js\n{0}\n```',
+            zh: '会话工作目录的 ./scripts/ 是你自己的脚本目录，可直接读写、新建、修改、删除，会话之间隔离。项目读写、搜索、命令、diff、改文件用 import {project} from "./scripts/project-tools.js"；每个执行前脚本清单列在 process.env.VELAROS_HOST_DIR/index.json 的 standard（含 module、documentationPath、summary）。重复流程可沉淀成 ./scripts/<name>.js 再 import 复用；模型改过或删过的内置脚本平台不覆盖。',
+            en: 'The ./scripts/ directory in the working directory is your own script space: read, create, edit, delete freely, isolated per session. For project read/search/run/diff/edit use import {project} from "./scripts/project-tools.js". Each execution lists available scripts in process.env.VELAROS_HOST_DIR/index.json under standard (module, documentationPath, summary). Reusable workflows belong in ./scripts/<name>.js; builtin scripts edited or deleted by you are never overwritten.',
           },
           capabilities: {
             zh: '需要补查声明时，从 process.env.{0}/index.json 按 module/member 查 operationPaths[操作名] 或整模块的 documentationPath。packages 查包，skills 的 directory/instructions 定位 Skill 说明。',

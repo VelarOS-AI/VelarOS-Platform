@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { modelRequestEncoder } from '@velaros-ai/kernel'
-import { nodeRuntimePackages, ProjectToolsSource } from '@velaros-ai/script'
+import { nodeRuntimePackages } from '@velaros-ai/script'
 
 import { createCapabilityModule } from '../../../dist/act/runtime/index.js'
 import { frameEnvironment } from '../../../dist/act/runtime/utils/environment.js'
@@ -95,7 +95,9 @@ function withoutProjectTools(text) {
 }
 test('基础 Node 提示不因挂载领域模块而自动注入工作区任务规则', () => {
   const full = nodeRuntimeInstructions('zh')
-  assert.ok(full.includes(ProjectToolsSource.trim()))
+  assert.match(full, /\.\/scripts\/project-tools\.js/)
+  assert.match(full, /index\.json 的 standard/)
+  assert.ok(!full.includes('export function project'))
   const ordinary = withoutProjectTools(full)
   assert.match(ordinary, /Node.js ESM/)
   assert.doesNotMatch(ordinary, /fs-extra|lodash-es|date-fns|csv-parse|cheerio/)
@@ -1755,7 +1757,7 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.doesNotMatch(JSON.stringify(messages.slice(0, retainablePrefixLength)), status)
     const { investigate, execute } = inventory(initial).workflow
     const dev = investigate.branches.find(({ id }) => id === 'platform/dev')
-    assert.match(dev.guidance, zh ? /源码见系统说明，可以直接改/ : /you may edit it/)
+    assert.match(dev.guidance, zh ? /清单见 index\.json 的 standard，可直接改/ : /listed in index\.json standard; you may edit it/)
     assert.match(dev.guidance, /project-tools\.js.*p.files.*p.rg.*String\.raw/)
     const run = execute.branches.find(({ id }) => id === 'platform/dev-run')
     assert.match(run.guidance, /p.run.*exitCode.*timedOut/)

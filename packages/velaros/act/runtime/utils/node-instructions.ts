@@ -1,4 +1,4 @@
-import { CodeSurfaceLimits, NodeEnvironmentVariables, ProjectToolsSource } from '@velaros-ai/script'
+import { CodeSurfaceLimits, NodeEnvironmentVariables } from '@velaros-ai/script'
 
 import { prompt } from './prompts.generated.js'
 
@@ -15,6 +15,6 @@ export function nodeRuntimeInstructions(promptLanguage?: 'en' | 'zh'): string {
     ),
     prompt(promptLanguage, 'runtime.node.inventory'),
     prompt(promptLanguage, 'runtime.node.capabilities', NodeEnvironmentVariables.directory.name),
-    prompt(promptLanguage, 'runtime.node.project-tools', ProjectToolsSource.trim()),
+    prompt(promptLanguage, 'runtime.node.project-tools'),
   ].join('\n')
 }
