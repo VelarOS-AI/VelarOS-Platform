@@ -36,9 +36,17 @@ const messages = {
     "zh": "本轮执行要求：",
     "en": "Current-turn execution requirements:"
   },
+  "frame.output.limit": {
+    "zh": "单次回复输出上限约 {0} token。编写程序时请按需拆小、分步提交。",
+    "en": "The per-response output limit is about {0} tokens. When writing programs, split them into smaller parts as needed and submit them step by step."
+  },
   "frame.repair.retry": {
     "zh": "{0}\n本帧上次响应未通过校验，任何程序都没有执行。请重新输出完整响应并修复：{1}",
     "en": "{0}\nThe previous response failed validation. No program was executed. Return the complete response again and fix: {1}"
+  },
+  "frame.truncated.retry": {
+    "zh": "{0}\n上一轮输出达到长度上限（单次约 {1} token）被截断，程序没有执行。编写程序时请按需拆小、分步提交，并重新输出完整响应。",
+    "en": "{0}\nThe previous response was truncated at the output length limit (about {1} tokens per response). No program was executed. When writing programs, split them into smaller parts as needed and submit them step by step, then return a complete response."
   },
   "input.images.placeholder": {
     "zh": "[用户图片输入]",

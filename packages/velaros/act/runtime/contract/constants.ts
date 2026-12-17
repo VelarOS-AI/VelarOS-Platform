@@ -185,7 +185,7 @@ export const RuntimeModelLimits = Object.freeze({
   /** 请求输入预算。 */
   inputTokens: 110_000,
   /** 每轮输出预留。 */
-  outputTokens: 12_000,
+  outputTokens: 32_000,
 })
 /** 执行观测的存储、读取与控制通道边界。 */
 export const ExecutionObservabilityLimits = Object.freeze({

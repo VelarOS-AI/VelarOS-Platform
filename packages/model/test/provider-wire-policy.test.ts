@@ -29,6 +29,7 @@ test.each([
   ['openai-compatible-gateway', '/chat/completions', undefined, 'reasoning_effort'],
   ['openrouter', '/chat/completions', 'session_id', 'reasoning'],
   ['anthropic', '/messages', undefined, 'thinking'],
+  ['anthropic-messages', '/messages', undefined, 'thinking'],
   ['google', ':generateContent', undefined, 'generationConfig'],
   ['deepseek', '/chat/completions', undefined, 'reasoning_effort'],
   ['qwen', '/chat/completions', undefined, 'thinking_budget'],
@@ -76,7 +77,7 @@ test.each([
       if (field === session) expect(body[field]).toBe('fixture-session')
       else expect(body).not.toHaveProperty(field)
     }
-    if (provider === 'anthropic' || provider === 'openrouter')
+    if (provider === 'anthropic' || provider === 'anthropic-messages' || provider === 'openrouter')
       expect(body.cache_control).toEqual({ type: 'ephemeral' })
     else expect(body).not.toHaveProperty('cache_control')
     if (reasoning) expect(body).toHaveProperty(reasoning)
@@ -89,6 +90,56 @@ test.each([
     )
   }
 )
+
+test('Anthropic Messages accepts a custom URL and model over HTTP', async () => {
+  const received: { path: string; key: string | null; body: Record<string, unknown> }[] = []
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      received.push({
+        path: new URL(request.url).pathname,
+        key: request.headers.get('x-api-key'),
+        body: await request.json(),
+      })
+      return Response.json({
+        id: 'msg_test',
+        type: 'message',
+        role: 'assistant',
+        model: 'custom-model',
+        content: [{ type: 'text', text: 'pong' }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: 5, output_tokens: 1 },
+      })
+    },
+  })
+  try {
+    const composition = createModelRuntimeComposition()
+    const selection = {
+      provider: 'anthropic-messages',
+      baseURL: `http://127.0.0.1:${server.port}/gateway/v1/messages/`,
+      apiKey: 'fixture-key',
+    } as const
+    expect(composition.providerCollection.resolveModel(selection.provider, 'custom-model')).toBe(
+      'custom-model'
+    )
+    const generate = composition.agentModelRuntime.createAgentProvider(selection)('custom-model')
+    const result = await generate.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
+      maxOutputTokens: 64,
+    })
+    expect(result.content).toContainEqual({ type: 'text', text: 'pong' })
+    expect(received).toHaveLength(1)
+    expect(received[0]).toMatchObject({
+      path: '/gateway/v1/messages',
+      key: 'fixture-key',
+      body: { model: 'custom-model', max_tokens: 64 },
+    })
+  } finally {
+    server.stop(true)
+  }
+})
 
 test.each([
   ['anthropic', 'cache_control'],

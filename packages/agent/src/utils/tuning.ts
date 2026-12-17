@@ -4,6 +4,12 @@ export const AgentTuning = Object.freeze({
   eventPage: 100,
   /** 一次模型回合在首次请求后的最大传输重连次数。 */
   providerRetries: 5,
+  /** 输出被长度上限截断后，自动要求模型拆小重来的次数上限。 */
+  truncationRetries: 3,
+  /** 服务商拒绝过大的输出上限时，自动回退一档重试的次数上限。 */
+  outputLimitRetries: 3,
+  /** 未收到结束标记时首次重试的退避，毫秒。 */
+  streamRetryDelayMs: 2_000,
 })
 /** 上下文规划的缺省值；宿主经 frames.policy 覆盖容量与恢复策略。 */
 export const ContextPlanTuning = Object.freeze({

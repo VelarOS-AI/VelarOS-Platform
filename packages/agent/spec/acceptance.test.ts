@@ -4923,3 +4923,301 @@ test('frame cycle tries local budgets but publishes only its selected final body
     await service.close()
   }
 })
+
+test('output length truncation retries with split instruction and never executes partial program', async () => {
+  const f = runFixture()
+  f.options.promptLanguage = 'zh'
+  f.options.model = {
+    ...f.options.model,
+    limits: { ...f.options.model.limits, outputTokens: 800 },
+  }
+  const executed: string[] = []
+  const requests: string[] = []
+  let calls = 0
+  f.options.protocol = {
+    open: () => {
+      let text = ''
+      return {
+        instructions: 'fixture',
+        reset() {
+          text = ''
+        },
+        push(delta) {
+          text += delta
+          return []
+        },
+        finish() {
+          return { ...JSON.parse(text), events: [] }
+        },
+      }
+    },
+  }
+  f.options.model.stream = async function* (request) {
+    requests.push(JSON.stringify(request))
+    const index = calls++
+    if (index === 0) {
+      yield {
+        type: 'text',
+        text: JSON.stringify({
+          message: 'partial',
+          done: false,
+          submission: { code: 'must-not-execute' },
+        }),
+      }
+      yield { type: 'finish', reason: 'length' }
+      return
+    }
+    yield { type: 'text', text: JSON.stringify({ message: 'done', done: true }) }
+    yield { type: 'finish', reason: 'stop' }
+  }
+  f.options.execution.invoke = async (submission) => {
+    executed.push((submission as { code: string }).code)
+  }
+  const service = createActRunService(f.options)
+  const events = []
+  try {
+    for await (const event of service.submit('work')) events.push(event)
+    expect(calls).toBe(2)
+    expect(executed).toEqual([])
+    const retry = events.find((event) => event.type === 'model-retry')
+    expect(retry).toMatchObject({ attempt: 1, maxAttempts: 3 })
+    expect(retry!.message).toContain('长度上限')
+    expect(retry!.message).toContain('提高到 200 token')
+    expect(requests[1]).toContain('输出达到长度上限')
+    expect(requests[1]).toContain('单次回复输出上限约 200 token')
+    expect(requests[1]).toContain('编写程序时请按需拆小、分步提交')
+    expect(JSON.parse(requests[1]!).outputTokens).toBe(200)
+    expect(requests[1]).not.toContain('must-not-execute')
+    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'completed' })
+  } finally {
+    await service.close()
+  }
+})
+
+test('consecutive output length truncations fail with a clear length-limit error', async () => {
+  const f = runFixture()
+  const executed: string[] = []
+  let calls = 0
+  f.options.protocol = {
+    open: () => {
+      let text = ''
+      return {
+        instructions: 'fixture',
+        reset() {
+          text = ''
+        },
+        push(delta) {
+          text += delta
+          return []
+        },
+        finish() {
+          return { ...JSON.parse(text), events: [] }
+        },
+      }
+    },
+  }
+  f.options.model.stream = async function* () {
+    calls++
+    yield {
+      type: 'text',
+      text: JSON.stringify({
+        message: 'partial',
+        done: false,
+        submission: { code: 'must-not-execute' },
+      }),
+    }
+    yield { type: 'finish', reason: 'length' }
+  }
+  f.options.execution.invoke = async (submission) => {
+    executed.push((submission as { code: string }).code)
+  }
+  const service = createActRunService(f.options)
+  const events = []
+  try {
+    for await (const event of service.submit('work')) events.push(event)
+    expect(calls).toBe(3)
+    expect(executed).toEqual([])
+    const error = events.find((event) => event.type === 'error')
+    expect(error?.message).toContain('输出达到长度上限')
+    expect(error?.message).toContain('连续 3 次')
+    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'failed' })
+  } finally {
+    await service.close()
+  }
+})
+
+test('cancelling during automatic truncation handling stops further retries', async () => {
+  const f = runFixture()
+  const controller = new AbortController()
+  let calls = 0
+  f.options.protocol = {
+    open: () => {
+      let text = ''
+      return {
+        instructions: 'fixture',
+        reset() {
+          text = ''
+        },
+        push(delta) {
+          text += delta
+          return []
+        },
+        finish() {
+          return { ...JSON.parse(text), events: [] }
+        },
+      }
+    },
+  }
+  f.options.model.stream = async function* () {
+    calls++
+    yield {
+      type: 'text',
+      text: JSON.stringify({ message: 'partial', done: false }),
+    }
+    yield { type: 'finish', reason: 'length' }
+  }
+  const service = createActRunService(f.options)
+  const events = []
+  try {
+    for await (const event of service.submit('work', controller.signal)) {
+      events.push(event)
+      if (event.type === 'model-retry') controller.abort()
+    }
+    expect(calls).toBe(1)
+    expect(events.filter((event) => event.type === 'model-retry')).toHaveLength(1)
+    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'cancelled' })
+  } finally {
+    await service.close()
+  }
+})
+
+test('empty model responses report a distinct empty-response error without retrying', async () => {
+  const f = runFixture()
+  let calls = 0
+  f.options.model.stream = async function* () {
+    calls++
+    yield { type: 'finish', reason: 'stop' }
+  }
+  const service = createActRunService(f.options)
+  const events = []
+  try {
+    for await (const event of service.submit('work')) events.push(event)
+    expect(calls).toBe(1)
+    const error = events.find((event) => event.type === 'error')
+    expect(error?.message).toContain('模型返回为空')
+    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'failed' })
+  } finally {
+    await service.close()
+  }
+})
+
+test('truncation doubling never exceeds remaining context window space', async () => {
+  const f = runFixture()
+  const requests: { outputTokens: number }[] = []
+  let calls = 0
+  f.options.limits = { ...f.options.limits, outputTokens: 6000 }
+  f.options.model = {
+    ...f.options.model,
+    limits: { contextTokens: 10000, inputTokens: 9000, outputTokens: 100000 },
+  }
+  f.options.protocol.open = () => {
+    let text = ''
+    return {
+      instructions: 'fixture',
+      reset() {
+        text = ''
+      },
+      push(delta) {
+        text += delta
+        return []
+      },
+      finish() {
+        return { ...JSON.parse(text), events: [] }
+      },
+    }
+  }
+  f.options.model.stream = async function* (request) {
+    requests.push(request)
+    if (calls++ === 0) {
+      yield { type: 'text', text: JSON.stringify({ message: 'partial', done: false }) }
+      yield { type: 'finish', reason: 'length' }
+      return
+    }
+    yield { type: 'text', text: JSON.stringify({ message: 'done', done: true }) }
+    yield { type: 'finish', reason: 'stop' }
+  }
+  const service = createActRunService(f.options)
+  try {
+    for await (const _event of service.submit('work')) {
+      /* consume */
+    }
+    expect(requests).toHaveLength(2)
+    expect(requests[1]!.outputTokens).toBeLessThan(6000 * 2)
+    expect(requests[1]!.outputTokens).toBe(10000 - 1 - 10)
+  } finally {
+    await service.close()
+  }
+})
+
+test('provider rejecting a larger output cap falls back to the previous tier', async () => {
+  const f = runFixture()
+  f.options.promptLanguage = 'zh'
+  const requests: { outputTokens: number; protocol?: string }[] = []
+  let calls = 0
+  f.options.limits = { ...f.options.limits, outputTokens: 100 }
+  f.options.model = {
+    ...f.options.model,
+    limits: { ...f.options.model.limits, outputTokens: 800 },
+  }
+  f.options.protocol.open = () => {
+    let text = ''
+    return {
+      instructions: 'fixture',
+      reset() {
+        text = ''
+      },
+      push(delta) {
+        text += delta
+        return []
+      },
+      finish() {
+        return { ...JSON.parse(text), events: [] }
+      },
+    }
+  }
+  f.options.model.stream = async function* (request) {
+    requests.push(request)
+    const index = calls++
+    if (index === 0) {
+      yield { type: 'text', text: JSON.stringify({ message: 'partial', done: false }) }
+      yield { type: 'finish', reason: 'length' }
+      return
+    }
+    if (index === 1) {
+      yield {
+        type: 'error',
+        code: 'output-limit',
+        message: 'max_tokens is too large: 200. This model supports at most 120 tokens.',
+      }
+      return
+    }
+    yield { type: 'text', text: JSON.stringify({ message: 'done', done: true }) }
+    yield { type: 'finish', reason: 'stop' }
+  }
+  const service = createActRunService(f.options)
+  const events = []
+  try {
+    for await (const event of service.submit('work')) events.push(event)
+    expect(calls).toBe(3)
+    expect(requests.map((request) => request.outputTokens)).toEqual([100, 200, 100])
+    expect(requests[2]!.protocol).toContain('单次回复输出上限约 100 token')
+    expect(
+      events.some(
+        (event) => event.type === 'model-retry' && event.message.includes('退回 100 token')
+      )
+    ).toBe(true)
+    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'completed' })
+  } finally {
+    await service.close()
+  }
+})

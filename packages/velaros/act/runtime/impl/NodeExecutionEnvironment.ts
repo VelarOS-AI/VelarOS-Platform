@@ -27,6 +27,8 @@ export interface NodeExecutionEnvironmentApi {
   readonly packageDirectory?: string
   /** 会话使用的不可变依赖环境。 */
   readonly runtime?: NodeCodeRunnerOptions['runtime']
+  readonly scripts?: NodeCodeRunnerOptions['scripts']
+  readonly scriptWorkspace?: NodeCodeRunnerOptions['scriptWorkspace']
   /** 宿主在进程计时开始前审批。 */
   readonly authorize: NodeCodeRunnerOptions['authorize']
   /** 转发同一宿主的只读后端检测，不以普通执行口代替。 */
@@ -46,6 +48,8 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
   public readonly directory: string
   public readonly packageDirectory?: string
   public readonly runtime?: NodeCodeRunnerOptions['runtime']
+  public readonly scripts?: NodeCodeRunnerOptions['scripts']
+  public readonly scriptWorkspace?: NodeCodeRunnerOptions['scriptWorkspace']
   public readonly authorize: NodeCodeRunnerOptions['authorize']
   public readonly observationSupport: NonNullable<NodeCodeRunnerOptions['observationSupport']>
 
@@ -54,6 +58,8 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
     this.directory = options.directory
     this.packageDirectory = options.packageDirectory
     this.runtime = options.runtime
+    this.scripts = options.scripts
+    this.scriptWorkspace = options.scriptWorkspace
     this.authorize = options.authorize
     this.observationSupport = () =>
       options.host.runObservationCommand
@@ -104,6 +110,7 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
       environment,
       ipcSocket: request.environment[NodeEnvironmentVariables.socket.name],
       outputFile: request.environment[NodeEnvironmentVariables.output.name],
+      scriptWorkspace: request.mode === 'observe' ? undefined : request.scriptWorkspace,
       onOutput: (text, stream) => {
         onOutput(text, stream)
         if (request.sessionId && request.executionId)

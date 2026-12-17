@@ -612,6 +612,7 @@ export class ShellCommandRunner implements ShellCommandRunnerApi {
       environment: processEnvironment,
       ipcSocket,
       outputFile,
+      scriptWorkspace,
     }: ShellRunCommandOptions,
     signal?: AbortSignal
   ): Promise<PreparedShellCommand> {
@@ -649,7 +650,17 @@ export class ShellCommandRunner implements ShellCommandRunnerApi {
       }
     }
     const confined = buildConfinedSpawnSpec(
-      { spec: commandSpec, policy: { ...confinement, ipcSocket, outputFile } },
+      {
+        spec: commandSpec,
+        policy: {
+          ...confinement,
+          ipcSocket,
+          outputFile,
+          writeRoots: scriptWorkspace
+            ? [...(confinement.writeRoots ?? []), scriptWorkspace]
+            : confinement.writeRoots,
+        },
+      },
       { platform, env, provider: confinementProvider, tempDir: confinementTempDir ?? tmpdir() }
     )
     const owned = buildOwnedProcessSpec(confined.spec, { platform, env })

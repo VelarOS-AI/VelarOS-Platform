@@ -205,6 +205,7 @@ const assertLocalIdentity = () =>
     repository: rootManifest.repository,
     expectedSourceSha: sourceSha,
     runForOutput,
+    githubApi: githubRelease,
   })
 if (!dryRun) assertLocalIdentity()
 const workingTreeStatus = runForOutput(

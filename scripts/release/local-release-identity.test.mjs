@@ -141,6 +141,33 @@ test('repository identity rejects alternate hosts, credentials, paths and protoc
   }
 })
 
+test('GitHub publication verifies a tag through the API without contacting a Git remote', () => {
+  const verify = (commit = sourceSha) =>
+    assertLocalReleaseIdentity({
+      root: '/isolated-source',
+      tag,
+      repository,
+      expectedSourceSha: sourceSha,
+      githubApi: true,
+      runForOutput(command, args) {
+        if (command === 'gh') {
+          const base = 'repos/velaros-ai/velaros-platform/git/'
+          if (args[1] === `${base}ref/tags/${tag}`)
+            return JSON.stringify({ ref, object: { type: 'tag', sha: tagObject } })
+          assert.deepEqual(args, ['api', `${base}tags/${tagObject}`])
+          return JSON.stringify({ object: { type: 'commit', sha: commit } })
+        }
+        assert.equal(command, 'git')
+        if (args[0] === 'check-ref-format' || args[0] === 'status') return ''
+        if (args[0] === 'remote') return repository.url
+        assert.equal(args[0], 'rev-parse')
+        return args[2] === ref ? tagObject : sourceSha
+      },
+    })
+  assert.equal(verify().sourceSha, sourceSha)
+  assert.throws(() => verify(otherSha), /validated source commit/u)
+})
+
 test('local identity verifies a lightweight tag against the actual origin query', () => {
   const fixture = identityFixture()
   assert.deepEqual(fixture.verify(), { sourceSha, tag, repository: 'velaros-ai/velaros-platform' })

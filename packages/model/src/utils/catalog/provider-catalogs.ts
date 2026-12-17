@@ -309,6 +309,7 @@ const sharedProviderCatalogs = [
     ],
   },
   AnthropicProviderCatalog,
+  { provider: 'anthropic-messages', defaultModel: '', models: [] },
   GoogleProviderCatalog,
   DeepSeekProviderCatalog,
   XaiProviderCatalog,

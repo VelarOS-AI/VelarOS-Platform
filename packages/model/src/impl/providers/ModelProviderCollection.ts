@@ -205,10 +205,16 @@ export class ModelProviderCollection implements ModelProviderCollectionApi {
       ? selection.baseURL
       : this.requireOperationalManifest(selection.provider).defaultBaseURL
 
-    const baseURL = trimTrailingPathSeparators(raw)
+    let baseURL = trimTrailingPathSeparators(raw)
+    if (selection.provider === 'anthropic-messages') {
+      if (!URL.canParse(baseURL) || !['http:', 'https:'].includes(new URL(baseURL).protocol))
+        throw new AppError('VALIDATION', '请填写有效的 Anthropic Messages Base URL。')
+      baseURL = baseURL.replace(/\/messages$/u, '')
+    }
     if (
       (selection.provider !== 'openai-compatible-gateway' &&
-        selection.provider !== 'openai-responses') ||
+        selection.provider !== 'openai-responses' &&
+        selection.provider !== 'anthropic-messages') ||
       !URL.canParse(baseURL)
     )
       return baseURL

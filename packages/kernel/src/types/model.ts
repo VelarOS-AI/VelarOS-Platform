@@ -213,7 +213,7 @@ export type ModelTurnDelta =
     }
   | {
       readonly type: 'error'
-      readonly code: 'context-limit' | 'provider'
+      readonly code: 'context-limit' | 'output-limit' | 'provider'
       readonly message: string
       /** SDK 确认的 HTTP 状态；已建立流内的错误可能没有 HTTP 状态。 */
       readonly httpStatus?: number

@@ -235,6 +235,8 @@ export interface ShellRunCommandOptions {
   ipcSocket?: string
   /** 本次进程的宿主输出文件。 */
   outputFile?: string
+  /** 内部 Node 宿主提供的会话脚本写入目录。 */
+  scriptWorkspace?: string
   /** 绝对工作目录。 */
   cwd?: string
   /** null 仅供宿主自管时钟使用，必须同时提供取消信号。 */

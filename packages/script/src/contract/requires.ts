@@ -25,6 +25,8 @@ export interface NodeCodeRunnerOptions {
   readonly runtime?: NodeRuntimeEnvironment
   /** 宿主注册到会话工作区 ./scripts 的脚本；与内置脚本共用同步与预加载规则。 */
   readonly scripts?: readonly WorkspaceScript[]
+  /** 持久化脚本空间；与执行 cwd 不同时，通过目录清单导入，不写入项目。 */
+  readonly scriptWorkspace?: string
   /** 宿主只读约束的真实规格检测；装饰器须保留 receiver 并实时转发，省略时不宣称程序观察可用。 */
   readonly observationSupport?: CodeRunnerApi['observationSupport']
   /** 每次执行固定新的依赖快照；优先于静态 runtime，进程树收束后释放。 */

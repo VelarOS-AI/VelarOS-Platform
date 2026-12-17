@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { WorkspaceScriptEntry } from '../impl/WorkspaceScripts.js'
 
 import { isEmpty, isUndefined, toNullable, toOptional, TypeGuards } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
@@ -123,7 +124,8 @@ export async function nodeProgramSource(
   cwd: string,
   capabilities: Readonly<Record<string, string>>,
   packageDirectory?: string,
-  runtime?: NodeRuntimeEnvironment
+  runtime?: NodeRuntimeEnvironment,
+  scripts?: readonly WorkspaceScriptEntry[]
 ): Promise<{ bootstrap: string; preload: string; entrypoint: string }> {
   const specifiers: Record<string, string> = Object.create(null)
   const sources: Record<string, string> = Object.create(null)
@@ -266,10 +268,13 @@ export function resolve(specifier, context, nextResolve) {
     programLoader,
     `
 const sources = JSON.parse(${JSON.stringify(JSON.stringify(sources))});
+const scriptImports = new Map(${JSON.stringify((scripts ?? []).map((script) => [new URL(script.module, entry).href, url(script.documentationPath)]))});
 export function resolve(specifier, context, nextResolve) {
   if (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('file:')) {
     const target = new URL(specifier, context.parentURL).href;
     if (Object.hasOwn(sources, target)) return {url:target, shortCircuit:true};
+    const script = scriptImports.get(target);
+    if (script) return nextResolve(script, context);
   }
   return nextResolve(specifier, context);
 }

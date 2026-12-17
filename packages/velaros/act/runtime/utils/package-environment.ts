@@ -14,6 +14,8 @@ export function withPackageEnvironment(
     directory: node.directory,
     packageDirectory: node.packageDirectory,
     runtime: node.runtime,
+    scripts: node.scripts,
+    scriptWorkspace: node.scriptWorkspace,
     npm: node.npm,
     get observationSupport() {
       return node.observationSupport?.bind(node)

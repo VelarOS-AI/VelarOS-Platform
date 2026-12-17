@@ -22,6 +22,8 @@ interface WorkspaceScriptState {
   source: 'builtin' | 'registered'
   version: number
   sha256: string
+  /** 旧清单不区分来源摘要与本地修改摘要；迁移时保守保留不同的文件。 */
+  owner?: 'source' | 'workspace'
   deleted?: boolean
 }
 
@@ -63,7 +65,12 @@ async function readManifest(): Promise<BuiltinManifest> {
 async function readState(path: string): Promise<WorkspaceState> {
   try {
     const parsed = JSON.parse(await readFile(path, 'utf8')) as WorkspaceState
-    if (parsed && typeof parsed === 'object' && parsed.scripts && typeof parsed.scripts === 'object')
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.scripts &&
+      typeof parsed.scripts === 'object'
+    )
       return parsed
   } catch (error) {
     if ((error as { code?: string })?.code !== 'ENOENT') throw error
@@ -84,24 +91,43 @@ export interface WorkspaceScriptEntry {
   readonly documentationPath: string
   readonly summary?: string
   readonly preload?: boolean
+  readonly exports: readonly string[]
+}
+
+function scriptExports(source: string): string[] {
+  const pattern =
+    /^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)|^export\s*\{([^}]+)\}/gmu
+  return [
+    ...new Set(
+      [...source.matchAll(pattern)]
+        .flatMap((match) =>
+          match[1]
+            ? [match[1]]
+            : match[2]!.split(',').map(
+                (name) =>
+                  name
+                    .trim()
+                    .split(/\s+as\s+/u)
+                    .pop()!
+              )
+        )
+        .filter(Boolean)
+    ),
+  ]
 }
 
 /** 从脚本头部注释提取一行用途；无注释时不强制。 */
-async function scriptSummary(path: string): Promise<string | undefined> {
-  try {
-    const head = (await readFile(path, 'utf8')).slice(0, 2048)
-    const block = /^\s*\/\*+[\s\S]*?\*\//u.exec(head)?.[0]
-    const line = block
-      ? block
-          .replace(/^\s*\/\*+|\*\/\s*$/gu, '')
-          .split('\n')
-          .map((item) => item.replace(/^\s*\*+\s?/u, '').trim())
-          .find(Boolean)
-      : /^\s*\/\/(.+)$/mu.exec(head)?.[1]?.trim()
-    return line ? line.slice(0, 160) : undefined
-  } catch {
-    return undefined
-  }
+function scriptSummary(content: string): string | undefined {
+  const head = content.slice(0, 2048)
+  const block = /^\s*\/\*+[\s\S]*?\*\//u.exec(head)?.[0]
+  const line = block
+    ? block
+        .replace(/^\s*\/\*+|\*\/\s*$/gu, '')
+        .split('\n')
+        .map((item) => item.replace(/^\s*\*+\s?/u, '').trim())
+        .find(Boolean)
+    : /^\s*\/\/(.+)$/mu.exec(head)?.[1]?.trim()
+  return line ? line.slice(0, 160) : undefined
 }
 
 /** 宿主注册脚本与内置脚本合并为同一份来源表；同名时宿主注册优先。 */
@@ -169,39 +195,29 @@ export async function syncWorkspaceScripts(
     if (await exists(target)) {
       const current = await readFile(target)
       const currentHash = sha256(current)
-      if (previous?.deleted) {
-        // 模型删掉后又自己创建了同名文件：归模型所有。
-        delete previous.deleted
-        previous.sha256 = currentHash
-        previous.version = source.version
-        changed = true
-      } else if (previous) {
-        if (previous.sha256 === currentHash && currentHash !== source.sha256) {
-          // 模型未修改过：跟随来源刷新。
-          await writeFile(target, await source.load(), { mode: 0o644, signal })
-          state.scripts[source.name] = {
-            source: previous.source,
-            version: source.version,
-            sha256: source.sha256,
-          }
-          changed = true
-        } else if (previous.sha256 !== currentHash && currentHash !== source.sha256) {
-          // 模型改过：保留模型版本，之后不再覆盖。
-          previous.sha256 = currentHash
-          changed = true
-        }
-      } else if (currentHash === source.sha256) {
+      if (previous?.owner === 'workspace' && !previous.deleted) continue
+      const managed =
+        !previous?.deleted &&
+        (previous?.owner === 'source'
+          ? currentHash === previous.sha256
+          : currentHash === source.sha256)
+      // 仅替换已确认由同步器安装、且仍与安装摘要一致的文件。
+      // 旧清单可能把本地修改当作安装摘要；无法判定时宁可保留。
+      if (managed && currentHash !== source.sha256)
+        await writeFile(target, await source.load(), { mode: 0o644, signal })
+      const owner = managed ? 'source' : 'workspace'
+      if (
+        previous?.owner !== owner ||
+        previous.deleted ||
+        previous.sha256 !== source.sha256 ||
+        previous.version !== source.version ||
+        previous.source !== source.type
+      ) {
         state.scripts[source.name] = {
           source: source.type,
           version: source.version,
           sha256: source.sha256,
-        }
-        changed = true
-      } else {
-        state.scripts[source.name] = {
-          source: source.type,
-          version: source.version,
-          sha256: currentHash,
+          owner,
         }
         changed = true
       }
@@ -213,6 +229,7 @@ export async function syncWorkspaceScripts(
     } else {
       await writeFile(target, await source.load(), { mode: 0o644, signal })
       state.scripts[source.name] = {
+        owner: 'source',
         source: source.type,
         version: source.version,
         sha256: source.sha256,
@@ -232,14 +249,16 @@ export async function syncWorkspaceScripts(
   return Promise.all(
     names.map(async (name) => {
       const source = sources.get(name)
-      const summary = source?.description ?? (await scriptSummary(join(scriptsDirectory, name)))
+      const documentationPath = join(scriptsDirectory, name)
+      const content = await readFile(documentationPath, 'utf8')
+      const summary = scriptSummary(content) ?? source?.description
       return {
         module: './scripts/' + name,
-        documentationPath: join(scriptsDirectory, name),
+        documentationPath,
+        exports: scriptExports(content),
         ...(summary ? { summary } : {}),
         ...(source?.preload ? { preload: true } : {}),
       }
     })
   )
 }
-

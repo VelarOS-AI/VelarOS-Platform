@@ -246,6 +246,8 @@ export interface NodeProcessRequest {
   readonly mode?: 'execute' | 'observe'
   readonly source: string
   readonly cwd: string
+  /** 宿主批准的会话脚本目录；观察模式不获得写权限。 */
+  readonly scriptWorkspace?: string
   /** 仅本次进程的能力桥地址、凭据与目录。 */
   readonly environment: Readonly<Record<string, string>>
   /** 调用身份由 Kernel 会话写入，子任务不能冒用父会话。 */

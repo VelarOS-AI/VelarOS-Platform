@@ -657,8 +657,8 @@ const messages = {
     "en": "See the current runtime.environment.cwd for the working directory. Use files or store for state across processes."
   },
   "runtime.node.project-tools": {
-    "zh": "会话工作目录的 ./scripts/ 是你自己的脚本目录，可直接读写、新建、修改、删除，会话之间隔离；项目读写、搜索、命令、diff、改文件用 ./scripts/project-tools.js（预加载时直接 import {project} from \"./scripts/project-tools.js\"）。每个执行前可用脚本清单列在 process.env.VELAROS_HOST_DIR/index.json 的 standard（含 module、documentationPath、summary）。重复流程可沉淀成 ./scripts/<name>.js 再 import 复用；模型改过或删过的脚本平台不覆盖。",
-    "en": "The ./scripts/ directory in the working directory is your own script space: read, create, edit, delete freely, isolated per session; for project read/search/run/diff/edit use ./scripts/project-tools.js (when preloaded, import {project} from \"./scripts/project-tools.js\" directly). Each execution lists available scripts in process.env.VELAROS_HOST_DIR/index.json under standard (module, documentationPath, summary). Reusable workflows belong in ./scripts/<name>.js; scripts edited or deleted by you are never overwritten."
+    "zh": "会话脚本独立于项目工作树。每次执行的 process.env.VELAROS_HOST_DIR/index.json 的 standard 列出脚本的 module、实际文件 documentationPath 和 exports；用 module 导入，读写用实际路径，不在项目里创建同名副本。模型改过或删除过的脚本不会被同步覆盖。",
+    "en": "Session scripts are separate from the project working tree. Each execution lists module names, real file documentationPath, and exports under standard in process.env.VELAROS_HOST_DIR/index.json. Import by module name; use the real path for edits instead of creating another copy in the project. Sync preserves local edits and deletions."
   },
   "runtime.node.timeout": {
     "zh": "默认 {0}ms。options.timeoutMs 取 1..{1}。I/O 和子进程计时，宿主等待停表；父期限与取消优先。",

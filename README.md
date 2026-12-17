@@ -36,6 +36,8 @@ bun run check
 
 See the [script index](scripts/README.md) for repository commands and [testing and platform support](docs/engineering/testing.md) for the full checks and host requirements.
 
+For cross-repository debugging, link both hosts (including nested workspace dependencies) to the same locally staged Platform and Capabilities packages. Do not put those links in release dependency declarations or lockfiles. Official publication uses the GitHub release workflow for an existing official tag; tag verification and release uploads use GitHub APIs. Local Git checks still verify that the build matches the tag and comes from a clean source tree. The release workflow does not push local commits or tags.
+
 ## License and security
 
 VelarOS Platform is licensed under the [Apache License 2.0](LICENSE). See the [security policy](SECURITY.md) for private vulnerability reporting.

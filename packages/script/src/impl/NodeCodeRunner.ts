@@ -83,6 +83,14 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     )
   }
 
+  public workspaceScripts(signal?: AbortSignal) {
+    return syncWorkspaceScripts(
+      this.options.scriptWorkspace ?? this.cwd,
+      signal,
+      this.options.scripts
+    )
+  }
+
   private documentation(
     declarations: string,
     namespace: string,
@@ -529,7 +537,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       }
       controller.signal.throwIfAborted()
       // 会话工作区 ./scripts 里的脚本归模型自己管理；内置脚本按清单同步，不覆盖模型改动。
-      const standardScripts = await syncWorkspaceScripts(this.options.cwd, controller.signal, this.options.scripts)
+      const standardScripts = await this.workspaceScripts(controller.signal)
       await writeFile(
         join(catalog, 'index.json'),
         stringifyPretty({
@@ -553,6 +561,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           ),
           mode: request.mode ?? 'execute',
           projectRoots: request.host?.projectRoots ?? [],
+          scriptWorkspace: this.options.scriptWorkspace ?? this.cwd,
           standard: standardScripts,
           capabilities: index,
         }),
@@ -589,7 +598,8 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         this.options.cwd,
         clients,
         this.options.packageDirectory,
-        runtimeLease?.environment ?? this.options.runtime
+        runtimeLease?.environment ?? this.options.runtime,
+        this.options.scriptWorkspace ? standardScripts : undefined
       )
       controller.signal.throwIfAborted()
       // 用户审批不消耗准备额度，后续执行仍从完整计时额度开始并保留宿主等待停表。
@@ -603,6 +613,8 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         preload: program.preload,
         entrypoint: program.entrypoint,
         cwd: this.options.cwd,
+        scriptWorkspace:
+          this.options.scriptWorkspace && join(this.options.scriptWorkspace, 'scripts'),
         sessionId: request.host?.sessionId,
         executionId: request.host?.executionId,
         environment: {

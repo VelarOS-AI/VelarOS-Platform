@@ -288,10 +288,50 @@ export class ActLoop implements ActLoopApi {
         let acceptedText = ''
         let acceptedResponseRef: Optional<{ sessionId: string; id: string }>
         let providerRetries = 0
+        let truncations = 0
+        let outputFallbacks = 0
+        let outputCeiling = Number.MAX_SAFE_INTEGER
+        const initialRequest = frame.request
+        const initialOutputTokens = initialRequest.outputTokens
+        const outputTiers = [initialOutputTokens]
+        let outputTier = 0
+        const baseProtocol = initialRequest.protocol || decoder.instructions
+        const protocolForOutput = (tokens: number, truncated: boolean) => {
+          const base =
+            initialOutputTokens === tokens
+              ? baseProtocol
+              : baseProtocol.replace(
+                  prompt(this.options.promptLanguage, 'frame.output.limit', initialOutputTokens),
+                  prompt(this.options.promptLanguage, 'frame.output.limit', tokens)
+                )
+          return truncated
+            ? prompt(this.options.promptLanguage, 'frame.truncated.retry', base, tokens)
+            : base
+        }
+        const compileOutput = (tokens: number, truncated: boolean) =>
+          waitWithSignal(
+            this.compiler.compileModelTurn(
+              {
+                ...initialRequest,
+                outputTokens: tokens,
+                protocol: protocolForOutput(tokens, truncated),
+                contextStatus: initialRequest.contextStatus
+                  ? { ...initialRequest.contextStatus, outputReserve: tokens }
+                  : undefined,
+              },
+              this.options.model,
+              this.options.limits.safetyTokens,
+              this.planner.calibration()
+            ),
+            controller.signal
+          )
         const requestRepairs =
-          Math.max(2, this.policy.recoveryAttempts) + AgentTuning.providerRetries
+          Math.max(2, this.policy.recoveryAttempts) +
+          AgentTuning.providerRetries +
+          AgentTuning.truncationRetries +
+          AgentTuning.outputLimitRetries
         for (let repair = 0; repair <= requestRepairs; repair++) {
-          const recovery = repair - providerRetries
+          const recovery = repair - providerRetries - truncations - outputFallbacks
           decoder.reset()
           const taskId = (await this.options.view.inspect())?.id
           if (!taskId) throw new AppError('MODEL_REQUEST_TASK', '模型调用没有活动任务身份')
@@ -423,7 +463,11 @@ export class ActLoop implements ActLoopApi {
                 if (finish) throw new AppError('PROTOCOL', '模型在结束响应后继续发送内容')
                 if (delta.type === 'error')
                   throw AppError.withFields(
-                    delta.code === 'context-limit' ? 'CONTEXT_BUDGET' : 'MODEL_PROVIDER',
+                    delta.code === 'context-limit'
+                      ? 'CONTEXT_BUDGET'
+                      : delta.code === 'output-limit'
+                        ? 'MODEL_OUTPUT_LIMIT'
+                        : 'MODEL_PROVIDER',
                     delta.message,
                     { retryAfterMs: delta.retryAfterMs, maxRetries: delta.maxRetries }
                   )
@@ -488,8 +532,16 @@ export class ActLoop implements ActLoopApi {
                 if (delta.type === 'finish') finish = delta
               }
               modelMs = performance.now() - modelStarted
-              if (!finish || finish.reason !== 'stop' || (!received && isEmpty(calls)))
-                throw new AppError('PROTOCOL', '模型响应未完整结束，程序没有执行')
+              if (!finish)
+                throw AppError.withFields(
+                  'MODEL_PROVIDER',
+                  '模型连接中断，未收到结束标记，程序没有执行',
+                  { retryAfterMs: AgentTuning.streamRetryDelayMs }
+                )
+              if (finish.reason === 'length')
+                throw new AppError('MODEL_TRUNCATED', '模型输出达到长度上限，程序没有执行')
+              if (!received && isEmpty(calls))
+                throw new AppError('MODEL_EMPTY', '模型返回为空，程序没有执行')
               // 引导仅排入下一轮；完整响应仍接纳，显式取消由运行信号处理。
               decoded = decoder.finish()
               for (const preview of decoded.events) yield { ...preview, runId }
@@ -644,6 +696,106 @@ export class ActLoop implements ActLoopApi {
                 message: error instanceof Error ? error.message : String(error),
               }
               if (!controller.signal.aborted && this.options.control?.pending()) continue turns
+              if (
+                !controller.signal.aborted &&
+                (error as { code?: string }).code === 'MODEL_OUTPUT_LIMIT'
+              ) {
+                if (outputTier <= 0 || outputFallbacks >= AgentTuning.outputLimitRetries)
+                  throw error
+                const rejectedOutput = compiled.request.outputTokens
+                const fallbackOutput = outputTiers[--outputTier]!
+                outputFallbacks++
+                outputCeiling = Math.min(outputCeiling, fallbackOutput)
+                await this.options.context.append(
+                  {
+                    kind: 'event',
+                    title: 'model-output-limit-fallback',
+                    body: JSON.stringify({
+                      turnId: audit.ref.id,
+                      rejectedOutput,
+                      fallbackOutput,
+                      attempt: outputFallbacks,
+                      executed: false,
+                    }),
+                  },
+                  controller.signal
+                )
+                yield {
+                  type: 'model-retry',
+                  runId,
+                  turnId: audit.ref.id,
+                  message: `服务商拒绝过大的输出上限（${rejectedOutput} token），已退回 ${fallbackOutput} token 重试`,
+                  attempt: outputFallbacks,
+                  maxAttempts: AgentTuning.outputLimitRetries,
+                }
+                compiled = await compileOutput(fallbackOutput, truncations > 0)
+                if (!compiled.okToSend || compiled.estimate.tokens > this.capacity().window)
+                  throw new AppError('CONTEXT_BUDGET', '输出上限回退请求超过上下文预算')
+                continue
+              }
+              if (
+                !controller.signal.aborted &&
+                (error as { code?: string }).code === 'MODEL_TRUNCATED'
+              ) {
+                truncations++
+                if (truncations >= AgentTuning.truncationRetries)
+                  throw new AppError(
+                    'MODEL_TRUNCATED',
+                    `模型输出达到长度上限，程序没有执行：连续 ${truncations} 次被截断。请把任务拆小后重试。`
+                  )
+                const currentOutput = compiled.request.outputTokens
+                const maxOutput = Math.min(
+                  this.options.model.limits.outputTokens,
+                  this.options.model.limits.contextTokens -
+                    compiled.estimate.tokens -
+                    this.options.limits.safetyTokens,
+                  outputCeiling
+                )
+                let nextOutput = Math.min(currentOutput * 2, Math.max(1, maxOutput))
+                let nextCompiled = await compileOutput(nextOutput, true)
+                if (!nextCompiled.okToSend && nextOutput > currentOutput) {
+                  const tighter = Math.max(
+                    currentOutput,
+                    this.options.model.limits.contextTokens -
+                      nextCompiled.estimate.tokens -
+                      this.options.limits.safetyTokens
+                  )
+                  nextOutput = Math.min(nextOutput, tighter)
+                  nextCompiled = await compileOutput(nextOutput, true)
+                }
+                if (nextOutput > currentOutput) {
+                  outputTiers.push(nextOutput)
+                  outputTier = outputTiers.length - 1
+                }
+                compiled = nextCompiled
+                await this.options.context.append(
+                  {
+                    kind: 'event',
+                    title: 'model-truncated',
+                    body: JSON.stringify({
+                      turnId: audit.ref.id,
+                      attempt: truncations,
+                      outputTokens: compiled.request.outputTokens,
+                      executed: false,
+                    }),
+                  },
+                  controller.signal
+                )
+                yield {
+                  type: 'model-retry',
+                  runId,
+                  turnId: audit.ref.id,
+                  message:
+                    compiled.request.outputTokens > currentOutput
+                      ? `模型输出达到长度上限，程序没有执行；正在把本次输出上限提高到 ${compiled.request.outputTokens} token 并要求模型拆小后重新提交`
+                      : '模型输出达到长度上限，程序没有执行；正在要求模型把程序拆小后重新提交',
+                  attempt: truncations,
+                  maxAttempts: AgentTuning.truncationRetries,
+                }
+                if (!compiled.okToSend || compiled.estimate.tokens > this.capacity().window)
+                  throw new AppError('CONTEXT_BUDGET', '截断重试请求超过上下文预算')
+                continue
+              }
               const { retryAfterMs: retryDelay, maxRetries } = error as {
                 retryAfterMs?: number
                 maxRetries?: number
@@ -1071,7 +1223,11 @@ export class ActLoop implements ActLoopApi {
       const projected = await cycle.project(maxChars, maxImages)
       const phase = frames.phase?.() ?? { phase: 'work' as const, instructions: '', promptIds: [] }
       const logical = projected.history ?? []
-      const protocol = `${protocolInstructions}\n${phase.instructions}${completionRecovery}${reflection}`
+      const protocol = `${protocolInstructions}\n${phase.instructions}${completionRecovery}${reflection}\n${prompt(
+        this.options.promptLanguage,
+        'frame.output.limit',
+        outputTokens
+      )}`
       const state = projected.appendState
       const scope =
         state?.scope &&
@@ -1517,6 +1673,7 @@ export class ActLoop implements ActLoopApi {
                 ? 'frame.heading.tools'
                 : 'frame.heading.text',
             ]),
+        'frame.output.limit',
         'context.status',
         ...(current.phase.promptIds ?? []),
         ...(completionRecovery ? ['frame.feedback.completion'] : []),

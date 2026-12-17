@@ -320,7 +320,10 @@ class AiSdkModelDriver implements ModelDriver {
         }
       }
       signal.throwIfAborted()
-      if (!finish) throw new AppError('PROTOCOL', '供应商没有返回完整结束标记')
+      if (!finish)
+        throw AppError.withFields('MODEL_PROVIDER', '供应商没有返回完整结束标记，响应流已中断', {
+          retryAfterMs: 2_000,
+        })
       if (finish.reason === 'stop' && format.type === 'json') {
         const value = await waitWithSignal(result.output, signal)
         signal.throwIfAborted()
@@ -355,8 +358,15 @@ class AiSdkModelDriver implements ModelDriver {
       }
       signal.throwIfAborted()
       const message = providerErrorMessage(error)
-      const code =
-        /context.{0,30}(?:length|window|limit)|maximum.{0,20}tokens|too many tokens/iu.test(message)
+      const outputLimit =
+        /(?:max_tokens|max_completion_tokens|max_output_tokens|maxoutputtokens|max output tokens|max completion tokens|maximum (?:number of )?(?:output|completion) tokens|output token limit|completion token limit)/iu.test(
+          message
+        )
+      const code = outputLimit
+        ? 'output-limit'
+        : /context.{0,30}(?:length|window|limit)|maximum.{0,20}tokens|too many tokens/iu.test(
+              message
+            )
           ? 'context-limit'
           : 'provider'
       if (code === 'context-limit') this.inputEstimator.reset()

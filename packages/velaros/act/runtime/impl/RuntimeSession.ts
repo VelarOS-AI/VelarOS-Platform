@@ -57,6 +57,7 @@ import {
   createNodeCodeRunner,
   nodeRuntimePackages,
   scriptOutputs,
+  syncWorkspaceScripts,
 } from '@velaros-ai/script'
 
 import { AgentsModuleId } from '../../agents/contract/constants.js'
@@ -133,7 +134,11 @@ import type {
 } from '../types/session.js'
 import type { ActTurnTrace } from '../types/trace.js'
 import { memoryFrameTail, memoryPrompt } from '../utils/context-memory.js'
-import { frameEnvironment, projectRoots, projectsBound as hasBoundProjects } from '../utils/environment.js'
+import {
+  frameEnvironment,
+  projectRoots,
+  projectsBound as hasBoundProjects,
+} from '../utils/environment.js'
 import { executionOutcome, isCompletedProcessFailure } from '../utils/execution-outcome.js'
 import { readExecutionOutput } from '../utils/execution-output.js'
 import { assembleInstructionManifest } from '../utils/instruction-manifest.js'
@@ -1460,7 +1465,14 @@ export class RuntimeSession implements VelarosSession {
     this.frameProjects = projectRoots(environment)
     this.frameBoundProjects = hasBoundProjects(environment)
     if (this.executionRunner.environment === 'node') {
-      const preloaded = selectPreloadedScripts(this.dependencies.node?.scripts, this.frameBoundProjects)
+      const node = this.dependencies.node
+      const cwd = node?.scriptWorkspace ?? this.executionRunner.cwd
+      const preloaded = cwd
+        ? selectPreloadedScripts(
+            await syncWorkspaceScripts(cwd, signal, node?.scripts),
+            this.frameBoundProjects
+          )
+        : []
       if (preloaded.length) environment.preloadedScripts = JSON.stringify(preloaded)
     }
     const cwd = this.executionRunner.cwd

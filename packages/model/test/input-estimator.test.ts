@@ -159,6 +159,25 @@ test('provider overflow resets learned route estimates and missing usage never s
   expect(await f.driver.estimate(value)).toEqual(cold)
 })
 
+test('provider output token limit rejections are classified apart from context overflows', async () => {
+  for (const message of [
+    'max_tokens is too large: 48000. This model supports at most 16384 completion tokens.',
+    'max_completion_tokens must be <= 32000',
+    'max_tokens: 64001 > 64000, which is the maximum allowed number of output tokens',
+  ]) {
+    const f = fixture()
+    const events = await f.send(request('hello'), 0, message)
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'output-limit' })
+  }
+  const f = fixture()
+  const events = await f.send(
+    request('hello'),
+    0,
+    "This model's maximum context length is 128000 tokens"
+  )
+  expect(events.at(-1)).toMatchObject({ type: 'error', code: 'context-limit' })
+})
+
 test.each([
   ['custom.chat', 'gpt-4o'],
   ['openai.chat', 'private-router'],

@@ -88,6 +88,7 @@ export function assertLocalReleaseIdentity({
   repository,
   expectedSourceSha,
   runForOutput,
+  githubApi = false,
 }) {
   const git = (args) => runForOutput('git', args, root)
   git(['check-ref-format', `refs/tags/${tag}`])
@@ -108,6 +109,22 @@ export function assertLocalReleaseIdentity({
   const localObject = git(['rev-parse', '--verify', ref])
   const localCommit = git(['rev-parse', '--verify', `${ref}^{commit}`])
   if (localCommit !== sourceSha) throw new Error('Local release tag must identify HEAD')
+  if (githubApi) {
+    const api = (endpoint) =>
+      JSON.parse(runForOutput('gh', ['api', `repos/${repositoryIdentity}/${endpoint}`], root))
+    const remote = api(`git/ref/tags/${encodeURIComponent(tag)}`)
+    if (remote.ref !== ref || remote.object?.sha !== localObject)
+      throw new Error('GitHub tag must exactly match the local tag and HEAD')
+    let object = remote.object
+    const seen = new Set()
+    while (object?.type === 'tag' && /^[a-f0-9]{40}$/u.test(object.sha) && !seen.has(object.sha)) {
+      seen.add(object.sha)
+      object = api(`git/tags/${object.sha}`).object
+    }
+    if (object?.type !== 'commit' || object.sha !== sourceSha)
+      throw new Error('GitHub tag must resolve to the validated source commit')
+    return { sourceSha, tag, repository: repositoryIdentity }
+  }
   const remoteRefs = new Map()
   for (const line of git(['ls-remote', '--exit-code', 'origin', ref, `${ref}^{}`]).split('\n')) {
     const match = /^([a-f0-9]{40})\s+(\S+)$/u.exec(line)

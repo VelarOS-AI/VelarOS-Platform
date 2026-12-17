@@ -103,6 +103,7 @@ export const CustomModelProviderIds = Object.freeze([
   'deepseek',
   ...DirectOpenAICompatibleProviderIds,
   'openai-responses',
+  'anthropic-messages',
   'custom',
 ] as const)
 
@@ -300,6 +301,17 @@ export const ModelProviderOperationalManifests = Object.freeze([
     baseURLConfigurable: true,
   },
   {
+    id: 'anthropic-messages',
+    label: 'Anthropic Messages 兼容',
+    defaultBaseURL: '',
+    description: '连接使用 Anthropic Messages API 的自定义网关，填写服务地址、密钥和模型 ID。',
+    defaultApiKeyEnv: 'ANTHROPIC_MESSAGES_API_KEY',
+    enabledByDefault: false,
+    adapterKind: 'anthropic-sdk',
+    validationKind: 'anthropic-models',
+    baseURLConfigurable: true,
+  },
+  {
     id: 'custom',
     label: 'Custom Adapter',
     defaultBaseURL: '',
@@ -332,6 +344,7 @@ export const DefaultProviderModels = Object.freeze({
   lmstudio: '',
   'openai-compatible-gateway': '',
   'openai-responses': '',
+  'anthropic-messages': '',
   custom: '',
   velaros: '',
   'velar-dev': '',
