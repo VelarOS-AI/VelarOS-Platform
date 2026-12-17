@@ -41,7 +41,7 @@ import {
 } from '../utils/node-client.js'
 import { explainDevFailure } from '../utils/diagnostics.js'
 import { nodeProgramSource } from '../utils/node-program.js'
-import { ProjectToolsFileName, ProjectToolsSource } from '../utils/project-tools.js'
+import { syncWorkspaceScripts } from './WorkspaceScripts.js'
 import { createOutputCollector, validateOutputOptions } from '../utils/output-capture.js'
 import { describeChildExit, readChildProcessDiagnostic } from '../utils/process-error.js'
 
@@ -528,15 +528,8 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         }
       }
       controller.signal.throwIfAborted()
-      // project-tools.js 归会话所有：缺失才写入，已有的（包括模型改过的）原样保留。
-      const projectTools = join(this.options.cwd, ProjectToolsFileName)
-      await writeFile(projectTools, ProjectToolsSource, {
-        flag: 'wx',
-        mode: 0o644,
-        signal: controller.signal,
-      }).catch((error: { code?: string }) => {
-        if (error?.code !== 'EEXIST') throw error
-      })
+      // 会话工作区 ./scripts 里的脚本归模型自己管理；内置脚本按清单同步，不覆盖模型改动。
+      const standardScripts = await syncWorkspaceScripts(this.options.cwd, controller.signal)
       await writeFile(
         join(catalog, 'index.json'),
         stringifyPretty({
@@ -560,7 +553,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           ),
           mode: request.mode ?? 'execute',
           projectRoots: request.host?.projectRoots ?? [],
-          standard: [{ module: `./${ProjectToolsFileName}`, documentationPath: projectTools }],
+          standard: standardScripts,
           capabilities: index,
         }),
         { mode: 0o600, signal: controller.signal }

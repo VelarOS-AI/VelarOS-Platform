@@ -35,6 +35,7 @@
   },
   "files": [
     "dist",
+    "resources",
     "README.md",
     "node_modules"
   ],

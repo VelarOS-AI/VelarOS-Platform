@@ -335,7 +335,7 @@ test('repair candidates reproduce historical edits or defer ambiguous intent', a
     mode: 'execute',
   })
   const prefix =
-    "import {project} from './project-tools.js'; const p=project('example'); await p.edit(["
+    "import {project} from './scripts/project-tools.js'; const p=project('example'); await p.edit(["
   const edits = "{path:'a',oldText:'first','one'},{path:'a',oldText:'second','two'}])"
   const fixtures = [
     [
@@ -410,7 +410,7 @@ test('raw payloads survive shell Python SQL and JS nesting without evaluating th
 test('static checks reject unbound calls and invalid structured batches before execution', async () => {
   const { checkModelProgram } = await import('../../../dist/act/runtime/utils/program-checks.js')
   const source =
-    "import {project} from './project-tools.js';import {input} from 'velaros:program';const p=project('demo');await p.edit(input.edits)"
+    "import {project} from './scripts/project-tools.js';import {input} from 'velaros:program';const p=project('demo');await p.edit(input.edits)"
   const valid = { path: 'a', oldText: 'x', newText: '' }
   assert.match(
     checkModelProgram({ source, input: { edits: [valid, { path: 'b', oldText: 'x' }] } }).message,

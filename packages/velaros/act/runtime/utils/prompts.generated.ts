@@ -653,8 +653,8 @@ const messages = {
     "en": "See the current runtime.environment.cwd for the working directory. Use files or store for state across processes."
   },
   "runtime.node.project-tools": {
-    "zh": "工作目录里的 project-tools.js 是项目工具模板（读、搜、跑命令、看差异、改文件），用 import {project} from \"./project-tools.js\" 导入。它归本会话所有：可以直接改它的实现，平台升级不会覆盖。当前源码：\n```js\n{0}\n```",
-    "en": "project-tools.js in the working directory is the project tools template (read, search, run commands, diff, edit). Import it with import {project} from \"./project-tools.js\". It belongs to this session: edit its implementation freely; platform upgrades never overwrite it. Current source:\n```js\n{0}\n```"
+    "zh": "工作目录里的 project-tools.js 是项目工具模板（读、搜、跑命令、看差异、改文件），用 import {project} from \"./scripts/project-tools.js\" 导入。它归本会话所有：可以直接改它的实现，平台升级不会覆盖。当前源码：\n```js\n{0}\n```",
+    "en": "project-tools.js in the working directory is the project tools template (read, search, run commands, diff, edit). Import it with import {project} from \"./scripts/project-tools.js\". It belongs to this session: edit its implementation freely; platform upgrades never overwrite it. Current source:\n```js\n{0}\n```"
   },
   "runtime.node.timeout": {
     "zh": "默认 {0}ms。options.timeoutMs 取 1..{1}。I/O 和子进程计时，宿主等待停表；父期限与取消优先。",
@@ -813,15 +813,15 @@ const messages = {
     "en": "A complex task has an independent deliverable a subagent can investigate, edit, and verify."
   },
   "runtime.workflow.tools.dev-edit.guidance": {
-    "zh": "文本优先用 project-tools.js 的 p.edit({path,oldText,newText})，原文须唯一。批量把对象数组放在 input.edits，import {input} from \"velaros:program\" 后 await p.edit(input.edits)；多行文本用 blobs，在 JS 中逐项组装。全文用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 才直接用 commit。权限拒绝时停止。",
-    "en": "Prefer project-tools.js p.edit({path,oldText,newText}) for unique text. For batches pass an array as input.edits; import {input} from \"velaros:program\" and await p.edit(input.edits). For multiline values use blobs and assemble one edit per line. Use complete before/after for full files, never truncated text. Use commit directly for bytes, moves or custom requestId. Stop on permission denial."
+    "zh": "文本优先用 scripts/project-tools.js 的 p.edit({path,oldText,newText})，原文须唯一。批量把对象数组放在 input.edits，import {input} from \"velaros:program\" 后 await p.edit(input.edits)；多行文本用 blobs，在 JS 中逐项组装。全文用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 才直接用 commit。权限拒绝时停止。",
+    "en": "Prefer scripts/project-tools.js p.edit({path,oldText,newText}) for unique text. For batches pass an array as input.edits; import {input} from \"velaros:program\" and await p.edit(input.edits). For multiline values use blobs and assemble one edit per line. Use complete before/after for full files, never truncated text. Use commit directly for bytes, moves or custom requestId. Stop on permission denial."
   },
   "runtime.workflow.tools.dev-edit.when": {
     "zh": "通过项目事务修改文件。",
     "en": "Edit files in a project transaction."
   },
   "runtime.workflow.tools.dev-run.guidance": {
-    "zh": "优先用 project-tools.js 的 await p.run([程序,...参数])、p.git.status()、p.git.diff({staged:true}) 或 p.diff()。核对 exitCode、timedOut、stderr、truncated；长输出优先交出 feedback（诊断、统计、尾部），不据摘要判成功。缺命令先查 p.environment()；项目内候选先核对来源，不自动执行。仅在需要管道、自定义环境等选项时用底层包。",
+    "zh": "优先用 scripts/project-tools.js 的 await p.run([程序,...参数])、p.git.status()、p.git.diff({staged:true}) 或 p.diff()。核对 exitCode、timedOut、stderr、truncated；长输出优先交出 feedback（诊断、统计、尾部），不据摘要判成功。缺命令先查 p.environment()；项目内候选先核对来源，不自动执行。仅在需要管道、自定义环境等选项时用底层包。",
     "en": "Prefer project-tools.js await p.run([command,...args]), p.git.status(), p.git.diff({staged:true}) or p.diff(). Check exitCode, timedOut, stderr and truncated. For long logs return feedback (diagnostics, counts, tail); it does not prove success. For missing commands check p.environment(); verify local candidates before use. Use lower-level packages only for options such as pipes or custom env."
   },
   "runtime.workflow.tools.dev-run.when": {
@@ -829,8 +829,8 @@ const messages = {
     "en": "Run commands or check worktree changes."
   },
   "runtime.workflow.tools.dev.guidance": {
-    "zh": "用工作目录里的 project-tools.js，源码见系统说明，可以直接改。import {project} from \"./project-tools.js\"; const p=project(\"目录名或绝对路径\"); console.log(await p.ls()); p.read/lines/ls 返回对象，字符串取 .text。多个文件用 await p.readMany(paths)，逐项核对 error。项目环境用 await p.environment()，只发现、不执行项目工具。{0}检查 truncated。顶层方法使用执行目录。",
-    "en": "Use project-tools.js in the working directory; its source is in the system instructions and you may edit it. import {project} from \"./project-tools.js\"; const p=project(\"name-or-absolute-path\"); console.log(await p.ls()); p.read/lines/ls return objects; use .text for strings. Use await p.readMany(paths) and check each error. await p.environment() discovers tools without running them. {0}Check truncated. Top-level helpers use execution cwd."
+    "zh": "用工作目录 scripts/project-tools.js，源码见系统说明，可以直接改。import {project} from \"./scripts/project-tools.js\"; const p=project(\"目录名或绝对路径\"); console.log(await p.ls()); p.read/lines/ls 返回对象，字符串取 .text。多个文件用 await p.readMany(paths)，逐项核对 error。项目环境用 await p.environment()，只发现、不执行项目工具。{0}检查 truncated。顶层方法使用执行目录。",
+    "en": "Use project-tools.js in the working directory; its source is in the system instructions and you may edit it. import {project} from \"./scripts/project-tools.js\"; const p=project(\"name-or-absolute-path\"); console.log(await p.ls()); p.read/lines/ls return objects; use .text for strings. Use await p.readMany(paths) and check each error. await p.environment() discovers tools without running them. {0}Check truncated. Top-level helpers use execution cwd."
   },
   "runtime.workflow.tools.dev.when": {
     "zh": "读取和检索项目文件。",

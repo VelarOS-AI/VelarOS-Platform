@@ -364,6 +364,8 @@ export async function stageUnifiedPlatformPackage(directory, manifest, distribut
       dependencyOrigins.set(name, origins)
     }
     for (const file of await treeFiles(packageDirectory)) {
+      // 会话工作区脚本是原样复制给模型管理的静态资源，不参与公开依赖分析与改写。
+      if (path.relative(packageDirectory, file).split(path.sep).join('/').startsWith('resources/scripts/')) continue
       if (
         !/\.(?:[cm]?js|[cm]?ts|json|md|map)$/u.test(file) ||
         path.basename(file) === 'package.json'

@@ -74,7 +74,7 @@ npm 目录由本次 Node 进程按程序入口查询，工作区版本覆盖后�
 
 同次发布的 execution 来自实际子进程，保留 Node 版本、执行文件、平台、架构、工作目录和有序命令路径；其他环境变量不进入目录。标准命令的可用性由实际解析决定，目录是启动快照。
 
-`project-tools.js` 探测不执行候选，不把项目目录插入 PATH。批量读取不扩大单文件权限，搜索与命令持续排空输出且只保留有限文本。失败补充诊断不覆盖退出码或替调用方重试。真实子进程和标准声明由 `packages/velaros/act/runtime/test/node-runtime.test.mjs` 核验。
+`scripts/project-tools.js` 探测不执行候选，不把项目目录插入 PATH。批量读取不扩大单文件权限，搜索与命令持续排空输出且只保留有限文本。失败补充诊断不覆盖退出码或替调用方重试。真实子进程和标准声明由 `packages/velaros/act/runtime/test/node-runtime.test.mjs` 核验。
 
 验证：`test/operation-docs.test.ts`、`test/subprocess.test.ts`；Desktop 的 Electron 主进程与 ASAR 分发探针。
 

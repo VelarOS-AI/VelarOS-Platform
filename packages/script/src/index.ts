@@ -47,6 +47,8 @@ export type { ScriptOutputsApi } from './impl/ScriptOutputs.js'
 export { scriptOutputs } from './impl/ScriptOutputs.js'
 export { scriptPackageCompiler } from './impl/ScriptPackageCompiler.js'
 export { ProjectToolsFileName, ProjectToolsSource } from './utils/project-tools.js'
+export { syncWorkspaceScripts } from './impl/WorkspaceScripts.js'
+export type { WorkspaceScriptEntry } from './impl/WorkspaceScripts.js'
 export type { ScriptCompiledContract } from './types/compiler.js'
 export type {
   NodeRuntimeEnvironment,

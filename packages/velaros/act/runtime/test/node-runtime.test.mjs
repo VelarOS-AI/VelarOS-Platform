@@ -2688,7 +2688,7 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     if(!openInput.timedOut) throw Error('Expected the native open-stdin child to wait for EOF');
     const closedInput=await execa(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>console.log('eof'))"],{stdin:'ignore',timeout:2000});
     if(closedInput.stdout!=='eof') throw Error('Noninteractive child did not observe EOF');
-    import * as p from './project-tools.js';
+    import * as p from './scripts/project-tools.js';
     const searched=${rgCall};
     if(!searched.stdout.trimEnd().endsWith('fixture.txt:2:TODO(')) throw Error('Unexpected search result: '+JSON.stringify(searched.stdout));
     const rgOptions={stdin:'ignore',timeout:2000,reject:false};
@@ -3076,9 +3076,9 @@ test('project-tools.js resolves independent bound projects, limits output and re
       source: String.raw`
       import assert from 'node:assert/strict';
       import {readFile,realpath} from 'node:fs/promises';
-      import * as dev from './project-tools.js';
+      import * as dev from './scripts/project-tools.js';
       const index = JSON.parse(await readFile(process.env.VELAROS_HOST_DIR+'/index.json','utf8'));
-      const doc = index.standard.find(item => item.module === './project-tools.js');
+      const doc = index.standard.find(item => item.module === './scripts/project-tools.js');
       assert.match(await readFile(doc.documentationPath,'utf8'), /export function project/);
       assert.deepEqual(Object.keys(dev).sort(),['cwd','diff','edit','environment','files','git','lines','ls','project','read','readMany','rg','run','search','searchAndRead']);
       const p = dev.project('child'), other = dev.project('right');
@@ -3143,7 +3143,7 @@ test('project-tools.js batches, grouped context, tool discovery and git stay sco
   const result = await session.execute({
     source: String.raw`
  import assert from 'node:assert/strict'
- import {project} from './project-tools.js'
+ import {project} from './scripts/project-tools.js'
  import {writeFile} from 'node:fs/promises'
  const p=project('review')
  const path=process.env.PATH
@@ -3196,12 +3196,12 @@ test('project-tools.js batches, grouped context, tool discovery and git stay sco
   })
   assert.equal(result.result.process.stdout.trim(), 'ok', JSON.stringify(result.result))
   const bad = await session.execute({
-    source: `import {ls} from './project-tools.js'\nconst files=await ls()\nconsole.log(files.slice(0,5))`,
+    source: `import {ls} from './scripts/project-tools.js'\nconst files=await ls()\nconsole.log(files.slice(0,5))`,
   })
   assert.match(bad.result.failed.message, /is not a function.*\.text/)
   assert.equal(bad.result.failed.line, 3)
   const other = await session.execute({
-    source: `import {ls} from './project-tools.js'\nconst data={}\ndata.slice(1)`,
+    source: `import {ls} from './scripts/project-tools.js'\nconst data={}\ndata.slice(1)`,
   })
   assert.doesNotMatch(other.result.failed.message, /\.text/)
 })
@@ -3218,7 +3218,7 @@ test('project-tools.js command feedback finds middle failures without replacing 
   const result = await session.execute({
     source: String.raw`
  import assert from 'node:assert/strict'
- import {run} from './project-tools.js'
+ import {run} from './scripts/project-tools.js'
  const program="console.log('a'.repeat(120000));console.log('main.ts(2,3): error TS2322: invalid');console.log('b'.repeat(130000));console.log('ℹ pass 249');console.error('AssertionError: expected 1');process.exitCode=2"
  const log=await run([process.execPath,'-e',program],{limit:128})
  assert.equal(log.exitCode,2)
@@ -3251,7 +3251,7 @@ test('project-tools.js denies edit in observe mode even with a commit bridge', a
   const result = await createNodeCodeRunner(f.node).run(
     {
       ...request(
-        `import {edit} from './project-tools.js';
+        `import {edit} from './scripts/project-tools.js';
       try {await edit({path:'no.txt',before:null,after:'no'})} catch(error) {console.log(error.code)}`,
         10000,
         { 'velaros:project': ['commit'] }
@@ -3285,7 +3285,7 @@ test('project-tools.js edit preserves the project transaction and undo receipt',
     await session.context.append({ kind: 'user', body: 'Edit file' })
     const receipt = await session.execute({
       source: `
-      import {edit,read} from './project-tools.js';
+      import {edit,read} from './scripts/project-tools.js';
       import {undo} from 'velaros:project';
       const tx=await edit({path:'value.txt',oldText:'before',newText:'after'});
       console.log(tx.changedFiles,(await read('value.txt')).text);
