@@ -23,8 +23,8 @@ function imports(file: ts.SourceFile, module: string, member: string) {
 
 /** 绑定到标准开发工具的 edit 调用名，不按任意对象的同名方法匹配。 */
 export function devProjectNames(file: ts.SourceFile) {
-  const factories = imports(file, 'velaros:dev', 'project')
-  const names = imports(file, 'velaros:dev', 'edit')
+  const factories = imports(file, './project-tools.js', 'project')
+  const names = imports(file, './project-tools.js', 'edit')
   for (const statement of file.statements) {
     if (
       !ts.isVariableStatement(statement) ||
@@ -127,7 +127,7 @@ export function checkModelProgram(program: CodeProgramRequest): Optional<CodePro
   const { source, input } = program
   if (
     !source.includes('${') &&
-    !source.includes('velaros:dev') &&
+    !source.includes('project-tools.js') &&
     !source.includes('velaros:program') &&
     !/\bawait\s+[$\w]+\s*\(/u.test(source) &&
     !/[\d'"]\s*\(/u.test(source)

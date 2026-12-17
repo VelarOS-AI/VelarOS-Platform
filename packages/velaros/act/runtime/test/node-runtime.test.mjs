@@ -1936,7 +1936,11 @@ test('runtime delivers native output to the next model turn with a small standar
     .blocks.find(({ id }) => id === 'platform.runtime.workflow').text
   assert.equal(requests[0].instructions.split(workflow).length, 2)
   assert.ok(!requests[0].instructions.includes(JSON.stringify(f.cwd)))
-  const baseInstructions = requests[0].instructions
+  // project-tools.js 源码按设计整份放进说明，单独计量。
+  const baseInstructions = requests[0].instructions.replace(
+    /(project-tools\.js[^\n]*\n```js\n)[\s\S]*?\n```/u,
+    '$1```'
+  )
   assert.ok(
     baseInstructions.length <=
       instructionReview.maxChars + instructionReview.nativeToolExampleChars,
@@ -2666,7 +2670,7 @@ test('default npm packages work in entrypoints, saved files and child Node proce
   const limited = platformWorkflow('en', [], { node: true, execute: true, observe: false })
   assert.doesNotMatch(JSON.stringify(limited), /p\.rg|p\.run/)
   const other = platformWorkflow('en', [], { node: false, execute: true, observe: false })
-  assert.doesNotMatch(JSON.stringify(other), /velaros:dev/)
+  assert.doesNotMatch(JSON.stringify(other), /project-tools\.js/)
   const source = `
     import {execa} from 'velaros:npm/execa';
     import {diffLines} from 'diff';
@@ -2684,7 +2688,7 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     if(!openInput.timedOut) throw Error('Expected the native open-stdin child to wait for EOF');
     const closedInput=await execa(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>console.log('eof'))"],{stdin:'ignore',timeout:2000});
     if(closedInput.stdout!=='eof') throw Error('Noninteractive child did not observe EOF');
-    import * as p from 'velaros:dev';
+    import * as p from './project-tools.js';
     const searched=${rgCall};
     if(!searched.stdout.trimEnd().endsWith('fixture.txt:2:TODO(')) throw Error('Unexpected search result: '+JSON.stringify(searched.stdout));
     const rgOptions={stdin:'ignore',timeout:2000,reject:false};
@@ -3050,7 +3054,7 @@ test('workspace npm packages take precedence and broken workspace packages repor
   assert.equal(privateSubpath.error.code, 'ERR_PACKAGE_PATH_NOT_EXPORTED')
 })
 
-test('velaros:dev resolves independent bound projects, limits output and respects grants', async (t) => {
+test('project-tools.js resolves independent bound projects, limits output and respects grants', async (t) => {
   const f = await fixture(t)
   const left = join(f.root, 'left'),
     right = join(f.root, 'right')
@@ -3072,10 +3076,10 @@ test('velaros:dev resolves independent bound projects, limits output and respect
       source: String.raw`
       import assert from 'node:assert/strict';
       import {readFile,realpath} from 'node:fs/promises';
-      import * as dev from 'velaros:dev';
+      import * as dev from './project-tools.js';
       const index = JSON.parse(await readFile(process.env.VELAROS_HOST_DIR+'/index.json','utf8'));
-      const doc = index.standard.find(item => item.module === 'velaros:dev');
-      assert.match(await readFile(doc.documentationPath,'utf8'), /export const project/);
+      const doc = index.standard.find(item => item.module === './project-tools.js');
+      assert.match(await readFile(doc.documentationPath,'utf8'), /export function project/);
       assert.deepEqual(Object.keys(dev).sort(),['cwd','diff','edit','environment','files','git','lines','ls','project','read','readMany','rg','run','search','searchAndRead']);
       const p = dev.project('child'), other = dev.project('right');
       assert.equal(dev.project(p.cwd).cwd, p.cwd);
@@ -3112,7 +3116,7 @@ test('velaros:dev resolves independent bound projects, limits output and respect
   }
 })
 
-test('velaros:dev batches, grouped context, tool discovery and git stay scoped to the selected project', async (t) => {
+test('project-tools.js batches, grouped context, tool discovery and git stay scoped to the selected project', async (t) => {
   const f = await fixture(t)
   const repo = join(f.root, 'review')
   await mkdir(join(repo, '.velaros-workspace', 'tools', 'bin'), { recursive: true })
@@ -3139,7 +3143,7 @@ test('velaros:dev batches, grouped context, tool discovery and git stay scoped t
   const result = await session.execute({
     source: String.raw`
  import assert from 'node:assert/strict'
- import {project} from 'velaros:dev'
+ import {project} from './project-tools.js'
  import {writeFile} from 'node:fs/promises'
  const p=project('review')
  const path=process.env.PATH
@@ -3192,17 +3196,17 @@ test('velaros:dev batches, grouped context, tool discovery and git stay scoped t
   })
   assert.equal(result.result.process.stdout.trim(), 'ok', JSON.stringify(result.result))
   const bad = await session.execute({
-    source: `import {ls} from 'velaros:dev'\nconst files=await ls()\nconsole.log(files.slice(0,5))`,
+    source: `import {ls} from './project-tools.js'\nconst files=await ls()\nconsole.log(files.slice(0,5))`,
   })
   assert.match(bad.result.failed.message, /is not a function.*\.text/)
   assert.equal(bad.result.failed.line, 3)
   const other = await session.execute({
-    source: `import {ls} from 'velaros:dev'\nconst data={}\ndata.slice(1)`,
+    source: `import {ls} from './project-tools.js'\nconst data={}\ndata.slice(1)`,
   })
   assert.doesNotMatch(other.result.failed.message, /\.text/)
 })
 
-test('velaros:dev command feedback finds middle failures without replacing stream prefixes or exit facts', async (t) => {
+test('project-tools.js command feedback finds middle failures without replacing stream prefixes or exit facts', async (t) => {
   const f = await fixture(t)
   const runtime = await createRuntime({
     node: f.node,
@@ -3214,7 +3218,7 @@ test('velaros:dev command feedback finds middle failures without replacing strea
   const result = await session.execute({
     source: String.raw`
  import assert from 'node:assert/strict'
- import {run} from 'velaros:dev'
+ import {run} from './project-tools.js'
  const program="console.log('a'.repeat(120000));console.log('main.ts(2,3): error TS2322: invalid');console.log('b'.repeat(130000));console.log('ℹ pass 249');console.error('AssertionError: expected 1');process.exitCode=2"
  const log=await run([process.execPath,'-e',program],{limit:128})
  assert.equal(log.exitCode,2)
@@ -3241,13 +3245,13 @@ test('velaros:dev command feedback finds middle failures without replacing strea
   assert.equal(result.result.process.stdout.trim(), 'ok', JSON.stringify(result.result))
 })
 
-test('velaros:dev denies edit in observe mode even with a commit bridge', async (t) => {
+test('project-tools.js denies edit in observe mode even with a commit bridge', async (t) => {
   if (!platformHasDefaultConfinement) return t.skip('requires process confinement')
   const f = await fixture(t)
   const result = await createNodeCodeRunner(f.node).run(
     {
       ...request(
-        `import {edit} from 'velaros:dev';
+        `import {edit} from './project-tools.js';
       try {await edit({path:'no.txt',before:null,after:'no'})} catch(error) {console.log(error.code)}`,
         10000,
         { 'velaros:project': ['commit'] }
@@ -3260,7 +3264,7 @@ test('velaros:dev denies edit in observe mode even with a commit bridge', async 
   assert.equal(result.process.stdout.trim(), 'PERMISSION', JSON.stringify(result))
 })
 
-test('velaros:dev edit preserves the project transaction and undo receipt', async (t) => {
+test('project-tools.js edit preserves the project transaction and undo receipt', async (t) => {
   const f = await fixture(t)
   const root = await realpath(f.cwd)
   await writeFile(join(root, 'value.txt'), 'before')
@@ -3281,7 +3285,7 @@ test('velaros:dev edit preserves the project transaction and undo receipt', asyn
     await session.context.append({ kind: 'user', body: 'Edit file' })
     const receipt = await session.execute({
       source: `
-      import {edit,read} from 'velaros:dev';
+      import {edit,read} from './project-tools.js';
       import {undo} from 'velaros:project';
       const tx=await edit({path:'value.txt',oldText:'before',newText:'after'});
       console.log(tx.changedFiles,(await read('value.txt')).text);

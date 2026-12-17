@@ -68,7 +68,7 @@ function safeLog(file: ts.SourceFile): boolean {
   )
 }
 
-/** 只在确定来自 velaros:dev 的顶层 edit 调用里定位缺少 newText 的末项；只建议、不代写。 */
+/** 只在确定来自 project-tools.js 的顶层 edit 调用里定位缺少 newText 的末项；只建议、不代写。 */
 function missingEditKeys(file: ts.SourceFile): number[] {
   const names = devProjectNames(file)
   const offsets: number[] = []

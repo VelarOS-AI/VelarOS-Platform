@@ -5,7 +5,7 @@
  */
 import ts from 'typescript'
 
-import { isEmpty, isNotNull, isNull, isUndefined } from '@velaros-ai/core'
+import { isEmpty, isNotNull, isNull, isString, isUndefined } from '@velaros-ai/core'
 
 import { CodeSurfaceDiagnosticCodes, NodeRuntimePackagePrefix } from '../contract/constants.js'
 import type { CodeProgramDiagnostic, ScriptModuleExportsSlice } from '../types/script.js'
@@ -68,7 +68,11 @@ export function declaredModules(
   const modules = new Map<string, { names: Set<string>; listed: string[]; open: boolean }>()
   for (const statement of file.statements) {
     if (!ts.isModuleDeclaration(statement) || !ts.isStringLiteral(statement.name)) continue
-    const module = { names: new Set<string>(), listed: [] as string[], open: false }
+    const module = {
+      names: new Set<string>(),
+      listed: [] as string[],
+      open: false,
+    }
     const add = (name: string, value: boolean): void => {
       if (value && name !== 'default' && !module.names.has(name)) module.listed.push(name)
       module.names.add(name)
@@ -217,7 +221,13 @@ export function diagnoseSyntax(
   // 只要语法诊断：不读标准库、不解析 import（上面已经按隔离里的规矩自己落过了），建程序只是为了拿到「这个语法只能在 TypeScript 里用」那一族
   const program = ts.createProgram(
     [...byName.keys()],
-    { allowJs: true, noLib: true, noResolve: true, noEmit: true, target: ProgramTarget },
+    {
+      allowJs: true,
+      noLib: true,
+      noResolve: true,
+      noEmit: true,
+      target: ProgramTarget,
+    },
     host
   )
   return [
@@ -398,6 +408,195 @@ export function diagnoseOutputTypes(
     visit(file)
   }
   return diagnostics
+}
+
+/** 能力调用里静态就能确定的参数错误：个数不对、多了不认识的字段。 */
+const CapabilityArgumentCodes: ReadonlySet<number> = new Set([2554, 2555, 2556, 2353, 2561])
+
+/** 缺必填字段：不受字面量拓宽或推断影响，报出来一定是真错。 */
+const MissingPropertyCodes: ReadonlySet<number> = new Set([2741, 2739, 2740])
+
+/** 签名附在诊断后面时最多给多长；完整声明模型可以另读。 */
+const UsageChars = 400
+
+/** 标准库声明文件跨次检查共用：只读、不随程序变化，反复解析只是浪费。 */
+const LibraryFiles = new Map<string, ts.SourceFile>()
+
+/**
+ * 能力调用的参数在执行前对着声明核一遍：参数个数不对、多了不认识的字段、缺了必填字段，当场拒绝并附上正确写法。
+ * 只看从授权能力模块导入的函数；普通 JS 的类型推断（空数组、字面量拓宽）不在这里挑，那一类仍交给运行时 schema。
+ * 无参操作与运行时同一条宽松规则：`list()`、`list({})`、`list(null)`、`list(undefined)` 都放行。
+ */
+export function diagnoseCapabilityCalls(
+  input: {
+    source: string
+    declarations: string
+    /** 这一轮授权的能力模块声明；只检查落到这些模块上的调用。 */
+    capabilities: string
+    path?: string
+    modules?: Readonly<Record<string, string>>
+    nativeImports?: boolean
+  },
+  typescript: boolean
+): CodeProgramDiagnostic[] {
+  const capabilityModules = new Set(declaredModules(input.capabilities).keys())
+  if (capabilityModules.size === 0) return []
+  const parsed = readProgramFiles(input, typescript)
+  if (
+    !parsed.files.some((file) =>
+      readModuleReferences(file).some(({ specifier }) => capabilityModules.has(specifier.text))
+    )
+  )
+    return []
+  const files = new Map([
+    [DeclarationFileName, input.declarations],
+    ...parsed.files.map((file) => [file.fileName, file.text] as const),
+  ])
+  // 不开 strict：null/undefined 随处可给，参数检查只盯形状，不替模型挑空值。
+  const options: ts.CompilerOptions = {
+    ...TemplateCheckOptions,
+    strict: false,
+    noImplicitAny: false,
+  }
+  const library = ts.getDefaultLibFilePath(options)
+  const libraryRoot = library.slice(0, library.lastIndexOf('/') + 1)
+  const fallback = ts.createCompilerHost(options, true)
+  const host: ts.CompilerHost = {
+    ...fallback,
+    fileExists: (name) =>
+      files.has(name) || (name.startsWith(libraryRoot) && fallback.fileExists(name)),
+    readFile: (name) =>
+      files.get(name) ?? (name.startsWith(libraryRoot) ? fallback.readFile(name) : undefined),
+    directoryExists: (name) =>
+      [...files.keys()].some((file) => file.startsWith(name.endsWith('/') ? name : `${name}/`)),
+    getSourceFile: (name, version) => {
+      const text = files.get(name)
+      if (!isUndefined(text))
+        return ts.createSourceFile(
+          name,
+          text,
+          version,
+          true,
+          typescript ? ts.ScriptKind.TS : undefined
+        )
+      if (!name.startsWith(libraryRoot)) return undefined
+      const cached = LibraryFiles.get(name)
+      if (cached) return cached
+      const loaded = fallback.getSourceFile(name, version)
+      if (loaded) LibraryFiles.set(name, loaded)
+      return loaded
+    },
+    getCurrentDirectory: () => '/',
+    writeFile: () => {},
+  }
+  const program = ts.createProgram([...files.keys()], options, host)
+  const checker = program.getTypeChecker()
+  const diagnostics: CodeProgramDiagnostic[] = []
+  try {
+    for (const parsedFile of parsed.files) {
+      const file = program.getSourceFile(parsedFile.fileName)
+      if (!file) continue
+      const calls: Array<{
+        node: ts.CallExpression
+        declaration: ts.SignatureDeclaration
+      }> = []
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node)) {
+          const declaration = capabilityDeclaration(node, checker, capabilityModules)
+          if (declaration) calls.push({ node, declaration })
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(file)
+      if (isEmpty(calls)) continue
+      const reported = new Set<ts.CallExpression>()
+      for (const diagnostic of program.getSemanticDiagnostics(file)) {
+        if (isUndefined(diagnostic.start) || !isArgumentProblem(diagnostic)) continue
+        const start = diagnostic.start
+        // 嵌套调用落到最里面那一个上。
+        const owner = calls
+          .filter(({ node }) => node.getStart(file) <= start && start < node.getEnd())
+          .sort((a, b) => a.node.getWidth(file) - b.node.getWidth(file))[0]
+        if (!owner || reported.has(owner.node)) continue
+        const parameterless = isEmpty(owner.declaration.parameters)
+        if (
+          parameterless &&
+          owner.node.arguments.length === 1 &&
+          isEmptyInput(owner.node.arguments[0]!)
+        )
+          continue
+        reported.add(owner.node)
+        const message = ts
+          .flattenDiagnosticMessageText(diagnostic.messageText, ' ')
+          .replace(/[.。]\s*$/u, '')
+        diagnostics.push(
+          located(
+            file,
+            start,
+            diagnostic.code,
+            `能力调用的参数不对：${message}。${capabilityUsage(owner.declaration, checker)}`,
+            parsed.mainFile
+          )
+        )
+      }
+    }
+  } catch (error) {
+    // 超长值链会让类型推断栈溢出：到了分析边界就不在执行前拦，参数仍由运行时 schema 校验。
+    if (error instanceof RangeError) return []
+    throw error
+  }
+  return diagnostics
+}
+
+/** 调用落到授权能力模块里声明的函数上时交回那份声明；本地函数、未授权模块与 Node 包都交回 undefined。 */
+function capabilityDeclaration(
+  call: ts.CallExpression,
+  checker: ts.TypeChecker,
+  modules: ReadonlySet<string>
+): Optional<ts.SignatureDeclaration> {
+  const declaration = checker.getResolvedSignature(call)?.declaration
+  if (!declaration || ts.isJSDocSignature(declaration)) return undefined
+  if (declaration.getSourceFile().fileName !== DeclarationFileName) return undefined
+  for (let node: ts.Node | undefined = declaration.parent; node; node = node.parent)
+    if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name))
+      return modules.has(node.name.text) ? declaration : undefined
+  return undefined
+}
+
+/** 只认形状类错误：个数、多余字段、缺必填字段；类型推断上的差异（字面量拓宽等）不算。 */
+function isArgumentProblem(diagnostic: ts.Diagnostic): boolean {
+  if (CapabilityArgumentCodes.has(diagnostic.code)) return true
+  if (diagnostic.code !== 2345 || isString(diagnostic.messageText)) return false
+  const chain = diagnostic.messageText.next ?? []
+  return chain.some((next) => MissingPropertyCodes.has(next.code))
+}
+
+/** 无参操作的宽松写法：`{}`、`null`、`undefined`、`void 0`。 */
+function isEmptyInput(argument: ts.Expression): boolean {
+  if (ts.isObjectLiteralExpression(argument)) return isEmpty(argument.properties)
+  if (argument.kind === ts.SyntaxKind.NullKeyword || ts.isVoidExpression(argument)) return true
+  return ts.isIdentifier(argument) && argument.text === 'undefined'
+}
+
+/** 附在诊断后的正确写法：无参写成 `list() 不需要参数：await list()`，其余把入参类型展开成字段。 */
+function capabilityUsage(declaration: ts.SignatureDeclaration, checker: ts.TypeChecker): string {
+  const name = declaration.name?.getText() ?? 'call'
+  if (isEmpty(declaration.parameters)) return `${name}() 不需要参数：await ${name}()`
+  const parameters = declaration.parameters.map((parameter) => {
+    const type = checker.getTypeAtLocation(parameter)
+    const fields = type.getProperties().map((property) => {
+      const optional = property.flags & ts.SymbolFlags.Optional ? '?' : ''
+      const field = checker.typeToString(checker.getTypeOfSymbolAtLocation(property, parameter))
+      return `${property.name}${optional}: ${field}`
+    })
+    const shape =
+      type.isClassOrInterface() || (type.flags & ts.TypeFlags.Object && !isEmpty(fields))
+        ? `{ ${fields.join('; ')} }`
+        : checker.typeToString(type)
+    return `${parameter.name.getText()}${parameter.questionToken ? '?' : ''}: ${shape}`
+  })
+  const usage = `${name}(${parameters.join(', ')})`
+  return `正确写法：${usage.length > UsageChars ? `${usage.slice(0, UsageChars)}…` : usage}`
 }
 
 /** 追踪真实导入及不可重赋值的别名，避免把局部同名函数当成标准 output。 */
@@ -612,17 +811,32 @@ function readProgramFiles(
 ): {
   mainFile: string
   files: ts.SourceFile[]
-  problems: Array<{ file: ts.SourceFile; node: ts.Node; code: number; message: string }>
+  problems: Array<{
+    file: ts.SourceFile
+    node: ts.Node
+    code: number
+    message: string
+  }>
   missing: string[]
 } {
   const declared = declaredModules(input.declarations)
   const modules = input.modules ?? {}
   const mainFile = checkedProgramFile(input.path, typescript)
   const files: ts.SourceFile[] = []
-  const problems: Array<{ file: ts.SourceFile; node: ts.Node; code: number; message: string }> = []
+  const problems: Array<{
+    file: ts.SourceFile
+    node: ts.Node
+    code: number
+    message: string
+  }> = []
   const missing: string[] = []
   const unresolved = (file: ts.SourceFile, node: ts.Node, message: string): void => {
-    problems.push({ file, node, code: CodeSurfaceDiagnosticCodes.unresolvedModule, message })
+    problems.push({
+      file,
+      node,
+      code: CodeSurfaceDiagnosticCodes.unresolvedModule,
+      message,
+    })
   }
   const seen = new Set(isUndefined(input.path) ? [] : [input.path])
   const pending = [{ path: input.path, file: parseScript(mainFile, input.source) }]

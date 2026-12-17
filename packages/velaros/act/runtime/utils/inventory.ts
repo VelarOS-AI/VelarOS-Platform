@@ -174,6 +174,29 @@ export function visibleWorkflow<Branch extends WorkflowBranch>(
   )
 }
 
+/** 模块在程序里的局部名：取导入名最后一段，非标识符字符换成下划线。 */
+function capabilityBinding(module: string): string {
+  const raw = module.slice(module.lastIndexOf(':') + 1).replace(/[^A-Za-z0-9_$]/gu, '_')
+  if (!raw) return 'capability'
+  return /^\d/u.test(raw) ? `_${raw}` : raw
+}
+
+/**
+ * 照真实导入方式生成一行语句：系统组合包导出具名成员，其余模块导出命名空间。
+ * 模型不必再猜模块名和导出名，也就不会因为导入写错而自己去写底层实现。
+ */
+export function capabilityImport(module: string, member?: string): string {
+  return member
+    ? `import {${member}} from '${module}'`
+    : `import * as ${capabilityBinding(module)} from '${module}'`
+}
+
+/** 指引末尾附上这次真正要写的那行导入：模块名与导出名都在同一处，模型不必猜。 */
+function workflowGuidance(guidance: string, use?: WorkflowOperation): string {
+  if (!use) return guidance
+  return `${guidance} import {${use.member ?? use.operation}} from '${use.module}'`
+}
+
 /** 平台工具按实际可导入依赖和协议组装；模块操作随后按当前授权过滤。 */
 export function platformWorkflow(
   language: 'en' | 'zh',
@@ -204,7 +227,10 @@ export function platformWorkflow(
     stage,
     use,
     when: prompt(language, `runtime.workflow.tools.${tool}.when`),
-    guidance: prompt(language, `runtime.workflow.tools.${tool}.guidance`, ...dependencies),
+    guidance: workflowGuidance(
+      prompt(language, `runtime.workflow.tools.${tool}.guidance`, ...dependencies),
+      use
+    ),
   })
   const branches = execute
     ? [
@@ -299,6 +325,7 @@ export function capabilityHints(
           stage: capabilityStage(pkg.specifier, member),
           summary: description.summary,
           operations,
+          import: capabilityImport(pkg.specifier, member),
         }))
     )
     return !isEmpty(entries)
@@ -311,6 +338,7 @@ export function capabilityHints(
               stage: capabilityStage(description.binding.moduleId),
               summary: description.summary,
               operations,
+              import: capabilityImport(description.binding.moduleId),
             },
           ]
   })
@@ -365,14 +393,20 @@ function fitInventory(
     item,
     operations: Object.entries(item.operations),
   }))
+  // 导入语句是便利，声明仍可从 index.json 读；预算不够时整列收起，操作身份照旧保留。
+  let imports = input.capabilities.some((item) => item.import)
   const describe = (chars: number, count = capabilityEntries.length) =>
-    capabilityEntries.slice(0, count).map(({ item, operations }) => ({
-      ...item,
-      summary: item.summary.slice(0, chars),
-      operations: Object.fromEntries(
-        operations.map(([name, summary]) => [name, summary.slice(0, chars)])
-      ),
-    }))
+    capabilityEntries.slice(0, count).map(({ item, operations }) => {
+      const { import: line, ...rest } = item
+      return {
+        ...rest,
+        ...(imports && line ? { import: line } : {}),
+        summary: item.summary.slice(0, chars),
+        operations: Object.fromEntries(
+          operations.map(([name, summary]) => [name, summary.slice(0, chars)])
+        ),
+      }
+    })
   const packages = input.packages.map((item) => ({
     ...item,
     error: item.error?.slice(0, ActRuntimeTuning.inventorySummaryChars),
@@ -426,6 +460,10 @@ function fitInventory(
       if (fits()) break
       branch.guidance = undefined
     }
+  }
+  if (!fits() && imports) {
+    imports = false
+    result.capabilities = describe(0)
   }
   if (!fits()) fit(packages.length, (count) => (result.packages = packages.slice(0, count)))
   if (branches) {

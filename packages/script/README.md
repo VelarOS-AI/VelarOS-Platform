@@ -27,7 +27,7 @@ if (result.checked) console.log(result.result.process)
 
 | 用途 | 默认 npm 包 |
 | --- | --- |
-| 项目开发工具 | `velaros:dev`（`project`、`cwd`、`read`、`lines`、`ls`、`rg`、`files`、`run`、`edit`、`diff`、`environment`、`readMany`、`search`、`searchAndRead`、`git`） |
+| 项目开发工具 | `project-tools.js`（`project`、`cwd`、`read`、`lines`、`ls`、`rg`、`files`、`run`、`edit`、`diff`、`environment`、`readMany`、`search`、`searchAndRead`、`git`） |
 | 命令、搜索、遍历、差异 | `execa`、`@vscode/ripgrep`、`globby`、`diff` |
 
 基础 npm 只保留命令、搜索、路径查找和文本差异工具；文件与 JSON 处理使用 Node 标准库。默认包只在程序 import 时加载，发现目录只读取包元数据，不预加载库代码或把 README 塞进上下文。其余库由实际使用的工作区或能力模块自行声明，不作为基础依赖分发。Script 内部用于合同编译的 TypeScript 依赖不向基础任务环境公开。
@@ -40,7 +40,7 @@ if (result.checked) console.log(result.result.process)
 
 宿主 `execute(request, onOutput, signal)` 执行 `request.entrypoint`；未提供入口文件的兼容宿主可将 `request.bootstrap ?? request.source` 作为 ESM 标准输入。`source` 始终保留审批原文。进程环境将所选 Node 的目录置于 PATH 首位，并在保留原 NODE_OPTIONS 的基础上追加 `--import request.preload`；Execa 启动的 Node 子进程、`execFile` 与 `fork` 因而继承本次能力包解析。入口与预加载只写入子进程环境，能力凭据的作用域和取消边界仍是本次执行。`mode: 'observe'` 需要实际只读进程口；不可用时拒绝启动。Platform 的 `createNodeExecutionEnvironment` 复用 execution 宿主的跨平台约束、输出与进程树回收，Desktop 提供随产品分发的真实 Node。
 
-Node 程序可用 `import { project } from "velaros:dev"`，例如 `const p = project("repo"); console.log(await p.lines("src/index.ts", 1, 40))`。顶层方法使用执行目录；`read`、`lines`、`ls` 返回 `text` 与 `truncated`；命令、搜索和 Git 差异返回 `stdout`、`stderr`、`exitCode`、`signal`、`timedOut` 和 `truncated`。每个文本流默认最多 8000 字符；`run` 不使用 shell，复杂参数传字符串数组。`edit` 接收单项或多项文本变更，要求宿主支持按绝对路径授权项目，保留项目事务回执。
+Node 程序可用 `import { project } from "./project-tools.js"`，例如 `const p = project("repo"); console.log(await p.lines("src/index.ts", 1, 40))`。顶层方法使用执行目录；`read`、`lines`、`ls` 返回 `text` 与 `truncated`；命令、搜索和 Git 差异返回 `stdout`、`stderr`、`exitCode`、`signal`、`timedOut` 和 `truncated`。每个文本流默认最多 8000 字符；`run` 不使用 shell，复杂参数传字符串数组。`edit` 接收单项或多项文本变更，要求宿主支持按绝对路径授权项目，保留项目事务回执。
 
 `await p.environment()` 查看实际 Node 版本、项目声明的包管理器、脚本名和工具路径。`projectCandidates` 仅报告 `node_modules/.bin` 和 `.velaros-workspace/tools/bin` 中的候选，使用前确认来源。`await p.readMany(["a.ts", "b.ts"])` 按输入顺序返回，逐项核对 `error` 和 `truncated`。`await p.searchAndRead({pattern:"TODO", include:["*.ts"]})` 返回按路径分组的 `files[].lines`，每行带从 1 开始的 `line` 和 `match`；`p.search(pattern)` 默认不附上下文。退出码 1 是无匹配。`p.git.status()` 与 `p.git.diff({staged:true})` 查询当前目录范围，不暂存文件。长输出或失败时先看命令结果的 `feedback`，每个流最多 6 行诊断、8 行统计、截断时最多 1024 字符尾部；摘要不能代替退出事实或完整文件。
 

@@ -244,7 +244,7 @@ export const CodeSurfaces = [
 ]
 
 /**
- * 脚本标准模块：输出、程序数据与开发工具。开发工具中的 edit 复用授权的项目事务。
+ * 脚本标准模块：输出与程序数据。项目工具是会话工作区里的 project-tools.js，不是模块。
  * 它们由脚本运行器在隔离进程里直接提供，没有操作回执，也就没有 schema；声明同样从源码里带 @AgentView 的接口生成——
  * 接口的每个属性成为模块的一个 `export const`，注释照原样带上。生成物写进 `baselines/script/<namespace>.d.ts`
  * 与所属包的 `contract/surface.ts`（常量名 `constant`），检查器、包编译器与运行时说明都用那一份。
@@ -263,13 +263,6 @@ export const StandardSurfaces = [
     directory: 'script',
     interface: 'ScriptProgramData',
     constant: 'ProgramModuleDeclarations',
-  },
-  {
-    specifier: 'velaros:dev',
-    namespace: 'dev',
-    directory: 'script',
-    interface: 'ScriptDevLibrary',
-    constant: 'DevModuleDeclarations',
   },
 ]
 

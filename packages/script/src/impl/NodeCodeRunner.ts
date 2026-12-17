@@ -31,7 +31,6 @@ import type {
   NodeCodeRunnerOptions,
   NodeRuntimeLease,
 } from '../contract/requires.js'
-import { DevModuleDeclarations } from '../contract/surface.js'
 import type { CodeRunDispatch, CodeRunOutcome, CodeRunRequest } from '../types/runner.js'
 import { CodeSurfaceTuning } from '../utils/tuning.js'
 import { shapeExecutionStop, shapeOperationFailure } from '../utils/capability-failure.js'
@@ -42,6 +41,7 @@ import {
 } from '../utils/node-client.js'
 import { explainDevFailure } from '../utils/diagnostics.js'
 import { nodeProgramSource } from '../utils/node-program.js'
+import { ProjectToolsFileName, ProjectToolsSource } from '../utils/project-tools.js'
 import { createOutputCollector, validateOutputOptions } from '../utils/output-capture.js'
 import { describeChildExit, readChildProcessDiagnostic } from '../utils/process-error.js'
 
@@ -528,8 +528,15 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         }
       }
       controller.signal.throwIfAborted()
-      const devPath = join(catalog, 'dev.d.ts')
-      await writeFile(devPath, DevModuleDeclarations, { mode: 0o600, signal: controller.signal })
+      // project-tools.js 归会话所有：缺失才写入，已有的（包括模型改过的）原样保留。
+      const projectTools = join(this.options.cwd, ProjectToolsFileName)
+      await writeFile(projectTools, ProjectToolsSource, {
+        flag: 'wx',
+        mode: 0o644,
+        signal: controller.signal,
+      }).catch((error: { code?: string }) => {
+        if (error?.code !== 'EEXIST') throw error
+      })
       await writeFile(
         join(catalog, 'index.json'),
         stringifyPretty({
@@ -551,7 +558,9 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               ),
             })
           ),
-          standard: [{ module: 'velaros:dev', documentationPath: devPath }],
+          mode: request.mode ?? 'execute',
+          projectRoots: request.host?.projectRoots ?? [],
+          standard: [{ module: `./${ProjectToolsFileName}`, documentationPath: projectTools }],
           capabilities: index,
         }),
         { mode: 0o600, signal: controller.signal }

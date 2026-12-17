@@ -16,7 +16,6 @@ import {
 import type { NodeRuntimeEnvironment } from '../types/environment.js'
 import type { CodeRunRequest } from '../types/runner.js'
 
-import { nodeDevModule } from './node-dev.js'
 import { createOutputCollector, validateOutputOptions } from './output-capture.js'
 
 /** 默认 npm 包拥有整个导入命名空间，子路径仍由 Node 的 exports 规则核对。 */
@@ -144,7 +143,7 @@ export async function nodeProgramSource(
   for (const [name, file] of Object.entries(capabilities)) {
     if (
       isBuiltin(name) ||
-      ['velaros', 'velaros:program', 'velaros:dev', 'dev'].includes(name) ||
+      ['velaros', 'velaros:program'].includes(name) ||
       name.startsWith(NodeRuntimePackagePrefix) ||
       `velaros:${name}`.startsWith(NodeRuntimePackagePrefix) ||
       isRuntimePackage(name) ||
@@ -179,8 +178,6 @@ export const blobs = freeze(JSON.parse(${JSON.stringify(JSON.stringify(request.b
 `,
     { mode: 0o600 }
   )
-  await writeFile(join(catalog, 'dev.mjs'), nodeDevModule(request, cwd), { mode: 0o600 })
-  specifiers['velaros:dev'] = url(join(catalog, 'dev.mjs'))
   specifiers['velaros:program'] = url(join(catalog, 'program.mjs'))
   specifiers.velaros = url(join(catalog, 'standard.mjs'))
   await writeFile(

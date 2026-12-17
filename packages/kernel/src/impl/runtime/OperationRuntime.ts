@@ -34,8 +34,10 @@ import {
   canonicalOperationJson,
   describeSchemaErrors,
   immutableOperationJson,
+  normalizeOperationInput,
   operationFingerprint,
   operationSchemaType,
+  operationUsage,
   validateOperationSchema,
 } from '../../utils/runtime/operation-schema.js'
 import { KernelTuning } from '../../utils/tuning.js'
@@ -458,11 +460,12 @@ class OperationRuntime implements OperationRuntimeApi {
     const key = `${call.binding.moduleId}/${call.operation}`
     const validators = this.validators.get(key)
     if (!validators) throw new AppError('NOT_FOUND', `未知操作 ${call.operation}`)
-    const original = immutableOperationJson(call.input)
+    const inputSchema = description.operations[call.operation]!.input
+    const original = immutableOperationJson(normalizeOperationInput(inputSchema, call.input))
     if (!validators.input(original))
       throw AppError.withFields(
         'INPUT_SCHEMA',
-        `输入不符合 schema：${describeSchemaErrors(validators.input.errors)}`,
+        `输入不符合 schema：${describeSchemaErrors(validators.input.errors)}。${operationUsage(call.operation, inputSchema)}`,
         { effect: 'none' }
       )
     this.phase(call, 'journal')

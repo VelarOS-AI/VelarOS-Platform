@@ -83,6 +83,10 @@ export interface RuntimeCapabilityHint {
   readonly summary: string
   /** 真实操作名与简述。空简述表示正文按预算折叠，操作仍可调用。 */
   readonly operations: Readonly<Record<string, string>>
+  /**
+   * 照这个模块的真实导入方式生成的一行语句；预算不足时整列省略，声明仍可按 documentationPath 补查。
+   */
+  readonly import?: string
 }
 
 /** 已安装的环境依赖；工作区覆盖以实际执行入口解析为准。 */

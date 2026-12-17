@@ -136,8 +136,8 @@ export const prompts = {
               en: 'Read and search project files.',
             },
             guidance: {
-              zh: '优先用内置封装，不另写工具库。import {project} from "velaros:dev"; const p=project("目录名或绝对路径"); console.log(await p.ls()); p.read/lines/ls 返回对象，字符串取 .text。多个文件用 await p.readMany(paths)，逐项核对 error。项目环境用 await p.environment()，只发现、不执行项目工具。{0}检查 truncated。顶层方法使用执行目录。声明见 index.json 的 standard。',
-              en: 'Prefer built-ins over custom helpers. import {project} from "velaros:dev"; const p=project("name-or-absolute-path"); console.log(await p.ls()); p.read/lines/ls return objects; use .text for strings. Use await p.readMany(paths) and check each error. await p.environment() discovers tools without running them. {0}Check truncated. Top-level helpers use execution cwd. See index.json standard.',
+              zh: '用工作目录里的 project-tools.js，源码见系统说明，可以直接改。import {project} from "./project-tools.js"; const p=project("目录名或绝对路径"); console.log(await p.ls()); p.read/lines/ls 返回对象，字符串取 .text。多个文件用 await p.readMany(paths)，逐项核对 error。项目环境用 await p.environment()，只发现、不执行项目工具。{0}检查 truncated。顶层方法使用执行目录。',
+              en: 'Use project-tools.js in the working directory; its source is in the system instructions and you may edit it. import {project} from "./project-tools.js"; const p=project("name-or-absolute-path"); console.log(await p.ls()); p.read/lines/ls return objects; use .text for strings. Use await p.readMany(paths) and check each error. await p.environment() discovers tools without running them. {0}Check truncated. Top-level helpers use execution cwd.',
             },
           },
         },
@@ -238,8 +238,8 @@ export const prompts = {
               en: 'Edit files in a project transaction.',
             },
             guidance: {
-              zh: '文本优先用 velaros:dev 的 p.edit({path,oldText,newText})，原文须唯一。批量把对象数组放在 input.edits，import {input} from "velaros:program" 后 await p.edit(input.edits)；多行文本用 blobs，在 JS 中逐项组装。全文用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 才直接用 commit。权限拒绝时停止。',
-              en: 'Prefer velaros:dev p.edit({path,oldText,newText}) for unique text. For batches pass an array as input.edits; import {input} from "velaros:program" and await p.edit(input.edits). For multiline values use blobs and assemble one edit per line. Use complete before/after for full files, never truncated text. Use commit directly for bytes, moves or custom requestId. Stop on permission denial.',
+              zh: '文本优先用 project-tools.js 的 p.edit({path,oldText,newText})，原文须唯一。批量把对象数组放在 input.edits，import {input} from "velaros:program" 后 await p.edit(input.edits)；多行文本用 blobs，在 JS 中逐项组装。全文用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 才直接用 commit。权限拒绝时停止。',
+              en: 'Prefer project-tools.js p.edit({path,oldText,newText}) for unique text. For batches pass an array as input.edits; import {input} from "velaros:program" and await p.edit(input.edits). For multiline values use blobs and assemble one edit per line. Use complete before/after for full files, never truncated text. Use commit directly for bytes, moves or custom requestId. Stop on permission denial.',
             },
           },
         },
@@ -253,8 +253,8 @@ export const prompts = {
               en: 'Run commands or check worktree changes.',
             },
             guidance: {
-              zh: '优先用 velaros:dev 的 await p.run([程序,...参数])、p.git.status()、p.git.diff({staged:true}) 或 p.diff()。核对 exitCode、timedOut、stderr、truncated；长输出优先交出 feedback（诊断、统计、尾部），不据摘要判成功。缺命令先查 p.environment()；项目内候选先核对来源，不自动执行。仅在需要管道、自定义环境等选项时用底层包。',
-              en: 'Prefer velaros:dev await p.run([command,...args]), p.git.status(), p.git.diff({staged:true}) or p.diff(). Check exitCode, timedOut, stderr and truncated. For long logs return feedback (diagnostics, counts, tail); it does not prove success. For missing commands check p.environment(); verify local candidates before use. Use lower-level packages only for options such as pipes or custom env.',
+              zh: '优先用 project-tools.js 的 await p.run([程序,...参数])、p.git.status()、p.git.diff({staged:true}) 或 p.diff()。核对 exitCode、timedOut、stderr、truncated；长输出优先交出 feedback（诊断、统计、尾部），不据摘要判成功。缺命令先查 p.environment()；项目内候选先核对来源，不自动执行。仅在需要管道、自定义环境等选项时用底层包。',
+              en: 'Prefer project-tools.js await p.run([command,...args]), p.git.status(), p.git.diff({staged:true}) or p.diff(). Check exitCode, timedOut, stderr and truncated. For long logs return feedback (diagnostics, counts, tail); it does not prove success. For missing commands check p.environment(); verify local candidates before use. Use lower-level packages only for options such as pipes or custom env.',
             },
           },
         },
@@ -405,6 +405,10 @@ export const prompts = {
           inventory: {
             zh: '优先用工作流中的封装；仅在缺少所需功能时用底层 API，不绕过权限。runtime.inventory:runtimeImport/fallbackVersion=宿主依赖；裸名按工作区解析。',
             en: 'Prefer workflow helpers. Use lower-level APIs only for missing features, never to bypass permissions. runtime.inventory runtimeImport/fallbackVersion describe host dependencies. Bare imports resolve from the workspace.',
+          },
+          'project-tools': {
+            zh: '工作目录里的 project-tools.js 是项目工具模板（读、搜、跑命令、看差异、改文件），用 import {project} from "./project-tools.js" 导入。它归本会话所有：可以直接改它的实现，平台升级不会覆盖。当前源码：\n```js\n{0}\n```',
+            en: 'project-tools.js in the working directory is the project tools template (read, search, run commands, diff, edit). Import it with import {project} from "./project-tools.js". It belongs to this session: edit its implementation freely; platform upgrades never overwrite it. Current source:\n```js\n{0}\n```',
           },
           capabilities: {
             zh: '需要补查声明时，从 process.env.{0}/index.json 按 module/member 查 operationPaths[操作名] 或整模块的 documentationPath。packages 查包，skills 的 directory/instructions 定位 Skill 说明。',
@@ -1382,8 +1386,8 @@ export const prompts = {
         target: 'search',
         placement: 'protocol',
         history: '位于非保留协议尾部',
-        zh: '通过 velaros:evidence.query 查候选，经 read 读取后才引用为证据。只输出必要摘录。用 report 交付发现与未查明项，再 done。',
-        en: 'Find candidates with velaros:evidence.query. Cite them only after read. Output needed excerpts. Use report for findings and gaps, then done.',
+        zh: '用 import {query, read, report} from "velaros:evidence" 导入，通过 query 查候选，经 read 读取后才引用为证据。只输出必要摘录。用 report 交付发现与未查明项，再 done。',
+        en: 'Import with import {query, read, report} from "velaros:evidence". Find candidates with query. Cite them only after read. Output needed excerpts. Use report for findings and gaps, then done.',
       },
       finalizing: {
         id: 'search.phase.final',

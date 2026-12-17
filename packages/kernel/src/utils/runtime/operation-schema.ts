@@ -103,6 +103,37 @@ export function operationSchemaType(
   }
 }
 
+/** 输入 schema 只收 null：这个操作不需要参数。 */
+export function isParameterlessOperation(schema: OperationSchema): boolean {
+  return schema.type === 'null' && isUndefined(schema.anyOf) && isUndefined(schema.$ref)
+}
+
+/**
+ * 无参操作的宽松入口，声明、检查器与运行时共用这一条规则：`list()`、`list(undefined)`、`list({})` 都按 null 处理。
+ * 只放宽不需要参数的操作；收 null 也收对象的操作，`{}` 是合法对象，原样交给 schema。
+ */
+export function normalizeOperationInput(schema: OperationSchema, input: unknown): unknown {
+  if (isUndefined(input)) return null
+  if (isParameterlessOperation(schema) && isPlainObject(input) && isEmpty(Object.keys(input)))
+    return null
+  return input
+}
+
+/** 签名里类型过长时只留开头，完整声明另由模块描述给出。 */
+const UsageTypeChars = 600
+
+/**
+ * 操作的正确写法，附在入参错误后面：模型不用另查声明，照抄就能改对。
+ * 无参操作写成 `list() 不需要参数：await list()`；其余写成 `ask(input: { ... })`。
+ */
+export function operationUsage(name: string, schema: OperationSchema): string {
+  if (isParameterlessOperation(schema)) return `${name}() 不需要参数：await ${name}()`
+  const optional = schema.anyOf?.some((branch) => branch.type === 'null') ? '?' : ''
+  const type = operationSchemaType(schema)
+  const shown = type.length > UsageTypeChars ? `${type.slice(0, UsageTypeChars)}…` : type
+  return `正确写法：${name}(input${optional}: ${shown})`
+}
+
 /**
  * 把 schema 校验的错误写成一句读得懂的话：哪个字段、错在哪（`gaps[0] 应当是 object；多了不认识的字段 targetChars`）。
  * 脚本执行之前只查语法，入参形状全靠这里当场报；原样的 Ajv JSON 要模型自己拆，常量联合还会一个分支报一条——

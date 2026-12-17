@@ -1,14 +1,21 @@
-import type { CodeRunRequest } from '../types/runner.js'
+/**
+ * 会话工作区里的 project-tools.js 模板：项目里的读、搜、跑命令、看差异和改文件。
+ * 首次执行时写进会话工作区，之后归会话所有——模型可以读、可以改，平台升级不覆盖已有文件。
+ * 源码同时放进 Node 环境说明，模型看到的就是它运行的那份。宿主数据（项目绑定）运行时从 VELAROS_HOST_DIR/index.json 读，不写死进源码。
+ */
+export const ProjectToolsFileName = 'project-tools.js'
 
-/** 在子进程里复用 Node 和预装包；只有 edit 通过现有项目桥请求宿主写入。 */
-export function nodeDevModule(request: CodeRunRequest, cwd: string): string {
-  const canEdit =
-    request.mode !== 'observe' && request.operations['velaros:project']?.includes('commit')
-  return String.raw`import { createReadStream, realpathSync, statSync, constants } from 'node:fs';
+/** project-tools.js 的完整源码。 */
+export const ProjectToolsSource = String.raw`import { createReadStream, readFileSync, realpathSync, statSync, constants } from 'node:fs';
 import { opendir, realpath, access, stat } from 'node:fs/promises';
-import { basename, delimiter, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-export const cwd = ${JSON.stringify(cwd)};
-const roots = ${JSON.stringify(request.host?.projectRoots ?? [])};
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+export const cwd = process.cwd();
+// 宿主目录：绑定的项目目录与执行模式；读不到就只用执行目录。
+const host = (() => {
+  try { return JSON.parse(readFileSync(join(process.env.VELAROS_HOST_DIR, 'index.json'), 'utf8')); }
+  catch { return {}; }
+})();
+const roots = host.projectRoots ?? [];
 
 function fail(code, message) {
   throw Object.assign(new Error(message), {code});
@@ -281,8 +288,8 @@ function tools(cwd) {
     return {...status,files:[...groups.values()],truncated:truncated||status.truncated};
   }
   async function edit(changes) {
-    if (!${Boolean(canEdit)}) fail('PERMISSION', 'Requires execute mode and velaros:project.commit');
-    const {commit} = await import('velaros:project');
+    const {commit} = host.mode === 'observe' ? {} : await import('velaros:project').catch(() => ({}));
+    if (typeof commit !== 'function') fail('PERMISSION', 'Requires execute mode and velaros:project.commit');
     return commit({projectRoot:cwd, changes:Array.isArray(changes) ? changes : [changes]});
   }
   const git = Object.freeze({
@@ -299,4 +306,3 @@ function tools(cwd) {
 }
 export const {read, lines, ls, rg, files, run, edit, diff, readMany, environment, git, search, searchAndRead} = tools(cwd);
 `
-}

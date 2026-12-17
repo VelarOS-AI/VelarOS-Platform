@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { modelRequestEncoder } from '@velaros-ai/kernel'
-import { nodeRuntimePackages } from '@velaros-ai/script'
+import { nodeRuntimePackages, ProjectToolsSource } from '@velaros-ai/script'
 
 import { createCapabilityModule } from '../../../dist/act/runtime/index.js'
 import { frameEnvironment } from '../../../dist/act/runtime/utils/environment.js'
@@ -14,6 +14,7 @@ import {
   inventoryForFrame,
   presentInventory,
 } from '../../../dist/act/runtime/utils/inventory.js'
+import { capabilityHints, platformWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
 import { nodeRuntimeInstructions } from '../../../dist/act/runtime/utils/node-instructions.js'
 import { VelarBrowserModule } from '../../../dist/browser/contract/surface.js'
 import { VelarComputerModule } from '../../../dist/computer/contract/surface.js'
@@ -26,6 +27,47 @@ import {
   createTestRuntime as createRuntime,
   createTestStorage,
 } from './support/runtime-fixture.mjs'
+
+test('work tree carries one import line per entry so the model never guesses a specifier', () => {
+  const capability = (moduleId, operations) => ({
+    binding: { moduleId, instanceId: 'i', generation: 1, schemaRevision: '1' },
+    summary: 'fixture',
+    operations,
+    declarations: '',
+  })
+  const operation = {
+    summary: 'op',
+    input: { type: 'null' },
+    output: { type: 'null' },
+    effects: 'none',
+  }
+  const hints = capabilityHints(
+    [
+      capability('velaros:sessions', { ask: operation }),
+      capability('velaros:system-memory', { recall: operation }),
+    ],
+    [{ specifier: 'velaros:system', exports: { memory: 'velaros:system-memory' } }],
+    ['execute']
+  )
+  assert.equal(
+    hints.find((hint) => hint.module === 'velaros:sessions').import,
+    "import * as sessions from 'velaros:sessions'"
+  )
+  assert.equal(
+    hints.find((hint) => hint.member === 'memory').import,
+    "import {memory} from 'velaros:system'"
+  )
+  // 每个入口的指引末尾都带这次真正要写的那行导入。
+  const workflow = platformWorkflow('en', [], { node: true, execute: true, observe: false })
+  assert.match(
+    workflow.find(({ id }) => id === 'platform/sessions').guidance,
+    /import \{ask\} from 'velaros:sessions'$/
+  )
+  assert.match(
+    workflow.find(({ id }) => id === 'platform/store').guidance,
+    /import \{store\} from 'velaros:system'$/
+  )
+})
 
 const driver = (stream) => ({
   id: 'instructions-test',
@@ -46,8 +88,15 @@ const InstructionReviewBudgets = {
   // 项目空间常驻可直接调用的事务合同，用于省掉查目录与声明的模型往返。
   projectChars: 1350,
 }
+
+/** project-tools.js 的源码按设计整份放进说明（模型可读可改），单独计量，不占其余预算。 */
+function withoutProjectTools(text) {
+  return text.replace(/(project-tools\.js[^\n]*\n```js\n)[\s\S]*?\n```/u, '$1```')
+}
 test('基础 Node 提示不因挂载领域模块而自动注入工作区任务规则', () => {
-  const ordinary = nodeRuntimeInstructions('zh')
+  const full = nodeRuntimeInstructions('zh')
+  assert.ok(full.includes(ProjectToolsSource.trim()))
+  const ordinary = withoutProjectTools(full)
   assert.match(ordinary, /Node.js ESM/)
   assert.doesNotMatch(ordinary, /fs-extra|lodash-es|date-fns|csv-parse|cheerio/)
   assert.match(ordinary, /operationPaths\[操作名\]/)
@@ -357,11 +406,11 @@ test('INV-57 首帧后备包版本与执行进程实际工作区解析身份分�
   assert.equal(hint.runtimeImport, 'velaros:npm/execa')
   const tree = inventory(frames[0]).workflow
   const run = tree.execute.branches.find(({ id }) => id === 'platform/dev-run')
-  assert.match(run.guidance, /velaros:dev.*p.run/)
+  assert.match(run.guidance, /project-tools\.js.*p.run/)
   const edit = routes(tree.execute, 'velaros:project', 'commit').find(
     ({ id }) => id === 'platform/project'
   )
-  assert.match(edit.guidance, /velaros:dev.*p.edit/)
+  assert.match(edit.guidance, /project-tools\.js.*p.edit/)
   assert.doesNotMatch(JSON.stringify(tree), /platform\/(execa|ripgrep)/)
   const history = JSON.stringify(frames[1].history)
   for (const value of [
@@ -592,7 +641,7 @@ test('base instructions stay small while authorized packages are discoverable on
       await withProjectFixture(
         {
           model: driver(async function* (request) {
-            instructions = request.instructions
+            instructions = withoutProjectTools(request.instructions)
             yield* done(request)
           }),
         },
@@ -644,7 +693,7 @@ test('the work tree exposes Feature only when the module is mounted', async (t) 
     const f = await fixture(t, {
       modules: available ? [module] : [],
       model: driver(async function* (request) {
-        instructions = request.instructions
+        instructions = withoutProjectTools(request.instructions)
         firstFrame ??= inventory(request)
         yield* done(request)
       }),
@@ -671,7 +720,7 @@ test('the work tree exposes only available collaboration and search capabilities
       let instructions
       let firstFrame
       const model = driver(async function* (request) {
-        instructions = request.instructions
+        instructions = withoutProjectTools(request.instructions)
         firstFrame ??= inventory(request)
         yield* done(request)
       })
@@ -1566,7 +1615,7 @@ test('trace binds instruction manifests to requests across preparation failure a
 })
 
 test('基础 Node 说明与工作区无关，工具用法位于工作树', () => {
-  const text = nodeRuntimeInstructions('zh')
+  const text = withoutProjectTools(nodeRuntimeInstructions('zh'))
   assert.doesNotMatch(text, /实际产物和执行回执确认结果/)
   assert.doesNotMatch(text, /临时必失败断言|验证用户及打包入口|收尾核要求、差异、回执/)
   assert.doesNotMatch(text, /execa\(|rgPath/)
@@ -1706,8 +1755,8 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.doesNotMatch(JSON.stringify(messages.slice(0, retainablePrefixLength)), status)
     const { investigate, execute } = inventory(initial).workflow
     const dev = investigate.branches.find(({ id }) => id === 'platform/dev')
-    assert.match(dev.guidance, zh ? /优先用内置封装/ : /Prefer built-ins/)
-    assert.match(dev.guidance, /velaros:dev.*p.files.*p.rg.*String\.raw/)
+    assert.match(dev.guidance, zh ? /源码见系统说明，可以直接改/ : /you may edit it/)
+    assert.match(dev.guidance, /project-tools\.js.*p.files.*p.rg.*String\.raw/)
     const run = execute.branches.find(({ id }) => id === 'platform/dev-run')
     assert.match(run.guidance, /p.run.*exitCode.*timedOut/)
     assert.match(dev.guidance, /readMany.*environment.*searchAndRead/)

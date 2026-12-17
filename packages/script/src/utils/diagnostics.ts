@@ -10,7 +10,7 @@ export function explainDevFailure(source: string, message: string, line: unknown
     typeof line !== 'number' ||
     !Number.isSafeInteger(line) ||
     line < 1 ||
-    !source.includes('velaros:dev') ||
+    !source.includes('project-tools.js') ||
     !/is not a function|is not iterable|must be of type string/u.test(message)
   )
     return message
@@ -29,7 +29,7 @@ export function explainDevFailure(source: string, message: string, line: unknown
     if (
       !ts.isImportDeclaration(statement) ||
       !ts.isStringLiteral(statement.moduleSpecifier) ||
-      statement.moduleSpecifier.text !== 'velaros:dev'
+      !statement.moduleSpecifier.text.endsWith('project-tools.js')
     )
       continue
     const bindings = statement.importClause?.namedBindings
@@ -100,7 +100,7 @@ export function explainDevFailure(source: string, message: string, line: unknown
   if (!matches(file)) return message
   return (
     message +
-    '；velaros:dev 的 read/lines/ls 返回 {text,truncated}。请先 await，再对 .text 调用字符串方法；编辑前核对 truncated。'
+    '；project-tools.js 的 read/lines/ls 返回 {text,truncated}。请先 await，再对 .text 调用字符串方法；编辑前核对 truncated。'
   ).slice(0, CodeSurfaceLimits.failureChars)
 }
 

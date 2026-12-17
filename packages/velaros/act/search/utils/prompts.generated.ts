@@ -9,8 +9,8 @@ const messages = {
     "en": "Task: {0}. Sources: {1}. {2}\nRemaining calls {3}, ms {4}; queries {5}/{6}, reads {7}/{8}, bytes {9}/{10}. In runtime.modelTool, candidates are unread and items are evidence. Reread after version changes."
   },
   "search.phase.work": {
-    "zh": "通过 velaros:evidence.query 查候选，经 read 读取后才引用为证据。只输出必要摘录。用 report 交付发现与未查明项，再 done。",
-    "en": "Find candidates with velaros:evidence.query. Cite them only after read. Output needed excerpts. Use report for findings and gaps, then done."
+    "zh": "用 import {query, read, report} from \"velaros:evidence\" 导入，通过 query 查候选，经 read 读取后才引用为证据。只输出必要摘录。用 report 交付发现与未查明项，再 done。",
+    "en": "Import with import {query, read, report} from \"velaros:evidence\". Find candidates with query. Cite them only after read. Output needed excerpts. Use report for findings and gaps, then done."
   },
   "search.worker.intent": {
     "zh": "按授权来源查询，返回证据、缺口和结论。",

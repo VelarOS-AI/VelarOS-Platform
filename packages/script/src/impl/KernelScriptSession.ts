@@ -4,7 +4,7 @@ import type { ModuleBinding } from '@velaros-ai/kernel'
 
 import { CodeProgramEditLimits, CodeSurfaceErrorCodes } from '../contract/constants.js'
 import type { KernelScriptSessionOptions } from '../contract/requires.js'
-import { DevModuleDeclarations, ProgramModuleDeclarations } from '../contract/surface.js'
+import { ProgramModuleDeclarations } from '../contract/surface.js'
 import type { CodeSurfaceOutcome } from '../types/outcome.js'
 import type {
   CodeProgramCheckResult,
@@ -13,7 +13,11 @@ import type {
   CodeProgramTargetEdit,
 } from '../types/script.js'
 import { rejectWithDiagnostics } from '../utils/budget.js'
-import { diagnoseSyntax, joinGrantedDeclarations } from '../utils/compiler.js'
+import {
+  diagnoseCapabilityCalls,
+  diagnoseSyntax,
+  joinGrantedDeclarations,
+} from '../utils/compiler.js'
 import { applyProgramEdits } from '../utils/edit.js'
 import { readModuleSpecifiers, readProgramModuleSpecifiers } from '../utils/module-form.js'
 import { describeProgramOversize } from '../utils/result.js'
@@ -122,18 +126,16 @@ class KernelScriptSession implements KernelScriptSessionApi {
       }))
     )
     if (nativeNode) {
-      const diagnostics = diagnoseSyntax(
-        {
-          ...program,
-          declarations: joinGrantedDeclarations(
-            ProgramModuleDeclarations + '\n' + DevModuleDeclarations,
-            surface.granted
-          ),
-          nativeImports: true,
-        },
-        false
-      )
-      return diagnostics.length ? rejectWithDiagnostics(diagnostics) : { ok: true }
+      const target = {
+        ...program,
+        declarations: joinGrantedDeclarations(ProgramModuleDeclarations, surface.granted),
+        capabilities: joinGrantedDeclarations('', surface.granted),
+        nativeImports: true,
+      }
+      const diagnostics = diagnoseSyntax(target, false)
+      if (diagnostics.length) return rejectWithDiagnostics(diagnostics)
+      const calls = diagnoseCapabilityCalls(target, false)
+      return calls.length ? rejectWithDiagnostics(calls) : { ok: true }
     }
     return codeProgramChecker.check({ ...program, granted: surface.granted })
   }
@@ -231,8 +233,9 @@ class KernelScriptSession implements KernelScriptSessionApi {
   /** 依赖报告和兼容检查共享组合包的授权展开。 */
   private invocationPort(specifiers: readonly string[]): KernelInvocationPortApi {
     const imported = new Set(specifiers)
-    // 项目写入通过标准模块延迟导入，同样记录已挂载的项目依赖。
-    if (imported.has('velaros:dev')) imported.add('velaros:project')
+    // project-tools.js 的 edit 延迟导入项目事务，同样记录已挂载的项目依赖。
+    if ([...imported].some((specifier) => specifier.endsWith('/project-tools.js')))
+      imported.add('velaros:project')
     for (const pkg of this.options.packages ?? [])
       if (imported.has(pkg.specifier))
         for (const target of Object.values(pkg.exports)) imported.add(target)

@@ -3,7 +3,7 @@
  *
  * 查 JavaScript 语法、核对每个 import 落得到，不做整体类型检查：模型写的是普通 JS，
  * 类型推断上的挑剔（空数组推成 `never[]`、字面量拓宽）只会把一段对的程序整轮弹回去。
- * 字段名写错、入参形状不对交给运行时——能力的入参照样按 schema 校验，写错的那一次调用当场报错、不生效。
+ * 能力调用的参数个数、多余字段与缺的必填字段在执行前对着声明核一遍，报错附正确写法；其余类型推断上的差异仍交给运行时 schema。
  * 标准 output 的值/展示类型若静态已能证明矛盾，执行前拒绝，避免先做工具调用再在交结果时失败；未知值仍留给运行时。
  * 它顺带还是截断检测器：输出超长把程序截断了，语法诊断当场就炸。
  *
@@ -12,11 +12,12 @@
  * 编译器那一侧的活全在 `utils/compiler.ts`，本类只负责按什么顺序用它们。
  */
 
-import { DevModuleDeclarations, ProgramModuleDeclarations } from '../contract/surface.js'
+import { ProgramModuleDeclarations } from '../contract/surface.js'
 import type { CodeProgramCheckResult } from '../types/script.js'
 import type { GrantedModule } from '../types/script.js'
 import { rejectWithDiagnostics } from '../utils/budget.js'
 import {
+  diagnoseCapabilityCalls,
   diagnoseOutputTypes,
   diagnoseSyntax,
   isTypeScriptOnlySyntax,
@@ -59,16 +60,17 @@ class CodeProgramChecker implements CodeProgramCheckerApi {
   }): CodeProgramCheckResult {
     const target = {
       source: input.source,
-      declarations: joinGrantedDeclarations(
-        ProgramModuleDeclarations + '\n' + DevModuleDeclarations,
-        input.granted
-      ),
+      declarations: joinGrantedDeclarations(ProgramModuleDeclarations, input.granted),
       path: input.path,
       modules: input.modules,
+      capabilities: joinGrantedDeclarations('', input.granted),
     }
     const diagnostics = diagnoseSyntax(target, false)
     if (diagnostics.length === 0) {
-      const outputs = diagnoseOutputTypes(target, false)
+      const outputs = [
+        ...diagnoseCapabilityCalls(target, false),
+        ...diagnoseOutputTypes(target, false),
+      ]
       return outputs.length === 0 ? { ok: true } : rejectWithDiagnostics(outputs)
     }
 
@@ -79,7 +81,7 @@ class CodeProgramChecker implements CodeProgramCheckerApi {
       return rejectWithDiagnostics(diagnostics)
     const asTypeScript = diagnoseSyntax(target, true)
     if (asTypeScript.length > 0) return rejectWithDiagnostics(asTypeScript)
-    const outputs = diagnoseOutputTypes(target, true)
+    const outputs = [...diagnoseCapabilityCalls(target, true), ...diagnoseOutputTypes(target, true)]
     if (outputs.length > 0) return rejectWithDiagnostics(outputs)
     return { ok: true, transpiled: stripTypes(input.source), wroteTypeScript: true }
   }
@@ -92,10 +94,7 @@ class CodeProgramChecker implements CodeProgramCheckerApi {
   }): string[] {
     return missingCapabilityModules({
       source: input.source,
-      declarations: joinGrantedDeclarations(
-        ProgramModuleDeclarations + '\n' + DevModuleDeclarations,
-        input.granted
-      ),
+      declarations: joinGrantedDeclarations(ProgramModuleDeclarations, input.granted),
       path: input.path,
       modules: input.modules,
     })
@@ -107,10 +106,7 @@ class CodeProgramChecker implements CodeProgramCheckerApi {
   }): CodeProgramCheckResult {
     const diagnostics = typecheckTemplate({
       source: input.source,
-      declarations: joinGrantedDeclarations(
-        ProgramModuleDeclarations + '\n' + DevModuleDeclarations,
-        input.granted
-      ),
+      declarations: joinGrantedDeclarations(ProgramModuleDeclarations, input.granted),
     })
     return diagnostics.length === 0 ? { ok: true } : rejectWithDiagnostics(diagnostics)
   }

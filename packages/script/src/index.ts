@@ -46,6 +46,7 @@ export { scriptContractCompiler } from './impl/ScriptContractCompiler.js'
 export type { ScriptOutputsApi } from './impl/ScriptOutputs.js'
 export { scriptOutputs } from './impl/ScriptOutputs.js'
 export { scriptPackageCompiler } from './impl/ScriptPackageCompiler.js'
+export { ProjectToolsFileName, ProjectToolsSource } from './utils/project-tools.js'
 export type { ScriptCompiledContract } from './types/compiler.js'
 export type {
   NodeRuntimeEnvironment,
