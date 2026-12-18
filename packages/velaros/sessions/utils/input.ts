@@ -14,15 +14,17 @@ const AcceptedFields = Object.freeze({
 function fieldsOf(input: unknown, operation: keyof typeof AcceptedFields): Record<string, unknown> {
   const accepted: readonly string[] = AcceptedFields[operation]
   if (!isPlainObject(input))
-    throw new AppError(
+    throw AppError.withFields(
       SessionsErrorCodes.inputInvalid,
-      `${operation} 要一个对象入参，字段是 ${accepted.join('、')}`
+      `${operation} 要一个对象入参，字段是 ${accepted.join('、')}`,
+      { effect: 'none' }
     )
   const extra = Object.keys(input).filter((key) => !accepted.includes(key))
   if (!isEmpty(extra))
-    throw new AppError(
+    throw AppError.withFields(
       SessionsErrorCodes.inputInvalid,
-      `${operation} 不认 ${extra.join('、')}：只收 ${accepted.join('、')}`
+      `${operation} 不认 ${extra.join('、')}：只收 ${accepted.join('、')}`,
+      { effect: 'none' }
     )
   return input
 }
@@ -30,17 +32,24 @@ function fieldsOf(input: unknown, operation: keyof typeof AcceptedFields): Recor
 /** 正文保持原样；空白或非文本在到达宿主之前失败。 */
 function requiredText(value: unknown, field: string, code: SessionsErrorCode): string {
   if (isPresent(value) && !isString(value))
-    throw new AppError(SessionsErrorCodes.inputInvalid, `${field} 要是字符串`)
-  if (!isNonBlankString(value)) throw new AppError(code, `${field} 是空的：请写清楚任务或消息`)
+    throw AppError.withFields(SessionsErrorCodes.inputInvalid, `${field} 要是字符串`, {
+      effect: 'none',
+    })
+  if (!isNonBlankString(value))
+    throw AppError.withFields(code, `${field} 是空的：请写清楚任务或消息`, { effect: 'none' })
   return value
 }
 
 /** 只接收目录中的现有会话身份，不推断或创建目标。 */
 function target(value: unknown): string {
   if (isPresent(value) && !isString(value))
-    throw new AppError(SessionsErrorCodes.inputInvalid, 'to 要是字符串')
+    throw AppError.withFields(SessionsErrorCodes.inputInvalid, 'to 要是字符串', { effect: 'none' })
   if (!isNonBlankString(value))
-    throw new AppError(SessionsErrorCodes.targetMissing, '未指定目标：to 要是 list 中的现有会话 id')
+    throw AppError.withFields(
+      SessionsErrorCodes.targetMissing,
+      '未指定目标：to 要是 list 中的现有会话 id',
+      { effect: 'none' }
+    )
   return value.trim()
 }
 

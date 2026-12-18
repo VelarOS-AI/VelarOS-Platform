@@ -17,13 +17,14 @@ import type { WidgetHost } from '@velaros-ai/velaros/act/agents'
 import type { VelarosSearchOptions } from '@velaros-ai/velaros/act/search'
 import type { StoreConfiguration } from '@velaros-ai/velaros/act/system'
 import type { LocalShellHostOptions, ShellHostPort } from '@velaros-ai/velaros/execution'
-import type { MemoryScopePort } from '@velaros-ai/velaros/memory'
+import type { MemoryScopeApi } from '@velaros-ai/velaros/memory'
 
 import type { McpClientConnectionApi } from '../impl/McpClientConnection.js'
 import type { VelarosSession } from '../impl/RuntimeSession.js'
 import type { WorkflowDepth, WorkflowHook } from '../types/inventory.js'
 import type { McpToolDescriptor, McpTransportKind } from '../types/mcp.js'
-import type { ContextMemoryPolicy, RuntimeCompletedTask } from '../types/memory.js'
+import type { TaskModelPrice, TaskModelReceipt } from '../types/trace.js'
+import type { ContextMemoryPolicy } from '../types/memory.js'
 import type { ModelToolPolicy } from '../types/model-tools.js'
 import type { ContextMaintenanceProfile } from '../types/model-tools.js'
 import type { ScriptProtocolOptions } from '../types/runtime.js'
@@ -70,6 +71,8 @@ export interface CapabilityModuleOptions<T extends object> {
 /** 宿主只选择实例资源，公共机制由 Velaros 统一装配。 */
 /** 任务事实与只读证据源的配置，宿主装配领域只读源。 */
 export interface VelarosContextOptions {
+  /** 当前会话的本地计量目录，合并交付后记忆回执。 */
+  readonly ledgerDirectory?: string
   /** 宿主提供多图总览；未挂载时按原有预览预算分批交付。 */
   readonly imageOverview?: {
     /** 按序读取预览，合成编号 JPEG 的 base64；无法合成返回 null。 */
@@ -161,11 +164,28 @@ export interface ObservationReuseOptions {
 
 /** 上下文模型工具的宿主配置，任务数据仍来自已有存储。 */
 export interface ContextMaintenanceOptions {
-  /** 独立模型选择；省略时使用调用会话的模型驱动。 */
-  readonly model?: ModelDriver
-  /** 原生工具模型默认用 data，只接收 list/read/submit 数据，不启动脚本进程；script 保留已有受限 ScriptAct 路径。 */
+  /** 主会话默认后台整理并在封段时采用。shadow 只记录候选。 */
+  readonly automatic?: {
+    /** 评估模式只留审计，应用模式在安全边界采用。 */
+    readonly mode: 'shadow' | 'apply'
+    /** 实验策略。仅在热前缀有足够余量且只余最后一步时允许延后一轮，默认只观测。 */
+    readonly deferFinalStep?: boolean
+    /** 预计剩余工作轮数达到此值时预整理，默认 6。 */
+    readonly prepareRunwayTurns?: number
+    /** 两次准备之间至少接纳的业务轮数，默认 4。 */
+    readonly minIntervalTurns?: number
+    /** 每次作业模型调用上限，1 或 2，默认 2。 */
+    readonly maxCallsPerJob?: number
+    /** 每次作业的输入输出总 token 上限，默认 24000。 */
+    readonly maxTokensPerJob?: number
+    /** 后台作业的总毫秒上限，默认 20000。 */
+    readonly timeoutMs?: number
+  }
+  /** 整理模型默认跟随本轮主模型。宿主可指定驱动，或在需要整理时按需解析。 */
+  readonly model?: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>)
+  /** 宿主显式操作使用的协议。原生工具模型默认用 data，只接收 list/read/submit 数据，不启动脚本进程；script 保留已有受限 ScriptAct 路径。 */
   readonly execution?: 'data' | 'script'
-  /** 可覆盖充分但有限的默认资源档位。 */
+  /** 宿主显式整理的资源档位，后台作业使用 automatic 的限额。 */
   readonly profile?: Partial<ContextMaintenanceProfile>
 }
 
@@ -273,7 +293,9 @@ export interface NodeExecutionEnvironmentOptions {
   readonly packageDirectory?: string
   /** 会话固定的标准依赖与 Skill 发现目录。 */
   readonly runtime?: NodeCodeRunnerOptions['runtime']
+  /** 宿主注册的会话脚本及预加载策略。 */
   readonly scripts?: NodeCodeRunnerOptions['scripts']
+  /** 与项目隔离的持久会话脚本目录。 */
   readonly scriptWorkspace?: NodeCodeRunnerOptions['scriptWorkspace']
   /** 沿用当前工作区授权与约束的命令宿主。 */
   readonly host: ShellHostPort
@@ -438,21 +460,39 @@ export interface EventDeliveryOptions<Value, Receipt> {
 import type { EnvironmentRegistryApi, SessionMemoryAccess } from '@velaros-ai/velaros/act/system'
 import type { NpmClientApi } from '@velaros-ai/velaros/execution'
 
-/** 完成任务的后台记忆整理；材料与记忆作用域沿用宿主现有端口。 */
+/**
+ * 宿主按一次用户提交授权项目记忆。仅完成后提取，绝不把会话句柄转交给后台。
+ */
 export interface MemoryConsolidationOptions {
-  /** 本次内建知识整理提示词的语言，缺省为英文。 */
+  /** 与宿主会话相同的本地计量目录，交付后不依赖会话句柄。 */
+  readonly ledgerDirectory?: string
+  /** 供宿主接收已派发的记忆请求计量。 */
+  readonly onReceipt?: (receipt: TaskModelReceipt) => void
+  /** 原始提交的身份与未拼接附件的文本。 */
+  readonly input: {
+    /** 客户端分配的提交身份。 */
+    readonly id: string
+    /** 原始用户消息。 */
+    readonly text: string
+  }
+  /** 开始本轮提交时取得的项目代次。 */
+  readonly admission: symbol
+  /** 本轮 submit 已接纳的用户原文引用。 */
+  readonly submittedRef: string
+  /** 复核授权所需的项目身份。 */
+  readonly project: string
+  /** 关闭句柄前核对原始输入及任务状态。 */
+  readonly session: Pick<VelarosSession, 'id' | 'completedTask' | 'readTaskMaterial'>
+  /** 仅支持本地项目范围的版本化端口。 */
+  readonly memory: MemoryScopeApi
+  /** 与本轮工作同一授权域的辅助模型。 */
+  readonly model: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>)
+  /** 宿主每次在派发、写入前检查原授权、主体和设置。 */
+  readonly authorized: () => boolean
+  /** 仅提取，不持久化。 */
+  readonly shadow?: boolean
+  /** 本次提示语言。 */
   readonly promptLanguage?: 'en' | 'zh'
-
-  /** 复用宿主解析的模型驱动。 */
-  readonly model: ModelDriver
-  /** 已完成任务的固定归档范围。 */
-  readonly task: RuntimeCompletedTask
-  /** 原会话的只读材料端口。 */
-  readonly source: Pick<VelarosSession, 'taskMaterials' | 'readTaskMaterial'>
-  /** 当前作用域已有记忆。 */
-  readonly memory: MemoryScopePort
-  /** 宿主退出或取消信号。 */
-  readonly signal: AbortSignal
 }
 
 /** 与产品导航无关的会话执行边界；模块实例及代际另由真实装配派生。 */
@@ -471,6 +511,8 @@ export interface RuntimeResource {
 
 /** 仅操作已有会话的笔记、目标与只读追踪；成功后由控制 lease 持有本次存储连接。 */
 export interface SessionControlOptions {
+  /** 授权会话的本地记忆计量目录。 */
+  readonly ledgerDirectory?: string
   /** 已经通过产品权限检查的主会话身份。 */
   readonly sessionId: string
   /** 独立连接或池租约，不能让关闭控制 lease 影响仍在执行的 Runtime。 */
@@ -508,4 +550,12 @@ export interface NodeRuntimeOptions
   readonly execution?: Omit<NodeExecutionEnvironmentOptions, 'cwd' | 'directory' | 'host'>
   /** 已解析模型或明确的 Provider 配置。 */
   readonly model?: ModelDriver | RuntimeModelConfiguration
+}
+
+/** 宿主按调用的实际归属提供同币种单价；未给出时不推断总价。 */
+export interface TaskLedgerOptions {
+  /** 只在宿主有可靠定价时提供。 */
+  readonly price?: (receipt: TaskModelReceipt) => Optional<TaskModelPrice>
+  /** 长任务离线审计可主动取消。 */
+  readonly signal?: AbortSignal
 }

@@ -7,3 +7,7 @@ export type { MemoryConsolidationApi } from '../impl/MemoryConsolidation.js'
 export type { NodeExecutionEnvironmentApi } from '../impl/NodeExecutionEnvironment.js'
 export type { VelarosSession } from '../impl/RuntimeSession.js'
 export type { SessionControlLease } from '../impl/SessionControl.js'
+export type { ModelPoolApi } from '../impl/ModelPool.js'
+
+export type { RuntimeReportsApi } from '../impl/RuntimeReports.js'
+export type { ProgramAccountingApi } from '../impl/ProgramAccountingLedger.js'

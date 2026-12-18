@@ -1,5 +1,4 @@
 import type { ContextReadStamp, ContextRecord, ContextRef, ContextState } from '@velaros-ai/context'
-import type { MemorySaveInput } from '@velaros-ai/velaros/memory'
 
 import type { WorkspaceEntry } from '../../system/types/workspace.js'
 
@@ -129,11 +128,22 @@ export interface RuntimeCompletedTask {
   readonly after: number
   readonly through: number
   readonly completedTurns: number
+  /** 当前提交是否已派发显式记忆写入。 */
+  readonly explicitMemory: boolean
   readonly inputs: readonly ContextRef[]
 }
 
-/** 后台整理返回主题更新，由宿主持久化队列统一提交。 */
+/**
+ * 自动提案只有原文、位置、来源和已验证的主题。模型无法创建任意键或改写原话。
+ */
 export interface MemoryConsolidationResult {
-  readonly memories: readonly MemorySaveInput[]
-  readonly summary: string
+  readonly withdraw?: string
+  readonly id: string
+  readonly text: string
+  readonly start: number
+  readonly end: number
+  readonly ref: ContextRef
+  readonly objectId: string
+  readonly taskId: string
+  readonly source: string
 }

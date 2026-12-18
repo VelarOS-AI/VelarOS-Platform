@@ -59,6 +59,7 @@ import { prompt } from '../utils/prompts.generated.js'
 
 import { BudgetedModelDriver } from './BudgetedModelDriver.js'
 import { ChildTaskMaterials } from './ChildTaskMaterials.js'
+import { AutomaticContext } from './AutomaticContext.js'
 import { ContextMaintenance } from './ContextMaintenance.js'
 import { EffectScheduler } from './EffectScheduler.js'
 import { ModelToolRuntime } from './ModelToolRuntime.js'
@@ -356,6 +357,8 @@ class ComposedRuntime implements VelarosRuntime {
         const view = this.sessions.get(invocation.sessionId)?.view
         if (!view) throw new AppError('UNAVAILABLE', '任务视图不可用')
         await view.assertCanWrite(invocation.executionId, signal)
+        if (invocation.binding.moduleId === MemoryModuleId)
+          this.programAccess.get(this.tools.rootSessionId(invocation.sessionId))?.explicitMemory()
       },
       modules: [
         ...standardModules.create({
@@ -502,7 +505,7 @@ class ComposedRuntime implements VelarosRuntime {
         this.programAccess.get(id)?.phase() !== 'maintenance'
       )
     if (module === MaterialsModuleId) return scope.kind !== 'context'
-    if (module === ExecutionsModuleId) return true
+    if (module === ExecutionsModuleId) return scope.kind !== 'context'
     if (module === GoalModuleId) return scope.kind === 'main'
     if (module === ContextMaterialsModuleId)
       return scope.kind === 'context' && Boolean(this.maintenance?.active(id))
@@ -620,6 +623,7 @@ class ComposedRuntime implements VelarosRuntime {
         ]
           .filter(Boolean)
           .join('\n'),
+        scheduled: () => this.maintenance?.scheduled(job.sessionId) ?? false,
         maintain:
           this.maintenance && (this.options.modelTools?.maxDepth ?? ModelToolLimits.maxDepth) >= 2
             ? (input, signal) => this.maintenance!.maintain(job.sessionId, input, signal)
@@ -914,7 +918,24 @@ class ComposedRuntime implements VelarosRuntime {
         this.scopes.set(id, { kind: 'main' })
         this.tools.root(id)
         if (this.options.model) this.taskModels.set(id, this.options.model)
+        const maintenance = this.options.context?.maintenance
+        const automatic =
+          maintenance === false
+            ? undefined
+            : new AutomaticContext(
+                id,
+                this.options.storage,
+                this.tools,
+                maintenance?.automatic ?? { mode: 'apply' },
+                maintenance?.model ?? this.options.model,
+                this.options.context,
+                this.options.promptLanguage
+              )
+        const projectMemory = prepared?.memory?.scopes.project
         session = new RuntimeSession(id, {
+          automatic,
+          projectMemory:
+            projectMemory && 'readConvention' in projectMemory ? projectMemory : undefined,
           promptLanguage: this.options.promptLanguage,
           readHistory: (read) => this.readHistory(id, read),
           node: this.sessionNode(prepared?.node),
@@ -922,6 +943,7 @@ class ComposedRuntime implements VelarosRuntime {
           executionDepth: this.options.executionDepth,
           residentModules: this.options.residentModules,
           environment: prepared?.environment ?? this.options.environment,
+          scheduled: () => this.maintenance?.scheduled(id) ?? false,
           maintain:
             this.maintenance &&
             (this.options.model ||

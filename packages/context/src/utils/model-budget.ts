@@ -167,11 +167,18 @@ export function updateModelBudget(
         throw contextFailure('MODEL_REQUEST_CONFLICT', '模型请求身份已绑定另一预留')
       return task
     }
+    const headroom = identity.reserveForMain
+    if (
+      headroom !== undefined &&
+      (!Number.isSafeInteger(headroom) || headroom < 0 || update.role !== 'context')
+    )
+      throw contextFailure('MODEL_BUDGET', '主请求预算余量无效')
     if (
       (limits.modelCalls !== undefined &&
-        task.usage.mainCalls + task.usage.contextCalls >= limits.modelCalls) ||
+        task.usage.mainCalls + task.usage.contextCalls + (headroom === undefined ? 0 : 1) >=
+          limits.modelCalls) ||
       (limits.modelTokens !== undefined &&
-        (task.usage.budgetTokens ?? 0) + update.tokens > limits.modelTokens)
+        (task.usage.budgetTokens ?? 0) + update.tokens + (headroom ?? 0) > limits.modelTokens)
     )
       throw contextFailure('MODEL_BUDGET', '任务共享模型预算耗尽')
     next = { role: update.role, tokens: update.tokens, status: 'reserved' }

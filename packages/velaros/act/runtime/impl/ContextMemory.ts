@@ -197,7 +197,8 @@ export class ContextMemory implements ContextMemoryApi {
     private readonly recent: RecentContextApi,
     policy?: ContextMemoryPolicy,
     private readonly journal?: ContextInvocationJournalApi,
-    private readonly promptLanguage?: 'en' | 'zh'
+    private readonly promptLanguage?: 'en' | 'zh',
+    private readonly managed = false
   ) {
     this.policy = memoryPolicy(policy)
     this.sessionNotes = new SessionNotes(id, storage)
@@ -1535,7 +1536,9 @@ export class ContextMemory implements ContextMemoryApi {
           : {
               count: faults.length,
               recent: recentFaults,
-              advice: prompt(this.promptLanguage, 'context.notice.faults'),
+              advice: this.managed
+                ? undefined
+                : prompt(this.promptLanguage, 'context.notice.faults'),
             },
         changes,
         policy: this.policy,

@@ -148,6 +148,8 @@ export interface ModelTurnRequest {
   readonly promptLanguage?: 'en' | 'zh'
   /** 宿主为单次驱动派发生成的预算身份；不进入供应商消息、缓存键或模型材料。 */
   readonly budgetRequestId?: string
+  /** 仅供宿主并发准入与计量，不编码到供应商输入。缺省为前台。 */
+  readonly background?: 'history' | 'memory'
   /** ProviderRequestCompiler 封存的实际 prompt；驱动不能重新选择或压缩材料。 */
   readonly compiledPrompt?: string
   /** 当前观察与局部历史材料，仅本轮发送，不进入增量前缀。 */

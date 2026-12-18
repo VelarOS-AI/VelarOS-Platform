@@ -90,6 +90,8 @@ export interface ContextMaintenanceApi extends ContextMaintenanceHost {
     input: { reason: 'boundary' | 'pressure' | 'provider'; targetChars: number },
     signal: AbortSignal
   ): Promise<boolean>
+  /** 仅显式提交的宿主请求需要安全边界。 */
+  scheduled(id: string): boolean
   /** 宿主读取持久请求与结果，不作为模型操作暴露。 */
   status(id: string, signal: AbortSignal): Promise<unknown>
   /** 当前材料工具是否属于一个活动整理会话。 */
@@ -113,6 +115,10 @@ export class ContextMaintenance implements ContextMaintenanceApi {
     }
   >()
   private readonly running = new Set<string>()
+  private readonly scheduledParents = new Set<string>()
+  public scheduled(id: string): boolean {
+    return this.scheduledParents.has(id)
+  }
 
   public constructor(private readonly dependencies: ContextMaintenanceDependencies) {
     this.profile = { ...ContextMaintenanceLimits, ...dependencies.options?.profile }
@@ -197,8 +203,10 @@ export class ContextMaintenance implements ContextMaintenanceApi {
           version: state.version + 1,
           records: [...state.records, next],
         })
-      )
+      ) {
+        this.scheduledParents.add(id)
         return { ...request, boundary: 'next-model-request' as const }
+      }
     }
     throw new AppError('CONTEXT_CONFLICT', '整理请求并发冲突，请按下一帧状态重试')
   }
@@ -463,8 +471,12 @@ export class ContextMaintenance implements ContextMaintenanceApi {
       let continuation: Optional<Extract<ModelTurnDelta, { type: 'continuation' }>['value']>
       let failure: unknown
       const started = performance.now()
+      let dispatched = false
       try {
-        for await (const delta of model.stream(compiled.request, signal)) {
+        for await (const delta of model.stream(compiled.request, signal, async () => {
+          dispatched = true
+        })) {
+          dispatched = true
           if (delta.type !== 'usage') signal.throwIfAborted()
           if (finish) throw new AppError('PROTOCOL', '整理响应结束后仍收到内容')
           if (delta.type === 'text') responseText += delta.text
@@ -607,6 +619,7 @@ export class ContextMaintenance implements ContextMaintenanceApi {
             runId: id,
             turnId: audit.ref.id,
             status: failure ? 'rejected' : 'accepted',
+            dispatched,
             timing: { modelMs: performance.now() - started, firstTextMs: null },
             finish,
             usage,
@@ -631,13 +644,16 @@ export class ContextMaintenance implements ContextMaintenanceApi {
     input: { reason: 'boundary' | 'pressure' | 'provider'; targetChars: number },
     signal: AbortSignal
   ): Promise<boolean> {
+    this.scheduledParents.delete(parentId)
     const status = (await this.status(parentId, signal)) as {
       pending: boolean
       request?: MemoryOrganizeIntent & { requestId: string; taskId: string }
       last?: { revision: string; targetChars: number }
     }
     if ((input.reason === 'boundary' && !status.pending) || this.running.has(parentId)) return false
-    const model = this.dependencies.options?.model ?? this.dependencies.model(parentId)
+    const selected = this.dependencies.options?.model ?? this.dependencies.model(parentId)
+    const model =
+      typeof selected === 'function' ? await waitWithSignal(selected(signal), signal) : selected
     if (!model) return false
     const requested = await this.consume(parentId, signal)
     if (input.reason === 'boundary' && !requested) return false

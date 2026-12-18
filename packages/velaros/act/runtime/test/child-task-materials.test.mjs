@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -306,7 +306,7 @@ test('Node child reads original parent inputs and attachments from ordinary file
 })
 
 test('parent and worker reuse the authorized default project port and kernel', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'runtime-shared-project-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'runtime-shared-project-')))
   const workspace = join(root, 'workspace')
   await mkdir(workspace)
   // 本例核对同一 Project 端口与内核的授权复用，不以进程 confinement 作为判据。

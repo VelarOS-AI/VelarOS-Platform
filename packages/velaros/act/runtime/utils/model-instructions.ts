@@ -83,6 +83,7 @@ export function runtimeInstructions(options: {
   }>
   store: boolean
   readonly promptLanguage?: 'en' | 'zh'
+  managed?: boolean
   observe: boolean
 }): string {
   const has = (module: string) => options.modules.includes(module)
@@ -93,7 +94,12 @@ export function runtimeInstructions(options: {
     prompt(options.promptLanguage, 'runtime.script.context-guide'),
     prompt(options.promptLanguage, 'runtime.script.output', ScriptLeaseLimits.resultChars),
     memory ? prompt(options.promptLanguage, 'runtime.script.read-truncated') : '',
-    options.observe ? prompt(options.promptLanguage, 'runtime.script.required') : '',
+    options.observe
+      ? prompt(
+          options.promptLanguage,
+          options.managed ? 'runtime.script.required-managed' : 'runtime.script.required'
+        )
+      : '',
     options.store ? prompt(options.promptLanguage, 'runtime.script.store') : '',
     prompt(
       options.promptLanguage,

@@ -122,6 +122,14 @@ export const SystemCatalogLimits = Object.freeze({
   page: 20,
   /** 目录单页上限。 */
   maxPage: 64,
+  /** 操作搜索默认页大小。 */
+  searchPage: 5,
+  /** 单页命中操作上限。 */
+  maxSearchPage: 20,
+  /** 搜索摘要的字符上限。 */
+  searchSummaryChars: 180,
+  /** 精确查询单项参数指南最多展示的字符数，放不下完整参数时改用定向声明。 */
+  searchInputChars: 2400,
   /** 同次合同查询最多选多少个导出。 */
   maxExports: 64,
 })

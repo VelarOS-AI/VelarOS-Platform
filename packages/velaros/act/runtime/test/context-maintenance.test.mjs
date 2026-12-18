@@ -461,7 +461,7 @@ test(
     const f = await fixture(t, { model })
     await f.session.view.end()
     const observe = await f.session.observe({
-      source: "import {output} from 'velaros';output('x'.repeat(20000));",
+      source: "import {output} from 'velaros';output('x'.repeat(1500));",
     })
     for await (const event of f.session.submit('Observe')) {
       assert.equal(typeof event.type, 'string')
@@ -492,7 +492,7 @@ test(
       second.partitions.observation.resultRef
     )
     assert(second.memoryStatus.maintenance.report.id)
-    assert((await f.programs.read(second.partitions.observation.resultRef)).totalChars > 20000)
+    assert((await f.programs.read(second.partitions.observation.resultRef)).totalChars > 1500)
   }
 )
 
@@ -1200,7 +1200,8 @@ test(
           assert(!request.compiledPrompt.includes(original))
           assert.match(request.compiledPrompt, /bodyInEarlierFrame/)
         }
-        previous = sent
+        // Only the immutable history through the original input belongs to the cache prefix.
+        previous = sent.slice(0, sent.findIndex((m) => m.content.includes(original)) + 1)
         const candidate = {
           baseRevision: facts.baseRevision,
           summary: 'Kept the supplied constraints and the pending review.',
@@ -1394,13 +1395,13 @@ test(
         )
         yield finish
       } else {
-        assert.match(JSON.stringify(request), /model-interpretation/)
+        assert.match(JSON.stringify(request), /Find the cause/)
         yield* done(request)
       }
     })
     const maintenance = dataDriver(async function* (request) {
       toolCalls++
-      assert.match(request.instructions, /上下文整理工具/)
+      assert.match(request.instructions, /仅调用 list\/read\/submit/)
       yield { type: 'usage', inputTokens: 11, outputTokens: 7 }
       yield* deliverDataPatch(request)
     })
@@ -2549,7 +2550,7 @@ test(
       } else {
         assert.equal(calls, 2)
         assert.match(request.protocol, /当前候选补丁已通过校验并受理/)
-        assert.match(request.protocol, /applied 回执只在本支线完成之后产生/)
+        assert.match(request.protocol, /宿主随后核验版本并发布/)
         yield* done(request)
       }
     })

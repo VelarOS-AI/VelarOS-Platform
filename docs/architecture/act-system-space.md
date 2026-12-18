@@ -4,7 +4,7 @@
 
 ## 职责与装配
 
-模型在执行协议的 `plan` 选项维护任务进度，通过 `goal` 读取目标。`materials` 按引用读取输入、源码、执行结果和回执。Runtime 按容量调度上下文整理。
+模型在执行协议的 `plan` 选项维护任务进度，通过 `goal` 读取目标。`materials` 按引用读取输入、源码、执行结果和回执。Runtime 按容量调度上下文整理。具备目录发现且没有固定工作流引用时，系统成员 store、programs、environment、goal、executions 和专用模块 velaros:devtools、velaros:cdp 只在 onDemand 列出名字。动态工作流单独携带当轮需要的操作。授权仍由实际调用处核对。整理支线不开放 executions。
 
 宿主通过 `prepareSession` 返回 `memory`。`primary` 决定默认写入归属，`scopes` 给出实际允许访问的项目、用户或人员。每份归属可以使用现有 Markdown 作用域或宿主的 `SessionMemoryPort`。子任务独立绑定，搜索和整理不读取长期记忆。
 
@@ -15,6 +15,8 @@ prepareSession: async ({ parentSessionId }) => parentSessionId === null ? {
 ```
 
 ## 模型操作
+
+`modules.list` 分页列出完整授权包。`modules.search({query,module})` 可按公开包名精确限定范围，省略 module 时查全部授权包。未授权包与不存在的包均返回空页。在本次授权的可调用操作中按精确名称、名称片段、操作说明和模块信息排序，每页默认 5 项、最多 20 项。命中包含公开模块、操作名、效果、可用模式及简单对象可确定的顶层必填参数。指定公开包且精确命中方法时，inputGuide 保留原始签名、模块规则和参数依赖，省去返回类型专用正文。超过 2400 字符的指南整体省略。required 为空不代表没有组合约束。将结果的 module 和 operation 传给 `modules.describe({module,exports:[operation]})` 即可读取精确合同。搜索与清单不会请求模型或增加授权。
 
 `memory.recall({ query })` 按主题查已授权归属。用户明确要求记住时用 `memory.save({ text })`，给召回的 `id` 可修改原条目。用户要求忘记时用 `memory.remove({ id })`。保存和删除只在 execute 中调用。
 
@@ -55,9 +57,9 @@ const runtime = await createRuntime({
 });
 ```
 
-同作用域的主会话共享长期记忆，不同作用域按原目录规则隔离；主会话打开时固定端口，模型参数不包含 scope。`memory.update` 维护任务笔记；`memory.save` 明确选择值得跨会话保存的内容。召回保持原库按更新时间排序，query 对 id、标题、描述、标签和正文进行大小写不敏感的字面匹配。`recall({})` 默认最多 8 条，每页最多 32 条；返回 `{items,total,nextOffset}`，items 含完整 MemoryEntry。它不做语义搜索或事实验证。
+同作用域的主会话共享长期记忆，不同作用域按原目录规则隔离；主会话打开时固定端口，模型参数不包含 scope。任务记录由 Runtime 维护。用户明确要求跨会话保存时调用 `memory.save`。召回保持原库按更新时间排序，query 对 id、标题、描述、标签和正文进行大小写不敏感的字面匹配。`recall({})` 默认最多 8 条，每页最多 32 条；返回 `{items,total,nextOffset}`，items 含完整 MemoryEntry。它不做语义搜索或事实验证。
 
-长期库不会自动全文进入请求。主模型可在 execute 中按需召回并 output，结果通过既有租约回收；需要持续查看时可将 recall 放入 observe。整理工具可以整理已召回材料的展示，长期库的原文需要主线显式 save/remove 才会改变。支线需要某条记忆时，由主线将已召回材料显式分享。
+长期库不会自动全文进入请求。主模型可在 execute 中按需召回并 output，结果通过既有租约回收；需要持续查看时可将 recall 放入 observe。整理工具可以整理已召回材料的展示，主线通过 save/remove 显式变更长期库。另行授权的[项目约定流程](core-and-storage.md#memory)只处理根用户的确定原句。支线需要某条记忆时，由主线将已召回材料显式分享。
 
 ## 持久 store 与共享
 

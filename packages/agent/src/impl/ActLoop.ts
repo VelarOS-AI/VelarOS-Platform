@@ -578,6 +578,7 @@ export class ActLoop implements ActLoopApi {
                   body: JSON.stringify({
                     runId,
                     turnId: audit.ref.id,
+                    dispatched,
                     status: 'accepted',
                     timing: { modelMs, firstTextMs },
                     finish,
@@ -682,6 +683,7 @@ export class ActLoop implements ActLoopApi {
                 body: JSON.stringify({
                   runId,
                   turnId: audit.ref.id,
+                  dispatched,
                   status: 'rejected',
                   timing: { modelMs, firstTextMs },
                   finish,
@@ -917,6 +919,50 @@ export class ActLoop implements ActLoopApi {
           frame.retained,
           acceptedInputTokens
         )
+        const segment = frame.segment
+        if (segment) {
+          const recovery = this.prefix.recovery!
+          const prior = recovery.cache
+          const samples =
+            prior?.segment === segment.id && prior.revision === segment.revision && frame.retained
+              ? prior.samples
+              : []
+          const read = this.cache?.readTokens
+          recovery.cache = {
+            segment: segment.id,
+            revision: segment.revision,
+            samples:
+              acceptedInputTokens && !isUndefined(read)
+                ? [...samples, { input: acceptedInputTokens, read }].slice(
+                    -ContextPlanTuning.cacheSamples
+                  )
+                : [],
+          }
+          const status = compiled.request.contextStatus
+          if (!decoded.done && status?.phase === 'work' && this.options.frames.prepareHistory) {
+            const samples = recovery.cache.samples
+            // 复核可能早于超窗。用刚接纳的增长样本，显式水位和不连续的前缀不推迟。
+            const growth = this.planner.growth(status.inputLimit, frame.retained)
+            const review = status.inputLimit * ContextPlanTuning.cacheReviewRatio
+            const safeTurns =
+              frame.retained && isUndefined(this.options.frames.policy?.compactRatio)
+                ? Math.max(
+                    0,
+                    Math.min(
+                      Math.ceil((review - status.inputTokens) / growth) - 1,
+                      Math.floor(status.remainingTokens / growth) - this.policy.minTurns
+                    )
+                  )
+                : 0
+            this.options.frames.prepareHistory(status, segment, controller.signal, {
+              cacheRatio: samples.length
+                ? samples.reduce((n, s) => n + s.read, 0) / samples.reduce((n, s) => n + s.input, 0)
+                : undefined,
+              cacheSamples: samples.length,
+              safeTurns,
+            })
+          }
+        }
         let done = decoded.done
         if (!isUndefined(decoded.submission)) {
           yield { type: 'state', runId, status: 'executing' }
@@ -1489,22 +1535,38 @@ export class ActLoop implements ActLoopApi {
     // 预测性改写前缀会打断供应商缓存：缓存命中高时只做容量水位驱动的整段封存，
     // 不做退役/重建这类零碎改写；缓存本来就冷时才允许提前退卡。
     const occupancy = () => current.compiled.estimate.tokens / window
+    // 只比较同一请求的实测用量。缺报保持未知，不把未知当作冷缓存。
     const cacheHitRatio = () => {
-      const read = this.cache?.readTokens
-      return isUndefined(read) || read <= 0
-        ? 0
-        : Math.min(1, read / Math.max(1, current.compiled.estimate.tokens))
+      const cache = recovery.cache
+      if (
+        !cache?.samples.length ||
+        cache.segment !== current.segment?.id ||
+        cache.revision !== current.segment.revision
+      )
+        return undefined
+      return (
+        cache.samples.reduce((n, s) => n + s.read, 0) /
+        cache.samples.reduce((n, s) => n + s.input, 0)
+      )
     }
     const forecastEligible = () =>
       !current.retained && occupancy() >= ContextPlanTuning.forecastFloor
-    const proactiveEligible = () =>
-      current.retained && occupancy() >= this.policy.compactRatio
+    const proactiveEligible = () => {
+      if (!current.retained || occupancy() < this.policy.compactRatio) return false
+      // 宿主明示水位仍优先。热前缀且增长慢，允许等到复核点或预计余量不足。
+      return (
+        !isUndefined(frames.policy?.compactRatio) ||
+        occupancy() >= ContextPlanTuning.cacheReviewRatio ||
+        runway < this.policy.minTurns ||
+        (cacheHitRatio() ?? 0) < ContextPlanTuning.cacheWarmRatio
+      )
+    }
     if (
       !repair.provider &&
       (!fits(current) ||
         (forecastEligible() &&
           runway < this.policy.foldTurns &&
-          cacheHitRatio() < ContextPlanTuning.cacheWarmRatio)) &&
+          (cacheHitRatio() ?? 1) < ContextPlanTuning.cacheWarmRatio)) &&
       (await frames.retire?.(signal))
     ) {
       retain = false
@@ -1526,8 +1588,7 @@ export class ActLoop implements ActLoopApi {
     if (
       !folded &&
       !repair.provider &&
-      (!fits(current) ||
-        ((proactiveEligible() || forecastEligible()) && !this.planner.thrashing()))
+      (!fits(current) || ((proactiveEligible() || forecastEligible()) && !this.planner.thrashing()))
     ) {
       const reason = !fits(current)
         ? ('overflow' as const)
@@ -1614,7 +1675,7 @@ export class ActLoop implements ActLoopApi {
             }
           : undefined,
         cache: this.cache,
-        overload,
+        overload: frames.managesHistory ? undefined : overload,
         stall:
           repeatedSteps >= ContextPlanTuning.stallNotice
             ? {

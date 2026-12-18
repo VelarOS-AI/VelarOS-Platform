@@ -1133,13 +1133,14 @@ test('default results preserve the durable history while cumulative runtime fram
   let prior = []
   let firstRef
   let discardedFrames = false
-  let previousFrames = 0
+  let previousSegment
   const f = await fixture(t, async function* (request, f) {
-    const stateFrames = request.history.filter((message) =>
-      /^(?:Runtime 本帧工作内存|当前运行状态)/u.test(message.content)
-    )
-    if (stateFrames.length < previousFrames) discardedFrames = true
-    previousFrames = stateFrames.length
+    const segment = (await f.session.history.segment(new AbortController().signal)).id
+    if (previousSegment && segment !== previousSegment) {
+      discardedFrames = true
+      prior = []
+    }
+    previousSegment = segment
     const history = request.history
       .filter((message) => !/^(?:Runtime 本帧工作内存|当前运行状态)/u.test(message.content))
       .map(({ role, content }) => ({ role, content }))
@@ -1148,10 +1149,14 @@ test('default results preserve the durable history while cumulative runtime fram
     if (f.calls === 2)
       firstRef = historyEntries(request).find((item) => item.origin === 'runtime-execution').ref.id
     if (f.calls > 1) {
-      assert.equal(
-        historyEntries(request).find((item) => item.ref.id === firstRef).bodyIncluded,
-        true
-      )
+      const entries = historyEntries(request)
+      if (!discardedFrames)
+        assert.equal(entries.find((item) => item.ref.id === firstRef).bodyIncluded, true)
+      else
+        assert.equal(
+          entries.filter((item) => item.origin === 'runtime-execution').at(-1)?.bodyIncluded,
+          true
+        )
       assert(f.frames.at(-1).results.every((item) => item.remainingTurns === 'segment'))
     }
     if (f.calls === 72) yield* done(request)

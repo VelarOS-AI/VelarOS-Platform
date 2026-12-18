@@ -5,62 +5,37 @@ import { fileURLToPath } from 'node:url'
 
 import type { WorkspaceScript } from '../types/environment.js'
 
-/** 内置脚本资源清单：单一真源随脚本包发布。 */
-interface BuiltinScript {
-  readonly name: string
-  readonly version: number
-  readonly sha256: string
-  readonly description?: string
-}
-
-interface BuiltinManifest {
-  readonly version: number
-  readonly scripts: readonly BuiltinScript[]
-}
-
-interface WorkspaceScriptState {
-  source: 'builtin' | 'registered'
-  version: number
-  sha256: string
-  /** 旧清单不区分来源摘要与本地修改摘要；迁移时保守保留不同的文件。 */
-  owner?: 'source' | 'workspace'
-  deleted?: boolean
-}
-
-interface WorkspaceState {
-  version: 1
-  scripts: Record<string, WorkspaceScriptState>
-}
-
-interface ScriptSource {
-  readonly name: string
-  readonly type: 'builtin' | 'registered'
-  readonly version: number
-  readonly sha256: string
-  readonly description?: string
-  readonly preload: boolean
-  readonly load: () => Promise<string>
-}
-
+import type {
+  WorkspaceScriptEntry,
+  BuiltinManifest,
+  WorkspaceState,
+  ScriptSource,
+} from '../types/environment.js'
+import { AppError } from '@velaros-ai/core/error'
 const ScriptsDirectory = 'scripts'
 const StateDirectory = '.velaros'
 const StateFileName = 'workspace.json'
 
+/** 定位随包发布的内置脚本。 */
 function resourcesDirectory(): string {
   return fileURLToPath(new URL('../../resources/scripts/', import.meta.url))
 }
 
+/** 对真实脚本字节计算摘要。 */
 function sha256(content: Buffer | string): string {
   return createHash('sha256').update(content).digest('hex')
 }
 
+/** 读取内置脚本清单。 */
 async function readManifest(): Promise<BuiltinManifest> {
   const text = await readFile(join(resourcesDirectory(), 'manifest.json'), 'utf8')
   const manifest = JSON.parse(text) as BuiltinManifest
-  if (!manifest || !Array.isArray(manifest.scripts)) throw new Error('内置脚本清单无效')
+  if (!manifest || !Array.isArray(manifest.scripts))
+    throw new AppError('VALIDATION', '内置脚本清单无效')
   return manifest
 }
 
+/** 读取当前会话的脚本归属。 */
 async function readState(path: string): Promise<WorkspaceState> {
   try {
     const parsed = JSON.parse(await readFile(path, 'utf8')) as WorkspaceState
@@ -77,6 +52,7 @@ async function readState(path: string): Promise<WorkspaceState> {
   return { version: 1, scripts: {} }
 }
 
+/** 检查脚本是否仍是普通文件。 */
 async function exists(path: string): Promise<boolean> {
   try {
     return (await stat(path)).isFile()
@@ -85,15 +61,7 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-export interface WorkspaceScriptEntry {
-  readonly module: string
-  readonly documentationPath: string
-  readonly summary?: string
-  readonly preload?: boolean
-  readonly source?: string
-  readonly exports: readonly string[]
-}
-
+/** 提取对外公开的函数与常量名。 */
 function scriptExports(source: string): string[] {
   const pattern =
     /^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)|^export\s*\{([^}]+)\}/gmu
@@ -117,6 +85,7 @@ function scriptExports(source: string): string[] {
 }
 
 /** 从脚本头部注释提取一行用途；无注释时不强制。 */
+/** 从脚本头部提取一句介绍。 */
 function scriptSummary(content: string): string | undefined {
   const head = content.slice(0, 2048)
   const block = /^\s*\/\*+[\s\S]*?\*\//u.exec(head)?.[0]

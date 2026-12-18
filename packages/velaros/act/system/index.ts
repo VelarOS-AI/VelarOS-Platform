@@ -95,6 +95,9 @@ export type {
   SystemModuleDescription,
   SystemModulePage,
   SystemModuleQuery,
+  SystemOperationPage,
+  SystemOperationQuery,
+  SystemOperationMatch,
 } from './types/modules.js'
 export type {
   ProgramDescribeInput,

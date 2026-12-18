@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import type { MergedFileChange } from '../utils/commit-file-merge.js'
+import type { MergedFileChange } from '../types/trace.js'
 import { mergeCommitFile } from '../utils/commit-file-merge.js'
 
 const empty = (): MergedFileChange => ({

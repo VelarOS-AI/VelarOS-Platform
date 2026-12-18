@@ -55,7 +55,7 @@ if (result.checked) console.log(result.result.process)
 ## 约定
 
 - 一个会话对象只能 `run` 一次，再调拒绝 `CONFLICT`，下一次执行换新的 `executionId` 重建；`edit`、`check` 不执行代码，可以反复调。
-- `scriptPackageCompiler.sliceExports` 按多个真实导出合并类型闭包，模块共同规则始终随切片保留；`index` 给真实值导出和声明、模板正文的 `contentRevision`。正文版本不代表授权或已读证明。
+- `scriptPackageCompiler.sliceExports` 按多个真实导出合并类型闭包，`inputGuide` 仅供阅读签名和参数依赖，模块共同规则始终随切片保留；`index` 给真实值导出和声明、模板正文的 `contentRevision`。正文版本不代表授权或已读证明。
 - 自定义包只能导入 Kernel 里挂载且在 `allowedModules` 范围内的模块；Node 标准库和工作区依赖由原生解析器提供，`velaros`（`output`）与 `velaros:program`（`input`、`blobs`）总在；`mode` 原样带进每次 Kernel 调用，程序改不了。
 - 能力调用失败在程序里是能 `try/catch` 的异常；码里带 `DENIED`、`PERMISSION` 的拒绝另记进 `result.notices`，程序吞了异常模型也看得见。
 - 能力调用期间停表，程序时钟不计入等待宿主回执的时间；超时回 `TIMEOUT`，`signal` 触发回 `ABORTED`，停下时没落定的调用会被叫停。引擎只记账不回滚。

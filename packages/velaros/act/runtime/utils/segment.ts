@@ -1,10 +1,12 @@
 import type { ContextRecord, ContextRef } from '@velaros-ai/context'
 import { Log } from '@velaros-ai/core'
-import { isEmpty, isPlainObject } from '@velaros-ai/core'
+import { isEmpty, isPlainObject, isString, toNullable } from '@velaros-ai/core'
+import { scriptOutputs } from '@velaros-ai/script'
 
 import type {
   FoldedGoals,
   LedgerList,
+  SegmentEntry,
   SegmentHandoff,
   SegmentLedgers,
   VolumeNarrativeRecord,
@@ -45,11 +47,113 @@ export function frozenRepresentation(content: string): 'full' | 'excerpt' {
   }
 }
 
-/** 模型响应里第一个控制段之前的第一行说明文字。 */
-export function responseProse(text: string): Optional<string> {
-  const lines = text.split('\n')
+/**
+ * 模型响应的完整说明正文（不含脚本与工具调用）：原生协议取 JSON 的 `text` 字段，
+ * 文本协议取第一个控制段 `@@` 之前的全部文字。只读已归档正文，不复制执行程序。
+ */
+export function responseProseText(raw: string): Optional<string> {
+  try {
+    const value = JSON.parse(raw)
+    if (isPlainObject(value)) {
+      const text = isString(value.text) ? value.text.trim() : ''
+      return text || undefined
+    }
+  } catch {
+    // arch-guard:silent-catch-ok 文本协议允许非 JSON 正文，继续按控制段切出说明。
+  }
+  const lines = raw.split('\n')
   const control = lines.findIndex((line) => line.startsWith('@@'))
-  return (control < 0 ? lines : lines.slice(0, control)).find((line) => line.trim())?.trim()
+  const prose = (control < 0 ? lines : lines.slice(0, control)).join('\n').trim()
+  return prose || undefined
+}
+
+/** 只压缩已知的执行信封。保持状态与业务值在前，进程日志在后，补读沿用同一展示坐标。 */
+function maintenanceOutput(text: string): string {
+  if (!text.startsWith('{')) return text
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    // arch-guard:silent-catch-ok 结构化块和普通文本不要求是单个 JSON 值。
+    return text
+  }
+  if (
+    !isPlainObject(data) ||
+    data.mode !== 'execute' ||
+    !isString(data.executionId) ||
+    typeof data.checked !== 'boolean' ||
+    !isPlainObject(data.result) ||
+    !isPlainObject(data.result.process)
+  )
+    return text
+  const { process, value, ...result } = data.result
+  const flags = Object.fromEntries(
+    Object.entries(process).filter(([key, v]) => {
+      if (['stdout', 'stderr', 'logPath', 'confinement', 'logBytes'].includes(key)) return false
+      if (key === 'launched') return v !== true
+      if (key === 'signal') return v !== null
+      return (
+        !['aborted', 'timedOut', 'cleanupIncomplete', 'truncated', 'logTruncated'].includes(key) ||
+        v !== false
+      )
+    })
+  )
+  const extra = Object.fromEntries(
+    Object.entries(data).filter(
+      ([key]) => !['executionId', 'mode', 'checked', 'result', 'metrics', 'timing'].includes(key)
+    )
+  )
+  return JSON.stringify({
+    checked: data.checked,
+    ...extra,
+    result: {
+      ...result,
+      process: flags,
+      value,
+      stdout: process.stdout || undefined,
+      stderr: process.stderr || undefined,
+    },
+  })
+}
+
+/** 用冻结长度定位，避免源码与输出里的同名分隔行混入节选。指纹失配时省略该条。 */
+export function historyResultText(
+  sessionId: string,
+  entry: SegmentEntry,
+  body: string
+): Optional<string> {
+  const length = entry.outputChars
+  if (
+    !entry.outputFingerprint ||
+    entry.role !== 'user' ||
+    !length ||
+    !Number.isSafeInteger(length) ||
+    length < 1 ||
+    length >= body.length
+  )
+    return
+  const header = archivedJson(body.slice(0, body.indexOf('\n')))
+  if (
+    header.origin !== 'runtime-execution' ||
+    !isPlainObject(header.ref) ||
+    header.ref.id !== entry.ref ||
+    header.ref.sessionId !== sessionId
+  )
+    return
+  const text = body.slice(-length)
+  if (
+    entry.outputFingerprint ===
+    scriptOutputs.hash([sessionId, entry.ref, toNullable(header.sourceRef), text])
+  )
+    return maintenanceOutput(text)
+}
+
+/** 有界节选：超过上限时截断并以省略号标出，总长不超过上限。 */
+export function boundedExcerpt(text: string, limit: number): string {
+  const normalized = text.trim()
+  if (normalized.length <= limit) return normalized
+  if (limit <= 1) return normalized.slice(0, Math.max(0, limit))
+  return `${normalized.slice(0, limit - 1)}…`
 }
 
 /** 归档正文按 JSON 解析；不是 JSON 的旧记录当作没有结构的正文。 */
@@ -159,8 +263,11 @@ function ledgerLine(label: string, list: LedgerList, promptLanguage?: 'en' | 'zh
 }
 
 /** 超出骨架上限时保留开头约三分之一和结尾，中间只记省略的行数。 */
-export function boundedSkeleton(lines: readonly string[], promptLanguage?: 'en' | 'zh'): string {
-  const limit = ActRuntimeTuning.volumeSkeletonChars
+export function boundedSkeleton(
+  lines: readonly string[],
+  promptLanguage?: 'en' | 'zh',
+  limit: number = ActRuntimeTuning.volumeSkeletonChars
+): string {
   const text = lines.join('\n')
   if (text.length <= limit) return text
   const head: string[] = []
@@ -189,7 +296,8 @@ export function boundedSkeleton(lines: readonly string[], promptLanguage?: 'en' 
 
 /** 较早的卷在目录里保留一段摘要或骨架节选；最新一卷已有完整骨架和叙事。 */
 function earlierVolumeDigest(view: VolumeView): Optional<string> {
-  const source = view.narrative?.summary || view.volume.skeleton || ''
+  const source =
+    view.narrative?.summary || view.volume.prepared?.narrative.summary || view.volume.skeleton || ''
   const text = source.replace(/\s+/gu, ' ').trim()
   return text ? clipped(text, ActRuntimeTuning.volumeDigestChars) : undefined
 }
@@ -249,6 +357,15 @@ export function segmentBase(
             latest!.volume.through
           ),
           latest!.volume.skeleton || prompt(promptLanguage, 'context.segment.narrative-only'),
+          ...(latest!.volume.prepared && !latest!.narrative
+            ? [
+                prompt(promptLanguage, 'context.segment.narrative'),
+                JSON.stringify({
+                  origin: 'historical-model-interpretation',
+                  ...latest!.volume.prepared,
+                }),
+              ]
+            : []),
           ...(latest!.narrative
             ? [
                 prompt(promptLanguage, 'context.segment.narrative'),

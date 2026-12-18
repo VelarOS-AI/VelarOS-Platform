@@ -294,6 +294,10 @@ export interface TaskCapsule {
 
 /** 模型自行维护的一个计划步骤。状态用于工作进度展示，事实另以回执为准。 */
 export interface TaskPlanStep {
+  /** 依赖更早的步骤序号，1 起算。 */
+  readonly after?: readonly number[]
+  /** 依赖当前任务已经出现的程序 executionId 或子任务 id。 */
+  readonly waitFor?: readonly string[]
   readonly title: string
   readonly status: 'pending' | 'in_progress' | 'done' | 'blocked'
 }

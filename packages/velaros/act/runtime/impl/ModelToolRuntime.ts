@@ -3,7 +3,7 @@ import type { ContextStorage, ContextViewApi } from '@velaros-ai/context'
 import { createContextReference } from '@velaros-ai/context'
 import { createContextRuntime } from '@velaros-ai/context'
 import { createContextView } from '@velaros-ai/context'
-import { Log } from '@velaros-ai/core'
+import { Log, waitWithSignal } from '@velaros-ai/core'
 import { isNull } from '@velaros-ai/core'
 import { isEmpty } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
@@ -65,10 +65,15 @@ export interface ModelToolRuntimeApi {
     parentSessionId: string,
     kind: ModelToolBinding['kind'],
     timeoutMs: number,
-    signal: AbortSignal
+    signal: AbortSignal,
+    reserveForMain?: number
   ): Promise<ModelToolRuntimeScope>
+  /** 预计主请求在途时是否仍可后台补读。 */
+  readonly canContinueHistory: boolean
+  /** 按当前并发余量预判，派发时仍须原子复核。 */
+  readonly canStartHistory: boolean
   /** 对实际模型请求排队，复用原驱动和原请求编译器。 */
-  model(sessionId: string, driver: ModelDriver): ModelDriver
+  model(sessionId: string, driver: ModelDriver, background?: boolean): ModelDriver
   /** 判断活动调用关系，写入委托据此暂停祖先的同范围写入。 */
   descends(sessionId: string, ancestorId: string): boolean
 }
@@ -218,7 +223,8 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
     parentSessionId: string,
     kind: ModelToolBinding['kind'],
     timeoutMs: number,
-    signal: AbortSignal
+    signal: AbortSignal,
+    reserveForMain?: number
   ): Promise<ModelToolRuntimeScope> {
     signal.throwIfAborted()
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1)
@@ -294,7 +300,11 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
           try {
             for (const view of ancestors) {
               combined.throwIfAborted()
-              await view.reserveModel(role, tokens, { requestId, taskId: taskIds.get(view)! })
+              await view.reserveModel(role, tokens, {
+                requestId,
+                taskId: taskIds.get(view)!,
+                reserveForMain,
+              })
               reserved.push(view)
             }
             combined.throwIfAborted()
@@ -411,7 +421,16 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
     }
   }
 
-  public model(sessionId: string, driver: ModelDriver): ModelDriver {
+  public get canStartHistory() {
+    return this.running + 1 < this.policy.concurrency
+  }
+
+  public get canContinueHistory() {
+    // 后台可能在下一轮主请求之前启动。续轮还需容纳下一轮主请求和保留位。
+    return this.running + 2 < this.policy.concurrency
+  }
+
+  public model(sessionId: string, driver: ModelDriver, background?: boolean): ModelDriver {
     return {
       id: driver.id,
       dispatchAware: true,
@@ -421,7 +440,7 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
       nativeTools: driver.nativeTools,
       estimate: (request) => driver.estimate(request),
       stream: (request, signal, beforeDispatch) =>
-        this.stream(sessionId, driver, request, signal, beforeDispatch),
+        this.stream(sessionId, driver, request, signal, beforeDispatch, background),
     }
   }
 
@@ -430,17 +449,38 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
     driver: ModelDriver,
     request: ModelTurnRequest,
     signal: AbortSignal,
-    beforeDispatch?: () => Promise<void>
+    beforeDispatch?: () => Promise<void>,
+    background = false
   ) {
     const scope = this.active.get(sessionId)
     if (!scope && !this.roots.has(sessionId))
       throw new AppError('MODEL_TOOL_CLOSED', '模型工具活动已结束')
     const combined = scope ? AbortSignal.any([signal, scope.signal]) : signal
     await this.recoverBudget(scope?.binding.rootSessionId ?? sessionId)
+    // 后台摘要不排队，始终为工作模型预留一个服务位置。
+    if (background && !this.canStartHistory)
+      throw new AppError('UNAVAILABLE', '当前没有空闲的后台模型并发额度')
     await this.acquire(combined)
     try {
       combined.throwIfAborted()
-      yield* modelRequestDispatcher.stream(driver, request, combined, beforeDispatch)
+      const stream = modelRequestDispatcher.stream(driver, request, combined, beforeDispatch)
+      if (!background) {
+        yield* stream
+        return
+      }
+      // 供应商迟迟不响应取消时，不让后台流占住主提交的收尾与并发额度。
+      const iterator = stream[Symbol.asyncIterator]()
+      try {
+        for (;;) {
+          const next = await waitWithSignal(iterator.next(), combined)
+          if (next.done) break
+          yield next.value
+        }
+      } finally {
+        void iterator
+          .return?.()
+          .catch((error) => Log.tag('ActRuntime').debug('后台模型流关闭失败', error))
+      }
     } finally {
       this.running--
       this.queue.shift()?.()

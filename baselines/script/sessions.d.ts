@@ -12,11 +12,13 @@ declare module 'velaros:sessions' {
 
   /** 用 to 交一件事给现有会话，等它这一轮跑完，交回它说的话。
    * 对方正在跑时，等它这一轮跑完再交给它。不创建新会话。
+   * 未确认送达时先核对原回执，不要重复发送。
    */
   export function ask(input: SessionAskInput): Promise<SessionAnswer>
 
   /** 给正在跑的现有会话追加一句引导，进入当前运行的引导队列，不等回答、不另开一轮。
    * 空闲目标会拒绝；要启动任务并等结果，用 ask。list 的 running 只是查询时的状态，投递时仍以宿主实际准入为准。
+   * 未确认送达时先核对原回执，不要重复发送。
    */
   export function tell(input: SessionTellInput): Promise<SessionTold>
 

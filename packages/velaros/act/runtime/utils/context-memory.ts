@@ -521,13 +521,20 @@ export function memoryFrameTail(
     if (!current.runtime || !before.runtime) return next
     const replace: Record<string, unknown> = {}
     const update: Record<string, unknown> = {}
-    for (const key of ['environment', 'executionTime', 'inventory', 'decisions']) {
+    for (const key of [
+      'environment',
+      'executionTime',
+      'inventory',
+      'decisions',
+      'projectConventions',
+    ]) {
       const value = current.runtime[key]
       const old = before.runtime[key]
       if (JSON.stringify(value) === JSON.stringify(old)) continue
       if (
         key === 'inventory' ||
         key === 'decisions' ||
+        key === 'projectConventions' ||
         !value ||
         !old ||
         Object.keys(old).some((k) => !Object.hasOwn(value, k))
@@ -563,11 +570,12 @@ export function memoryFrameTail(
     return { ...next, dynamic: { ...next.dynamic, text } }
   }
   const observation = frame.partitions.observation
-  const { environment, executionTime, inventory, decisions } = frame.partitions.runtime ?? {}
+  const { environment, executionTime, inventory, decisions, projectConventions } =
+    frame.partitions.runtime ?? {}
   const liveInventory = inventoryForFrame(inventory, true)
   const runtime =
-    environment || executionTime || liveInventory || decisions
-      ? { environment, executionTime, inventory: liveInventory, decisions }
+    environment || executionTime || liveInventory || decisions || projectConventions
+      ? { environment, executionTime, inventory: liveInventory, decisions, projectConventions }
       : undefined
   if (
     !observation?.sourceRef &&
@@ -580,7 +588,7 @@ export function memoryFrameTail(
       dynamic: runtime && {
         id: frame.frameId,
         text: JSON.stringify({ origin: 'runtime-state', runtime }),
-        ...(liveInventory || decisions || environment?.preloadedScripts
+        ...(liveInventory || decisions || projectConventions || environment?.preloadedScripts
           ? {}
           : { hostStateOnly: true as const }),
       },
@@ -668,6 +676,7 @@ export function memoryFrameTail(
   const hostStateOnly =
     !liveInventory &&
     !decisions &&
+    !projectConventions &&
     !environment?.preloadedScripts &&
     !observation.history &&
     !observation.dynamicExchanges?.length &&
@@ -783,6 +792,7 @@ function frameDisplay(body: string, promptLanguage?: 'en' | 'zh'): MemoryFrameDi
     environment: _environment,
     executionTime: _executionTime,
     decisions: _decisions,
+    projectConventions: _projectConventions,
     inventory,
     ...runtime
   } = frame.partitions.runtime

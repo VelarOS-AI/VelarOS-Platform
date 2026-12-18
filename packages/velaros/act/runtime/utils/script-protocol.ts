@@ -146,8 +146,7 @@ export function protocolConfig(options: ScriptProtocolOptions = {}) {
     limits.maxHeaderChars > 65_536 ||
     limits.maxIdleWhitespaceChars > 2_000_000 ||
     limits.maxBlocks > 128 ||
-    limits.concurrency > 16 ||
-    limits.yieldAfterMs > 60_000
+    limits.concurrency > 16
   )
     throw protocolFailure('协议预算超出范围')
   const allowed = options.allowed ?? ['blobs', 'observe', 'execute', 'done']
@@ -244,13 +243,11 @@ export function protocolProgramRules(
   options: ScriptProtocolOptions,
   promptLanguage?: 'en' | 'zh'
 ): string {
-  const { allowed, maxBlocks, yieldAfterMs, observationPrograms, observationUnavailableReason } =
+  const { allowed, maxBlocks, observationPrograms, observationUnavailableReason } =
     protocolConfig(options)
   return [
     prompt(promptLanguage, 'protocol.program.atomic', maxBlocks),
-    allowed.includes('execute')
-      ? prompt(promptLanguage, 'protocol.program.ordering', yieldAfterMs)
-      : '',
+    allowed.includes('execute') ? prompt(promptLanguage, 'protocol.program.ordering') : '',
     allowed.includes('observe')
       ? isFalse(observationPrograms)
         ? prompt(
@@ -271,7 +268,7 @@ export function protocolProgramRules(
     allowed.includes('execute') || (allowed.includes('observe') && !isFalse(observationPrograms))
       ? prompt(promptLanguage, 'protocol.program.blob-guidance')
       : '',
-    allowed.includes('execute') || allowed.includes('observe')
+    allowed.includes('execute') || (allowed.includes('observe') && !isFalse(observationPrograms))
       ? prompt(promptLanguage, 'protocol.program.archive-edits')
       : '',
     allowed.includes('done') ? prompt(promptLanguage, 'protocol.program.completion') : '',
@@ -284,7 +281,8 @@ export function protocolProgramRules(
 /** 会话内不变的完整语法进入稳定前缀；帧标记与宿主输入引用只由帧尾提供。 */
 export function protocolRules(
   options: ScriptProtocolOptions,
-  promptLanguage?: 'en' | 'zh'
+  promptLanguage: 'en' | 'zh' | undefined,
+  snapshots: boolean
 ): string {
   const { names, allowed, defaultRetain } = protocolConfig(options)
   const observationPrograms = allowed.includes('observe') && !isFalse(options.observationPrograms)
@@ -310,8 +308,9 @@ export function protocolRules(
     observationPrograms
       ? prompt(promptLanguage, 'protocol.text.observe', names.observe, names.observe, names.observe)
       : '',
-    observationPrograms
-      ? prompt(promptLanguage, 'protocol.text.snapshot', names.observe, names.observe)
+    observationPrograms ? prompt(promptLanguage, 'protocol.text.refresh', names.observe) : '',
+    observationPrograms && snapshots
+      ? prompt(promptLanguage, 'protocol.text.snapshot', names.observe)
       : '',
     allowed.includes('observe')
       ? prompt(

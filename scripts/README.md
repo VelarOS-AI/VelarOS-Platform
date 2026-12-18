@@ -22,6 +22,9 @@
 | Harbor | `bun run test:evaluation` 执行 Harbor 的本地回归。[Harbor 手册](agent/harbor/README.md)列出容器准备、执行、离线测试和费用边界。 |
 | 长任务和 Desktop | [长任务手册](agent/long-tasks/README.md)说明 macOS 任务准备、隔离执行、评分和归档。 |
 | 协议与机制 A/B | [ScriptAct 验收规范](../docs/engineering/scriptact-acceptance-criteria.md)和[机制对照手册](agent/mechanism-ab/README.md)提供冻结条件与复现步骤。离线验证分别用 `node scripts/agent/protocol-ab/check-cases.mjs` 和 `node --test scripts/agent/mechanism-ab/preflight.test.mjs`。机制预检依赖 POSIX `/bin/sh`，其结算模块也由长任务使用。 |
+| 工作模型工具目录 | 构建后运行 `node scripts/agent/benchmark-tool-load.mjs`，使用中英双语、基础及多模块配置，核验操作发现、订单汇总、连续请求缓存键和指令稳定性。输出编码字符数，不请求供应商。 |
+| 历史整理时间对照 | 构建后运行 `node scripts/agent/benchmark-history-timing.mjs`，比较同一合成任务在无样本和已发生两次封段抢占时的派发、就绪与封卷。使用固定驱动，不调用供应商。 |
+| 任务账本对照 | 构建后运行 `node scripts/agent/benchmark-task-ledger.mjs`，比较冷缓存关闭、影子、自动和热缓存关闭、自动五组固定输入，再对相同前八轮的结束、修复和超窗分叉各跑常规与延后两组，检查原文回读、重开账本与代码面清单。模型答复、估算和用量为固定夹具。追加毫秒数（如 `1809`）可额外回放六组后台响应延迟，缺报用量返回 null。 |
 | 上下文召回基准 | 构建后运行 `node scripts/agent/benchmark-context-recall.mjs`，在临时 SQLite 数据库中比较目录授权与材料召回路径。结果以 JSON 输出到终端，无模型调用。 |
 
 评测任务定义、独立评分器和冻结清单随所属套件维护。实验结果或历史报告应记录对应提交、复现命令和环境，原始运行日志、轨迹和凭据放在已忽略的工作目录。

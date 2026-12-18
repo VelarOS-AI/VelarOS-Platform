@@ -521,6 +521,9 @@ test('INV-31 parent and child run the same ScriptAct loop and charge the shared 
   const usage = (await f.session.view.inspect()).usage
   assert.equal(usage.mainCalls, 2)
   assert.equal(usage.contextCalls, 1)
+  const totals = (await f.session.taskLedger()).totals
+  assert.equal(totals.work.calls, 2)
+  assert.equal(totals.agent.calls, 1)
   assert((await f.session.context.search({ query: 'child evidence' })).items.length > 0)
   const first = await f.runtime.trace('root', { limit: 1 })
   assert.equal(first.turns.length, 1)

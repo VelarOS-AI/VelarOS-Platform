@@ -16,6 +16,7 @@ type MemoryStoreApi,
 import { officeOperations,type OfficeOperationContext } from '@velaros-ai/capabilities/office'
 import type { OfficeEnvironmentInspection,OfficeWritten } from '@velaros-ai/capabilities/office/contracts'
 import { languageQueries,projectCapabilityPorts,type LanguageReadPort,type LanguageToolContext,type ProjectHostPort } from '@velaros-ai/capabilities/project'
+import type { ModuleCatalogPort, SystemOperationPage } from '@velaros-ai/velaros/act/system'
 import { sessionsOperations,type SessionsOperationContext,type SessionsSpacePort } from '@velaros-ai/capabilities/sessions'
 import type { SessionAnswer,SessionPeer,SessionTold } from '@velaros-ai/capabilities/sessions/contracts'
 import { webOperations,type WebOperationContext,type WebPage,type WebSpacePort } from '@velaros-ai/capabilities/web'
@@ -63,9 +64,14 @@ void [searched, readPage]
 declare const sessionsPort: SessionsSpacePort
 const sessionsContext: SessionsOperationContext = { abortSignal: new AbortController().signal, sessions: sessionsPort }
 const peersListed: Promise<SessionPeer[]> = sessionsOperations.list(sessionsContext)
-const answered: Promise<SessionAnswer> = sessionsOperations.ask({ workspace: 'browser', site: 'https://example.com', task: '下单' }, sessionsContext)
+const answered: Promise<SessionAnswer> = sessionsOperations.ask({ to: 'browser-1', task: '读取当前页面标题' }, sessionsContext)
 const toldPeer: Promise<SessionTold> = sessionsOperations.tell({ to: 'browser-1', message: '换地址' }, sessionsContext)
 void [peersListed, answered, toldPeer]
+
+// 按需系统操作与精确声明使用相同的公开名称。
+declare const catalog: ModuleCatalogPort
+const matches: SystemOperationPage = catalog.search({ query: 'store.get', space: 'system' })
+for (const hit of matches.items) catalog.describe({ module: hit.module, exports: [hit.operation] })
 
 // 主循环与正式装配均从声明入口消费，业务能力沿 Kernel 调用。
 declare const loop:ActRunServiceOptions

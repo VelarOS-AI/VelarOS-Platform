@@ -215,7 +215,7 @@ test('v1 to v2: stable observation refreshes after a real write and SQLite resta
   }
 })
 
-test('Phase 2: main model receives the compiled v2 view with independent verification state', {
+test('Phase 2: main model receives the compiled v2 view without claiming independent verification', {
   skip:
     process.platform !== 'darwin' && process.platform !== 'linux'
       ? 'Requires the native read-only Node confinement backend; refusal is covered by runtime observation tests'
@@ -247,7 +247,11 @@ test('Phase 2: main model receives the compiled v2 view with independent verific
   const events = []
   for await (const event of session.submit('Update and inspect')) events.push(event)
   assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
-  assert.equal(events.find((x) => x.type === 'verification').verified, false)
+  assert.equal(
+    events.some((x) => x.type === 'verification'),
+    false
+  )
+  assert.equal(events.find((x) => x.type === 'completion').reason, 'COMPLETED')
   assert.equal(f.writes, 1)
   assert.equal(calls, 2)
   const usage = (await session.view.inspect()).usage

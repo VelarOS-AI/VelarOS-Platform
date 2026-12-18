@@ -359,9 +359,10 @@ test('rejected protocol and truncated provider responses retain raw text without
   for await (const event of f.session.submit('work')) events.push(event)
   assert.equal(events.at(-1).status, 'failed')
   const turns = events.filter((event) => event.type === 'turn')
-  assert.equal(turns.length, 2)
+  assert.equal(turns.length, 4) // One malformed response followed by three length-limited attempts.
   for (const event of turns) {
     const trace = await f.session.trace(event.turnId)
+    assert.equal(trace.dispatched, true)
     assert.equal(JSON.parse(trace.decision.body).status, 'rejected')
     assert(trace.response.body.length)
     assert.equal(trace.invocations.length, 0)

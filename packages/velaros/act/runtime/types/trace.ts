@@ -201,8 +201,93 @@ export interface ActModelAccounting {
   }
 }
 
+/** 只含接纳当时的信息，不包含计划正文或模型材料。 */
+export interface HistorySchedule {
+  readonly segment: string
+  readonly revision: number
+  readonly from: number
+  readonly turn: number
+  readonly inputTokens: number
+  readonly inputLimit: number
+  readonly growth: Nullable<number>
+  readonly runway: Nullable<number>
+  readonly cacheRatio: Nullable<number>
+  readonly cacheSamples: number
+  readonly safeTurns: number
+  readonly steps: number
+  readonly remainingSteps: number
+  /** 当前同段业务节奏和本会话同一整理模型的完成耗时。样本不足时不预测。 */
+  readonly timing?: {
+    readonly intervalMs: number
+    readonly preparationMs: number
+    readonly intervalSamples: number
+    readonly preparationSamples: number
+    /** 已派发但封段时尚未交付的次数，不能当作完整耗时。 */
+    readonly sealMisses: number
+    readonly availableMs: number
+    readonly requiredTurns: number
+  }
+  readonly trigger: 'runway' | 'faults' | 'occupancy' | 'boundary' | 'latency'
+  readonly reason:
+    | 'explicit'
+    | 'urgent'
+    | 'cache'
+    | 'headroom'
+    | 'latency'
+    | 'no-plan'
+    | 'unfinished'
+    | 'busy'
+    | 'final-step'
+    | 'resumed'
+}
+
+/** 候选已产生，但在自然封段时没有通过复核。 */
+export type HistoryRejection =
+  | 'stale'
+  | 'invalid-evidence'
+  | 'not-shorter'
+  | 'no-space'
+  | 'conflict'
+
+/** 同一次后台作业可以产生多次请求。只统计可核实的准备、封段和采用。 */
+export interface HistoryJob {
+  readonly schedule: HistorySchedule
+  readonly activityId: Nullable<string>
+  readonly requestIds: readonly string[]
+  readonly startedAt: Nullable<string>
+  readonly readyAt: Nullable<string>
+  readonly sealedAt: Nullable<string>
+  readonly outcome:
+    | HistoryRejection
+    | 'deferred'
+    | 'budget'
+    | 'capacity'
+    | 'adopted'
+    | 'shadow'
+    | 'cancelled'
+    | 'rejected'
+    | 'not-dispatched'
+    | 'not-ready'
+    | 'superseded'
+    | 'sealed-without-use'
+    | 'ended-unsealed'
+    | 'pending'
+    | 'unknown'
+}
+
 /** 一次实际模型请求及其执行证据；缺失部分明确列入 gaps。 */
 export interface ActTurnTrace {
+  /** 仅在可证明未派发时为 false。 */
+  readonly dispatched?: boolean
+  /** 与紧急恢复区分的异步整理活动。 */
+  readonly automatic?: boolean
+  readonly historySchedule?: HistorySchedule
+  /** 单次历史请求的协议结果。提交成功不保证候选被采用。 */
+  readonly history?: {
+    readonly mode: 'apply' | 'shadow'
+    readonly readOffered: boolean
+    readonly outcome: 'submit' | 'read' | 'cancelled' | 'call-limit' | 'rejected'
+  }
   readonly sessionId: string
   readonly turnId: string
   readonly runId: string
@@ -330,4 +415,135 @@ export interface ActTracePage {
   readonly nextAfter: Nullable<number>
   /** 读取开始时的会话快照代次。 */
   readonly snapshotVersion: Nullable<number>
+}
+
+/** 逻辑任务的调用归属。 */
+export type TaskModelRole = 'work' | 'agent' | 'search' | 'history' | 'recovery' | 'memory'
+
+/** 按调用身份去重后的模型计量，不含材料正文。 */
+export interface TaskModelReceipt {
+  readonly requestId: string
+  readonly role: TaskModelRole
+  readonly model: Nullable<string>
+  readonly durationMs: Nullable<number>
+  readonly usage: ActModelAccounting['usage']
+  /** 只给摘要和记忆报告实际采用情况。 */
+  readonly adopted: Nullable<boolean>
+  readonly history?: ActTurnTrace['history']
+}
+
+/** 每百万 token 的同币种价格。缓存计数含在输入总量内。 */
+export interface TaskModelPrice {
+  readonly input: number
+  readonly output: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
+}
+
+/** 当前任务或其继续运行的累计实测账本。 */
+export interface TaskLedger {
+  readonly taskId: string
+  readonly status: string
+  readonly elapsedMs: Nullable<number>
+  readonly requests: readonly TaskModelReceipt[]
+  readonly historyJobs: readonly HistoryJob[]
+  readonly totals: Record<
+    TaskModelRole,
+    {
+      calls: number
+      unknown: number
+      knownInput: number
+      knownOutput: number
+      knownCacheRead: number
+      knownCacheWrite: number
+      unknownCache: number
+      unusedCalls: number
+      unusedKnownTokens: number
+      knownModelMs: number
+    }
+  >
+  readonly tools: {
+    calls: number
+    failed: number
+    unresolved: number
+    discovery: number
+    reads: number
+    repeatedReads: number
+    truncatedReads: number
+    byOperation: Record<string, number>
+  }
+  readonly gaps: number
+  readonly estimatedCost: Nullable<number>
+}
+
+/** 两个游标各自推进：回合序列与活动序列，谁先读完谁停。 */
+export interface TraceInvocationCursor {
+  after?: number
+  activityAfter?: number
+}
+
+export type TraceInvocationRecord = {
+  sessionId: string
+  invocation: ActTracePage['turns'][number]['invocations'][number]
+}
+
+export interface TraceInvocationReadInput {
+  /** 只读追踪；调用方必须持有当前根会话的读写句柄。 */
+  read: (query: ActTraceQuery) => Promise<ActTracePage>
+  rootSessionId: string
+  /** 每个会话的增量位置；给 baseline 时会被改写为这次的末尾。 */
+  cursors?: Map<string, TraceInvocationCursor>
+  /** 只把游标挪到本次读到的最末一条之前，用于「从下一轮开始算」的基线。 */
+  baseline?: boolean
+  signal?: AbortSignal
+  /** 只取根会话的这些回合；子会话不限。给了值就跟随子 Agent 会话。 */
+  turnIds?: readonly string[]
+}
+
+export interface TraceInvocationReadResult {
+  records: TraceInvocationRecord[]
+  cursors: Map<string, TraceInvocationCursor>
+}
+
+/** 改动卡里一张文件卡的可合并字段。 */
+export interface MergedFileChange {
+  status: 'added' | 'modified' | 'deleted'
+  additions: number
+  deletions: number
+  patchOmitted: boolean
+  statsOmitted: boolean
+}
+
+export interface MergeCommitFileInput {
+  /** 这张卡在本轮第一次出现；重复出现只把状态收敛成 modified。 */
+  firstChange: boolean
+  /** 回执的版本表判定：新增、删除或修改。 */
+  added: boolean
+  deleted: boolean
+  /** 回执自己声明补丁被省略。 */
+  patchOmitted: boolean
+  /** 回执给出本文件的行数统计；缺失时用解析出的补丁行数。 */
+  stats?: { additions: number; deletions: number }
+  /** 已解析出的补丁行数；用于统计缺失时的回退。 */
+  patches: readonly { additions: number; deletions: number }[]
+  /** 是否真的解析出了补丁正文；没有正文且统计非零时同样视为补丁被省略。 */
+  hasPatchText: boolean
+}
+
+export type Invocation = ActTracePage['turns'][number]['invocations'][number]
+
+/** 一次已落地项目提交的规范事实；两个宿主都只从这里取字段。 */
+export interface ProjectCommitReceipt {
+  /** 调用身份：同一调用重复出现时用于去重。 */
+  key: string
+  /** 事务身份：会话 + 规范化根 + 事务号；重试换了调用号也不会重复计一次。 */
+  transactionKey: string
+  transactionId: string
+  root: string
+  paths: string[]
+  diff: string
+  patchOmitted: boolean
+  oldRevisions: Record<string, unknown>
+  newRevisions: Record<string, unknown>
+  fileStats: Record<string, { additions: number; deletions: number }>
 }

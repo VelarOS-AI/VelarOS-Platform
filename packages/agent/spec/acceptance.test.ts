@@ -261,12 +261,10 @@ test('resume uses ordinary ActInput with trusted parent origin while start stays
 
 test('parent submit receipt persistence failure never displays or applies a resume message', async () => {
   const f = runFixture()
-  const put = f.store.put
   let calls = 0
-  f.store.put = async (id, body) => {
+  interceptAppend(f.store, (body) => {
     if (body.startsWith('{"type":"input"')) throw Error('parent receipt disk failure')
-    return put(id, body)
-  }
+  })
   f.options.model.stream = async function* () {
     calls++
     yield { type: 'finish', reason: 'stop' }
@@ -2313,14 +2311,12 @@ test('INV-35 accepted event persistence failure prevents execution and leaves a 
   f.options.execution.invoke = async () => {
     executed++
   }
-  const put = f.store.put
-  f.store.put = async (id, body) => {
+  interceptAppend(f.store, (body) => {
     if (fail && body.startsWith('{"type":"accepted"')) {
       fail = false
       throw Error('accepted journal unavailable')
     }
-    return put(id, body)
-  }
+  })
   const service = createActRunService(f.options)
   await expect(
     (async () => {
@@ -2566,11 +2562,9 @@ test('INV-46 continuation is linked only to an accepted complete response and ne
 test('INV-43 reasoning reaches the host after its turn and never enters the context or the event journal', async () => {
   const f = runFixture()
   const written: string[] = []
-  const put = f.store.put
-  f.store.put = async (id, body) => {
+  interceptAppend(f.store, (body) => {
     written.push(body)
-    return put(id, body)
-  }
+  })
   f.options.model = {
     ...f.options.model,
     async *stream() {
@@ -2807,15 +2801,13 @@ test('interaction allocation cannot outlive its cancelled run or attach to the n
 
 test('INV-36 a fault persisting a child result reaches wait even after the live slot has been released', async () => {
   const store = storage()
-  const put = store.put
   let failed = false
-  store.put = async (id, body) => {
+  interceptAppend(store, (body) => {
     if (body.includes('"events"')) {
       failed = true
       throw Error('child result disk failure')
     }
-    return put(id, body)
-  }
+  })
   const supervisor = createAgentSupervisor({
     storage: store,
     concurrency: 1,
@@ -2928,18 +2920,16 @@ test.each(['cancel', 'cancelParent', 'close'] as const)(
 
 test('supervisor cancellation waits for parent admissions and permits a later explicit start', async () => {
   const store = storage()
-  const put = store.put
   const entered = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   let first = true
-  store.put = async (id, body) => {
+  interceptAppend(store, async () => {
     if (first) {
       first = false
       entered.resolve()
       await release.promise
     }
-    return put(id, body)
-  }
+  })
   const supervisor = createAgentSupervisor({
     storage: store,
     concurrency: 1,
@@ -3317,10 +3307,17 @@ afterEach(async () => {
   fixtureStores.clear()
 })
 
+/** 在真实的原子追加入口注入持久化故障或等待，保留原始取消信号。 */
+function interceptAppend(store: ContextStorage, before: (body: string) => void | Promise<void>) {
+  const append = store.appendWithBody!.bind(store)
+  store.appendWithBody = async (id, input, signal) => {
+    await before(input.body)
+    return append(id, input, signal)
+  }
+}
+
 function storage(): ContextStorage {
   const store = localContextStorage({ path: ':memory:' })
-  // 故障注入会先保存 put 再覆盖；固定实例接收者。
-  store.put = store.put.bind(store)
   fixtureStores.add(store)
   return store
 }
@@ -3747,20 +3744,18 @@ test('INV-33 independent JS dispatch preserves completed children when one child
 
 test('shutdown waits for an in-flight admission before cancelling the created child', async () => {
   const store = storage()
-  const put = store.put
   let entered!: () => void
   let release!: () => void
   const started = new Promise<void>((r) => (entered = r))
   const blocked = new Promise<void>((r) => (release = r))
   let first = true
-  store.put = async (id, text) => {
+  interceptAppend(store, async () => {
     if (first) {
       first = false
       entered()
       await blocked
     }
-    return put(id, text)
-  }
+  })
   const supervisor = createAgentSupervisor({
     storage: store,
     concurrency: 1,
@@ -3786,6 +3781,7 @@ test('shutdown waits for an in-flight admission before cancelling the created ch
 test('child request ownership, duplicate answers and interrupted recovery preserve the original run boundary', async () => {
   const store = storage()
   const answered = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
   const signal = new AbortController().signal
   const request = {
     id: 'question',
@@ -3805,6 +3801,7 @@ test('child request ownership, duplicate answers and interrupted recovery preser
           yield { type: 'interaction', runId: request.runId, request }
           await answered.promise
           yield { type: 'answer', runId: request.runId, id: request.id }
+          await finish.promise
           yield { type: 'state', runId: request.runId, status: 'completed' }
         },
         async answer(value) {
@@ -3829,7 +3826,20 @@ test('child request ownership, duplicate answers and interrupted recovery preser
   const reopened = createAgentSupervisor(options)
   expect((await reopened.status('parent', job.id)).status).toBe('interrupted')
   await expect(reopened.reply('parent', job.id, request.id, true)).rejects.toThrow('请求')
-  await supervisor.reply('parent', job.id, request.id, { finishPhase: true })
+  await supervisor.waitAny('parent', signal)
+  let resumed = false
+  const decision = supervisor.waitAny('parent', signal).then(() => {
+    resumed = true
+  })
+  try {
+    await supervisor.reply('parent', job.id, request.id, { finishPhase: true })
+    expect((await supervisor.status('parent', job.id)).status).toBe('running')
+    expect(resumed).toBe(false)
+  } finally {
+    finish.resolve()
+  }
+  await decision
+  expect(resumed).toBe(true)
   expect((await supervisor.wait('parent', job.id, signal)).status).toBe('completed')
   await expect(supervisor.reply('parent', job.id, request.id, true)).rejects.toThrow('请求')
   expect(answers).toBe(1)
@@ -4194,12 +4204,10 @@ test('guidance cancellation reports exactly the accepted input left outside a mo
 
 test('failed input receipt persistence never acknowledges or dispatches the accepted input', async () => {
   const f = runFixture()
-  const put = f.store.put
   let calls = 0
-  f.store.put = async (id, body) => {
+  interceptAppend(f.store, (body) => {
     if (body.startsWith('{"type":"input"')) throw Error('input receipt disk failure')
-    return put(id, body)
-  }
+  })
   f.options.model.stream = async function* () {
     calls++
     yield { type: 'finish', reason: 'stop' }
@@ -4271,12 +4279,10 @@ test('overlapping guidance receipts preserve identities and bind to their prepar
 
 test('failed applied receipt persistence keeps admission truthful and prevents model dispatch', async () => {
   const f = runFixture()
-  const put = f.store.put
   let calls = 0
-  f.store.put = async (id, body) => {
+  interceptAppend(f.store, (body) => {
     if (body.startsWith('{"type":"input-applied"')) throw Error('applied receipt disk failure')
-    return put(id, body)
-  }
+  })
   f.options.model.stream = async function* () {
     calls++
     yield { type: 'finish', reason: 'stop' }

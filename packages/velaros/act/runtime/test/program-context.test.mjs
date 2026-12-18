@@ -434,10 +434,22 @@ test('INV-10 renewal resets duration without producer replay; archived reads do 
   assert.equal((await f.state()).leases.length, 0)
 })
 
+function requireObservationRepair(events) {
+  assert.equal(events.at(-1).status, 'failed')
+  assert(
+    events.some(
+      (event) =>
+        event.type === 'completion' &&
+        event.reason === 'CONTEXT_REQUIRED' &&
+        event.recovery === 'repair'
+    )
+  )
+}
+
 test('observation denies a write before prepare and gives the model a repairable error', async (t) => {
   const f = await fixture(t)
   await f.session.observe({ source: write })
-  success(await submit(f))
+  requireObservationRepair(await submit(f))
   assert.equal(f.world.prepares, 0)
   assert.equal(f.world.writes, 0)
   assert.match(
@@ -447,7 +459,7 @@ test('observation denies a write before prepare and gives the model a repairable
   await f.session.observe({ source: observe })
   success(await submit(f))
   assert.match(
-    f.frames[1].observation.text,
+    f.frames.at(-1).observation.text,
     platformHasDefaultConfinement ? /current/ : /SHELL_CONFINEMENT_UNAVAILABLE/
   )
   if (!platformHasDefaultConfinement) assert.equal(f.world.reads, 0)
@@ -458,24 +470,22 @@ test(
   nativeObservation,
   async (t) => {
     const f = await fixture(t)
-    ok(await f.session.execute({ source: write }))
+    ok(await f.session.execute({ source: write }, 12))
     const ref = (await f.state()).leases[0].ref
     await f.session.observe({
       source: `import {materials} from 'velaros:system';await materials.release({ref:${JSON.stringify(ref)}});`,
     })
-    success(await submit(f))
+    requireObservationRepair(await submit(f))
     assert.match(
       f.frames[0].observation.text,
       platformHasDefaultConfinement ? /不允许调用/ : /SHELL_CONFINEMENT_UNAVAILABLE/
     )
-    assert.equal((await f.state()).leases[0].expiresAfter, 2)
-    await f.session.observe({
-      source: `import {execute} from 'velaros:script';await execute({source:${JSON.stringify(write)}});`,
-    })
-    success(await submit(f))
-    assert.match(
-      f.frames.at(-1).observation.text,
-      platformHasDefaultConfinement ? /velaros:script|PERMISSION/ : /SHELL_CONFINEMENT_UNAVAILABLE/
+    assert.equal((await f.state()).leases[0].expiresAfter, 12)
+    await assert.rejects(
+      f.session.observe({
+        source: `import {execute} from 'velaros:script';await execute({source:${JSON.stringify(write)}});`,
+      }),
+      { code: 'OBSERVATION_CHECK' }
     )
     assert.equal(f.world.writes, 1)
   }
@@ -568,14 +578,14 @@ test(
   }
 )
 
-test('oversized observation and leased result carry truncation flags and a readable tail', async (t) => {
+test('oversized observation is refused while the execution lease preserves a readable tail', async (t) => {
   const f = await fixture(t)
   const source = "import {output} from 'velaros';output('x'.repeat(30000)+'THE_END');"
   await f.session.observe({ source })
   ok(await f.session.execute({ source }))
   success(await submit(f))
   const frame = f.frames[0]
-  if (platformHasDefaultConfinement) assert(frame.observation.truncated)
+  if (platformHasDefaultConfinement) assert.equal(frame.observation.failure.code, 'TOO_LARGE')
   else {
     assert.notEqual(frame.observation.truncated, true)
     assert.match(frame.observation.text, /SHELL_CONFINEMENT_UNAVAILABLE/)

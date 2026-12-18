@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { ExecutionObservabilityLimits } from '../../../dist/act/runtime/contract/constants.js'
 import {
   NativeObservationControlSchema,
-  NativeObservationSchema,
+  NativeObservationProgramSchema,
 } from '../../../dist/act/runtime/contract/surface.js'
 import { NativeTurnDecoder } from '../../../dist/act/runtime/impl/NativeTurnDecoder.js'
 import { ScriptTurnDecoder } from '../../../dist/act/runtime/impl/ScriptTurnDecoder.js'
@@ -679,6 +679,18 @@ test('a standalone blob rejection tells the model how to resubmit the full input
   assert.equal(decoder.finish().submission.executions[0].program.blobs.content, raw)
 })
 
+test('snapshot instructions follow the session provider list without losing refresh or history', () => {
+  for (const language of ['zh', 'en']) {
+    for (const rules of [nativeProtocolRules, protocolRules]) {
+      const options = { allowed: ['observe'] }
+      assert.match(rules(options, language, true), /snapshot:\{provider/)
+      assert.doesNotMatch(rules(options, language, false), /snapshot:\{provider/)
+      assert.match(rules(options, language, false), /refresh/)
+      assert.match(rules(options, language, false), /history/)
+    }
+  }
+})
+
 test('native observation examples are valid calls and respect scoped tool names', () => {
   const options = { allowed: ['observe', 'done'], names: { observe: 'watch', done: 'finish' } }
   const rules = nativeProtocolRules(options, 'zh')
@@ -745,6 +757,10 @@ test('actual requests carry only their selected transport syntax with scoped nam
           async *stream(request) {
             assert(support, 'The real runner support query must precede model dispatch')
             instructions.set(transport, request.instructions)
+            assert.doesNotMatch(
+              request.instructions,
+              /snapshotPlans|options\.snapshot\b|snapshot:\{provider/
+            )
             assert.match(request.instructions, /完整响应全部校验后才执行/)
             assert.match(request.instructions, /大段原文用 blobs/)
             assert.match(request.instructions, /禁止压成一行/)
@@ -756,7 +772,7 @@ test('actual requests carry only their selected transport syntax with scoped nam
               const tool = request.response.tools.find((item) => item.name === 'watch')
               assert.deepEqual(
                 tool.schema,
-                support.available ? NativeObservationSchema : NativeObservationControlSchema
+                support.available ? NativeObservationProgramSchema : NativeObservationControlSchema
               )
               if (support.available) assert.match(tool.description, /登记.*只读观察/)
               else {
@@ -946,4 +962,83 @@ test('non-blob previews keep blobName absent in both transports', () => {
     assert(events.some((event) => event.phase === 'start'))
     for (const event of events) assert.equal(Object.hasOwn(event, 'blobName'), false)
   }
+})
+
+test('native tool schemas have only reachable definitions and every nested reference resolves', () => {
+  for (const options of [{}, { observationPrograms: false }]) {
+    const decoder = new NativeTurnDecoder(options)
+    for (const { schema } of decoder.response.tools) {
+      const { definitions = {}, ...root } = schema
+      const seen = new Set()
+      function visit(value) {
+        if (!value || typeof value !== 'object') return
+        if (value.$ref) {
+          const key = value.$ref.split('/').at(-1)
+          assert.ok(Object.hasOwn(definitions, key))
+          if (seen.has(key)) return
+          seen.add(key)
+          visit(definitions[key])
+        }
+        Object.values(value).forEach(visit)
+      }
+      visit(root)
+      assert.deepEqual([...seen].sort(), Object.keys(definitions).sort())
+    }
+  }
+})
+
+test('work tree dependencies share ordered, acyclic validation across transports', () => {
+  const first = { title: 'Build', status: 'pending' }
+  const second = { title: 'Ship', status: 'pending', after: [1], waitFor: ['build'] }
+  for (const mode of ['native', 'text']) {
+    const check = (plan) => decode(mode, [{ kind: 'execute', options: { plan } }])
+    assert.doesNotThrow(() => check([first, second]))
+    for (const step of [
+      { after: [2] },
+      { after: [0] },
+      { after: [1, 1] },
+      { after: [1.1] },
+      { waitFor: [''] },
+      { status: 'done' },
+    ])
+      assert.throws(() => check([first, { ...second, ...step }]))
+  }
+})
+test('work tree recomputes readiness after recovery and keeps incomplete deliveries blocked', async () => {
+  const { projectWork } = await import('../../../dist/act/runtime/utils/work-tree.js')
+  const taskId = 't'
+  const plan = {
+    taskId,
+    steps: [
+      { title: 'Build', status: 'done', waitFor: ['b'] },
+      { title: 'Test', status: 'pending', after: [1], waitFor: ['a'] },
+    ],
+  }
+  const delivered = {
+    id: 'a',
+    parentTaskId: taskId,
+    status: 'completed',
+    result: { id: 'r' },
+    delivery: { status: 'completed' },
+  }
+  const jobs = [{ executionId: 'b', status: 'succeeded', resultRef: 'r' }]
+  const read = (job, child) => projectWork(structuredClone(plan), taskId, [job], [child])
+  assert.deepEqual(read(jobs[0], delivered), { ready: [2], blocked: {} })
+  assert.deepEqual(read({ ...jobs[0], status: 'unknown' }, delivered).blocked, {
+    1: ['review:b'],
+    2: [1],
+  })
+  assert.deepEqual(read(jobs[0], { ...delivered, pending: [{}] }).blocked, { 2: ['reply:a'] })
+  assert.deepEqual(read(jobs[0], { ...delivered, delivery: { status: 'partial' } }).blocked, {
+    2: ['review:a'],
+  })
+  assert.deepEqual(read(jobs[0], { ...delivered, parentTaskId: 'old' }).blocked, {
+    2: ['missing:a'],
+  })
+  assert.equal(projectWork(plan, 'next', jobs, [delivered]), undefined)
+  assert.deepEqual(projectWork(plan, taskId, [], [delivered], jobs), {
+    ready: [2],
+    blocked: {},
+    evidence: { b: 'r' },
+  })
 })

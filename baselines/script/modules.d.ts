@@ -7,9 +7,9 @@ declare module 'velaros:modules' {
    */
   export function list(input?: SystemModuleQuery): Promise<SystemModulePage>
 
-  /** 按关键词找模块：匹配模块名、简介与操作名。
+  /** 按 query 查操作。指定公开包 module 和精确方法名时优先返回参数指南 inputGuide。limit 默认 5、最多 20。
    */
-  export function search(input?: SystemModuleQuery): Promise<SystemModulePage>
+  export function search(input: SystemOperationQuery): Promise<SystemOperationPage>
 
   /** 读模块或指定导出的合同；exports 可同次读取多个导出及去重的依赖类型，系统方法用成员.方法。
    */
@@ -29,6 +29,19 @@ declare module 'velaros:modules' {
   /** 模块目录的一页；nextOffset 不是 null 就还有下一页。 */
   interface SystemModulePage {
     readonly items: readonly SystemModuleCard[]
+    readonly nextOffset: number | null
+  }
+
+  /** 按关键词找操作。query 必填，space 限定范围，offset 翻页，limit 默认 5、最多 20。 */
+  interface SystemOperationQuery extends SystemModuleQuery {
+    /** 限定公开导入名，例如 velaros:browser 或 velaros:system。 */
+    readonly module?: string
+    readonly query: string
+  }
+
+  /** 当前授权的操作命中页，精确名称优先。 */
+  interface SystemOperationPage {
+    readonly items: readonly SystemOperationMatch[]
     readonly nextOffset: number | null
   }
 
@@ -68,6 +81,18 @@ declare module 'velaros:modules' {
     readonly binding?: ModuleBinding
     readonly exports: readonly string[]
     readonly contentRevision: string
+  }
+
+  /** 直接使用 module 导入，operation 可传给 describe 的 exports。required 只列简单对象的顶层必填字段，复杂参数按合同读取。 */
+  interface SystemOperationMatch {
+    readonly module: string
+    readonly operation: string
+    readonly summary: string
+    readonly effects: 'none' | 'write'
+    readonly allowedModes?: readonly ('execute' | 'observe')[]
+    readonly required?: readonly string[]
+    /** 精确指定公开包与操作名时附带的参数说明，含组合约束，不展开专属回执类型。 */
+    readonly inputGuide?: string
   }
 
   /**

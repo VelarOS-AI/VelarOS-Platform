@@ -112,7 +112,8 @@ export function sliceModuleExports(
 /** 同一批操作文档共用语法树与导出索引；只保留本次生成的局部状态，不缓存授权。 */
 export function createModuleExportSlicer(
   declarations: string,
-  specifier: string
+  specifier: string,
+  inputGuide = false
 ): (names: readonly string[]) => ScriptModuleExportsSlice {
   const file = ts.createSourceFile(
     DeclarationFileName,
@@ -147,7 +148,13 @@ export function createModuleExportSlicer(
       for (const statement of byName.get(next) ?? []) {
         if (picked.has(statement)) continue
         picked.add(statement)
-        pending.push(...referencedTypeNames(statement))
+        // 参数指南保留原始签名，但不递归展开回执。入参与回执共用的类型仍由参数引用带入。
+        if (inputGuide && ts.isFunctionDeclaration(statement) && requested.includes(next)) {
+          for (const parameter of statement.parameters)
+            pending.push(...referencedTypeNames(parameter))
+          for (const parameter of statement.typeParameters ?? [])
+            pending.push(...referencedTypeNames(parameter))
+        } else pending.push(...referencedTypeNames(statement))
       }
     const text = body
       .filter((statement) => picked.has(statement))
@@ -417,7 +424,6 @@ const CapabilityArgumentCodes: ReadonlySet<number> = new Set([2554, 2555, 2556, 
 const MissingPropertyCodes: ReadonlySet<number> = new Set([2741, 2739, 2740])
 
 /** 签名附在诊断后面时最多给多长；完整声明模型可以另读。 */
-const UsageChars = 400
 
 /** 标准库声明文件跨次检查共用：只读、不随程序变化，反复解析只是浪费。 */
 const LibraryFiles = new Map<string, ts.SourceFile>()
@@ -596,7 +602,7 @@ function capabilityUsage(declaration: ts.SignatureDeclaration, checker: ts.TypeC
     return `${parameter.name.getText()}${parameter.questionToken ? '?' : ''}: ${shape}`
   })
   const usage = `${name}(${parameters.join(', ')})`
-  return `正确写法：${usage.length > UsageChars ? `${usage.slice(0, UsageChars)}…` : usage}`
+  return `正确写法：${usage.length > CodeSurfaceTuning.usageChars ? `${usage.slice(0, CodeSurfaceTuning.usageChars)}…` : usage}`
 }
 
 /** 追踪真实导入及不可重赋值的别名，避免把局部同名函数当成标准 output。 */

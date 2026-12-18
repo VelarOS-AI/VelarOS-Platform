@@ -65,8 +65,6 @@ export const ScriptProtocolLimits = Object.freeze({
   maxBlocks: 32,
   /** 后台脚本默认并发数。 */
   concurrency: 4,
-  /** 并行事件的合并窗口。只有宿主显式设置时才启用普通执行的定时返回。 */
-  yieldAfterMs: 30_000,
 })
 
 /** 可信观察探测的有限时限与身份长度。 */
@@ -215,16 +213,12 @@ export const TaskMaterialLimits = Object.freeze({
 
 /** 后台记忆整理使用独立、有限的运行预算。 */
 export const MemoryConsolidationLimits = Object.freeze({
-  /** 包含最终交付的模型轮数。 */
-  modelCalls: 6,
-  /** 一次整理总毫秒数。 */
-  timeoutMs: 90_000,
-  /** 累计材料字符数。 */
-  readChars: 40_000,
-  /** 每轮最多材料操作数。 */
-  calls: 8,
-  /** 每次最多更新主题数。 */
-  memories: 8,
-  /** 单轮输出 token 上限。 */
-  outputTokens: 8192,
+  /** 单次作业包含解析模型的总时限。 */
+  timeoutMs: 12_000,
+  /** 只核对完整短输入。 */
+  readChars: 4000,
+  /** 每个宿主最多保留的作业数。 */
+  pending: 16,
+  /** 输出仅允许提案或放弃。 */
+  outputTokens: 256,
 })

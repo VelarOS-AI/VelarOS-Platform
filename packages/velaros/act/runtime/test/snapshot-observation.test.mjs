@@ -700,7 +700,7 @@ test(
     assert.equal(f.runs.filter((item) => item.derive).length, 2)
     assert.equal(f.frames[1].observation.freshness.reason, 'snapshot-capture-failed')
     assert.equal(f.frames[1].observation.freshness.snapshot.readRequests, 1)
-    assert.equal(f.frames[1].observation.freshness.snapshot.materialBytes, 500000)
+    assert.equal(f.frames[1].observation.freshness.snapshot.materialBytes, 4096)
     assert.equal(f.frames[2].observation.freshness.status, 'collected')
   }
 )
@@ -860,7 +860,7 @@ test(
     assert.equal(f.runs.filter((item) => item.derive).length, 3)
     assert.deepEqual(
       f.frames.map((frame) => frame.observation.freshness.status),
-      ['collected', 'collected', 'collected', 'paused']
+      ['collected', 'collected', 'collected', 'paused', 'paused', 'paused']
     )
   }
 )

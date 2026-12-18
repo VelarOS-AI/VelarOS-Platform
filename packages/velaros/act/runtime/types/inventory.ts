@@ -81,7 +81,7 @@ export interface RuntimeCapabilityHint {
   readonly stage: WorkflowStage
   /** 与真实模块目录同源的用途。 */
   readonly summary: string
-  /** 真实操作名与简述。空简述表示正文按预算折叠，操作仍可调用。 */
+  /** 真实操作名与简述。空简述表示正文按预算折叠，操作仍可调用，可通过 modules.search 查用途。 */
   readonly operations: Readonly<Record<string, string>>
   /**
    * 照这个模块的真实导入方式生成的一行语句；预算不足时整列省略，声明仍可按 documentationPath 补查。
@@ -117,6 +117,8 @@ export interface RuntimeSkillHint {
 export interface RuntimeInventory {
   /** 当前已授权并可按需导入的能力。 */
   readonly capabilities: readonly RuntimeCapabilityHint[]
+  /** 可通过 modules 查询、未在稳定目录逐项列出的系统成员或专用诊断模块。 */
+  readonly onDemand?: readonly string[]
   /** 基础包、所选 Skill 和自管环境的已安装直接依赖。 */
   readonly packages: readonly RuntimePackageHint[]
   /** 当前 Node 环境选择的 Skill。 */

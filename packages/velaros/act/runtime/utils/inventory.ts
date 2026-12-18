@@ -88,6 +88,7 @@ export function inventoryForFrame(
       const { capabilities, branches } = input.workflow[stage]!
       const selected = routesForFrame(branches)
       const nodes = capabilities.flatMap(({ summary, operations, ...capability }) => {
+        if (!live && input.onDemand?.includes(capability.member ?? capability.module)) return []
         const entries = Object.entries(operations).flatMap(([operation, node]) => {
           const routes = routesForFrame(node.routes)
           if (live && !routes?.length) return []
@@ -291,7 +292,7 @@ export function platformWorkflow(
       })
     )
 
-  // 绑定项目时用预加载的会话脚本；未绑定项目时保留底层 execa / ripgrep 的原始用法。
+  // 绑定项目时只示范实际存在的宿主包；未绑定项目时保留底层 execa / ripgrep 的原始用法。
   if (node && (execute || observe)) {
     const available = (name: string) => packages.some((pkg) => pkg.name === name && !pkg.error)
     const commands = available('execa')
@@ -304,7 +305,7 @@ export function platformWorkflow(
     if (projectsBound) {
       if (execute) branches.push(branch('dev-setup', 'orient'))
       const example = search
-        ? 'p.files(glob) / await p.rg(String.raw`\\bTODO\\(`) → stdout. await p.searchAndRead({pattern,include:["*.ts"],context:3}) → files[].lines; p.search(pattern) → files[].lines. '
+        ? `import {execa} from '${execaImport}'; import {rgPath} from '${ripgrepImport}'; await execa(rgPath,['-n','-F','--','TODO(','.'],{stdin:'ignore',reject:false}); `
         : ''
       branches.push(branch('dev', 'investigate', undefined, example))
       if (commands && execute) branches.push(branch('dev-run', 'execute'))
@@ -366,38 +367,124 @@ export function capabilityHints(
 
 /** 按稳定清单和帧尾各自的预算收拢，宿主资源的变化不折叠稳定能力。 */
 export function boundedInventory(input: RuntimeInventory, maxChars: number): RuntimeInventory {
-  if (!input.totals.liveBranches) return fitInventory(input, maxChars)
+  // 能力发现仍能访问完整授权目录。显式定制的固定入口不折叠，宿主实时分支另在帧尾展示。
+  const branches = input.branches ?? []
+  const discover = input.capabilities.some(
+    (item) =>
+      item.module === SystemPackageSpecifier &&
+      item.member === 'modules' &&
+      Object.hasOwn(item.operations, 'describe') &&
+      Object.hasOwn(item.operations, 'list')
+  )
+  const deferred = discover
+    ? input.capabilities.filter(
+        ({ module, member }) =>
+          ((module === SystemPackageSpecifier &&
+            member &&
+            ['store', 'programs', 'environment', 'goal', 'executions'].includes(member)) ||
+            (!member && ['velaros:devtools', 'velaros:cdp'].includes(module))) &&
+          !branches.some(
+            (branch) =>
+              !branch.live &&
+              branch.use?.module === module &&
+              branch.use.member === member &&
+              !['platform/store', 'platform/package-environment'].includes(branch.id)
+          )
+      )
+    : []
+  const searchable =
+    discover &&
+    input.capabilities.some(
+      (item) =>
+        item.module === SystemPackageSpecifier &&
+        item.member === 'modules' &&
+        Object.hasOwn(item.operations, 'search')
+    )
+  // 用途较长的业务模块只常驻模块简介和方法名。固定选路保留操作说明，实时选路不能改变稳定前缀。
+  const pinned = input.capabilities
+    .filter((item) => !deferred.includes(item))
+    .map((item) => {
+      if (!searchable || item.member || !item.summary || item.summary === item.module) return item
+      const entries = Object.entries(item.operations)
+      if (
+        entries.reduce(
+          (chars, [, summary]) =>
+            chars + Math.min(summary.length, ActRuntimeTuning.inventorySummaryChars),
+          0
+        ) <= ActRuntimeTuning.inventoryOperationChars
+      )
+        return item
+      const routed = new Set(
+        branches
+          .filter(({ live, use }) => !live && use?.module === item.module && !use.member)
+          .map(({ use }) => use?.operation)
+      )
+      return {
+        ...item,
+        operations: Object.fromEntries(
+          entries.map(([name, summary]) => [name, routed.has(name) ? summary : ''])
+        ),
+      }
+    })
+  const fixed = {
+    ...input,
+    capabilities: pinned,
+    ...(deferred.length ? { onDemand: deferred.map((item) => item.member ?? item.module) } : {}),
+    branches:
+      input.branches &&
+      visibleWorkflow(
+        branches.filter((branch) => !branch.live),
+        pinned
+      ),
+  }
+  if (!input.totals.liveBranches) return fitInventory(fixed, maxChars)
   const { liveBranches, ...totals } = input.totals
   const stable = fitInventory(
     {
-      ...input,
-      branches: input.branches?.filter((branch) => !branch.live),
+      ...fixed,
       totals: { ...totals, branches: (totals.branches ?? 0) - liveBranches },
     },
     maxChars
   )
+  // 按需成员只补回宿主当前指向的操作，不把动态资源或它的调用说明带入稳定前缀。
+  const liveBranchesOnly = branches.filter((branch) => branch.live)
+  const capabilities = [...stable.capabilities]
+  for (const item of deferred) {
+    const operations = Object.fromEntries(
+      Object.entries(item.operations).filter(([operation]) =>
+        liveBranchesOnly.some(
+          ({ use }) =>
+            use?.module === item.module && use.member === item.member && use.operation === operation
+        )
+      )
+    )
+    if (Object.keys(operations).length) capabilities.push({ ...item, operations })
+  }
   const live = fitInventory(
     {
       capabilities: [],
       packages: [],
       skills: [],
       totals: input.totals,
-      branches: visibleWorkflow(
-        (input.branches ?? []).filter((branch) => branch.live),
-        stable.capabilities
-      ),
+      branches: visibleWorkflow(liveBranchesOnly, capabilities),
     },
     Math.floor(maxChars / 4),
     (candidate) =>
       JSON.stringify(
         inventoryForFrame(
-          presentInventory({ ...stable, totals: input.totals, branches: candidate.branches }),
+          presentInventory({
+            ...stable,
+            capabilities,
+            totals: input.totals,
+            branches: candidate.branches,
+          }),
           true
         )
       ).length
   )
   return {
     ...stable,
+    capabilities,
     totals: input.totals,
     branches: [...(stable.branches ?? []), ...(live.branches ?? [])],
   }

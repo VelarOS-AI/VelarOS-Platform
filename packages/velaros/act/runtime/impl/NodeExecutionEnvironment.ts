@@ -27,7 +27,9 @@ export interface NodeExecutionEnvironmentApi {
   readonly packageDirectory?: string
   /** 会话使用的不可变依赖环境。 */
   readonly runtime?: NodeCodeRunnerOptions['runtime']
+  /** 宿主注册的会话脚本及预加载策略。 */
   readonly scripts?: NodeCodeRunnerOptions['scripts']
+  /** 与项目隔离的持久会话脚本目录。 */
   readonly scriptWorkspace?: NodeCodeRunnerOptions['scriptWorkspace']
   /** 宿主在进程计时开始前审批。 */
   readonly authorize: NodeCodeRunnerOptions['authorize']

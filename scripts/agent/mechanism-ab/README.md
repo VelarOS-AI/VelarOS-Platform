@@ -6,15 +6,17 @@
 
 完整预检和实验运行需要提供 `/bin/sh` 的 POSIX 环境。
 
-先构建并复制 Runtime 及其依赖到独占目录，生成 `manifest.json` 的相对文件路径到 SHA-256 映射；Desktop `WorkspaceCompletionArtifacts` 单独编译为可导入的 ESM 文件。执行器、判分器和源清单必须在正式实验前冻结。凭据文件结构为 `{ "chat": { "apiKey": "…", "baseURL": "…" } }`，保留在公开证据目录之外。
+先构建并复制 Runtime 及其依赖到独占目录，生成 `manifest.json` 的相对文件路径到 SHA-256 映射。执行器、判分器和源清单必须在正式实验前冻结。凭据文件结构为 `{ "chat": { "apiKey": "…", "baseURL": "…" } }`，保留在公开证据目录之外。
 
 ```sh
 node --test scripts/agent/mechanism-ab/preflight.test.mjs
-node scripts/agent/mechanism-ab/run.mjs /absolute/frozen-runtime /absolute/artifacts.mjs /absolute/new-output /absolute/private-credentials.json development
-node scripts/agent/mechanism-ab/run.mjs /absolute/frozen-runtime /absolute/artifacts.mjs /absolute/new-output /absolute/private-credentials.json validation
+node scripts/agent/mechanism-ab/run.mjs /absolute/frozen-runtime /absolute/new-output /absolute/private-credentials.json development
+node scripts/agent/mechanism-ab/run.mjs /absolute/frozen-runtime /absolute/new-output /absolute/private-credentials.json validation
 ```
 
 `development` 使用可重复调试的夹具。`validation` 使用两项预先冻结的任务、两次重复和交错顺序。任务一旦曝光，重跑按诊断记录，不能再当作独立未见样本。
+
+在最后一个参数后追加 `history`，以相同脚本接口比较常规准备、显式延后和关闭维护三组。缺省保留原动作对照组。每阶段记录首段可见文本、完成事件和流关闭的墙钟耗时，未收到相应事件时留空。每阶段保存任务账本快照，同一任务跨阶段的计数会累计，汇总时按 taskId 取末次。供应商结算等待单独计时。
 
 ## 判读
 

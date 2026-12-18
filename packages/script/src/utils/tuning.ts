@@ -1,6 +1,8 @@
 /** 可调参数：不是对外承诺，改了不算改契约。对外承诺的上限在 `contract/constants.ts`。 */
 
 export const CodeSurfaceTuning = Object.freeze({
+  /** 用法提示的字符上限。 */
+  usageChars: 400,
   /** 进程已停后等待在途宿主调用的最长时间；逾期保留未决身份而不交接。 */
   handoffDrainMs: 5000,
   /** 单次输出来源证明最多访问多少节点；超过时保留运行时校验，不新增程序拒绝条件。 */

@@ -32,7 +32,10 @@ describe('normalizeOperationInput', () => {
   })
 
   test('wraps single array items and normalizes scalar shapes', () => {
-    const list = { type: 'object' as const, properties: { tags: { type: 'array' as const, items: { type: 'string' as const } } } }
+    const list = {
+      type: 'object' as const,
+      properties: { tags: { type: 'array' as const, items: { type: 'string' as const } } },
+    }
     expect(normalizeOperationInput(list, { tags: 'one' })).toEqual({ tags: ['one'] })
     expect(normalizeOperationInput({ type: 'number' }, '3.5')).toBe(3.5)
     expect(normalizeOperationInput({ type: 'boolean' }, 'true')).toBe(true)

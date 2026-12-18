@@ -31,7 +31,8 @@ export function nativeProgramToolInput(input: unknown, language?: 'en' | 'zh'): 
 /** 原生传输的固定用法：按工具名称与 JSON 参数描述，示例随当前许可裁剪。 */
 export function nativeProtocolRules(
   options: ScriptProtocolOptions,
-  promptLanguage?: 'en' | 'zh'
+  promptLanguage: 'en' | 'zh' | undefined,
+  snapshots: boolean
 ): string {
   const config = protocolConfig(options)
   const { allowed, defaultRetain } = config
@@ -40,9 +41,7 @@ export function nativeProtocolRules(
   const hasProgram = allowed.includes('execute') || observationPrograms
   return [
     prompt(promptLanguage, 'protocol.native.intro'),
-    allowed.includes('execute') || allowed.includes('observe')
-      ? prompt(promptLanguage, 'protocol.native.source')
-      : '',
+    hasProgram ? prompt(promptLanguage, 'protocol.native.source') : '',
     hasProgram ? prompt(promptLanguage, 'protocol.native.options') : '',
     hasProgram
       ? prompt(
@@ -109,41 +108,19 @@ export function nativeProtocolRules(
           })
         )
       : '',
+    observationPrograms && snapshots ? prompt(promptLanguage, 'protocol.native.snapshot') : '',
     allowed.includes('observe')
       ? prompt(
           promptLanguage,
           'protocol.native.observe-history',
           name('observe'),
-          JSON.stringify({ code: '', options: { history: { kind: 'list' } } }),
           ObservationLimits.defaultList,
           ObservationLimits.maxList,
-          JSON.stringify({
-            code: '',
-            options: {
-              history: {
-                kind: 'read',
-                snapshotId: prompt(promptLanguage, 'protocol.native.example-snapshot'),
-                pointer: '/result',
-                offset: 0,
-                limit: ObservationLimits.defaultReadChars,
-              },
-            },
-          }),
           ObservationLimits.defaultReadChars,
           ObservationLimits.maxReadChars
         )
       : '',
-    allowed.includes('blobs')
-      ? prompt(
-          promptLanguage,
-          'protocol.native.blobs',
-          name('blobs'),
-          JSON.stringify({
-            name: 'content',
-            text: prompt(promptLanguage, 'protocol.native.example-preserved'),
-          })
-        )
-      : '',
+    allowed.includes('blobs') ? prompt(promptLanguage, 'protocol.native.blobs', name('blobs')) : '',
     allowed.includes('blobs') && hasProgram
       ? prompt(
           promptLanguage,
@@ -152,17 +129,7 @@ export function nativeProtocolRules(
           allowed.includes('execute') ? name('execute') : name('observe')
         )
       : '',
-    allowed.includes('done')
-      ? prompt(
-          promptLanguage,
-          'protocol.native.done',
-          name('done'),
-          JSON.stringify({
-            message: prompt(promptLanguage, 'protocol.native.example-reply'),
-            completion: prompt(promptLanguage, 'protocol.native.example-completion'),
-          })
-        )
-      : '',
+    allowed.includes('done') ? prompt(promptLanguage, 'protocol.native.done', name('done')) : '',
   ]
     .filter(Boolean)
     .join('\n')

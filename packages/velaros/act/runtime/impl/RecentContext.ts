@@ -38,14 +38,16 @@ import { programFailure } from '../utils/program-context.js'
 import { prompt } from '../utils/prompts.generated.js'
 import {
   archivedJson,
+  boundedExcerpt,
   boundedSkeleton,
   extendLedger,
   frozenRepresentation,
   historyReference,
-  responseProse,
+  responseProseText,
   skeletonLine,
 } from '../utils/segment.js'
 import { ActRuntimeTuning } from '../utils/tuning.js'
+import type { AutomaticContextApi } from './AutomaticContext.js'
 
 /** 段内历史、封卷与卷目录；只投影已落盘的响应和回执，不重放脚本。 */
 export interface RecentContextApi {
@@ -90,7 +92,8 @@ export class RecentContext implements RecentContextApi {
     private readonly id: string,
     private readonly context: ContextRuntime,
     private readonly storage: ContextStorage,
-    private readonly promptLanguage?: 'en' | 'zh'
+    private readonly promptLanguage?: 'en' | 'zh',
+    private readonly automatic?: AutomaticContextApi
   ) {}
 
   private async snapshot(
@@ -555,6 +558,7 @@ export class RecentContext implements RecentContextApi {
         role,
         objectId,
         chars: content.length,
+        outputChars: rendered.outputChars,
         ...delivered,
       }
       if (completeContinuation) Object.assign(freshEntry, { continuation: continuationRecord!.ref })
@@ -629,6 +633,7 @@ export class RecentContext implements RecentContextApi {
     Optional<{
       content: string
       representation: 'full' | 'excerpt'
+      outputChars?: number
       outputFingerprint?: string
       fullMaterial?: string
     }>
@@ -674,6 +679,7 @@ export class RecentContext implements RecentContextApi {
         encoded,
       ].join('\n'),
       representation,
+      outputChars: encoded.length,
       outputFingerprint: scriptOutputs.hash([
         this.id,
         record.ref.id,
@@ -685,6 +691,31 @@ export class RecentContext implements RecentContextApi {
           ? current.materialCoverage.identity
           : undefined,
     }
+  }
+
+  /** 最近用户请求之前的 assistant 说明节选；只读已归档正文，不跨重置、不重放程序。 */
+  private async conclusionBefore(
+    before: number,
+    reset: number,
+    signal: AbortSignal
+  ): Promise<Optional<{ readonly record: ContextRecord; readonly text: string }>> {
+    if (before <= reset + 1) return undefined
+    const state = await this.snapshot([
+      { kind: 'assistant', after: reset, through: before - 1, last: ActRuntimeTuning.handoffItems },
+    ])
+    const boundary = Math.max(reset, this.reset(state))
+    const responses = (state?.records ?? []).filter(
+      (record) =>
+        record.kind === 'assistant' && record.sequence > boundary && record.sequence < before
+    )
+    for (const record of [...responses].reverse()) {
+      signal.throwIfAborted()
+      const raw = await this.storage.get(this.id, record.objectId)
+      if (isNull(raw)) continue
+      const text = responseProseText(raw)
+      if (text) return { record, text }
+    }
+    return undefined
   }
 
   public async handoff(signal: AbortSignal): Promise<SegmentHandoff> {
@@ -703,6 +734,22 @@ export class RecentContext implements RecentContextApi {
       ? JSON.parse((await this.storage.get(this.id, activeRecord.objectId))!)
       : undefined
     const entries: Array<SegmentHandoff['entries'][number]> = []
+    const latestUser = records.findLast((record) => record.kind === 'user')
+    const conclusion = latestUser
+      ? await this.conclusionBefore(latestUser.sequence, reset, signal)
+      : undefined
+    if (conclusion) {
+      const text = boundedExcerpt(conclusion.text, ActRuntimeTuning.handoffConclusionChars)
+      entries.push({
+        kind: 'conclusion',
+        ref: conclusion.record.ref,
+        text,
+        ...(text.length < conclusion.text.length
+          ? { truncated: true, totalChars: conclusion.text.length }
+          : {}),
+        status: 'model-interpretation',
+      })
+    }
     const goal = records.findLast(
       (record) =>
         record.kind === 'user' && state?.task?.goals.some((ref) => ref.id === record.ref.id)
@@ -717,11 +764,50 @@ export class RecentContext implements RecentContextApi {
         text: skeletonLine(input.text.split('\n')[0] ?? ''),
       })
     }
-    if (goal && state?.task?.capsule.nextObjective)
+    // 任务摘要和计划属于模型解释；授权重置后不携带旧任务元数据。
+    const task =
+      goal && state?.task && (state.task.startedSequence ?? 0) >= reset ? state.task : undefined
+    if (task?.capsule?.nextObjective)
       entries.push({
         kind: 'plan',
-        text: skeletonLine(state.task.capsule.nextObjective),
-        sources: [goal.ref],
+        text: skeletonLine(task.capsule.nextObjective),
+        sources: [goal!.ref],
+        status: 'model-interpretation',
+      })
+    for (const step of (isArray(task?.plan?.steps) ? task.plan.steps : []).slice(-limit)) {
+      if (!isPlainObject(step) || !isString(step.title) || !step.title.trim()) continue
+      entries.push({
+        kind: 'plan',
+        text: skeletonLine(step.title.trim()),
+        status: `model-interpretation:${isString(step.status) ? step.status : 'unknown'}`,
+      })
+    }
+    // 分类别轮流选取，避免决策挤掉全部假设和未解问题。
+    const facts = [
+      ['decision', task?.capsule?.decisions],
+      ['hypothesis', task?.capsule?.hypotheses],
+      ['openQuestion', task?.capsule?.openQuestions],
+    ] as const
+    const groups = facts.map(([category, values]) => ({
+      category,
+      items: (isArray(values) ? values : [])
+        .filter(isString)
+        .map((text) => text.trim())
+        .filter(Boolean)
+        .reverse(),
+    }))
+    const ordered = Array.from({ length: limit }, (_, index) =>
+      groups.flatMap(({ category, items }) =>
+        items[index] ? [{ category, text: items[index] }] : []
+      )
+    )
+      .flat()
+      .slice(0, limit)
+    for (const fact of ordered)
+      entries.push({
+        kind: 'fact',
+        category: fact.category,
+        text: boundedExcerpt(fact.text, ActRuntimeTuning.handoffFactChars),
         status: 'model-interpretation',
       })
     const questions =
@@ -735,7 +821,10 @@ export class RecentContext implements RecentContextApi {
         sources: item.sources.slice(0, limit),
         status: 'model-interpretation',
       })
-    let omitted = Math.max(0, questions.length - limit)
+    let omitted =
+      Math.max(0, questions.length - limit) +
+      groups.reduce((n, g) => n + g.items.length, 0) -
+      ordered.length
     for (const record of records
       .filter((item) => item.title === 'context:active-transition')
       .reverse()) {
@@ -767,7 +856,7 @@ export class RecentContext implements RecentContextApi {
           status: `execution-failed:${failure.code ?? 'unknown'}`,
         })
       const executionId = record.title.slice(7, -7)
-      for (const effect of (state?.task?.mandatory ?? [])
+      for (const effect of (task?.mandatory ?? [])
         .filter((item) => item.executionId === executionId && item.effect !== 'none')
         .slice(0, limit))
         entries.push({
@@ -806,6 +895,12 @@ export class RecentContext implements RecentContextApi {
     signal.throwIfAborted()
     // 只取骨架用得到的记录；任务元数据（写效果回执）随同一读快照返回
     const state = await this.snapshot([
+      ...(this.automatic?.apply
+        ? [
+            { title: 'context-maintenance:prepared', latest: true },
+            { title: 'context:segment', latest: true },
+          ]
+        : []),
       { kind: 'user', after: from, through },
       { kind: 'assistant', after: from, through },
       { kind: 'audit', title: 'model-tool-exchange', after: from },
@@ -817,9 +912,72 @@ export class RecentContext implements RecentContextApi {
     const start = Math.max(from, this.reset(state))
     if (!Number.isSafeInteger(through) || through <= start)
       throw new AppError('VALIDATION', '封卷区间为空')
-    const volume = await this.skeleton(state, start, through, signal)
+    // 增量候选仅在封段时合并到不可变历史。冲突时不把旧建议嫁接到新版本。
+    this.automatic?.cancel('seal')
+    let historyRejection: ContextVolume['historyRejection']
+    const prepared = await this.automatic?.candidate(
+      state,
+      start,
+      through,
+      this.reset(state),
+      (entry) => {
+        historyRejection = entry
+      }
+    )
+    const covered = new Set(prepared?.narrative.evidence.map((ref) => ref.id))
+    const available =
+      ActRuntimeTuning.volumeSkeletonChars - (prepared ? JSON.stringify(prepared).length : 0)
+    const { volume, concise } = await this.skeleton(
+      state,
+      start,
+      through,
+      signal,
+      covered,
+      available
+    )
+    if (prepared && concise.length <= available) {
+      const body = JSON.stringify({ ...volume, skeleton: concise, prepared })
+      const ref = await createContextReference(this.storage, this.id)
+      const objectId = await this.storage.put(this.id, body)
+      const { records: _records, ...metadata } = state
+      signal.throwIfAborted()
+      if (
+        await this.storage.compareAndSwapMetadata(
+          this.id,
+          state.version,
+          { ...metadata, version: state.version + 1 },
+          [
+            {
+              ref,
+              kind: 'checkpoint',
+              title: 'context:volume',
+              objectId,
+              chars: body.length,
+              sources: prepared.narrative.evidence,
+              createdAt: new Date().toISOString(),
+            },
+          ]
+        )
+      ) {
+        await this.merge(signal)
+        return ref
+      }
+      if ((await this.currentBoundary(signal)) !== this.reset(state))
+        throw new AppError('STALE_VIEW', '历史授权已变化')
+    }
+    const activityId = prepared?.activities?.at(-1)
+    if (activityId)
+      historyRejection = {
+        activityId,
+        reason: concise.length > available ? 'no-space' : 'conflict',
+      }
     const sealed = await this.context.append(
-      { kind: 'checkpoint', title: 'context:volume', body: JSON.stringify(volume), sources: [] },
+      {
+        kind: 'checkpoint',
+        title: 'context:volume',
+        body: JSON.stringify({ ...volume, historyRejection }),
+        sources: [],
+      },
       signal
     )
     await this.merge(signal)
@@ -864,8 +1022,10 @@ export class RecentContext implements RecentContextApi {
     state: ContextState,
     from: number,
     through: number,
-    signal: AbortSignal
-  ): Promise<ContextVolume> {
+    signal: AbortSignal,
+    covered: ReadonlySet<string>,
+    available: number
+  ): Promise<{ volume: ContextVolume; concise: string }> {
     const exchanges = await this.exchanges(state.records, from, signal)
     const records = state.records.filter(
       (record) =>
@@ -874,6 +1034,7 @@ export class RecentContext implements RecentContextApi {
         !exchanges.dynamic.has(record.ref.id)
     )
     const lines: string[] = []
+    const redundant = new Set<number>()
     const notes = new Map<string, string>()
     const executions = new Set<string>()
     let turns = 0
@@ -897,7 +1058,10 @@ export class RecentContext implements RecentContextApi {
         )
       } else if (record.kind === 'assistant') {
         turns++
-        const prose = responseProse((await this.storage.get(this.id, record.objectId)) ?? '')
+        if (covered.has(record.ref.id)) redundant.add(lines.length)
+        const prose = responseProseText(
+          (await this.storage.get(this.id, record.objectId)) ?? ''
+        )?.split('\n')[0]
         lines.push(
           prompt(
             this.promptLanguage,
@@ -916,6 +1080,7 @@ export class RecentContext implements RecentContextApi {
         executions.add(record.title.slice(7, -7))
         const failure = programFailure(body)
         if (failure) failures++
+        else if (covered.has(record.ref.id)) redundant.add(lines.length)
         const keys = isArray(body.output?.blocks)
           ? body.output.blocks
               .map((block) => (block as { key?: unknown }).key)
@@ -963,16 +1128,25 @@ export class RecentContext implements RecentContextApi {
         prompt(this.promptLanguage, 'context.history.notes', [...notes.values()].join(', '))
       )
     return {
-      level: 1,
-      from,
-      through,
-      turns,
-      results,
-      failures,
-      effects: effects.length,
-      notes: [...notes.values()].slice(-ActRuntimeTuning.volumeNotes),
-      inputs,
-      skeleton: boundedSkeleton(lines, this.promptLanguage),
+      concise: covered.size
+        ? boundedSkeleton(
+            lines.filter((_, i) => !redundant.has(i)),
+            this.promptLanguage,
+            available
+          )
+        : '',
+      volume: {
+        level: 1,
+        from,
+        through,
+        turns,
+        results,
+        failures,
+        effects: effects.length,
+        notes: [...notes.values()].slice(-ActRuntimeTuning.volumeNotes),
+        inputs,
+        skeleton: boundedSkeleton(lines, this.promptLanguage),
+      },
     }
   }
 

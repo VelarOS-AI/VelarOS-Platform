@@ -47,7 +47,7 @@ async function fixture(t, transport, onRequest, config = {}, extra = {}) {
     node,
     storage,
 
-    protocol: { transport, ...(config === null ? {} : { yieldAfterMs: 40, ...config }) },
+    protocol: { transport, ...config },
     context: { maintenance: false },
     ...extra,
     model: {
@@ -500,11 +500,12 @@ for (const transport of ['tools', 'text']) {
   test(`${transport}: steering wakes passive wait while preserving the real background process`, async (t) => {
     let executionId
     const f = await fixture(t, transport, async (f) => {
-      if (f.requests.length === 1) return [{ code: held.replace("console.log('started');", '') }]
+      if (f.requests.length === 1)
+        return [{ code: held.replace("console.log('started');", ''), options: { async: true } }]
       if (f.requests.length === 2) {
         const [job] = f.frames.at(-1).jobs
         executionId = job.executionId
-        assert.equal(job.status, 'running')
+        assert(['queued', 'running'].includes(job.status))
         await until(async () => {
           try {
             return (await readFile(join(f.root, 'started'), 'utf8')) === 'yes'
@@ -548,17 +549,17 @@ for (const transport of ['tools', 'text']) {
   test(`${transport}: one retryable model failure preserves the already-running execution`, async (t) => {
     let executionId
     const f = await fixture(t, transport, async (f) => {
-      if (f.requests.length === 1) return [{ code: held }]
+      if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
       if (f.requests.length === 2) {
         const [job] = f.frames.at(-1).jobs
-        assert.equal(job.status, 'running')
+        assert(['queued', 'running'].includes(job.status))
         executionId = job.executionId
         return { type: 'error', code: 'provider', message: 'server_error', retryAfterMs: 0 }
       }
       if (f.requests.length === 3) {
         const [job] = f.frames.at(-1).jobs
         assert.equal(job.executionId, executionId)
-        assert.equal(job.status, 'running')
+        assert(['queued', 'running'].includes(job.status))
         await writeFile(join(f.root, 'release'), 'go')
         for (let attempt = 0; attempt < 200; attempt++) {
           if ((await f.programs.state()).jobs.every((job) => job.status === 'succeeded')) return
@@ -632,7 +633,7 @@ for (const transport of ['tools', 'text']) {
       assert.equal(launches, 1)
     })
 
-  test(`${transport}: explicitly configured bounded execution returns all queued identities before dependency completion`, async (t) => {
+  test(`${transport}: steering an ordinary batch returns all queued identities before dependency completion`, async (t) => {
     const f = await fixture(t, transport, async (f) => {
       if (f.requests.length === 1) return [{ code: held }, { code: dependent }]
       if (f.requests.length === 2) {
@@ -652,7 +653,11 @@ for (const transport of ['tools', 'text']) {
         await writeFile(join(f.root, 'release'), 'go')
       }
     })
-    await f.collect()
+    const running = f.collect()
+    await waitFile(f.root, 'started')
+    assert.equal(f.requests.length, 1)
+    await f.session.steer('Inspect the queued work now.')
+    await running
     assert.equal(await readFile(join(f.root, 'second'), 'utf8'), 'yes')
     assert((await f.programs.state()).jobs.every((j) => j.status === 'succeeded'))
     const settled = await f.session.trace(f.events.find((event) => event.type === 'turn').turnId)
@@ -721,18 +726,21 @@ test('mixed background work overlaps while dependent ordinary programs remain or
   assert.equal(await readFile(join(f.root, 'first'), 'utf8'), 'yes')
 })
 
-test('cancellation after a bounded return settles queued dependencies without starting them', async (t) => {
+test('cancellation after steering settles queued dependencies without starting them', async (t) => {
   const f = await fixture(t, 'tools', async (f) => {
     if (f.requests.length === 1) return [{ code: held }, { code: dependent }]
     f.controller.abort()
   })
-  await f.collect()
+  const running = f.collect()
+  await waitFile(f.root, 'started')
+  await f.session.steer('Cancel these programs.')
+  await running
   assert(f.events.some((e) => e.type === 'state' && e.status === 'cancelled'))
   await assert.rejects(readFile(join(f.root, 'second')), { code: 'ENOENT' })
   assert((await f.programs.state()).jobs.every((j) => terminal.includes(j.status)))
 })
 
-test('direct host execution waits for completion despite a shorter model return window', async (t) => {
+test('direct host execution waits for completion without invoking the model', async (t) => {
   const f = await fixture(t, 'tools', async () => {
     throw Error('unexpected model request')
   })
@@ -771,6 +779,7 @@ test('running stdout/stderr has stable bounded cursors and survives terminal set
     if (f.requests.length === 1)
       return [
         {
+          options: { async: true },
           code: held.replace(
             "console.log('started');",
             "process.stdout.write('x'.repeat(40000)); console.error('diagnostic-only');"
@@ -893,7 +902,10 @@ test('host can stop a queued job while the execution slots are occupied', async 
     },
     { concurrency: 1 }
   )
-  await f.collect()
+  const running = f.collect()
+  await waitFile(f.root, 'started')
+  await f.session.steer('Stop the queued job.')
+  await running
   assert.equal(
     (await f.session.executions.read({ executionId: queued }, new AbortController().signal)).status,
     'cancelled'
@@ -909,7 +921,7 @@ for (const transport of ['text', 'tools'])
       t,
       transport,
       async (f) => {
-        if (f.requests.length === 1) return [{ code: held }]
+        if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
         if (f.requests.length === 2) {
           target = f.frames.at(-1).jobs[0].executionId
           await until(async () => {
@@ -1065,7 +1077,12 @@ test('stopping an execution does not wait behind the write lock held by its in-f
     'tools',
     async (f) => {
       if (f.requests.length === 1)
-        return [{ code: "import {hold} from 'test:slow-write'; await hold(null);" }]
+        return [
+          {
+            code: "import {hold} from 'test:slow-write'; await hold(null);",
+            options: { async: true },
+          },
+        ]
       if (f.requests.length === 2) {
         target = f.frames.at(-1).jobs[0].executionId
         await until(() => entered)
@@ -1092,7 +1109,7 @@ test('a stalled control call has a wall deadline even while the Node capability 
     t,
     'tools',
     async (f) => {
-      if (f.requests.length === 1) return [{ code: held }]
+      if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
       if (f.requests.length === 2) {
         const target = f.frames.at(-1).jobs[0].executionId
         originalRead = f.session.executions.read
@@ -1456,6 +1473,7 @@ for (const transport of ['tools', 'text'])
         if (f.requests.length === 1)
           return [
             {
+              options: { async: true },
               code: held
                 .replace("console.log('started');", '')
                 .replace(
@@ -1569,3 +1587,37 @@ test('output persistence errors still report failure', async (t) => {
   assert.deepEqual(failures, [failure])
   await assert.rejects(progress.close(), (error) => error === failure)
 })
+
+for (const transport of ['tools', 'text']) {
+  test(`${transport}: the last background job and its batch receipt resume the parent only once`, async (t) => {
+    const gate = Promise.withResolvers()
+    let saving = false
+    const finish = ProgramContext.prototype.finish
+    t.mock.method(ProgramContext.prototype, 'finish', async function (...args) {
+      saving = true
+      await gate.promise
+      return finish.apply(this, args)
+    })
+    const f = await fixture(t, transport, async (f) => {
+      if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+      if (f.requests.length === 2) return { type: 'text', text: 'Waiting for this job.' }
+      assert.equal(f.requests.length, 3)
+      assert.equal(f.frames.at(-1).jobs[0].status, 'succeeded')
+      assert.ok(f.frames.at(-1).jobs[0].resultRef)
+    })
+    const running = f.collect()
+    try {
+      await waitFile(f.root, 'started')
+      await until(() => f.events.some((e) => e.type === 'state' && e.status === 'waiting'))
+      await writeFile(join(f.root, 'release'), 'go')
+      await until(() => saving)
+      await pause(80)
+      assert.equal(f.requests.length, 2)
+    } finally {
+      gate.resolve()
+      await running
+    }
+    assert.equal(f.requests.length, 3)
+    assert.equal(f.events.at(-1).status, 'completed')
+  })
+}

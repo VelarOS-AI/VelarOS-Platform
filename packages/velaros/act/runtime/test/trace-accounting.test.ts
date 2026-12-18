@@ -8,12 +8,9 @@ import type {
 } from '@velaros-ai/context'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
+import { createProgramAccounting } from '../impl/ProgramAccountingLedger.js'
 import { RuntimeTrace } from '../impl/RuntimeTrace.js'
-import {
-  modelAccounting,
-  ProgramAccountingLedger,
-  programAccounting,
-} from '../utils/trace-accounting.js'
+import { modelAccounting, programAccounting } from '../utils/trace-accounting.js'
 import { ActRuntimeTuning } from '../utils/tuning.js'
 
 test('request accounting retains rejected measured zero and never fills unknown cache fields', () => {
@@ -407,7 +404,7 @@ function accountingTurn(
 }
 
 test('paged accounting merges a run before scoring instead of adding pages', () => {
-  const ledger = new ProgramAccountingLedger()
+  const ledger = createProgramAccounting()
   // 第一页：初稿语法错误，卡片已可见。
   ledger.add([accountingTurn('turn-1', [{ id: 'e1' }])])
   // 第二页：同一运行的局部修复轮，初稿被替代。
@@ -428,7 +425,7 @@ test('paged accounting merges a run before scoring instead of adding pages', () 
 })
 
 test('paged accounting ignores a repeated read of the same turn', () => {
-  const ledger = new ProgramAccountingLedger()
+  const ledger = createProgramAccounting()
   const turn = accountingTurn('turn-1', [{ id: 'e1' }])
   ledger.add([turn])
   ledger.add([turn])

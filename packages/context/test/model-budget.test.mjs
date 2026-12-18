@@ -215,3 +215,16 @@ test('unsafe usage totals and corrupt persisted counters never reduce the budget
   })
   await assert.rejects(f.view.inspect(), { code: 'TASK_STATE' })
 })
+
+test('optional reservations protect the next foreground call in the authoritative task ledger', async (t) => {
+  const f = await fixture(t, { modelCalls: 3 })
+  await f.reserve('worker', 25, 'context')
+  const reserve = (id, tokens, margin) =>
+    f.view.reserveModel('context', tokens, { ...f.identity(id), reserveForMain: margin })
+  await assert.rejects(reserve('over', 26, 50), { code: 'MODEL_BUDGET' })
+  await assert.rejects(reserve('invalid', 10, -1), { code: 'MODEL_BUDGET' })
+  await reserve('allowed', 25, 50)
+  await assert.rejects(reserve('extra', 1, 0), { code: 'MODEL_BUDGET' })
+  await f.reserve('foreground', 50)
+  assert.equal((await f.view.inspect()).usage.budgetTokens, 100)
+})

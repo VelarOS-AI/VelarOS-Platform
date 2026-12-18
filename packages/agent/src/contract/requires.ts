@@ -68,6 +68,20 @@ export interface ActExecutionPort {
 }
 /** 上下文策略独立于协议解码和执行调度。 */
 export interface ActContextPort {
+  /** 接纳非终态业务轮后仅通知宿主，后台任务不占用业务轮，也不要求工作模型整理。 */
+  prepareHistory?(
+    status: NonNullable<ModelTurnRequest['contextStatus']>,
+    segment: ActFrameSegment,
+    signal: AbortSignal,
+    /** 已接纳的同段缓存样本，以及按当前增长到热前缀复核前的完整轮数。只供宿主调度。 */
+    forecast: {
+      readonly cacheRatio?: number
+      readonly cacheSamples: number
+      readonly safeTurns: number
+    }
+  ): void
+  /** 自动维护启用后，容量处置归宿主；仍保留真实证据缺口。 */
+  readonly managesHistory?: boolean
   /** 原生观察往返只在动态区交付；由会话 owner 持有并按响应接纳水位消费。 */
   stageDynamicExchange?(ref: ContextRef, signal: AbortSignal): Promise<void>
   /** 专项原生工具的最终产物已受理；成功执行后可进入普通完成核查。缺省仍由模型声明完成。 */

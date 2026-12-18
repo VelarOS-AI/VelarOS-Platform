@@ -100,6 +100,7 @@ test('storage-only control restores real Runtime notes and goals without executa
   })
   f.own(() => lease.close())
   assert.equal(lease.id, 'saved')
+  assert.equal((await lease.taskLedger())?.taskId, before.task?.id)
   assert.equal('submit' in lease, false)
   assert.equal('execute' in lease, false)
   const first = await lease.listNotes({ limit: 1 })

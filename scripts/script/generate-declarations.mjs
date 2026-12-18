@@ -46,6 +46,14 @@ const {
   out: OutputOption,
 } = readOptions(process.argv.slice(2))
 const IsPartial = RequestedModules.length > 0
+const NativeToolInputs = [
+  'NativeExecution',
+  'NativeObservation',
+  'NativeObservationProgram',
+  'NativeObservationControl',
+  'NativeBlob',
+  'NativeDone',
+]
 const NativeSurfacePath = resolve(RepoRoot, 'packages/velaros/act/runtime/contract/surface.ts')
 const AllSurfaces = [...CodeSurfaces, ...StandardSurfaces]
 const knownModules = new Set([...AllSurfaces.map((surface) => surface.namespace), 'native-tools'])
@@ -324,7 +332,7 @@ function surfaceOwnership(state) {
     }
     if (
       state.path === NativeSurfacePath &&
-      /^Native(?:Execution|Observation|ObservationControl|Blob|Done)Schema$/u.test(constant)
+      NativeToolInputs.some((name) => `${name}Schema` === constant)
     ) {
       if (
         !ts.isAsExpression(declaration.initializer) ||
@@ -1402,15 +1410,19 @@ const nativeSurfaceBlocks = new Map()
 // 执行入口是传输合同，单独从类型生成；不将它注册成可 import 的应用能力。
 if (!OutputOption && IncludeNative) {
   const path = resolve(RepoRoot, 'packages/velaros/act/runtime/types/native-tools.ts')
-  const program = createSourceProgram([path], { target: ts.ScriptTarget.ESNext, strict: true })
+  const program = createSourceProgram([path], {
+    target: ts.ScriptTarget.ESNext,
+    strict: true,
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    paths: { '@velaros-ai/context': [resolve(RepoRoot, 'packages/context/src/index.ts')] },
+  })
+  // 跨包类型解析失败不能让工具参数无声退化为任意值。
+  const diagnostics = program.getSemanticDiagnostics(program.getSourceFile(path))
+  if (diagnostics.length)
+    throw new Error(ts.flattenDiagnosticMessageText(diagnostics[0].messageText, '\n'))
   const checker = program.getTypeChecker()
-  const declarations = [
-    'NativeExecution',
-    'NativeObservation',
-    'NativeObservationControl',
-    'NativeBlob',
-    'NativeDone',
-  ].map((name) => {
+  const declarations = NativeToolInputs.map((name) => {
     const declaration = program
       .getSourceFile(path)
       .statements.find(
@@ -1437,7 +1449,26 @@ if (!OutputOption && IncludeNative) {
           },
         }
       : schema
-    return `/** ${name} 的正式入参合同。 */\nexport const ${name}Schema = ${JSON.stringify(nativeSchema)} as const\n`
+    // 根和 options 已展开，只发布仍被引用的定义。先标记再递归，允许共享和循环引用。
+    const { definitions, ...root } = nativeSchema
+    const reachable = new Set()
+    const visit = (node) => {
+      if (!node || typeof node !== 'object') return
+      if (typeof node.$ref === 'string' && node.$ref.startsWith('#/definitions/')) {
+        const key = node.$ref.slice('#/definitions/'.length)
+        if (reachable.has(key)) return
+        if (!Object.hasOwn(definitions, key)) throw new Error(`Missing ${name} definition: ${key}`)
+        reachable.add(key)
+        visit(definitions[key])
+      }
+      for (const child of Object.values(node)) visit(child)
+    }
+    visit(root)
+    if (reachable.size)
+      root.definitions = Object.fromEntries(
+        Object.entries(definitions).filter(([key]) => reachable.has(key))
+      )
+    return `/** ${name} 的正式入参合同。 */\nexport const ${name}Schema = ${JSON.stringify(root)} as const\n`
   })
   nativeSurfaceBlocks.set(NativeSurfacePath, [declarations.join('\n').trimEnd()])
 }

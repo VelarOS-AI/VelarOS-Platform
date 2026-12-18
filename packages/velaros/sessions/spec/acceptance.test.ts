@@ -175,7 +175,8 @@ const peers=await list();
 const results=await Promise.all(peers.filter(peer=>!peer.self).map(peer=>ask({to:peer.id,task:'核验'})));
 const told=await tell({to:'browser-1',message:'继续'});
 let refused;
-try { await ask({to:'browser-1',task:'核验',workspace:'browser'}); } catch(error) {refused=error.code;}
+const invalid=JSON.parse('{"to":"browser-1","task":"核验","workspace":"browser"}');
+try { await ask(invalid); } catch(error) {refused=error.code;}
 export default {sessions:results.map(result=>result.session),told,refused};`
     )
     expect(result.failed).toBeUndefined()
@@ -199,8 +200,8 @@ export default {sessions:results.map(result=>result.session),told,refused};`
     const operations = VelarSessionsModule.operations
     expect([operations.list.effects, operations.ask.effects, operations.tell.effects]).toEqual([
       'none',
-      'none',
-      'none',
+      'write',
+      'write',
     ])
     expect(operations.list.hasInput).toBe(false)
     expect('allowedModes' in operations.list).toBe(false)

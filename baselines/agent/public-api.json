@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageName": "@velaros-ai/agent",
-  "acceptedPackageVersion": "11.0.0",
+  "acceptedPackageVersion": "12.0.0",
   "entries": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -9,8 +9,8 @@
       "symbols": [
         "ActAnswer\ttype\t8b9caf74f5ea3e22bc179d99305f3d8e5713e48ee6cf06b186e33b2b214da8b1",
         "ActChildSession\ttype\td87f890645f88721c1e73eb05f2511f21cad0d58b5877054a4d6e91035bb901d",
-        "ActContextPolicy\ttype\ta01ed919bb16efb5de1267d8bfb98e286272c2074302cf0946aa1ae2ce3a8c5a",
-        "ActContextPort\ttype\t24b3fcf179f59157b15dab484501efd6f5bc35dc0d1fffd1d4c6d45e6c6179eb",
+        "ActContextPolicy\ttype\t7a46a4726abb7c1fbf81db0da1e5a9db95db98653429423a46f70dded1649798",
+        "ActContextPort\ttype\t19f43af7f054f11a9b9d3a05a53d1b550dc85028d83c656f0aa5b4a2270dd93d",
         "ActDecodedTurn\ttype\t727c814781665a01d4d4112b7f2ae0d890966b74e0c6c04b9053df422adfbe1f",
         "ActEvent\ttype\tdedef3fb4e136d1bc43837336fe4aa109473be8c2f1f89b39115b4ca9042a46d",
         "ActExecutionPort\ttype\tb31b6d120d902f075188272f0d2564db4836c4897b7cc2bdfbdb4636a43273fe",
@@ -46,7 +46,7 @@
       "import": "./dist/contracts.js",
       "symbols": [
         "ActAnswer\ttype\t8b9caf74f5ea3e22bc179d99305f3d8e5713e48ee6cf06b186e33b2b214da8b1",
-        "ActContextPolicy\ttype\ta01ed919bb16efb5de1267d8bfb98e286272c2074302cf0946aa1ae2ce3a8c5a",
+        "ActContextPolicy\ttype\t7a46a4726abb7c1fbf81db0da1e5a9db95db98653429423a46f70dded1649798",
         "ActDecodedTurn\ttype\t727c814781665a01d4d4112b7f2ae0d890966b74e0c6c04b9053df422adfbe1f",
         "ActEvent\ttype\tdedef3fb4e136d1bc43837336fe4aa109473be8c2f1f89b39115b4ca9042a46d",
         "ActFrameSegment\ttype\t515aaed0596d1f20c73f129dc87cf8c322dcc8e38dc75b798f5a2cba50a0fb5f",

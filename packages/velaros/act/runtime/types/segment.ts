@@ -1,3 +1,4 @@
+import type { ActContextPort } from '@velaros-ai/agent'
 import type { ContextFeedback, ContextRef } from '@velaros-ai/context'
 import type { ModelHistoryMessage } from '@velaros-ai/kernel'
 import type { ScriptOutputFormat, ScriptOutputProjection } from '@velaros-ai/script'
@@ -5,12 +6,21 @@ import type { ScriptOutputFormat, ScriptOutputProjection } from '@velaros-ai/scr
 import type { VolumeNarrative } from '../../system/types/history.js'
 import type { ActiveContextItem } from '../../system/types/maintenance.js'
 
+import type { HistoryRejection } from './trace.js'
+
+/** 后台整理只消费 Agent 在接纳边界提供的预测。 */
+export type HistoryForecast = Parameters<NonNullable<ActContextPort['prepareHistory']>>[3]
+/** 将候选拒绝原因随封段结果持久化。 */
+export type HistoryDeclined = (entry: NonNullable<ContextVolume['historyRejection']>) => void
+
 /** 段内一条冻结的历史：第一次随已接受的帧送达时实际发送的正文，同一段后续帧逐字复用。 */
 export interface SegmentEntry {
   /** 原始记录的引用 id。 */
   readonly ref: string
   readonly sequence: number
   readonly role: 'user' | 'assistant'
+  /** 冻结的执行输出后缀长度，只在宿主侧配合指纹定位。 */
+  readonly outputChars?: number
   /** 冻结正文所在的存储对象。 */
   readonly objectId: string
   readonly chars: number
@@ -133,6 +143,13 @@ export interface ContextVolume {
   readonly inputs: number
   /** 逐轮一行的规则骨架；合并卷为空。 */
   readonly skeleton: string
+  /** 仅在规则封段时归因未采用的候选，不交给主模型。 */
+  readonly historyRejection?: {
+    readonly activityId: string
+    readonly reason: HistoryRejection
+  }
+  /** 自动摘要只解释历史，不引入新的当前事项或改变原文。 */
+  readonly prepared?: PreparedHistory['digest']
   /** 合并卷的组成卷。 */
   readonly parts?: readonly ContextRef[]
 }
@@ -247,13 +264,67 @@ export interface SegmentHandoff {
   readonly through: number
   readonly active?: { readonly revision: number; readonly ref: ContextRef }
   readonly entries: ReadonlyArray<{
-    readonly kind: 'goal' | 'plan' | 'question' | 'transition' | 'result' | 'effect'
+    readonly kind:
+      | 'conclusion'
+      | 'goal'
+      | 'plan'
+      | 'fact'
+      | 'question'
+      | 'transition'
+      | 'result'
+      | 'effect'
     readonly ref?: ContextRef
     readonly id?: string
     readonly text: string
     readonly status?: string
+    readonly category?: 'decision' | 'hypothesis' | 'openQuestion'
     readonly sources?: readonly ContextRef[]
+    /** 节选被截断时提供：原文总字符数。 */
+    readonly truncated?: boolean
+    readonly totalChars?: number
   }>
   readonly omitted: number
   readonly recall: string
+}
+
+/**
+ * 已接纳工作树中允许整理的一个未完成步骤。
+ * resultIds 存在时只能依据这个步骤已展示的直接回执。
+ */
+export interface ReviewStep {
+  readonly step: number
+  readonly title: string
+  readonly status: string
+  readonly resultIds?: readonly string[]
+}
+/** 仅作为历史交接中的复核建议，没有更新计划或解锁步骤的权限。 */
+export interface WorkSuggestion {
+  readonly step: number
+  readonly resultId: string
+  readonly check: string
+}
+
+/** 后台摘要的不可变依赖，追加新业务记录不改变已读区间。 */
+export interface PreparedHistory {
+  readonly task: string
+  readonly goal: string
+  readonly reset: number
+  readonly segment: string
+  readonly revision: number
+  readonly from: number
+  readonly key: string
+  readonly planKey?: string
+  readonly sources: readonly { ref: string; objectId: string; sequence: number }[]
+  readonly digest: {
+    readonly activities?: readonly string[]
+    readonly suggestedChecks?: readonly WorkSuggestion[]
+    readonly through: number
+    readonly narrative: VolumeNarrative
+    readonly earlier?: {
+      readonly through: number
+      readonly summary: string
+      readonly evidence: readonly ContextRef[]
+    }
+    readonly excerpts: readonly { ref: ContextRef; text: string }[]
+  }
 }

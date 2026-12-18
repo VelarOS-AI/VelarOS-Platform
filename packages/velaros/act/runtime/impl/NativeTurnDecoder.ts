@@ -13,6 +13,7 @@ import {
   NativeDoneSchema,
   NativeExecutionSchema,
   NativeObservationControlSchema,
+  NativeObservationProgramSchema,
   NativeObservationSchema,
 } from '../contract/surface.js'
 import type {
@@ -52,12 +53,15 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     inputs: Readonly<Record<string, unknown>> = {},
     private readonly canFinishText: () => boolean = () => true,
     private readonly allowPlainReply = true,
-    private readonly promptLanguage?: 'en' | 'zh'
+    private readonly promptLanguage?: 'en' | 'zh',
+    snapshots = true
   ) {
     this.config = protocolConfig(options)
     this.observationSchema = isFalse(this.config.observationPrograms)
       ? NativeObservationControlSchema
-      : NativeObservationSchema
+      : snapshots
+        ? NativeObservationSchema
+        : NativeObservationProgramSchema
     this.inputs = scriptInputCopy(inputs)
     const name = (kind: ScriptProtocolRecord['kind'] | 'done') => nativeToolName(kind, this.config)
     if (new Set(this.config.allowed.map(name)).size !== this.config.allowed.length)

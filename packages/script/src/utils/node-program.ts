@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { WorkspaceScriptEntry } from '../impl/WorkspaceScripts.js'
+import type { WorkspaceScriptEntry } from '../types/environment.js'
 
 import { isEmpty, isUndefined, toNullable, toOptional, TypeGuards } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'

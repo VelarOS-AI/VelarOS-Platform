@@ -1,5 +1,7 @@
 /** 宿主生成的单次模型派发身份；任务身份隔离迟到回执。 */
 export interface ContextModelRequestIdentity {
+  /** 可选后台请求必须在同一 CAS 留给下一次主调用的 token 数和一个调用名额。 */
+  readonly reserveForMain?: number
   readonly taskId: string
   readonly requestId: string
 }

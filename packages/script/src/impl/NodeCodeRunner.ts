@@ -41,7 +41,18 @@ import {
 } from '../utils/node-client.js'
 import { explainDevFailure } from '../utils/diagnostics.js'
 import { nodeProgramSource } from '../utils/node-program.js'
-import { syncWorkspaceScripts } from './WorkspaceScripts.js'
+import { syncWorkspaceScripts as synchronize } from '../utils/workspace-scripts.js'
+import type { WorkspaceScriptEntry, WorkspaceScript } from '../types/environment.js'
+
+/** 按来源版本刷新会话脚本，保留本地修改和删除。 */
+export function syncWorkspaceScripts(
+  cwd: string,
+  signal?: AbortSignal,
+  registered?: readonly WorkspaceScript[],
+  includePreloadedSource: boolean = false
+): Promise<readonly WorkspaceScriptEntry[]> {
+  return synchronize(cwd, signal, registered, includePreloadedSource)
+}
 import { createOutputCollector, validateOutputOptions } from '../utils/output-capture.js'
 import { describeChildExit, readChildProcessDiagnostic } from '../utils/process-error.js'
 
@@ -83,7 +94,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     )
   }
 
-  public workspaceScripts(signal?: AbortSignal) {
+  private workspaceScripts(signal?: AbortSignal) {
     return syncWorkspaceScripts(
       this.options.scriptWorkspace ?? this.cwd,
       signal,

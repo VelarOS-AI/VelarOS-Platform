@@ -39,6 +39,10 @@ export const ContextPlanTuning = Object.freeze({
   compactRatio: 0.8,
   /** 前缀缓存命中率达到这个比例时，避免零碎的预测性改写，等一次封段集中换前缀。 */
   cacheWarmRatio: 0.5,
+  /** 同段实测样本数及自动管理的延迟复核上限。 */
+  cacheSamples: 6,
+  /** 自动管理中，热前缀最迟复核的输入窗口占用比例。 */
+  cacheReviewRatio: 0.92,
   /** 字符密度取最近多少帧。 */
   densitySamples: 8,
   /** 已找到可发送的恢复投影后，最多本地试算几次较大正文。 */

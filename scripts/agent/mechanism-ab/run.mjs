@@ -22,9 +22,11 @@ import { cases, development, suiteHash } from './cases.mjs'
 import { awaitGatewaySettlement } from './settlement.mjs'
 
 const execute = promisify(execFile)
-const [snapshotArg, outputArg, credentialsPath, split = 'validation'] = process.argv.slice(2)
+const [snapshotArg, outputArg, credentialsPath, split = 'validation', comparison = 'actions'] =
+  process.argv.slice(2)
 assert(snapshotArg && outputArg && credentialsPath)
 assert(['development', 'validation'].includes(split))
+assert(['actions', 'history'].includes(comparison))
 const snapshot = await realpath(resolve(snapshotArg)),
   output = resolve(outputArg)
 const imported = (path) => import(pathToFileURL(join(snapshot, 'packages', path)).href)
@@ -47,7 +49,9 @@ const config = {
 }
 const arms = [
   { id: 'script-full', action: 'script', maintenance: true },
-  { id: 'tools-full', action: 'tools', maintenance: true },
+  comparison === 'history'
+    ? { id: 'script-defer', action: 'script', maintenance: true, deferFinalStep: true }
+    : { id: 'tools-full', action: 'tools', maintenance: true },
   { id: 'script-no-model-maintenance', action: 'script', maintenance: false },
 ]
 const selected = split === 'development' ? [development] : cases
@@ -75,6 +79,7 @@ await verifyFrozen()
 const manifest = {
   at: new Date().toISOString(),
   split,
+  comparison,
   suiteHash,
   config,
   arms,
@@ -195,6 +200,7 @@ async function attempt(item, arm, repeat) {
   const base = campaignModelDriver(modelPackage, { ...config, apiKey: credential, baseURL })
   const requests = [],
     events = [],
+    phases = [],
     grades = []
   const audited = {
     id: base.id,
@@ -202,9 +208,7 @@ async function attempt(item, arm, repeat) {
     limits: base.limits,
     estimate: (request) => base.estimate(request),
     async *stream(request, requestSignal) {
-      const phase =
-        request.materials.find((material) => material.origin === 'context-maintenance')?.origin ??
-        'business'
+      const phase = request.mode === 'maintenance' ? 'context-maintenance' : 'business'
       const row = { id: requests.length + 1, phase, startedAt: Date.now(), request, deltas: [] }
       requests.push(row)
       const path = join(directory, `request-${row.id}.json`)
@@ -250,7 +254,9 @@ async function attempt(item, arm, repeat) {
       model: driver,
       protocol: { transport: 'tools', allowed: ['execute', 'done'] },
       context: {
-        ...(arm.maintenance ? {} : { maintenance: false }),
+        maintenance: arm.maintenance
+          ? { automatic: { mode: 'apply', deferFinalStep: arm.deferFinalStep === true } }
+          : false,
         policy: { windowTokens: config.inputWindowTokens },
       },
       limits: {
@@ -263,7 +269,14 @@ async function attempt(item, arm, repeat) {
     session = await runtime.openSession(id + '-' + randomUUID())
     for (const [index, prompt] of item.prompts.entries()) {
       status = 'starting'
+      const start = performance.now()
+      const phase = { phase: index + 1, firstTextMs: null, completedMs: null, streamClosedMs: null }
+      phases.push(phase)
       for await (const event of session.submit(prompt, signal)) {
+        if (event.type === 'text' && event.text.trim() && phase.firstTextMs === null)
+          phase.firstTextMs = performance.now() - start
+        if (event.type === 'state' && event.status === 'completed')
+          phase.completedMs = performance.now() - start
         events.push(event)
         await appendFile(
           join(directory, 'events.jsonl'),
@@ -275,6 +288,24 @@ async function attempt(item, arm, repeat) {
           session.cancel()
         }
       }
+      phase.streamClosedMs = performance.now() - start
+      const task = await session.taskLedger({
+        price: () => ({
+          input: manifest.scorePolicy.referencePricing.inputPerMillion,
+          output: manifest.scorePolicy.referencePricing.outputPerMillion,
+          cacheRead: manifest.scorePolicy.referencePricing.cacheReadPerMillion,
+          cacheWrite: manifest.scorePolicy.referencePricing.cacheWritePerMillion,
+        }),
+      })
+      if (task)
+        Object.assign(phase, {
+          taskId: task.taskId,
+          historyJobs: task.historyJobs,
+          totals: task.totals,
+        })
+      const json = JSON.stringify(task, null, 2)
+      await writeFile(join(directory, 'task-ledger.json'), json)
+      await writeFile(join(directory, 'task-ledger-' + (index + 1) + '.json'), json)
       const gradeRoot = join(root, `grading-${index + 1}`)
       await cp(workspace, gradeRoot, { recursive: true, verbatimSymlinks: true })
       const grading = await runCapturedCommand(
@@ -362,12 +393,13 @@ async function attempt(item, arm, repeat) {
     failure,
     grades: grades.map(({ phase, status, passed, error }) => ({ phase, status, passed, error })),
     elapsedMs: executionElapsedMs,
+    phases,
     settlementWaitMs: settlement.waitedMs,
     requests: requests.length,
     wireRequests: wires.length,
     rejectedBeforeDispatch: ledger.summary(identity).rejectedRequests,
     businessRequests: requests.filter((row) => row.phase === 'business').length,
-    maintenanceRequests: requests.filter((row) => row.phase === 'context-narration').length,
+    maintenanceRequests: requests.filter((row) => row.phase === 'context-maintenance').length,
     unknownUsage: wires.length - usageRows.length,
     inputTokens,
     outputTokens,

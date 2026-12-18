@@ -1,14 +1,23 @@
 /** Runtime 的缺省调节参数；宿主显式配置仍优先。 */
 export const ActRuntimeTuning = Object.freeze({
+  /** 子任务通知到达后，给正在等待它的前台程序留出合并回执的毫秒数。 */
+  childReceiptGraceMs: 150,
+  /** 额外保留供下一份计划引用的程序终态，不含输出。 */
+  recentJobReceipts: 16,
+  /** 按需对账的分页大小。 */
+  ledgerPage: 32,
+  /** 供应商限流未声明退避时，暂缓后台请求的毫秒数。 */
+  backgroundCooldownMs: 30_000,
   /** 单次上下文数据响应最多受理的材料调用数。 */
   maintenanceCalls: 16,
   /** 随机帧身份默认取八位十六进制；与既有身份冲突时逐位延长。 */
   frameMarkerChars: 8,
-  /** 常驻能力索引的软字符配额；剩余完整目录从 modules.list 分页读取。 */
   /** 每帧能力、npm 与 Skill 引子的最大字符数，其余内容从完整目录按需读取。 */
   inventoryChars: 12000,
-  /** 环境索引中每条用途或读取诊断的展示上限。 */
+  /** 环境索引每条用途或诊断的字符上限。 */
   inventorySummaryChars: 180,
+  /** 每个可搜索业务模块预留两条完整简介的空间，覆盖项目事务与代码查询。超出时保留方法名与固定选路。 */
+  inventoryOperationChars: 360,
   /** 当前运行状态的目标字符上限；不可裁剪的事实超过它时明确报告。 */
   stateChars: 8192,
   /** 当前状态细节的软预算份额，必要事实仍由最终请求核对。 */
@@ -59,6 +68,10 @@ export const ActRuntimeTuning = Object.freeze({
   volumeSkeletonChars: 12_000,
   /** 段起点机械交接的总字符上限，不复制执行正文。 */
   handoffChars: 8_000,
+  /** 交接里最近一条模型说明（结论文本）的字符上限；超出截断并保留原引用。 */
+  handoffConclusionChars: 1_600,
+  /** 交接里每条任务工作事实（决策、假设、未解问题）的字符上限。 */
+  handoffFactChars: 600,
   /** 交接每类只选最近几条，额外材料按引用召回。 */
   handoffItems: 6,
   /** 骨架里每条说明文字的字符上限。 */
@@ -87,4 +100,64 @@ export const ActRuntimeTuning = Object.freeze({
   shareStep: 0.05,
   /** 本帧尾最多列几条最近的缺页。 */
   recentFaults: 4,
+})
+
+/** 自动整理默认值。 */
+export const HistoryTuning = Object.freeze({
+  /** 预整理剩余轮数。 */
+  prepareRunwayTurns: 6,
+  /** 常规作业的最短间隔。 */
+  minIntervalTurns: 4,
+  /** 单次作业调用上限。 */
+  maxCallsPerJob: 2,
+  /** 单次作业 token 总上限。 */
+  maxTokensPerJob: 24_000,
+  /** 总超时毫秒数。 */
+  timeoutMs: 20_000,
+  /** 普通窗口准备水位。 */
+  prepareRatio: 0.7,
+  /** 首请求输入上限。 */
+  inputTokens: 8_000,
+  /** 单次输出上限。 */
+  outputTokens: 1_500,
+  /** 结果文本字符数。 */
+  resultChars: 3_000,
+  /** 原文字符上限。 */
+  sourceChars: 12_000,
+  /** 单条字符上限。 */
+  entryChars: 1_600,
+  /** 单批条目数。 */
+  entries: 32,
+  /** 每次补读条数。 */
+  reads: 4,
+  /** 补读字符上限。 */
+  readChars: 2_000,
+  /** 保留原文长度。 */
+  recallChars: 240,
+  /** 重复缺页门槛。 */
+  faults: 2,
+  /** 热前缀的最低实测命中比例。 */
+  warmRatio: 0.5,
+  /** 命中率高时保留的最低准备时间。 */
+  warmRunway: 4,
+  /** 连续回执与完整余量，给延后及后续准备各留一轮。 */
+  deferSamples: 3,
+  /** 延后前至少保留的完整轮数，分别用于下一步执行和重新准备。 */
+  deferTurns: 2,
+  /** 每个延迟窗口保存的最近有效样本数。 */
+  timingSamples: 6,
+  /** 同段相邻已接纳工作轮的最少间隔样本数。 */
+  minIntervals: 3,
+  /** 同一整理驱动的最少候选完成样本数。 */
+  minDurations: 2,
+  /** 相对热缓存占用水位最多提前的工作轮数。 */
+  leadTurns: 2,
+  /** 每次整理可引用的最多未完成步骤数。 */
+  reviewSteps: 3,
+  /** 单步复核建议的最大字符数。 */
+  checkChars: 160,
+  /** 缓存温热且增长缓慢时推迟准备。 */
+  warmPrepareRatio: 0.82,
+  /** 连续失败时的最大冷却倍数。 */
+  maxBackoff: 4,
 })

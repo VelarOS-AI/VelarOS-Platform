@@ -3,7 +3,7 @@ import type { ExclusiveSqliteLockApi } from '@velaros-ai/core/utils/ExclusiveSql
 import type { ModelHistoryMessage, ModelImage, OperationRuntimeApi } from '@velaros-ai/kernel'
 import type { NodeRuntimeEnvironment } from '@velaros-ai/script'
 import type { NpmClientApi } from '@velaros-ai/velaros/execution'
-import type { MemoryScopePort } from '@velaros-ai/velaros/memory'
+import type { MemoryScopePort, MemoryScopeApi } from '@velaros-ai/velaros/memory'
 
 import type { StoreSessionApi } from '../impl/StoreSession.js'
 import type {
@@ -37,6 +37,8 @@ import type {
   SystemModuleDescription,
   SystemModulePage,
   SystemModuleQuery,
+  SystemOperationPage,
+  SystemOperationQuery,
 } from '../types/modules.js'
 import type {
   ProgramDescribeInput,
@@ -70,7 +72,9 @@ export interface SessionMemoryAccess {
   /** 省略归属时写入的范围，必须包含在授权列表内。 */
   readonly primary: MemoryScopeKind
   /** 当前会话可访问的范围与对应实现。 */
-  readonly scopes: Readonly<Partial<Record<MemoryScopeKind, SessionMemoryPort | MemoryScopePort>>>
+  readonly scopes: Readonly<
+    Partial<Record<MemoryScopeKind, SessionMemoryPort | MemoryScopePort | MemoryScopeApi>>
+  >
 }
 
 /** 一份获授权的长期记忆。后台回执保持实际完成状态。 */
@@ -254,6 +258,8 @@ export interface GoalLedger {
 export interface ModuleCatalogPort {
   /** 授权与空间筛选后分页。 */
   list(query: SystemModuleQuery): SystemModulePage
+  /** 在当前授权范围搜索操作。 */
+  search(query: SystemOperationQuery): SystemOperationPage
   /** 读取包或指定成员的真实合同。 */
   describe(input: SystemModuleDescribeInput): SystemModuleDescription
 }

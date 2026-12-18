@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import ts from 'typescript'
 
+import { scriptPackageCompiler } from '../src/impl/ScriptPackageCompiler'
 import { createModuleExportSlicer } from '../src/utils/compiler'
 import { nodeCapabilityDocumentation } from '../src/utils/node-client'
 
@@ -61,4 +62,28 @@ test('批量切片的类型闭包互不污染，空选择和缺失操作仍明�
   })
   const { operationDocs } = nodeCapabilityDocumentation(source, 'velaros:queue', ['read', 'absent'])
   expect(Object.keys(operationDocs)).toEqual(['read'])
+})
+
+test('定向参数指南保留重载、共同规则和递归参数，不展开返回类型或旁支', () => {
+  const source = `/** 先核对权限。 */
+ declare module 'demo' {
+   export function read(input: Query): Promise<Result>
+   export function read(input: string): Promise<Result>
+   export function clear(): void
+   /** 参数须给定位方式。 */
+   interface Query extends Point { next?: Query }
+   type Point = {x: number}
+   interface Result { items: Query[] }
+ }`
+  const guide = scriptPackageCompiler.inputGuide(source, 'demo', 'read')!
+  expect(guide).toContain('先核对权限')
+  expect(guide).toContain('参数须给定位方式')
+  expect(guide).toContain('type Point')
+  expect(guide).toContain('input: string')
+  expect(guide).not.toContain('interface Result')
+  expect(guide).not.toContain('clear')
+  expect(scriptPackageCompiler.inputGuide(source, 'demo', 'absent')).toBeNull()
+  expect(scriptPackageCompiler.sliceExports(source, 'demo', ['read']).declarations).toContain(
+    'interface Result'
+  )
 })

@@ -1,4 +1,4 @@
-export type { WorkspaceScript } from "@velaros-ai/script"
+export type { WorkspaceScript } from '@velaros-ai/script'
 export { ScriptLeaseLimits } from '../system/contract/constants.js'
 export type { ModulesModuleApi } from '../system/index.js'
 export type { ModulesHost } from '../system/index.js'
@@ -59,6 +59,8 @@ export { createRuntime } from './impl/ComposedRuntime.js'
 export { createEventDelivery } from './impl/EventDelivery.js'
 export type { McpClientConnectionApi } from './impl/McpClientConnection.js'
 export { createMcpClientConnection } from './impl/McpClientConnection.js'
+export { createModelPool } from './impl/ModelPool.js'
+export type { ModelPoolApi } from './contract/provides.js'
 export { createMemoryConsolidation } from './impl/MemoryConsolidation.js'
 export type { VelarosSession } from './impl/RuntimeSession.js'
 export { openSessionControl } from './impl/SessionControl.js'
@@ -92,7 +94,6 @@ export type {
 export type { ContextMemoryPolicy } from './types/memory.js'
 export type { RuntimeNoteContent, RuntimeNoteRead, RuntimeNoteRetention } from './types/memory.js'
 export type { RuntimeCompletedTask } from './types/memory.js'
-export type { MemoryConsolidationResult } from './types/memory.js'
 export type {
   ContextMaintenanceProfile,
   ModelToolBinding,
@@ -142,6 +143,16 @@ export type {
   ActTraceRecord,
   ActTurnTrace,
 } from './types/trace.js'
+export type { TaskLedgerOptions } from './contract/requires.js'
+export type {
+  HistoryJob,
+  HistorySchedule,
+  HistoryRejection,
+  TaskLedger,
+  TaskModelPrice,
+  TaskModelReceipt,
+  TaskModelRole,
+} from './types/trace.js'
 export type { RuntimeMetric } from './types/trace.js'
 export type { TaskPlan, TaskPlanStep } from '@velaros-ai/context'
 export type { OperationRuntimeCloseOptions, PendingInvocation } from '@velaros-ai/kernel'
@@ -153,18 +164,15 @@ export type {
   SearchRequest,
   SearchResult,
 } from '@velaros-ai/velaros/act/search'
-export { ProgramAccountingLedger } from './utils/trace-accounting.js'
-export { readTraceInvocations } from './utils/trace-invocations.js'
+export { createProgramAccounting } from './impl/ProgramAccountingLedger.js'
+export { runtimeReports } from './impl/RuntimeReports.js'
+export type { RuntimeReportsApi, ProgramAccountingApi } from './contract/provides.js'
 export type {
+  TraceInvocationReadResult,
+  MergeCommitFileInput,
   TraceInvocationCursor,
   TraceInvocationReadInput,
   TraceInvocationRecord,
-} from './utils/trace-invocations.js'
-export {
-  projectRootKey,
-  readProjectCommitReceipt,
-} from './utils/project-commit-receipt.js'
-export type { ProjectCommitReceipt } from './utils/project-commit-receipt.js'
-export { scriptCardStatus } from './utils/script-card-status.js'
-export { mergeCommitFile } from './utils/commit-file-merge.js'
-export type { MergedFileChange } from './utils/commit-file-merge.js'
+  ProjectCommitReceipt,
+  MergedFileChange,
+} from './types/trace.js'

@@ -63,9 +63,10 @@ class AgentSupervisor implements AgentSupervisorApi {
     signal.throwIfAborted()
     const failure = [...this.failures].find(([, x]) => x.parent === parent)
     if (failure) this.assertNoFailure(failure[0])
-    const revision = this.revisions.get(parent) ?? 0
-    if (revision === (this.seen.get(parent) ?? 0) && (includeFuture || this.pending(parent)))
-      await this.waitChange(parent, revision, signal)
+    const seen = this.seen.get(parent) ?? 0
+    // 回答落盘只解锁 reply。只有新问题、失败或子运行收束才需要父模型再次判断。
+    while ((this.revisions.get(parent) ?? 0) === seen && (includeFuture || this.pending(parent)))
+      await this.waitChange(parent, seen, signal)
     this.seen.set(parent, this.revisions.get(parent) ?? 0)
     const next = [...this.failures].find(([, x]) => x.parent === parent)
     if (next) this.assertNoFailure(next[0])
@@ -364,7 +365,7 @@ class AgentSupervisor implements AgentSupervisorApi {
               pending: live.job.pending?.filter((item) => item.id !== event.id) ?? [],
             }
             await this.save(live.job)
-            this.notify(job.parentSessionId)
+            this.wake(job.parentSessionId)
           }
           // 正文与最终验收进入摘要引用；完整逐事件历史已由子 ActRunService 持久化。
           if (
@@ -437,6 +438,9 @@ class AgentSupervisor implements AgentSupervisorApi {
   }
   private notify(parent: string): void {
     this.revisions.set(parent, (this.revisions.get(parent) ?? 0) + 1)
+    this.wake(parent)
+  }
+  private wake(parent: string): void {
     for (const listener of this.listeners.get(parent) ?? []) listener()
   }
   private async waitChange(parent: string, revision: number, signal: AbortSignal): Promise<void> {

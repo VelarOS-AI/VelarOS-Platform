@@ -46,6 +46,7 @@ export function sessionMemoryPort(value: SessionMemoryPort | MemoryScopePort): S
         .filter(({ isWordLike, segment }) => isWordLike && segment.length >= 2)
         .map(({ segment }) => segment)
       return (await value.list(signal))
+        .filter(({ validity }) => !validity || validity === 'active' || validity === 'manual')
         .map((entry) => {
           const content = [entry.id, entry.title, entry.description, ...entry.tags, entry.content]
             .join(' ')

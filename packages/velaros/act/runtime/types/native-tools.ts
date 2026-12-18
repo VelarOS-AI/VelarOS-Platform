@@ -20,7 +20,7 @@ export interface NativeProgramOptions {
 export interface NativeExecutionOptions extends NativeProgramOptions {
   /** 替换模型自己的计划，最多 16 步，每个标题 1 到 160 个字符；空数组清除。 */
   readonly plan?: readonly TaskPlanStep[]
-  /** 省略时短等待后返回作业身份，true 立即后台受理，false 优先等待完整结果；新输入、并行程序收束或子任务进展可提前返回，原程序继续且同批依赖顺序不变。 */
+  /** 默认等待完整结果，true 立即后台受理；新输入、并行程序收束或子任务进展可提前返回，原程序继续且同批依赖顺序不变。 */
   readonly async?: boolean
   /** 空 code 时检查、等待或停止已有执行；等待通道与检查/停止通道独立，可在普通执行槽满时使用。 */
   readonly control?: NativeExecutionControl
@@ -51,6 +51,12 @@ export interface NativeExecutionInput {
 export interface NativeObservationInput {
   readonly code: string
   readonly options?: NativeObservationOptions
+}
+
+/** 宿主没有授权快照提供者时，保留源码、历史和控制选项。 */
+export interface NativeObservationProgramInput {
+  readonly code: string
+  readonly options?: Omit<NativeObservationOptions, 'snapshot'>
 }
 
 /** 程序观察后端不可用时仍可选择局部历史或退订，不接受程序源码。 */

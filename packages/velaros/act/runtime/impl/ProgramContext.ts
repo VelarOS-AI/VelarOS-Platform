@@ -1057,8 +1057,25 @@ export class ProgramContext implements ProgramContextApi {
         this.dynamicOwner(snapshot)
       )
       const identities = new Set(previous.leases.map((item) => item.ref))
+      const planSteps = plan?.plan.steps ?? snapshot.metadata.task?.plan?.steps
+      const references = new Set(planSteps?.flatMap((step) => step.waitFor ?? []))
+      const receipts = new Map(previous.receipts?.map((item) => [item.executionId, item]))
+      for (const job of changed.jobs ?? [])
+        if (job.resultRef)
+          receipts.set(job.executionId, {
+            executionId: job.executionId,
+            status: job.status,
+            resultRef: job.resultRef,
+          })
+      const all = [...receipts.values()]
+      const retained = all.filter(
+        (item, index) =>
+          references.has(item.executionId) ||
+          index >= all.length - ActRuntimeTuning.recentJobReceipts
+      )
       const state = {
         ...changed,
+        receipts: retained.length ? retained : undefined,
         resultsRevision:
           (previous.resultsRevision ?? 0) +
           (changed.leases.some((item) => !identities.has(item.ref)) ? 1 : 0),

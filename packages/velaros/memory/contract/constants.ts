@@ -22,3 +22,9 @@ export const MemoryLimits = Object.freeze({
   /** 一个标签最多几个字符。 */
   tagChars: 32,
 })
+
+/** 自动项目约定超过半年未重新确认则停止自动召回，仍允许用户查阅。 */
+export const ConventionLimits = Object.freeze({
+  /** 半年后停止自动召回。 */
+  lifetimeMs: 15_552_000_000,
+})

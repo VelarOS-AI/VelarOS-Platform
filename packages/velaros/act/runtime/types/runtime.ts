@@ -155,8 +155,6 @@ export interface ScriptProtocolOptions {
   readonly maxBlocks?: number
   /** 会话后台执行并发上限，所有任务共享。 */
   readonly concurrency?: number
-  /** 显式指定普通执行的返回窗口（1..60000 毫秒）；省略时只在完成或有效事件时返回。程序计时独立。 */
-  readonly yieldAfterMs?: number
 }
 
 /** 控制头在纯语法解析后的字面量数据。 */
@@ -223,6 +221,8 @@ export interface ProgramLeaseState extends ObservationDynamicState {
   readonly previousVisible?: readonly string[]
   readonly pendingObservation?: string
   readonly pendingDelivered?: ReadonlyArray<{ readonly ref: string; readonly leaseId: string }>
+  /** 有界的结果索引，独立于正文租约，不提供执行控制权。 */
+  readonly receipts?: readonly Pick<ScriptJob, 'executionId' | 'status' | 'resultRef'>[]
   readonly jobs?: readonly ScriptJob[]
   /** 本任务里显式释放的结果；它们已冻结的历史正文随下一次投影退成引用卡。 */
   readonly released?: readonly string[]

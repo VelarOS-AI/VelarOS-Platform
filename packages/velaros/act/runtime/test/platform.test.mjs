@@ -57,7 +57,7 @@ async function open(runtime) {
   return s
 }
 
-test('INV-4 all 14 generated module surfaces use the same strict registry, schemas and templates', async (t) => {
+test('INV-4 all 13 generated module surfaces use the same strict registry, schemas and templates', async (t) => {
   const f = await storageFixture(t)
   const modules = []
   for (const unit of [
@@ -85,7 +85,25 @@ test('INV-4 all 14 generated module surfaces use the same strict registry, schem
       )
     }
   }
-  assert.equal(modules.length, 14)
+  assert.deepEqual(
+    modules.map((m) => m.binding.moduleId).sort(),
+    [
+      'browser',
+      'cdp',
+      'code',
+      'computer',
+      'devtools',
+      'images',
+      'markitdown',
+      'memory',
+      'office',
+      'project',
+      'sandbox',
+      'sessions',
+      'web',
+    ].map((name) => 'velaros:' + name)
+  )
+
   const kernel = createOperationRuntime({
     modules,
     journal: createContextInvocationJournal(f.storage),
@@ -637,7 +655,7 @@ for (const scenario of [
   {
     name: 'persistent observation and new views',
     batches: [10, 10, 6],
-    delivered: 20,
+    delivered: 6,
     observation: true,
   },
   { name: 'aggregate byte capacity', batches: [3, 3], delivered: 5, bytes: 3 * 1024 * 1024 },
@@ -721,12 +739,18 @@ for (const scenario of [
         )
         const status = frame.partitions.runtime.materialStatus
         if (calls === 2) {
+          if (scenario.observation) {
+            // 观察只接纳小型状态，拒绝图像后必须显式转入 execute。
+            assert.equal(JSON.parse(frame.partitions.observation.text).failed.code, 'TOO_LARGE')
+            assert.equal(frame.partitions.observation.health.status, 'degraded')
+          }
           assert.equal(
             request.images.length,
             scenario.delivered,
             JSON.stringify(runtimeFrame(request).results.map(({ ref, text }) => ({ ref, text })))
           )
-          const deferred = scenario.singleExecution ? 0 : count - scenario.delivered
+          const deferred =
+            scenario.singleExecution || scenario.observation ? 0 : count - scenario.delivered
           assert.equal(status.imageDelivery.deferred, deferred)
           assert.equal(
             status.imageReferences.filter((item) => item.attached).length,
@@ -737,7 +761,7 @@ for (const scenario of [
           if (deferred) {
             assert.match(status.imageDelivery.advice, /materials\.release/)
             assert.match(status.imageDelivery.advice, /不会自动补送/)
-          } else {
+          } else if (!scenario.observation) {
             assert.match(JSON.stringify(runtimeFrame(request).results), /只给了前 20 张/)
           }
           const results = [...new Set(status.imageReferences.map((item) => item.resultRef))]
@@ -750,7 +774,7 @@ for (const scenario of [
             }
           yield turn(request, {
             execute: {
-              source: `import {materials} from 'velaros:system';import {view} from 'velaros:images';for(const ref of ${JSON.stringify(results)})await materials.release({ref});await view({files:${JSON.stringify(remaining)}});`,
+              source: `import {materials} from 'velaros:system';import {view} from 'velaros:images';for(const ref of ${JSON.stringify(results)})await materials.release({ref});await view({files:${JSON.stringify(remaining.slice(0, 10))}});${remaining.length > 10 ? 'await view({files:' + JSON.stringify(remaining.slice(10)) + '});' : ''}`,
             },
           })
           yield { type: 'finish', reason: 'stop' }

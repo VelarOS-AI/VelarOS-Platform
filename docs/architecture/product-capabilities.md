@@ -16,6 +16,8 @@ Skills 从安装目录登记包及其依赖，按会话激活，按程序租约�
 
 ## Sessions
 
+list 仍为只读。ask 和 tell 改为 execute 模式的 write 操作，沿用 Kernel 的调用身份、权限、输入目标和持久回执。输入校验拒绝显式标记无效果，已接纳的 queued 只证明接收。中断时效果未知，不能按纯读自动重发。助手没有投递端口。
+
 Sessions 通过宿主目录寻址已有会话。ask 和 tell 交给宿主核验目标权限；tell 的 queued 表示目标已接纳 guidance。空闲会话的笔记、目标和只读追踪则通过带身份核对的控制 lease 处理。[Sessions 不变量](../../packages/velaros/sessions/spec/invariants.md) · [存储控制 lease](../decisions/0029-session-control-lease.md)
 
 跨产品目标发现和排队均依赖宿主。新增接入应验证自身与其他会话的边界、空闲目标和取消后的迟到响应。
@@ -52,7 +54,7 @@ Web 负责 HTTP 取证与搜索，按实际响应预算读取并保留来源。�
 
 ## Act System
 
-Act System 按当前权限暴露模块发现、笔记和共享 store。运行期引用、正文版本、当前投影和持久所有权分别维护，模型按需读取合同而无需把所有模板放进基础上下文。[自管理空间](act-system-space.md) · [Act System 不变量](../../packages/velaros/act/system/spec/invariants.md)
+Act System 按当前权限暴露模块发现、笔记和共享 store。模块目录按包分页，搜索按实际操作返回精简参数提示，详细声明通过指定导出读取。运行期引用、正文版本、当前投影和持久所有权分别维护，模型按需读取合同而无需把所有模板放进基础上下文。[自管理空间](act-system-space.md) · [Act System 不变量](../../packages/velaros/act/system/spec/invariants.md)
 
 扩大共享或通知能力前，验收应覆盖范围撤销、版本冲突、跨会话通知和重启后重读。
 

@@ -28,6 +28,11 @@ export interface ActRequestPrefix {
   recovery?: {
     modelId: string
     accepted: number
+    cache?: {
+      segment: string
+      revision: number
+      samples: readonly { input: number; read: number }[]
+    }
     tokens?: number
     increases: readonly number[]
     rebuiltAt?: number

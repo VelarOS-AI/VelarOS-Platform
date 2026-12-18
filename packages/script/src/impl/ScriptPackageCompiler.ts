@@ -8,7 +8,7 @@ import type {
   ScriptPackageDefinition,
   ScriptPackageSurface,
 } from '../types/script.js'
-import { declaredModules, sliceModuleExports } from '../utils/compiler.js'
+import { createModuleExportSlicer, declaredModules, sliceModuleExports } from '../utils/compiler.js'
 import { outputContentHash } from '../utils/output-render.js'
 
 /** 虚拟包的唯一声明与可执行投影编译入口。 */
@@ -24,6 +24,8 @@ export interface ScriptPackageCompilerApi {
     specifier: string,
     names: readonly string[]
   ): ScriptModuleExportsSlice
+  /** 供操作检索阅读的签名与参数说明，省略只被返回值引用的类型正文。 */
+  inputGuide(declarations: string, specifier: string, operation: string): Nullable<string>
   /** 真实值导出与实际声明、模板的内容版本；不授予能力，也不表示模型已读。 */
   index(declarations: string, specifier: string, template?: string): ScriptModuleIndex
 }
@@ -83,6 +85,10 @@ class ScriptPackageCompiler implements ScriptPackageCompilerApi {
     names: readonly string[]
   ): ScriptModuleExportsSlice {
     return sliceModuleExports(declarations, specifier, names)
+  }
+
+  public inputGuide(declarations: string, specifier: string, operation: string): Nullable<string> {
+    return createModuleExportSlicer(declarations, specifier, true)([operation]).declarations
   }
 
   public index(declarations: string, specifier: string, template = ''): ScriptModuleIndex {

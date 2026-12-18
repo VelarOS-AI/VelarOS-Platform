@@ -77,3 +77,49 @@ export interface WorkspaceScript {
   /** 场景预加载：包含在宿主公布的项目目录/场景时直接进入上下文，不必先查询。 */
   readonly preload?: boolean
 }
+
+/** 内置脚本资源清单：单一真源随脚本包发布。 */
+export interface BuiltinScript {
+  readonly name: string
+  readonly version: number
+  readonly sha256: string
+  readonly description?: string
+}
+
+export interface BuiltinManifest {
+  readonly version: number
+  readonly scripts: readonly BuiltinScript[]
+}
+
+export interface WorkspaceScriptState {
+  source: 'builtin' | 'registered'
+  version: number
+  sha256: string
+  /** 旧清单不区分来源摘要与本地修改摘要；迁移时保守保留不同的文件。 */
+  owner?: 'source' | 'workspace'
+  deleted?: boolean
+}
+
+export interface WorkspaceState {
+  version: 1
+  scripts: Record<string, WorkspaceScriptState>
+}
+
+export interface ScriptSource {
+  readonly name: string
+  readonly type: 'builtin' | 'registered'
+  readonly version: number
+  readonly sha256: string
+  readonly description?: string
+  readonly preload: boolean
+  readonly load: () => Promise<string>
+}
+
+export interface WorkspaceScriptEntry {
+  readonly module: string
+  readonly documentationPath: string
+  readonly summary?: string
+  readonly preload?: boolean
+  readonly source?: string
+  readonly exports: readonly string[]
+}

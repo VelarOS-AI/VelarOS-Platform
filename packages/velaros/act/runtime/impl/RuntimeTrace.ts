@@ -409,7 +409,8 @@ export class RuntimeTrace implements RuntimeTraceApi {
         ? records.find((record) => record.ref.id === decoded.rawRef.id)
         : records.findLast((record) => record.kind === 'assistant' && linked(record))
     if (!decision) gaps.push('本次请求尚无持久化协议判定')
-    if (!response) gaps.push('本次请求尚无持久化模型原文')
+    if (!response && !(request.automatic === true && decoded?.responseOmitted === true))
+      gaps.push('本次请求尚无持久化模型原文')
     const selected = new Set<string>()
     const executions = new Set<string>()
     // 本回合响应派发的一次性执行，按声明顺序；取每次派发的最后一份控制回执
@@ -967,6 +968,10 @@ export class RuntimeTrace implements RuntimeTraceApi {
     return {
       sessionId: this.sessionId,
       turnId,
+      automatic: request.automatic === true || undefined,
+      history: request.automatic === true ? decoded?.history : undefined,
+      historySchedule: request.automatic === true ? request.historySchedule : undefined,
+      dispatched: decoded?.dispatched,
       runId: request.runId,
       turn: request.turn,
       repair: request.repair,

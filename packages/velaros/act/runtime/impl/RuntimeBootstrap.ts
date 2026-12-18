@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { getBuiltinModule } from 'node:process'
 
 import type { ActRunLimits } from '@velaros-ai/agent'
 import {
@@ -126,7 +127,8 @@ class RuntimeBootstrap implements RuntimeBootstrapApi {
       throw new AppError('VALIDATION', '持久 npm 环境需要标准 Node 执行口')
     const packageEnvironment =
       options.packageEnvironment ??
-      (options.node?.npm
+      // 自动装配需要可用的跨进程锁。没有 SQLite 的宿主仍可显式提供自己的环境。
+      (options.node?.npm && getBuiltinModule('node:sqlite')
         ? createEnvironmentRegistry({
             directory: join(options.node.directory, 'environments', 'default'),
             npm: options.node.npm,

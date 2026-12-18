@@ -112,6 +112,27 @@ export function compileScriptRecords(
             `计划最多 ${TaskPlanLimits.steps} 步，标题需有 1 到 ${TaskPlanLimits.titleChars} 个字符`,
             record.line
           )
+        for (const [index, step] of plan.entries()) {
+          const { after = [], waitFor = [] } = step
+          if (
+            after.length !== new Set(after).size ||
+            after.some((n) => !Number.isSafeInteger(n) || n < 1 || n > index) ||
+            waitFor.length > TaskPlanLimits.steps ||
+            new Set(waitFor).size !== waitFor.length ||
+            waitFor.some(
+              (id) => !id.trim() || id !== id.trim() || id.length > TaskPlanLimits.titleChars
+            )
+          )
+            throw protocolFailure(
+              '步骤依赖必须是之前的步骤序号或不重复的执行、子任务身份',
+              record.line
+            )
+          if (
+            (step.status === 'done' || step.status === 'in_progress') &&
+            after.some((n) => plan![n - 1]!.status !== 'done')
+          )
+            throw protocolFailure('前置步骤尚未完成', record.line)
+        }
       } catch (error) {
         throw protocolFailure(error instanceof Error ? error.message : String(error), record.line)
       }

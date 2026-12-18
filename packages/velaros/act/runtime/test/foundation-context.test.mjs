@@ -1075,3 +1075,130 @@ test('handoff: total budget is bounded and reset prevents old state and evidence
   assert.equal(reset.active, undefined)
   assert.deepEqual(reset.entries, [])
 })
+
+test('fold continuity: bounded referenced assistant conclusion and working facts survive fold for text and native histories', async (t) => {
+  for (const mode of ['text', 'native']) {
+    await t.test(mode, async (t) => {
+      const f = await setup(t)
+      const analysis = [
+        '排查结论：有 3 个问题需要修复',
+        '1. 刷新令牌过期后没有重试',
+        '2. 错误分支覆盖了原始会话',
+        '3. 回归测试没有覆盖登出',
+      ].join('\n')
+      const script = 'export default async () => { await fetch("/api/logout") }'
+      const goal = await f.context.append({ kind: 'user', body: '排查登录问题' })
+      await f.task.begin(goal.ref)
+      await f.task.startStep('fold-continuity', signal())
+      await f.task.updateCapsule({
+        nextObjective: '修复登录问题',
+        decisions: ['保留现有会话格式'],
+        hypotheses: ['登出失败来自旧令牌'],
+      })
+      const assistant = await f.context.append({
+        kind: 'assistant',
+        body:
+          mode === 'text'
+            ? `${analysis}\n@@sX execute()\n${script}\n@@sX`
+            : JSON.stringify({
+                text: analysis,
+                calls: [{ id: 'c1', name: 'exec', input: { code: script } }],
+              }),
+      })
+      const request = await f.context.append({ kind: 'user', body: '修复这些问题' })
+      await f.task.appendGoal(request.ref)
+      const before = await f.storage.load('s')
+      const handoff = await f.recent.handoff(signal())
+      const conclusion = handoff.entries.find((entry) => entry.kind === 'conclusion')
+      assert(conclusion)
+      assert.equal(conclusion.ref.id, assistant.ref.id)
+      assert.equal(conclusion.text, analysis)
+      assert.equal(conclusion.status, 'model-interpretation')
+      assert(!JSON.stringify(handoff).includes(script), 'scripts are not copied into handoff')
+      assert(
+        handoff.entries.some(
+          (entry) => entry.kind === 'plan' && entry.text.includes('修复登录问题')
+        )
+      )
+      assert(
+        handoff.entries.some(
+          (entry) => entry.kind === 'fact' && entry.text.includes('保留现有会话格式')
+        )
+      )
+      assert(
+        handoff.entries.some(
+          (entry) => entry.kind === 'fact' && entry.text.includes('登出失败来自旧令牌')
+        )
+      )
+      assert(JSON.stringify(handoff).length <= 8000)
+      assert.equal((await f.storage.load('s')).records.length, before.records.length, 'no replay')
+      await f.context.append({ kind: 'assistant', body: '继续修复' })
+      for (let index = 0; index < 70; index++)
+        await f.context.append({ kind: 'assistant', body: `Segment work ${index}` })
+      await f.memory.project(view('s'), undefined, [], signal(), 24000)
+      assert.equal(await f.memory.fold('boundary', 24000, signal()), true)
+      const projected = await f.memory.project(view('s'), undefined, [], signal(), 24000)
+      const base = projected.history.map((item) => item.content).join('\n')
+      const encoded = base
+        .split('\n')
+        .find((line) => line.startsWith('{"origin":"runtime-handoff"'))
+      assert(encoded)
+      const folded = JSON.parse(encoded)
+      const preserved = folded.entries.find((entry) => entry.kind === 'conclusion')
+      assert.equal(preserved.ref.id, assistant.ref.id)
+      assert.equal(preserved.text, analysis)
+      assert(!base.includes(script), 'long scripts stay referenced, never copied or replayed')
+      assert(
+        folded.entries.some(
+          (entry) => entry.kind === 'fact' && entry.text.includes('保留现有会话格式')
+        )
+      )
+    })
+  }
+})
+
+test('fold continuity: conclusion is bounded, referenced and does not cross reset', async (t) => {
+  const f = await setup(t)
+  const goal = await f.context.append({ kind: 'user', body: 'Old request' })
+  await f.task.begin(goal.ref)
+  await f.task.startStep('fold-continuity-reset', signal())
+  await f.task.updateCapsule({ decisions: ['OLD_FACT'] })
+  const long = `开头结论\n${'详细分析内容。'.repeat(800)}`
+  const assistant = await f.context.append({ kind: 'assistant', body: long })
+  const request = await f.context.append({ kind: 'user', body: 'Latest request' })
+  await f.task.appendGoal(request.ref)
+  const handoff = await f.recent.handoff(signal())
+  const conclusion = handoff.entries.find((entry) => entry.kind === 'conclusion')
+  assert(conclusion)
+  assert.equal(conclusion.ref.id, assistant.ref.id)
+  assert.equal(conclusion.truncated, true)
+  assert.equal(conclusion.totalChars, long.length)
+  assert(conclusion.text.length <= 1600)
+  assert.equal((await f.context.read(conclusion.ref)).text, long)
+  await f.context.append({ kind: 'audit', title: 'search:history-reset', body: '{}' })
+  const reset = await f.recent.handoff(signal())
+  assert.doesNotMatch(JSON.stringify(reset), /OLD_FACT|开头结论/)
+  assert.deepEqual(reset.entries, [])
+})
+
+test('handoff: decisions cannot evict all hypotheses or unresolved questions', async (t) => {
+  const f = await setup(t)
+  const goal = await f.context.append({ kind: 'user', body: 'Identify regression' })
+  await f.task.begin(goal.ref)
+  await f.task.startStep('handoff-categories', signal())
+  await f.task.updateCapsule({
+    decisions: Array.from({ length: 6 }, (_, i) => 'choice ' + i),
+    hypotheses: ['possible cause'],
+    openQuestions: ['which version?'],
+  })
+  const handoff = await f.recent.handoff(signal())
+  assert.equal(handoff.omitted, 2)
+  assert.deepEqual(
+    handoff.entries
+      .filter((e) => e.kind === 'fact')
+      .slice(0, 3)
+      .map((e) => e.category),
+    ['decision', 'hypothesis', 'openQuestion']
+  )
+  assert(!handoff.entries.some((e) => e.text === 'choice 0'))
+})

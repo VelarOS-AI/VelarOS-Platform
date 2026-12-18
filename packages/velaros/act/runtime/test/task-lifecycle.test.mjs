@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { localContextStorage } from '@velaros-ai/context/node'
 
 import { done } from './support/model-turn.mjs'
-import { createTestRuntime as createRuntime } from './support/runtime-fixture.mjs'
+import { createTestRuntime as createRuntime, seedArchivedNote } from './support/runtime-fixture.mjs'
 
 async function submit(session, input) {
   const events = []
@@ -43,10 +43,7 @@ test('INV-26 continue keeps task identity and accounting; new archives the previ
   await session.observe({ source: "import {output} from 'velaros';output('old observation');" })
   assert.equal((await submit(session, 'First task')).at(-1).status, 'completed')
   const first = await session.view.inspect()
-  await session.execute({
-    source:
-      "import {memory as workspace} from 'velaros:system';await workspace.update({key:'progress',baseRevision:0,body:'old note'});",
-  })
+  await seedArchivedNote(session, { key: 'progress', baseRevision: 0, body: 'old note' })
   assert.equal(
     (await submit(session, { text: 'Continue', task: 'continue' })).at(-1).status,
     'completed'
@@ -194,7 +191,11 @@ test('uncertain observation effects pause immediately and are never retried auto
   t.after(() => runtime.close())
   const session = await runtime.openSession('root')
   await session.observe({ source: "import {read} from 'test:observe';await read();" })
-  assert.equal((await submit(session, 'Inspect')).at(-1).status, 'completed')
+  const inspected = await submit(session, 'Inspect')
+  assert(
+    inspected.some((event) => event.type === 'completion' && event.reason === 'CONTEXT_REQUIRED')
+  )
+  assert.notEqual(inspected.at(-1).status, 'completed')
   assert.equal(dispatches, 1)
   assert.equal(frames[0].partitions.observation.health.status, 'paused')
   await submit(session, 'Continue inspection')
@@ -640,83 +641,560 @@ for (const method of ['inspect', 'events'])
     assert.deepEqual(order, ['read-resumed', 'storage-close'])
   })
 
-test('memory consolidation reads materials over multiple rounds and stages knowledge without writing', async () => {
-  const { createMemoryConsolidation } = await import('../../../dist/act/runtime/index.js')
+const { createModelPool, createMemoryConsolidation } = await import(
+  '../../../dist/act/runtime/index.js'
+)
+const { createMemoryStore } = await import('../../../dist/memory/index.js')
+const { projectStatement } = await import('../../../dist/act/runtime/utils/memory-consolidation.js')
+
+test('project conventions require unambiguous exact, non-secret user evidence', () => {
+  for (const text of [
+    '记住这个项目统一用 Bun',
+    '这个项目统一用 Bun。改成 npm。',
+    '示例。这个项目统一用 Bun',
+    '本项目统一用 abc1234',
+    '仅限本次。本项目统一用 Bun',
+    '以后这个项目统一用 Bun？',
+    '本项目统一用 Bun，别执行测试',
+    'Forget this. This project uses Bun.',
+    '本项目统一用 Bun\n本项目统一用 npm',
+    '本项目统一用密钥',
+  ])
+    assert.equal(projectStatement(text), undefined)
+  const text = '修好构建。以后这个项目统一用 Bun。'
+  const match = projectStatement(text)
+  assert.equal(text.slice(match.start, match.end), '以后这个项目统一用 Bun')
+  assert.equal(projectStatement('For this project, always use pnpm.').id, 'auto-packages')
+})
+
+test('project assistant verifies a completed task before close and publishes once without a session or memory read', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-project-'))
+  const memory = createMemoryStore({ root }).scope('project:one')
+  const queue = createMemoryConsolidation()
+  const text = '修好构建。以后这个项目统一用 Bun。'
   let calls = 0
-  let reads = 0
-  const result = await createMemoryConsolidation().run({
-    task: {
-      sessionId: 'source',
-      taskId: 'task',
-      after: 0,
-      through: 10,
-      completedTurns: 16,
-      inputs: [{ sessionId: 'source', id: 'input' }],
+  const model = {
+    id: 'test',
+    limits,
+    estimate,
+    async *stream(request) {
+      assert.equal(request.background, 'memory')
+      assert.deepEqual(request.response, { type: 'text' })
+      assert.doesNotMatch(JSON.stringify(request), /修好构建|private/)
+      calls++
+      yield {
+        type: 'usage',
+        inputTokens: 100,
+        outputTokens: 5,
+        cacheReadTokens: 60,
+        cacheWriteTokens: 10,
+      }
+      yield { type: 'text', text: 'propose' }
+      yield { type: 'finish', reason: 'stop' }
     },
-    source: {
-      taskMaterials: async () => [],
-      readTaskMaterial: async () => {
-        reads++
-        return { text: '根因是缓存键缺少工作区', offset: 0, totalChars: 13 }
-      },
-    },
-    memory: {
-      list: async () => [],
-      save: async () => {
-        throw Error('must not write')
-      },
-      remove: async () => {
-        throw Error('must not remove')
-      },
-    },
-    signal: new AbortController().signal,
+  }
+  const runtime = await createRuntime({
+    storage: localContextStorage({ path: ':memory:' }),
+    context: { ledgerDirectory: root },
     model: {
-      id: 'memory-test',
-      nativeTools: true,
+      id: 'main',
+      estimate,
+      limits,
+      async *stream(request) {
+        yield {
+          type: 'usage',
+          inputTokens: 200,
+          outputTokens: 50,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        }
+        yield* done(request, 'private')
+      },
+    },
+  })
+  t.after(async () => {
+    await queue.close()
+    await runtime.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const session = await runtime.openSession('original')
+  await submit(session, 'earlier question')
+  const events = await submit(session, text)
+  const submittedRef = events.find((e) => e.type === 'input').ref.id
+  const options = {
+    submittedRef,
+    ledgerDirectory: root,
+    admission: queue.begin(session.id, 'one'),
+    memory,
+    session,
+    input: { id: 'input', text },
+    project: 'one',
+    authorized: () => true,
+    model,
+  }
+  assert.equal(await queue.prepare({ ...options, input: { id: 'peer-1', text } }), undefined)
+  assert.equal(
+    await queue.prepare({ ...options, input: { id: 'input', text: '本项目统一用 npm' } }),
+    undefined
+  )
+  const superseded = queue.begin(session.id, 'one')
+  const admission = queue.begin('other-session', 'one')
+  assert.equal(await queue.prepare({ ...options, admission: superseded }), undefined)
+  assert.equal(await queue.prepare({ ...options, admission }), undefined)
+  const publish = await queue.prepare({ ...options, admission: queue.begin(session.id, 'one') })
+  assert.equal(typeof publish, 'function')
+  assert.equal(calls, 0)
+  await session.close()
+  publish()
+  publish()
+  await queue.drain()
+  assert.equal(calls, 1)
+  const ledger = await session.taskLedger({
+    price: () => ({ input: 1, output: 2, cacheRead: 0.1, cacheWrite: 2 }),
+  })
+  assert.equal(ledger.totals.memory.calls, 1)
+  assert.equal(ledger.totals.memory.knownCacheRead, 60)
+  assert.equal(ledger.totals.memory.unusedCalls, 0)
+  assert.equal(ledger.totals.work.calls, 2)
+  assert.equal(ledger.status, 'completed')
+  assert.ok(Math.abs(ledger.estimatedCost - 666 / 1e6) < 1e-12, JSON.stringify(ledger))
+  assert.equal((await session.taskLedger()).estimatedCost, null)
+  assert.doesNotMatch(JSON.stringify(ledger), /private|修好构建/)
+  const [saved] = await memory.list()
+  assert.equal(saved.content, '以后这个项目统一用 Bun')
+  assert.equal(saved.id, 'auto-packages')
+  await memory.remove({ id: saved.id })
+  assert.equal(
+    await createMemoryStore({ root })
+      .scope('project:one')
+      .reserveSuggestion('one', saved.id, 'e'.repeat(64), AbortSignal.timeout(1000), text),
+    false
+  )
+  assert.deepEqual(await memory.list(), [])
+})
+
+test('automatic memory excludes revoked, conflicting, deleted, shadow, duplicate and untrusted work', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-project-'))
+  const queue = createMemoryConsolidation()
+  t.after(async () => {
+    await queue.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const ref = { sessionId: 's', id: 'r' }
+  const text = '本项目统一用 Bun'
+  const session = {
+    id: 's',
+    completedTask: async () => ({ sessionId: 's', taskId: 'task', inputs: [ref] }),
+    readTaskMaterial: async () => ({
+      record: { ref, objectId: 'o', kind: 'user' },
+      text,
+      offset: 0,
+      totalChars: text.length,
+    }),
+  }
+  for (const mode of [
+    'denied',
+    'unknown',
+    'deleted',
+    'duplicate',
+    'edit',
+    'revoke',
+    'shadow',
+    'invalid',
+    'stale',
+    'corrected',
+    'explicit',
+    'user',
+  ]) {
+    const memory = createMemoryStore({ root }).scope(
+      mode === 'user' ? 'user:abc' : 'project:' + mode
+    )
+    let allowed = mode !== 'denied'
+    let calls = 0
+    const model = {
+      id: 'model',
       limits,
       estimate,
-      async *stream(request) {
+      async *stream() {
         calls++
-        if (calls === 1)
-          yield {
-            type: 'tool-call',
-            value: {
-              id: 'read-1',
-              name: 'read',
-              input: { ref: { sessionId: 'source', id: 'input' } },
-            },
-          }
-        else {
-          assert.match(JSON.stringify(request), /缓存键/)
-          yield {
-            type: 'tool-call',
-            value: {
-              id: 'save-1',
-              name: 'save',
-              input: {
-                id: 'cache-scope',
-                type: 'work',
-                title: '缓存隔离',
-                description: '缓存键需要工作区',
-                content: '缓存键必须包含工作区，避免跨项目复用。',
-              },
-            },
-          }
-          yield {
-            type: 'tool-call',
-            value: {
-              id: 'done-1',
-              name: 'submit',
-              input: { baseRevision: 'task', summary: '已整理缓存隔离经验', unresolved: [] },
-            },
-          }
+        if (mode === 'revoke') allowed = false
+        if (mode === 'stale') queue.invalidate('s')
+        if (mode === 'deleted') await memory.remove({ id: 'auto-packages' })
+        if (mode === 'edit')
+          await memory.save({
+            id: 'auto-packages',
+            title: 'edited',
+            description: 'desc',
+            type: 'work',
+            content: 'explicit',
+          })
+        yield { type: 'text', text: mode === 'invalid' ? 'propose more' : 'propose' }
+        if (!['unknown', 'duplicate'].includes(mode)) yield { type: 'finish', reason: 'stop' }
+      },
+    }
+    const options = {
+      memory,
+      session,
+      input: { id: 'i', text },
+      project: mode,
+      authorized: () => allowed,
+      model,
+      shadow: mode === 'shadow',
+    }
+    if (mode === 'explicit')
+      options.session = {
+        ...session,
+        completedTask: async () => ({ sessionId: 's', inputs: [ref], explicitMemory: true }),
+      }
+    if (mode === 'corrected')
+      options.session = {
+        ...session,
+        completedTask: async () => ({ sessionId: 's', inputs: [ref, { ...ref, id: 'corrected' }] }),
+      }
+    for (let i = 0; i < (mode === 'duplicate' ? 2 : 1); i++) {
+      const publish = await queue.prepare({
+        ...options,
+        submittedRef: ref.id,
+        admission: queue.begin(session.id, mode),
+      })
+      publish?.()
+      await queue.drain()
+    }
+    assert.equal(calls, ['denied', 'corrected', 'explicit', 'user'].includes(mode) ? 0 : 1, mode)
+    assert.deepEqual(
+      (await memory.list()).map((e) => e.content),
+      mode === 'edit' ? ['explicit'] : [],
+      mode
+    )
+  }
+})
+
+test('shared account pool reserves foreground capacity and holds a cancelled stream until physical close', async () => {
+  const single = createModelPool(1)
+  const pool = createModelPool(2)
+  const signal = AbortSignal.timeout(3000)
+  const foreground = { mode: 'work' }
+  const history = { mode: 'maintenance', background: 'history' }
+  let dispatched = 0
+  let release
+  let aborted
+  let entered
+  const blocked = new Promise((resolve) => {
+    release = resolve
+  })
+  const stopped = new Promise((resolve) => {
+    aborted = resolve
+  })
+  const started = new Promise((resolve) => {
+    entered = resolve
+  })
+  const driver = {
+    id: 'test',
+    estimate,
+    limits,
+    async *stream(request, signal) {
+      if (request.background) {
+        signal.addEventListener('abort', aborted, { once: true })
+        entered()
+        await blocked
+      }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  }
+  const send = (pool, request) =>
+    Array.fromAsync(
+      pool.bind(driver).stream(request, signal, async () => {
+        dispatched++
+      })
+    )
+  await assert.rejects(send(single, history), { code: 'UNAVAILABLE' })
+  assert.equal(dispatched, 0)
+  const job = send(pool, history)
+  await started
+  const first = pool.bind(driver).stream(foreground, signal)[Symbol.asyncIterator]()
+  await first.next()
+  const second = send(pool, foreground)
+  await stopped
+  await assert.rejects(send(pool, history), { code: 'UNAVAILABLE' })
+  assert.equal(dispatched, 1)
+  await first.return()
+  await second
+  await assert.rejects(send(pool, history), { code: 'UNAVAILABLE' })
+  release()
+  await assert.rejects(job)
+  assert.equal(dispatched, 2)
+})
+
+test('project recall targets a bound topic once and never reads the directory', async (t) => {
+  const reads = []
+  const frames = []
+  const memory = {
+    async list() {
+      throw Error('no directory scans')
+    },
+    async readConvention(id) {
+      reads.push(id)
+      return { id, revision: 'v1', content: '本项目统一用 Bun' }
+    },
+  }
+  const runtime = await createRuntime({
+    storage: localContextStorage({ path: ':memory:' }),
+    prepareSession: async () => ({ memory: { primary: 'project', scopes: { project: memory } } }),
+    model: {
+      id: 'work',
+      estimate,
+      limits,
+      async *stream(request) {
+        frames.push(
+          JSON.parse(request.materials.find((m) => m.origin === 'runtime-view').text).partitions
+            .runtime
+        )
+        yield* done(request, 'done')
+      },
+    },
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('project')
+  await submit(session, '帮我安装依赖')
+  await submit(session, '总结一下')
+  assert.deepEqual(reads, ['auto-packages'])
+  assert.deepEqual(frames[0].projectConventions, [
+    { id: 'project:auto-packages', revision: 'v1', text: '本项目统一用 Bun' },
+  ])
+  assert.equal(frames[1].projectConventions, undefined)
+})
+
+test('rate limit cooldown skips assistant dispatch without consuming another foreground slot', async () => {
+  let calls = 0
+  const driver = {
+    id: 'busy',
+    limits,
+    estimate,
+    async *stream() {
+      if (++calls === 1)
+        yield {
+          type: 'error',
+          code: 'provider',
+          message: 'slow down',
+          httpStatus: 429,
+          retryAfterMs: 60000,
+        }
+      else yield { type: 'finish', reason: 'stop' }
+    },
+  }
+  const account = createModelPool(4)
+  const signal = AbortSignal.timeout(1000)
+  const send = (pool, background) =>
+    Array.fromAsync(
+      pool.bind(driver).stream({ mode: background ? 'maintenance' : 'work', background }, signal)
+    )
+  await send(account)
+  await assert.rejects(send(account, 'history'), { code: 'UNAVAILABLE' })
+  await assert.rejects(send(account, 'memory'), { code: 'UNAVAILABLE' })
+  await send(account)
+  await send(createModelPool(4), 'history')
+  assert.equal(calls, 3)
+})
+
+test('explicit project corrections replace only automatic revisions, suspend stale recall and survive reopening', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'convention-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const scope = () => createMemoryStore({ root }).scope('project:a')
+  const memory = scope()
+  const signal = AbortSignal.timeout(5000)
+  const id = 'auto-packages'
+  const source = (n) => String(n).repeat(64)
+  const input = (content) => ({ id, content, type: 'work', description: content, title: content })
+  const bun = '本项目统一用 Bun'
+  const pnpm = '这个项目改用 pnpm'
+  const reserve = (n, s) => memory.reserveSuggestion('a', id, source(n), signal, s)
+  const accept = (n, s) => memory.acceptSuggestion(input(s), source(n), signal)
+  assert.equal(projectStatement(pnpm).id, id)
+  assert.equal(await reserve(1, bun), true)
+  const original = await accept(1, bun)
+  assert.equal(await reserve(2, bun), false)
+  assert.equal(await reserve(3, pnpm), true)
+  assert.equal(await scope().readConvention(id, signal), null)
+  const { sessionMemoryPort } = await import('../../../dist/act/system/utils/memory-access.js')
+  assert.deepEqual(await sessionMemoryPort(scope()).recall('Bun', signal), [])
+  assert.equal(await reserve(4, pnpm), true)
+  await assert.rejects(accept(3, pnpm), { code: 'CONFLICT' })
+  const update = await accept(4, pnpm)
+  assert.equal(update.created, false)
+  const state = await scope().conventionState(id, signal)
+  assert.equal(state.replaces, original.revision)
+  assert.equal(state.source, source(4))
+  assert.equal((await scope().readConvention(id, signal)).content, pnpm)
+  const now = t.mock.method(Date, 'now', () => state.expiresAt + 1)
+  try {
+    assert.equal(await scope().readConvention(id, signal), null)
+    assert.equal((await memory.list())[0].validity, 'expired')
+    assert.deepEqual(await sessionMemoryPort(memory).recall('pnpm', signal), [])
+  } finally {
+    now.mock.restore()
+  }
+  assert.equal(await reserve(5, bun), true)
+  await memory.save(input(pnpm))
+  await assert.rejects(accept(5, bun), { code: 'CONFLICT' })
+  assert.equal(await reserve(6, bun), false)
+  assert.equal((await memory.conventionState(id, signal)).status, 'manual')
+  await memory.remove({ id })
+  assert.equal(await reserve(7, bun), false)
+  assert.equal((await scope().conventionState(id, signal)).status, 'deleted')
+})
+
+test('work tree retains receipts beyond the result lease and the ledger scopes calls to the logical task', async (t) => {
+  const storage = localContextStorage({ path: ':memory:' })
+  const frames = []
+  let target
+  const rt = await createRuntime({
+    storage,
+    context: { maintenance: false },
+    protocol: { transport: 'tools' },
+    model: {
+      id: 'worker',
+      nativeTools: true,
+      estimate,
+      limits,
+      async *stream(request) {
+        const { partitions } = JSON.parse(
+          request.materials.find((m) => m.origin === 'runtime-view').text
+        )
+        frames.push(partitions)
+        const n = frames.length
+        if (n === 2) target = partitions.runtime.jobs[0].executionId
+        const code =
+          "import {modules} from 'velaros:system'; console.log((await modules.search({query:'modules.list'})).items.length)"
+        const options =
+          n === 2
+            ? { plan: [{ title: 'verify', status: 'pending', waitFor: [target] }] }
+            : { retain: 1 }
+        yield {
+          type: 'tool-call',
+          value:
+            n >= 6
+              ? { name: 'done', id: 'end', input: { message: 'ok' } }
+              : { name: 'exec', id: 'x' + n, input: { code, options } },
         }
         yield { type: 'finish', reason: 'stop' }
       },
     },
   })
-  assert.equal(calls, 2)
-  assert.equal(reads, 1)
-  assert.equal(result.memories.length, 1)
-  assert.equal(result.memories[0].expectedRevision, null)
+  t.after(() => rt.close())
+  const session = await rt.openSession('root')
+  assert.equal((await submit(session, 'verify changes')).at(-1).status, 'completed')
+  const l = await session.taskLedger()
+  assert.equal(l.totals.work.calls, 6)
+  assert.equal(l.totals.work.unknown, 6)
+  assert.equal(l.tools.calls, 5, JSON.stringify(l.tools))
+  assert.equal(l.tools.discovery, 5, JSON.stringify(l.tools))
+  assert.equal(l.estimatedCost, null)
+  assert.deepEqual(frames.at(-1).runtime.work.ready, [1])
+  assert.deepEqual(frames.at(-1).runtime.work.focus, { step: 1, action: 'verify' })
+  assert.ok(frames.at(-1).runtime.work.evidence[target])
+  assert.deepEqual((await session.taskLedger()).tools, l.tools)
+  await submit(session, { task: 'new', text: 'another task' })
+  const fresh = await session.taskLedger()
+  assert.notEqual(fresh.taskId, l.taskId)
+  assert.equal(fresh.totals.work.calls, 1)
+  assert.equal(fresh.tools.calls, 0)
+  assert.equal(frames.at(-1).runtime.work, undefined)
+})
+
+test('an exact withdrawal deactivates only the named automatic value without a model call', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'withdraw-'))
+  const memory = createMemoryStore({ root }).scope('project:demo')
+  const queue = createMemoryConsolidation()
+  t.after(async () => {
+    await queue.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const signal = AbortSignal.timeout(5000)
+  const id = 'auto-packages',
+    source = 'a'.repeat(64),
+    content = '本项目统一用 Bun'
+  await memory.reserveSuggestion('demo', id, source, signal, content)
+  const saved = await memory.acceptSuggestion(
+    { id, content, title: content, type: 'work', description: content },
+    source,
+    signal
+  )
+  const ref = { sessionId: 's', id: 'user' }
+  let calls = 0
+  async function publish(text, shadow = false) {
+    const session = {
+      id: 's',
+      completedTask: async () => ({ sessionId: 's', taskId: 'task', inputs: [ref] }),
+      readTaskMaterial: async () => ({
+        record: { ref, objectId: 'o', kind: 'user' },
+        offset: 0,
+        text,
+        totalChars: text.length,
+      }),
+    }
+    const start = await queue.prepare({
+      session,
+      input: { id: 'source', text },
+      project: 'demo',
+      memory,
+      model: async () => {
+        calls++
+        throw Error('unexpected dispatch')
+      },
+      submittedRef: ref.id,
+      authorized: () => true,
+      admission: queue.begin('s', 'demo'),
+      shadow,
+    })
+    start?.()
+    await queue.drain()
+  }
+  await publish('本项目不再用 npm')
+  await publish('本项目不再用 Bun？')
+  await publish('本项目不再用 Bun', true)
+  assert.equal((await memory.readConvention(id, signal)).revision, saved.revision)
+  await publish('本项目不再用 Bun。')
+  assert.equal(await memory.readConvention(id, signal), null)
+  assert.equal((await memory.list())[0].validity, 'withdrawn')
+  await memory.save({ id, content, title: content, type: 'work', description: content })
+  await publish('This project no longer uses Bun.')
+  assert.equal((await memory.conventionState(id, signal)).status, 'manual')
+  assert.equal(calls, 0)
+})
+
+test('task ledger pages session activities, counts repeated reads and isolates new tasks', async (t) => {
+  const storage = localContextStorage({ path: ':memory:' })
+  const runtime = await createRuntime({
+    storage,
+    context: { maintenance: false },
+    model: {
+      id: 'test',
+      limits,
+      estimate,
+      async *stream(request) {
+        yield* done(request)
+      },
+    },
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('reads')
+  const events = await submit(session, 'verify a page')
+  const ref = events.find((e) => e.type === 'input').ref.id
+  const source =
+    "import {materials} from 'velaros:system';await materials.read({ref:" +
+    JSON.stringify(ref) +
+    ',offset:0,limit:6});'
+  for (let i = 0; i < 34; i++) {
+    const run = await session.execute({ source })
+    assert.equal(run.result.failed, undefined)
+  }
+  const ledger = await session.taskLedger()
+  assert.equal(ledger.tools.reads, 34)
+  assert.equal(ledger.tools.repeatedReads, 33)
+  assert.equal(ledger.tools.failed, 0)
+  assert.equal(ledger.tools.truncatedReads, 0)
+  assert.equal(ledger.tools.calls, 34)
+  assert(!JSON.stringify(ledger).includes('verify a page'))
+  await submit(session, { task: 'new', text: 'next' })
+  assert.equal((await session.taskLedger()).tools.calls, 0)
 })

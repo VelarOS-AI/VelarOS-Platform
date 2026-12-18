@@ -2,26 +2,7 @@ import { normalize } from 'node:path'
 
 import { isArray, isFalse, isFiniteNumber, isPlainObject, isString, isTrue } from '@velaros-ai/core'
 
-import type { ActTracePage } from '../types/trace.js'
-
-type Invocation = ActTracePage['turns'][number]['invocations'][number]
-
-/** 一次已落地项目提交的规范事实；两个宿主都只从这里取字段。 */
-export interface ProjectCommitReceipt {
-  /** 调用身份：同一调用重复出现时用于去重。 */
-  key: string
-  /** 事务身份：会话 + 规范化根 + 事务号；重试换了调用号也不会重复计一次。 */
-  transactionKey: string
-  transactionId: string
-  root: string
-  paths: string[]
-  diff: string
-  patchOmitted: boolean
-  oldRevisions: Record<string, unknown>
-  newRevisions: Record<string, unknown>
-  fileStats: Record<string, { additions: number; deletions: number }>
-}
-
+import type { Invocation, ProjectCommitReceipt } from '../types/trace.js'
 /** 根路径的比较键：Windows 大小写不敏感，其余平台保持原样。 */
 export function projectRootKey(root: string): string {
   const value = normalize(root)

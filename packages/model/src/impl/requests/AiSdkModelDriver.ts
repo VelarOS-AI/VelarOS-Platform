@@ -322,7 +322,7 @@ class AiSdkModelDriver implements ModelDriver {
       signal.throwIfAborted()
       if (!finish)
         throw AppError.withFields('MODEL_PROVIDER', '供应商没有返回完整结束标记，响应流已中断', {
-          retryAfterMs: 2_000,
+          retryAfterMs: ModelTuning.retryDelayMs,
         })
       if (finish.reason === 'stop' && format.type === 'json') {
         const value = await waitWithSignal(result.output, signal)

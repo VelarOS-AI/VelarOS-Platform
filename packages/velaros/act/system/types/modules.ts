@@ -12,6 +12,31 @@ export interface SystemModuleQuery {
   readonly space?: 'system' | 'capability' | 'all'
 }
 
+/** @AgentView 按关键词找操作。query 必填，space 限定范围，offset 翻页，limit 默认 5、最多 20。 */
+export interface SystemOperationQuery extends SystemModuleQuery {
+  /** 限定公开导入名，例如 velaros:browser 或 velaros:system。 */
+  readonly module?: string
+  readonly query: string
+}
+
+/** @AgentView 直接使用 module 导入，operation 可传给 describe 的 exports。required 只列简单对象的顶层必填字段，复杂参数按合同读取。 */
+export interface SystemOperationMatch {
+  readonly module: string
+  readonly operation: string
+  readonly summary: string
+  readonly effects: 'none' | 'write'
+  readonly allowedModes?: readonly ('execute' | 'observe')[]
+  readonly required?: readonly string[]
+  /** 精确指定公开包与操作名时附带的参数说明，含组合约束，不展开专属回执类型。 */
+  readonly inputGuide?: string
+}
+
+/** @AgentView 当前授权的操作命中页，精确名称优先。 */
+export interface SystemOperationPage {
+  readonly items: readonly SystemOperationMatch[]
+  readonly nextOffset: Nullable<number>
+}
+
 /** @AgentView 一个能 import 的模块。operations 是能调的操作名，velaros:system 写成「成员.操作」；exports 是真实值导出名，velaros:system 列成员。contentRevision 标识完整声明与模板正文，与 binding 的实例和 schemaRevision 分开，不表示你已读合同。 */
 export interface SystemModuleCard {
   readonly specifier: string

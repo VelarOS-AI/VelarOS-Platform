@@ -652,41 +652,28 @@ test(
 )
 
 test(
-  'reused images follow their original references; missing attachment triggers real collection',
+  'refused image observations do not create attachments or a reusable baseline',
   nativeObservation,
   async (t) => {
     const f = await fixture(t, async function* (request, f) {
-      if (f.calls === 2) {
-        const saved = await f.storage.load('s')
-        const attachment = saved.records.find((record) => record.title.startsWith('image:'))
-        const get = f.storage.get.bind(f.storage)
-        let missing = true
-        f.storage.get = async (sessionId, objectId) => {
-          if (missing && objectId === attachment.objectId) {
-            missing = false
-            return null
-          }
-          return get(sessionId, objectId)
-        }
-      }
-      if (f.calls < 3) yield* next(request)
+      if (f.calls < 2) yield* next(request)
       else yield* done(request)
     })
     f.image = true
     completed(await collect(f))
     assert.equal(f.reads, 2)
-    assert.equal(f.frames[1].observation.freshness.status, 'reused')
-    assert.equal(f.frames[0].observation.resultRef, f.frames[1].observation.resultRef)
-    assert.equal(f.frames[2].observation.freshness.reason, 'attachment-or-result-unavailable')
-    assert.notEqual(f.frames[1].observation.resultRef, f.frames[2].observation.resultRef)
-    const images = (request) =>
-      modelRequestEncoder
-        .messages(request)
-        .flatMap((message) => (typeof message.content === 'string' ? [] : message.content))
-        .filter((part) => part.type === 'image')
-    assert.equal(images(f.requests[0]).length, 1)
-    assert.equal(images(f.requests[1]).length, 1)
-    assert.deepEqual(images(f.requests[0]), images(f.requests[1]))
+    for (const frame of f.frames) {
+      assert.equal(frame.observation.freshness.status, 'collected')
+      assert.equal(frame.observation.failure.code, 'TOO_LARGE')
+    }
+    assert.notEqual(f.frames[0].observation.resultRef, f.frames[1].observation.resultRef)
+    assert(!(await f.storage.load('s')).records.some((r) => r.title.startsWith('image:')))
+    for (const request of f.requests)
+      assert(
+        !modelRequestEncoder
+          .messages(request)
+          .some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image'))
+      )
   }
 )
 

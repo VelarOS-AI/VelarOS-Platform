@@ -53,6 +53,8 @@ export const runtime = await createRuntime({ storage, runner, binding, prepareSe
 - `store.prepareRemove(input)` 与 `scope.remove(input)` 复用同一份删除输入规范，返回只含 `id` 和可选 `expectedRevision` 的独立快照。它同步校验 id、Windows 保留名和版本格式，不读磁盘、不核对当前 revision、不承诺删除已提交；宿主可先校验再进入自己的写屏障，`remove` 仍会核对输入并在锁内做 CAS。
 - 只读写当前五字段头部：按 `title`、`description`、`type`、`tags`、`updated` 的顺序，`---` 包围，空一行后是正文。标题和描述是 JSON 字符串，标签是 JSON 字符串数组，类别必须是 `MemoryTypes` 的精确值，时间是完整 ISO 字符串。合法标签中的方括号、单双引号和非 ASCII 字符保留，只做 trim、转小写、去重；BOM 与 CRLF 可读，revision 始终基于原始文件内容。旧别名、缺失或未知字段、未知类别、损坏头部报 `VALIDATION`，不自动迁移、不静默跳过，`save` 也不会覆盖无效原件。
 - 按需 `list()` 读取完整条目，调用方按当前任务筛选正文。
-- `createRuntime` 不许业务模块占用 `velaros:memory`（`VALIDATION`），长期记忆只走它的 `memory` 选项；`VelarMemoryModule` 留给不经 Act 运行时、直接用代码面或 Kernel 的宿主。
+- `createRuntime` 不许业务模块占用 `velaros:memory`（`VALIDATION`），长期记忆按会话授权通过 `prepareSession` 提供；`VelarMemoryModule` 留给不经 Act 运行时、直接用代码面或 Kernel 的宿主。
 
 并发修改时，`list`/`save` 的 `revision` 可作为 `save`/`remove` 的 `expectedRevision`；`null` 表示要求目标不存在，过期或同条目写锁冲突报 `CONFLICT`。省略版本时按最后提交者覆盖正文，未提供的标签沿用锁内最新标签。写锁按磁盘条目协调遵守该协议的进程；外部直接编辑器不参与锁。取消在提交前生效，原子提交开始后保留实际结果。
+
+本地项目的 `auto-*` 条目可附带 `validity`。独立的 .suggestion 文件记录来源散列、版本和有效期。普通手工条目保持原有格式。项目约定的预留、提交和撤回由运行时控制，模型没有这些管理入口。详见[记忆版本合同](../../../docs/architecture/core-and-storage.md#memory)。

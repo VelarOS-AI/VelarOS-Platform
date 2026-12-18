@@ -77,7 +77,8 @@ class CapabilityModules implements CapabilityModulesApi {
         generation: options.generation ?? 1,
         schemaRevision: surface.revision,
       },
-      summary: options.summary?.trim() || moduleLead(surface.declarations)?.trim() || surface.specifier,
+      summary:
+        options.summary?.trim() || moduleLead(surface.declarations)?.trim() || surface.specifier,
       surface,
       operations,
       activate: options.activate ? () => options.activate!() : undefined,

@@ -1,3 +1,4 @@
+import { KernelTuning } from '../tuning.js'
 import type { ErrorObject } from 'ajv'
 
 import { isFalse, isUndefined, sha256Hex } from '@velaros-ai/core'
@@ -121,16 +122,18 @@ function resolveSchema(
   return next ? resolveSchema(next, definitions, new Set([...seen, name])) : schema
 }
 
-function acceptsNull(schema: OperationSchema, definitions: Readonly<Record<string, OperationSchema>>): boolean {
+/** 按声明与联合分支检查空值。 */
+function acceptsNull(
+  schema: OperationSchema,
+  definitions: Readonly<Record<string, OperationSchema>>
+): boolean {
   const resolved = resolveSchema(schema, definitions)
   if (resolved.type === 'null' || resolved.const === null) return true
   return (resolved.anyOf ?? []).some((branch) => acceptsNull(branch, definitions))
 }
 
-function enumValue(
-  schema: OperationSchema,
-  input: unknown
-): unknown {
+/** 唯一匹配时使用枚举声明的大小写。 */
+function enumValue(schema: OperationSchema, input: unknown): unknown {
   if (!schema.enum || !isString(input)) return input
   if (schema.enum.some((value) => value === input)) return input
   const matches = schema.enum.filter(
@@ -156,9 +159,7 @@ export function normalizeOperationInput(schema: OperationSchema, input: unknown)
     if (current.anyOf) {
       const exact = current.anyOf.find((item) => item.const !== undefined && item.const === value)
       if (exact) return value
-      const branches = current.anyOf.filter(
-        (item) => item.type !== 'null' && item.const !== null
-      )
+      const branches = current.anyOf.filter((item) => item.type !== 'null' && item.const !== null)
       // 多分支且有歧义时保持原样，交给 schema 校验；只对唯一分支做归一化。
       return branches.length === 1 ? coerce(branches[0]!, value) : enumValue(current, value)
     }
@@ -193,8 +194,7 @@ export function normalizeOperationInput(schema: OperationSchema, input: unknown)
           else if (!isUndefined(field.default)) result[key] = field.default
         }
         if (current.additionalProperties === false) {
-          for (const key of Object.keys(source))
-            if (!Object.hasOwn(properties, key)) continue
+          for (const key of Object.keys(source)) if (!Object.hasOwn(properties, key)) continue
         } else {
           for (const [key, item] of Object.entries(source))
             if (!Object.hasOwn(result, key)) result[key] = item
@@ -202,7 +202,9 @@ export function normalizeOperationInput(schema: OperationSchema, input: unknown)
         return result
       }
       case 'array': {
-        const items = isArray(current.items) ? undefined : (current.items as OperationSchema | undefined)
+        const items = isArray(current.items)
+          ? undefined
+          : (current.items as OperationSchema | undefined)
         const list = isArray(value) ? value : [value]
         if (!items) return isArray(value) ? [...value] : value
         return list.map((item, index) => {
@@ -223,7 +225,8 @@ export function normalizeOperationInput(schema: OperationSchema, input: unknown)
         return value
       case 'number':
       case 'integer':
-        if (isString(value) && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value)
+        if (isString(value) && value.trim() !== '' && Number.isFinite(Number(value)))
+          return Number(value)
         return value
       case 'boolean':
         if (isString(value)) {
@@ -239,13 +242,12 @@ export function normalizeOperationInput(schema: OperationSchema, input: unknown)
   return coerce(schema, input)
 }
 
+/** 只允许无歧义的标量转字符串。 */
 function isNumberOrBoolean(value: unknown): value is number | boolean {
   return typeof value === 'number' || typeof value === 'boolean'
 }
 
-
 /** 签名里类型过长时只留开头，完整声明另由模块描述给出。 */
-const UsageTypeChars = 600
 
 /**
  * 操作的正确写法，附在入参错误后面：模型不用另查声明，照抄就能改对。
@@ -255,7 +257,10 @@ export function operationUsage(name: string, schema: OperationSchema): string {
   if (isParameterlessOperation(schema)) return `${name}() 不需要参数：await ${name}()`
   const optional = schema.anyOf?.some((branch) => branch.type === 'null') ? '?' : ''
   const type = operationSchemaType(schema)
-  const shown = type.length > UsageTypeChars ? `${type.slice(0, UsageTypeChars)}…` : type
+  const shown =
+    type.length > KernelTuning.usageTypeChars
+      ? `${type.slice(0, KernelTuning.usageTypeChars)}…`
+      : type
   const example = operationExample(schema)
   const sample = example === undefined ? '' : `；示例：await ${name}(${example})`
   return `正确写法：${name}(input${optional}: ${shown})${sample}`
@@ -274,23 +279,32 @@ function operationExample(schema: OperationSchema): Optional<string> {
     if (current.const !== undefined) return JSON.stringify(current.const)
     if (current.enum?.length) return JSON.stringify(current.enum[0])
     switch (current.type) {
-      case 'string': return '"…"'
+      case 'string':
+        return '"…"'
       case 'number':
-      case 'integer': return '0'
-      case 'boolean': return 'true'
-      case 'null': return 'null'
+      case 'integer':
+        return '0'
+      case 'boolean':
+        return 'true'
+      case 'null':
+        return 'null'
       case 'array': {
-        const items = isArray(current.items) ? undefined : current.items as OperationSchema | undefined
+        const items = isArray(current.items)
+          ? undefined
+          : (current.items as OperationSchema | undefined)
         return items && (current.minItems ?? 0) > 0 ? `[${sample(items, depth + 1)}]` : '[]'
       }
       case 'object': {
         const properties = current.properties ?? {}
         const required = current.required ?? []
         const keys = required.length ? required : Object.keys(properties).slice(0, 1)
-        const body = keys.map((key) => `${JSON.stringify(key)}: ${sample(properties[key] ?? {}, depth + 1)}`).join(', ')
+        const body = keys
+          .map((key) => `${JSON.stringify(key)}: ${sample(properties[key] ?? {}, depth + 1)}`)
+          .join(', ')
         return body ? `{ ${body} }` : '{}'
       }
-      default: return 'undefined'
+      default:
+        return 'undefined'
     }
   }
   if (isParameterlessOperation(schema)) return undefined

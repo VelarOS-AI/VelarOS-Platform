@@ -27,6 +27,13 @@ async function probeRuntime(){
   const defaults=await session.execute({source: `import {execa} from 'execa';import {rgPath} from '@vscode/ripgrep';import {globby} from 'globby';import {diffLines} from 'diff';import {writeFile} from 'node:fs/promises';await writeFile('probe.yml','answer: 42');if((await globby('*.yml')).length!==1||!diffLines('a','b').length)throw Error('default package failed');console.log((await execa(rgPath,['42','probe.yml'])).stdout);`})
   assert.equal(defaults.result.failed,undefined,JSON.stringify(defaults));assert.match(defaults.result.process.stdout,/answer: 42/)
 
+  const found = await session.execute({
+    source: "import {modules} from 'velaros:system'; export default await modules.search({query:'store.get',space:'system',limit:1})"
+  })
+  assert.equal(found.result.failed, undefined, JSON.stringify(found))
+  assert.equal(found.result.value.items[0].operation, 'store.get')
+  assert.deepEqual(found.result.value.items[0].required, ['store', 'key'])
+
   const saved=await session.execute({source:"import {output} from 'velaros';import {store} from 'velaros:system';const space=await store.create({name:'packed',description:'Published package probe'});output(await store.set({store:space.id,key:'ready',baseRevision:0,value:true}));"})
   assert.equal(saved.result.failed,undefined,JSON.stringify(saved));assert.equal(saved.result.value.default.value,true)
   const events=[];for await(const event of session.submit('Verify packaged runtime'))events.push(event)

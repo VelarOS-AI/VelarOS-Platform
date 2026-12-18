@@ -5,7 +5,9 @@ import { AppError } from '@velaros-ai/core/error'
 
 import type { GoalControl, GoalState } from '../../system/types/goal.js'
 import type { WorkspaceEntry } from '../../system/types/workspace.js'
-import type { SessionControlOptions } from '../contract/requires.js'
+import { readTaskLedger } from '../utils/task-ledger.js'
+import type { TaskLedger } from '../types/trace.js'
+import type { TaskLedgerOptions, SessionControlOptions } from '../contract/requires.js'
 import type { RuntimeNoteContent, RuntimeNoteRead } from '../types/memory.js'
 import type { ActTracePage, ActTraceQuery } from '../types/trace.js'
 import { notePageLimit, noteReadRange } from '../utils/session-notes.js'
@@ -30,6 +32,8 @@ export interface SessionControlLease {
   getGoal(): Promise<Nullable<GoalState>>
   /** 读取当前任务的模型计划，无需打开执行环境。 */
   getPlan(): Promise<Nullable<TaskPlan>>
+  /** 核验根会话归属后离线重算累计用量，不装配执行环境。 */
+  taskLedger(options?: TaskLedgerOptions): Promise<Nullable<TaskLedger>>
   /** 按 baseRevision 改变目标事实；resume 不启动或恢复模型。 */
   controlGoal(input: GoalControl): Promise<GoalState>
   /** 分页读取根会话或持久归属支线的现存事实；沿用共享正文预算，不重建模型请求。 */
@@ -94,6 +98,19 @@ class SessionControl implements SessionControlLease {
     return this.perform(async () => {
       if (!(await this.binding.assertControl(this.id))) return null
       return this.goal.get(this.signal)
+    })
+  }
+
+  public taskLedger(options: TaskLedgerOptions = {}) {
+    return this.perform(async () => {
+      if (!(await this.binding.assertControl(this.id))) return null
+      return readTaskLedger(
+        this.id,
+        this.options.storage,
+        (q) => this.traceReader.page(q),
+        this.options.ledgerDirectory,
+        options
+      )
     })
   }
 

@@ -16,7 +16,11 @@ import {
 } from '../../../dist/act/runtime/utils/inventory.js'
 import { capabilityHints, platformWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
 import { nodeRuntimeInstructions } from '../../../dist/act/runtime/utils/node-instructions.js'
-import { VelarBrowserModule } from '../../../dist/browser/contract/surface.js'
+import {
+  VelarBrowserModule,
+  VelarDevtoolsModule,
+  VelarCdpModule,
+} from '../../../dist/browser/contract/surface.js'
 import { VelarComputerModule } from '../../../dist/computer/contract/surface.js'
 import { VelarFeaturesModule } from '../../../dist/features/contract/surface.js'
 import { VelarOfficeModule } from '../../../dist/office/contract/surface.js'
@@ -262,7 +266,13 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
 
 test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细合同按需查询', async (t) => {
   const frames = []
-  const modules = [VelarOfficeModule, VelarComputerModule, VelarBrowserModule].map((surface) =>
+  const modules = [
+    VelarOfficeModule,
+    VelarComputerModule,
+    VelarBrowserModule,
+    VelarDevtoolsModule,
+    VelarCdpModule,
+  ].map((surface) =>
     createCapabilityModule({
       surface,
       instanceId: surface.specifier,
@@ -298,10 +308,10 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
     'verify',
     'finish',
   ])
-  assert.ok(first.workflow.orient.capabilities.some(({ member }) => member === 'goal'))
+  assert.ok(!first.workflow.orient.capabilities.some(({ member }) => member === 'goal'))
   assert.ok(first.workflow.investigate.capabilities.some(({ member }) => member === 'modules'))
   assert.ok(first.workflow.execute.capabilities.some(({ module }) => module === 'velaros:project'))
-  assert.ok(first.workflow.verify.capabilities.some(({ member }) => member === 'executions'))
+  assert.ok(!first.workflow.verify.capabilities.some(({ member }) => member === 'executions'))
   assert.ok(first.workflow.finish.branches.every(({ id }) => id !== 'platform/remember'))
   for (const module of [
     'velaros:office',
@@ -313,31 +323,34 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
     const description = f.runtime.describe(module)
     assert.ok(card.summary && description.summary.startsWith(card.summary))
     assert.deepEqual(Object.keys(card.operations), Object.keys(description.operations))
-    for (const [name, { summary }] of Object.entries(card.operations))
-      assert.ok(summary && description.operations[name].summary.startsWith(summary))
+    for (const [name, { summary, routes }] of Object.entries(card.operations)) {
+      if (['velaros:browser', 'velaros:computer'].includes(module) && !routes?.length)
+        assert.equal(summary, undefined)
+      else assert.ok(summary && description.operations[name].summary.startsWith(summary))
+    }
     assert.ok(frames[0].compiledPrompt.includes(module))
     assert.ok(frames[0].compiledPrompt.includes(card.summary))
     assert.ok(!frames[0].instructions.includes(f.runtime.describe(module).declarations))
   }
-  assert.equal(
-    first.workflow.execute.capabilities.some(
-      (item) => item.module === 'velaros:system' && item.member === 'environment'
-    ),
-    f.runtime.modules().items.some((item) => item.binding.moduleId === 'velaros:system-environment')
-  )
+  assert.deepEqual(first.onDemand.toSorted(), [
+    'environment',
+    'executions',
+    'goal',
+    'programs',
+    'store',
+    'velaros:cdp',
+    'velaros:devtools',
+  ])
   assert.ok(first.capabilities.every((item) => !item.module.startsWith('velaros:system-')))
   assert.ok(first.capabilities.some((item) => item.module === 'velaros:search'))
-  assert.ok(
-    routes(first.workflow.execute, 'velaros:system', 'apply', 'environment').some(
-      ({ id }) => id === 'platform/package-environment'
-    )
-  )
+  assert.ok(first.capabilities.every((item) => !first.onDemand.includes(item.member)))
+  assert.doesNotMatch(JSON.stringify(first.workflow), /platform\/(store|package-environment)/)
   for (const pkg of nodeRuntimePackages.defaults())
     assert.deepEqual(
       first.packages.find((item) => item.name === pkg.name),
       { name: pkg.name, runtimeImport: `velaros:npm/${pkg.name}`, fallbackVersion: pkg.version }
     )
-  assert.equal(first.totals.capabilities, first.capabilities.length)
+  assert.equal(first.totals.capabilities, first.capabilities.length + first.onDemand.length)
   assert.match(frames[0].instructions, /runtime.inventory/)
   const catalog = await f.session.execute({
     source:
@@ -352,7 +365,44 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
       (operation) => `${module}/${member ? `${member}.` : ''}${operation}`
     )
   )
-  assert.deepEqual(frameOperations.toSorted(), listed.toSorted())
+  const deferred = listed.filter((name) =>
+    first.onDemand.some((member) =>
+      name.startsWith(member.startsWith('velaros:') ? `${member}/` : `velaros:system/${member}.`)
+    )
+  )
+  assert.deepEqual([...frameOperations, ...deferred].toSorted(), listed.toSorted())
+  assert(deferred.includes('velaros:system/store.get'))
+  const module = 'velaros:browser'
+  const query = 'click'
+  const lookup = await f.session.execute({
+    source: `import {modules} from 'velaros:system'; export default await modules.search(${JSON.stringify({ module, query, limit: 1 })})`,
+  })
+  const [operation] = lookup.result.value.items
+  assert.equal(operation.module, module)
+  assert.equal(operation.operation, query)
+  assert.match(operation.inputGuide, /interface BrowserClickInput/)
+  assert.match(operation.inputGuide, /target.*x.*y/)
+  assert.doesNotMatch(operation.inputGuide, /interface BrowserActed/)
+  assert.ok(operation.inputGuide.length < f.runtime.describe(module).declarations.length)
+  assert.ok(
+    operation.summary &&
+      f.runtime.describe(module).operations[query].summary.startsWith(operation.summary)
+  )
+  const search = await f.session.execute({
+    source:
+      "import {modules} from 'velaros:system'; export default await modules.search({query:'store.get',limit:1})",
+  })
+  const [hit] = search.result.value.items
+  assert.equal(hit.module, 'velaros:system')
+  assert.equal(hit.operation, 'store.get')
+  assert.equal(hit.inputGuide, undefined)
+  assert.deepEqual(hit.required, ['store', 'key'])
+  assert.equal(hit.effects, 'none')
+  assert.ok(hit.summary)
+  const result = await f.session.execute({
+    source: `import {modules} from 'velaros:system';export default (await modules.describe(${JSON.stringify({ module: hit.module, exports: [hit.operation] })})).declarations`,
+  })
+  assert.match(result.result.value, /get\(/)
   if (!frameOperations.includes('velaros:search/search')) {
     const reportContract = await f.session.execute({
       source: `import {modules} from 'velaros:system';
@@ -1757,15 +1807,15 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.doesNotMatch(JSON.stringify(messages.slice(0, retainablePrefixLength)), status)
     const { orient, investigate, execute } = inventory(initial).workflow
     const setup = orient.branches.find(({ id }) => id === 'platform/dev-setup')
-    assert.match(
-      setup.guidance,
-      zh ? /复杂任务第一轮.*后续程序 import 复用/ : /write the script in the first turn.*later programs import/
-    )
+    assert.match(setup.guidance, zh ? /重复操作才考虑/ : /only consider.*repeated work/i)
+    assert.match(setup.guidance, /scriptWorkspace.*@preload/)
+    assert.doesNotMatch(setup.guidance, /第一轮|first turn/)
     const dev = investigate.branches.find(({ id }) => id === 'platform/dev')
     assert.match(dev.guidance, zh ? /会话脚本/ : /session scripts/)
     assert.match(dev.guidance, /runtime\.inventory\.packages/)
     const run = execute.branches.find(({ id }) => id === 'platform/dev-run')
     assert.match(run.guidance, /exitCode.*timedOut/)
+    assert.doesNotMatch(run.guidance, /undefined/)
     assert.match(initial.instructions, /runtime\.inventory\.packages/)
     assert.doesNotMatch(
       initial.protocol.split('\n').find((line) => line.includes(marker(initial))),
@@ -1893,4 +1943,83 @@ test('workflow customization extends and replaces the request without widening c
       assert.equal(loaded.length > 0, mode === 'extend')
     })
   }
+})
+
+test('INV-57 按需成员只在帧尾展开授权的动态操作，固定分支和缺少发现入口的会话保留合同', () => {
+  const module = 'velaros:system'
+  const store = {
+    module,
+    member: 'store',
+    stage: 'execute',
+    summary: 'Shared state',
+    operations: { get: 'read', put: 'write' },
+  }
+  const modules = {
+    module,
+    member: 'modules',
+    stage: 'investigate',
+    summary: 'Discover',
+    operations: { describe: 'detail', list: 'all', search: 'find' },
+  }
+  const live = {
+    id: 'custom/store',
+    stage: 'execute',
+    use: { module, member: 'store', operation: 'get' },
+    live: true,
+    when: 'Look up record',
+  }
+  const project = (capabilities, branches) =>
+    presentInventory(
+      boundedInventory(
+        {
+          capabilities,
+          branches,
+          packages: [],
+          skills: [],
+          totals: {
+            capabilities: capabilities.length,
+            branches: branches.length,
+            packages: 0,
+            skills: 0,
+            ...(branches.some((b) => b.live)
+              ? { liveBranches: branches.filter((b) => b.live).length }
+              : {}),
+          },
+        },
+        4000
+      )
+    )
+  const domain = {
+    module: 'host:domain',
+    stage: 'execute',
+    summary: 'Editing',
+    operations: { read: 'Read '.repeat(32), write: 'Edit '.repeat(32), check: 'Check '.repeat(25) },
+  }
+  const route = { ...live, use: { module: domain.module, operation: 'write' } }
+  const operationsOf = (tree) =>
+    tree.workflow.execute.capabilities.find((c) => c.module === domain.module).operations
+  const compact = project([modules, domain], [])
+  assert.equal(operationsOf(compact).read.summary, undefined)
+  assert.deepEqual(inventoryForFrame(project([modules, domain], [route]), false), compact)
+  assert.equal(
+    operationsOf(project([modules, domain], [{ ...route, live: undefined }])).write.summary,
+    domain.operations.write
+  )
+  assert.equal(operationsOf(project([domain], [])).read.summary, domain.operations.read)
+  assert.equal(
+    operationsOf(
+      project([{ ...modules, operations: { list: 'list', describe: 'describe' } }, domain], [])
+    ).read.summary,
+    domain.operations.read
+  )
+  const base = project([store, modules], [])
+  const mixed = project([store, modules], [live])
+  assert.deepEqual(base.onDemand, ['store'])
+  assert.deepEqual(inventoryForFrame(mixed, false), base)
+  const extra = inventoryForFrame(mixed, true).workflow.execute.capabilities[0]
+  assert.deepEqual(Object.keys(extra.operations), ['get'])
+  assert.equal(extra.operations.get.routes[0].id, live.id)
+  assert.equal(project([store], []).onDemand, undefined)
+  assert.equal(project([store, modules], [{ ...live, live: undefined }]).onDemand, undefined)
+  assert.doesNotMatch(JSON.stringify(project([modules], [live])), /custom\/store/)
 })

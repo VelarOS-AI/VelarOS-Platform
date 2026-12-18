@@ -26,6 +26,7 @@ class ModulesModule implements ModulesModuleApi {
         const sessionId = call.invocation.sessionId
         return {
           catalog: {
+            search: (query) => catalog.search(sessionId, query),
             list: (query) => catalog.list(sessionId, query),
             describe: (input) => catalog.describe(sessionId, input),
           },

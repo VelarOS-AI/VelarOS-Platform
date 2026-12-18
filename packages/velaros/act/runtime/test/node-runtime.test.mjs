@@ -2661,7 +2661,8 @@ test('default npm packages work in entrypoints, saved files and child Node proce
   }))
   const workflow = platformWorkflow('en', packages, { node: true, execute: true, observe: false })
   const example = workflow.find(({ id }) => id === 'platform/dev')
-  const rgCall = example.guidance.match(/await p\.rg\(String\.raw`[^`]+`\)/u)?.[0]
+  const rgCall = example.guidance.match(/await execa\(rgPath,[^;]+/u)?.[0]
+  assert.doesNotMatch(example.guidance, /p\.rg|project-tools\.js/)
   assert.ok(rgCall, example.guidance)
   assert.ok(!workflow.some(({ id }) => ['platform/ripgrep', 'platform/execa'].includes(id)))
   const observe = platformWorkflow('en', packages, { node: true, execute: false, observe: true })
@@ -2688,7 +2689,6 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     if(!openInput.timedOut) throw Error('Expected the native open-stdin child to wait for EOF');
     const closedInput=await execa(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>console.log('eof'))"],{stdin:'ignore',timeout:2000});
     if(closedInput.stdout!=='eof') throw Error('Noninteractive child did not observe EOF');
-    import * as p from './scripts/project-tools.js';
     const searched=${rgCall};
     if(!searched.stdout.trimEnd().endsWith('fixture.txt:2:TODO(')) throw Error('Unexpected search result: '+JSON.stringify(searched.stdout));
     const rgOptions={stdin:'ignore',timeout:2000,reject:false};
@@ -3079,7 +3079,8 @@ test('the model receives actual preloaded script source, including edits and del
   const session = await runtime.openSession('script-source')
   const send = async (message) => {
     for await (const event of session.submit(message)) void event
-    return JSON.parse(frames.at(-1).preloadedScripts)
+    const preloaded = frames.at(-1).preloadedScripts
+    return preloaded ? JSON.parse(preloaded) : []
   }
   const samplePath = join(f.cwd, 'scripts', 'sample.js')
   const sample = (entries) => entries.find(({ module }) => module === './scripts/sample.js')
@@ -3107,14 +3108,14 @@ test('a task-specific session script may be edited or deleted freely', async (t)
   await session.context.append({ kind: 'user', body: 'Use a reusable script' })
   const setup = await session.execute({
     source: String.raw`
-      import {writeFile} from 'node:fs/promises'
+      import {writeFile,readFile} from 'node:fs/promises'
       import {join} from 'node:path'
       const {scriptWorkspace} = JSON.parse(await readFile(join(process.env.VELAROS_HOST_DIR,'index.json'),'utf8'))
       await writeFile(join(scriptWorkspace,'scripts','demo.js'), [
         '// @preload',
         'export const answer = 42',
         '',
-      ].join('\\n'))
+      ].join('\n'))
       console.log('helper-ready')`,
   })
   assert.equal(setup.result.process.stdout.trim(), 'helper-ready', JSON.stringify(setup.result))

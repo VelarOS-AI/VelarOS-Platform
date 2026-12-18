@@ -339,6 +339,36 @@ test('INV-7 过滤授权后分页，不出现空页跳过可见能力', async ()
       kernel.describe('velaros:b').template
     )
     assert.equal(listCalls, callsBeforeDirectLookup)
+    described.length = 0
+    const found = catalog.search('s', { query: 'READ', limit: 1 })
+    assert.deepEqual(
+      found.items.map((hit) => hit.module),
+      ['velaros:b']
+    )
+    assert.equal(found.nextOffset, 1)
+    assert.deepEqual(described, ['velaros:b', 'velaros:d'])
+    const more = catalog.search('s', { query: 'read', offset: found.nextOffset, limit: 1 })
+    assert.deepEqual(
+      more.items.map((hit) => hit.module),
+      ['velaros:d']
+    )
+    assert.equal(more.nextOffset, null)
+    described.length = 0
+    const exact = catalog.search('s', { query: 'read', module: 'velaros:d' })
+    const { inputGuide, ...hit } = exact.items[0]
+    assert.match(inputGuide, /export function read\(/)
+    assert.deepEqual({ ...exact, items: [hit] }, more)
+    assert.equal(exact.items.length, 1)
+    assert.deepEqual(catalog.search('s', { query: 'read', module: 'velaros:a' }).items, [])
+    assert.deepEqual(described, ['velaros:d'])
+    assert.deepEqual(catalog.search('s', { query: 'read', space: 'system' }).items, [])
+    assert.throws(() => catalog.search('s', { query: '  ' }), { code: 'VALIDATION' })
+    const restricted = new SystemCatalog({
+      kernel: () => kernel,
+      allows: () => true,
+      availableExports: () => [],
+    })
+    assert.deepEqual(restricted.search('s', { query: 'read' }).items, [])
     assert.throws(() => catalog.describe('s', { module: 'velaros:unknown' }), {
       code: 'CAPABILITY_DENIED',
     })

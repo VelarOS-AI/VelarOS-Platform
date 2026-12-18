@@ -9,6 +9,8 @@ import type {
   SystemModuleDescription,
   SystemModulePage,
   SystemModuleQuery,
+  SystemOperationPage,
+  SystemOperationQuery,
 } from '../types/modules.js'
 
 /**
@@ -21,13 +23,10 @@ export interface ModulesOperationsApi {
    * @OperationEffect none
    */
   list(input: Optional<SystemModuleQuery>, ctx: ModulesOperationContext): Promise<SystemModulePage>
-  /** @AgentView 按关键词找模块：匹配模块名、简介与操作名。
+  /** @AgentView 按 query 查操作。指定公开包 module 和精确方法名时优先返回参数指南 inputGuide。limit 默认 5、最多 20。
    * @OperationEffect none
    */
-  search(
-    input: Optional<SystemModuleQuery>,
-    ctx: ModulesOperationContext
-  ): Promise<SystemModulePage>
+  search(input: SystemOperationQuery, ctx: ModulesOperationContext): Promise<SystemOperationPage>
   /** @AgentView 读模块或指定导出的合同；exports 可同次读取多个导出及去重的依赖类型，系统方法用成员.方法。
    * @OperationEffect none
    */
@@ -47,11 +46,11 @@ export class ModulesOperations implements ModulesOperationsApi {
   }
 
   public async search(
-    input: Optional<SystemModuleQuery>,
+    input: SystemOperationQuery,
     ctx: ModulesOperationContext
-  ): Promise<SystemModulePage> {
+  ): Promise<SystemOperationPage> {
     ctx.abortSignal.throwIfAborted()
-    return ctx.catalog.list(input ?? {})
+    return ctx.catalog.search(input)
   }
 
   public async describe(

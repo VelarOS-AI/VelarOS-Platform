@@ -193,7 +193,7 @@ const source = `import {output} from 'velaros';import {read} from 'test:world';
 output.configure({maxChars:14000});
 const state=await read();
 output({state},{key:'state',purpose:'watch current state',priority:'high',view:{maxChars:2000}});
-output(Array.from({length:40},(_,i)=>({i,text:'e'.repeat(100)})),{key:'logs',type:'list',view:{maxItems:20,edge:'tail',maxChars:6000}});`
+output(Array.from({length:40},(_,i)=>({i,text:'e'.repeat(8)})),{key:'logs',type:'list',view:{maxItems:3,edge:'tail',maxChars:600}});`
 const patch = (snapshot, observation) => ({
   baseRevision: snapshot.baseRevision,
   summary: 'Reduce logs while preserving current state',
@@ -356,9 +356,9 @@ test(
   async (t) => {
     const value = {
       state: 1,
-      lines: Array.from({ length: 450 }, (_, i) => `\trow ${i}: "界😀" \\path\r`).join('\n'),
+      lines: Array.from({ length: 12 }, (_, i) => `\trow ${i}: "界😀" \\path\r`).join('\n'),
     }
-    for (const cap of [16000, 9000]) {
+    for (const cap of [700, 480]) {
       const f = await fixture(
         t,
         `import {output} from 'velaros';import {read} from 'test:world';output.configure({maxChars:${cap}});const state=await read();output({...${JSON.stringify(value)},state},{key:'data',purpose:'inspect synthetic multiline JSON',required:true,view:{mode:'full'}});`
@@ -367,10 +367,10 @@ test(
       for await (const event of f.session.submit('Continue observing')) events.push(event)
       assert.equal(
         events.at(-1).status,
-        cap === 16000 ? 'completed' : 'failed',
+        cap === 700 ? 'completed' : 'failed',
         JSON.stringify({ cap, events })
       )
-      if (cap === 9000)
+      if (cap === 480)
         assert(
           events.some((event) => event.type === 'completion' && event.reason === 'CONTEXT_REQUIRED')
         )
@@ -398,25 +398,25 @@ test(
       assert.equal(observed.presentation.allocatedChars, cap)
       assert.equal(observed.blocks[0].contentHash, scriptOutputs.hash(value))
       assert.equal(json.blocks[0].representation, 'reference')
-      assert.equal(block.representation, cap === 16000 ? 'full' : 'reference')
-      assert.equal(observed.bodyIncluded, cap === 16000)
-      assert.equal(observed.truncated, cap !== 16000)
+      assert.equal(block.representation, cap === 700 ? 'full' : 'reference')
+      assert.equal(observed.bodyIncluded, cap === 700)
+      assert.equal(observed.truncated, cap !== 700)
       assert.equal(
         frame.partitions.runtime.decision.missing.some((item) => item.key === 'data'),
-        cap !== 16000
+        cap !== 700
       )
       const messages = modelRequestEncoder.messages(request)
       const wire = messages
         .flatMap((item) => (typeof item.content === 'string' ? [item.content] : []))
         .join('\n')
       assert(
-        wire.includes(actual.prompt),
+        wire.includes(JSON.stringify(actual.prompt)),
         'the complete actual text encoding reaches provider messages'
       )
-      if (cap === 16000) {
+      if (cap === 700) {
         assert.deepEqual(JSON.parse(block.text), value)
         assert(
-          wire.includes(JSON.stringify(value, null, 2)),
+          wire.includes(JSON.stringify(JSON.stringify(value, null, 2)).slice(1, -1)),
           'outer request serialization preserves every body character'
         )
         const fullJson = scriptOutputs.project(
@@ -425,7 +425,7 @@ test(
           200000
         )
         assert(fullJson.prompt.length > cap)
-      } else assert(!wire.includes(JSON.stringify(value, null, 2)))
+      } else assert(!wire.includes(JSON.stringify(JSON.stringify(value, null, 2)).slice(1, -1)))
       assert.equal(
         f.reads,
         f.requests.length,
@@ -1065,12 +1065,12 @@ test('INV-58 legacy history without presentation fingerprints keeps current cont
 })
 
 test('INV-58 complete raw history covers a smaller projection and partial history covers only exact prior ranges', async (t) => {
-  for (const firstChars of [600000, 4000]) {
+  for (const firstChars of [600000, 12000]) {
     // 使用标准 execute 宿主；仅注入 runner 会走只读端口，Windows 无法执行。
     const f = await fixture(t, "import {output} from 'velaros';output(1)", undefined, {
       runner: undefined,
     })
-    const body = 'raw evidence '.repeat(350)
+    const body = 'raw evidence '.repeat(850)
     const result = await f.session.execute({
       source: `import {output} from 'velaros';output(${JSON.stringify(body)});`,
     })
@@ -1088,7 +1088,7 @@ test('INV-58 complete raw history covers a smaller projection and partial histor
       undefined,
       [],
       signal,
-      firstChars === 600000 ? 4000 : 600000
+      firstChars === 600000 ? 12000 : 600000
     )
     const frame = JSON.parse(next.body)
     const current = frame.partitions.recent.results.find((item) => item.ref === result.resultRef)
@@ -1110,7 +1110,9 @@ test('INV-58 complete raw history covers a smaller projection and partial histor
           },
           signal
         )
-        const unknown = JSON.parse((await f.memory.project(view, undefined, [], signal, 4000)).body)
+        const unknown = JSON.parse(
+          (await f.memory.project(view, undefined, [], signal, 12000)).body
+        )
         assert.equal(
           unknown.partitions.recent.results.find((item) => item.ref === result.resultRef)
             .bodyInHistory,
@@ -1274,7 +1276,7 @@ test(
     assert(
       frame.observation.text.includes(
         JSON.stringify(
-          [38, 39].map((i) => ({ i, text: 'e'.repeat(100) })),
+          [38, 39].map((i) => ({ i, text: 'e'.repeat(8) })),
           null,
           2
         )
@@ -1424,7 +1426,7 @@ test('large once-only output remains fully recallable while its declared view st
 })
 
 test(
-  'native image is delivered, and emergency reference policy detaches it without another observation',
+  'observation refuses native images while execute retains the original attachment',
   readOnlyObservation,
   async (t) => {
     const data =
@@ -1434,34 +1436,19 @@ test(
       `import {output} from 'velaros';output({type:'image-data',mediaType:'image/png',data:${JSON.stringify(data)},label:'pixel'},{key:'image',type:'image'});`
     )
     await f.run()
-    assert.equal(f.requests[0].images.length, 1)
-    assert(!JSON.parse(f.requests[0].materials[0].text).partitions.observation.text.includes(data))
-    const snap = await f.maintenance.snapshot(12000, signal)
-    await f.maintenance.apply(
-      snap,
-      patch(snap, {
-        sourceRef: snap.observationRef,
-        outputs: [{ key: 'image', view: { mode: 'reference' } }],
-      }),
-      signal
+    const observed = JSON.parse(f.requests[0].materials[0].text).partitions.observation
+    assert.equal(observed.failure.code, 'TOO_LARGE')
+    assert.equal(f.requests[0].images.length, 0)
+    assert(!observed.text.includes(data))
+    const saved = JSON.parse((await f.programs.read(observed.resultRef)).text)
+    assert.deepEqual(saved.attachments ?? [], [])
+    const result = await f.session.execute({ source: observed.source })
+    assert.equal(result.result.failed, undefined)
+    const full = JSON.parse((await f.programs.read(result.resultRef)).text)
+    assert.equal(full.attachments.length, 1)
+    assert(
+      (await f.session.context.read(full.attachments[0], { limit: 60000 })).text.includes(data)
     )
-    const raw = await f.session.context.read(
-      { sessionId: 'root', id: snap.observation.resultRef },
-      { limit: 60000 }
-    )
-    const saved = JSON.parse(raw.text)
-    const imageRecord = await f.session.context.read(saved.attachments[0], { limit: 60000 })
-    const frame = await f.programs.project(
-      (await f.session.view.inspect()).view,
-      { sessionId: 'root', id: snap.observation.resultRef },
-      [JSON.parse(imageRecord.text)],
-      signal,
-      16000
-    )
-    assert.equal(frame.images.length, 0)
-    const body = JSON.parse(frame.body)
-    assert.equal(body.observation.nativeImages[0].attached, false)
-    assert.equal(body.observation.presentationChanges[0].key, 'image')
   }
 )
 
@@ -1469,7 +1456,7 @@ test('source or user changes invalidate an in-flight output patch', async (t) =>
   const f = await fixture(t, source)
   await f.run()
   const snap = await f.maintenance.snapshot(10000, signal)
-  await f.session.observe({ source: source.replace('maxItems:20', 'maxItems:10') })
+  await f.session.observe({ source: source.replace('maxItems:3', 'maxItems:1') })
   await assert.rejects(
     f.maintenance.apply(
       snap,
@@ -1679,6 +1666,7 @@ output({value:'required-state'},{key:'critical',required:true,view:{mode:'full'}
           modelRequestEncoder.messages({
             instructions: 'Parent instructions',
             history: candidate.history,
+            dynamic: candidate.dynamic,
             compiledPrompt: candidate.prompt,
             response: { type: 'text' },
           })

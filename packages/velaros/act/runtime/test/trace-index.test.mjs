@@ -518,6 +518,7 @@ test('observation infrastructure failure has one structured result in the frame,
     runner: {
       environment: 'node',
       cwd: dataDir,
+      observationSupport: () => ({ available: true }),
       async run(request) {
         assert.equal(request.mode, 'observe')
         runs++

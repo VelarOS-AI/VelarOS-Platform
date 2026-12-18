@@ -8,7 +8,7 @@
 | INV-4 | 观察模式只读、工作笔记进入新帧 | 测试 | spec/runtime.test.mjs |
 | INV-5 | 宿主授权与会话引用边界始终生效 | 测试 | spec/runtime.test.mjs |
 | INV-6 | 租约与源码读取不会重跑脚本 | 测试 | spec/runtime.test.mjs |
-| INV-7 | 发现先授权过滤后分页 | 测试 | spec/runtime.test.mjs |
+| INV-7 | 发现先授权过滤后分页，搜索只返回授权操作，可按公开包名限定范围，精确操作名优先，指定包和方法时可带有界参数指南 | 测试 | spec/runtime.test.mjs |
 | INV-8 | 系统保留身份无法被业务模块替换 | 测试 | spec/runtime.test.mjs |
 | INV-9 | 未授权包成员不会进入运行器 | 测试 | spec/runtime.test.mjs |
 | INV-10 | 子任务拥有独立自管理状态 | 测试 | spec/runtime.test.mjs |

@@ -13,6 +13,9 @@ import type {
   SystemModuleDescription,
   SystemModulePage,
   SystemModuleQuery,
+  SystemOperationPage,
+  SystemOperationQuery,
+  SystemOperationMatch,
 } from '../types/modules.js'
 import { isSystemMember, systemMembers } from '../utils/members.js'
 import { selectModuleExports } from '../utils/module-declaration.js'
@@ -21,6 +24,8 @@ import { selectModuleExports } from '../utils/module-declaration.js'
 export interface SystemCatalogApi {
   /** 授权与空间筛选后分页。 */
   list(sessionId: string, query: SystemModuleQuery): SystemModulePage
+  /** 先按会话授权收窄，再按操作相关度分页。 */
+  search(sessionId: string, query: SystemOperationQuery): SystemOperationPage
   /** 读取包或指定成员的真实合同。 */
   describe(sessionId: string, input: SystemModuleDescribeInput): SystemModuleDescription
 }
@@ -79,6 +84,78 @@ export class SystemCatalog implements SystemCatalogApi {
         })
       ),
       nextOffset: offset + limit < cards.length ? offset + limit : null,
+    }
+  }
+
+  public search(sessionId: string, query: SystemOperationQuery): SystemOperationPage {
+    const keyword = query.query.trim().toLowerCase()
+    if (!keyword) throw new AppError('VALIDATION', '搜索操作需要非空关键词')
+    const available = this.available(sessionId)
+    const ids = new Set(available.map((item) => item.binding.moduleId))
+    const members = new Map(systemMembers((id) => ids.has(id)).map(([member, id]) => [id, member]))
+    const matches: Array<{ rank: number; item: SystemOperationMatch }> = []
+    for (const card of available) {
+      const id = card.binding.moduleId
+      const member = members.get(id)
+      if (!member && isSystemMember(id)) continue
+      if ((query.space === 'system' && !member) || (query.space === 'capability' && member))
+        continue
+      const module = member ? SystemPackageSpecifier : id
+      if (query.module !== undefined && module !== query.module) continue
+      const moduleMatches = `${module} ${card.summary}`.toLowerCase().includes(keyword)
+      const description = this.host.kernel().describe(id)
+      for (const name of card.operations) {
+        const operation = member ? `${member}.${name}` : name
+        const { summary, input, effects, allowedModes } = description.operations[name]
+        const label = operation.toLowerCase()
+        // 完整方法或导出名先于说明命中，避免按包检索时淹没精确结果。
+        let rank: number
+        if (label === keyword) rank = 0
+        else if (name.toLowerCase() === keyword) rank = 1
+        else if (label.includes(keyword)) rank = 2
+        else if (summary.toLowerCase().includes(keyword)) rank = 3
+        else if (moduleMatches) rank = 4
+        else continue
+        const schema = input.$ref?.startsWith('#/definitions/')
+          ? input.definitions?.[input.$ref.slice('#/definitions/'.length)]
+          : input
+        // 只在指定包的精确方法命中时解析一次，普通关键词检索不编译声明。
+        const guide =
+          rank === 0 && query.module
+            ? scriptPackageCompiler.inputGuide(description.declarations, id, name)
+            : null
+        matches.push({
+          rank,
+          item: {
+            module,
+            operation,
+            ...(guide && guide.length <= SystemCatalogLimits.searchInputChars
+              ? { inputGuide: guide }
+              : {}),
+            summary: summary.slice(0, SystemCatalogLimits.searchSummaryChars),
+            effects,
+            ...(allowedModes ? { allowedModes } : {}),
+            ...(schema?.type === 'object' && !schema.anyOf && schema.required
+              ? { required: schema.required }
+              : {}),
+          },
+        })
+      }
+    }
+    matches.sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        a.item.module.localeCompare(b.item.module) ||
+        a.item.operation.localeCompare(b.item.operation)
+    )
+    const offset = Math.max(0, Math.trunc(query.offset ?? 0))
+    const limit = Math.min(
+      SystemCatalogLimits.maxSearchPage,
+      Math.max(1, Math.trunc(query.limit ?? SystemCatalogLimits.searchPage))
+    )
+    return {
+      items: matches.slice(offset, offset + limit).map(({ item }) => item),
+      nextOffset: offset + limit < matches.length ? offset + limit : null,
     }
   }
 

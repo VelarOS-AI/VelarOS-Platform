@@ -1,38 +1,12 @@
 import { isNull, isPresent } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
-import type { ActTracePage, ActTraceQuery } from '../types/trace.js'
-
-/** 两个游标各自推进：回合序列与活动序列，谁先读完谁停。 */
-export interface TraceInvocationCursor {
-  after?: number
-  activityAfter?: number
-}
-
-export type TraceInvocationRecord = {
-  sessionId: string
-  invocation: ActTracePage['turns'][number]['invocations'][number]
-}
-
-export interface TraceInvocationReadInput {
-  /** 只读追踪；调用方必须持有当前根会话的读写句柄。 */
-  read: (query: ActTraceQuery) => Promise<ActTracePage>
-  rootSessionId: string
-  /** 每个会话的增量位置；给 baseline 时会被改写为这次的末尾。 */
-  cursors?: Map<string, TraceInvocationCursor>
-  /** 只把游标挪到本次读到的最末一条之前，用于「从下一轮开始算」的基线。 */
-  baseline?: boolean
-  signal?: AbortSignal
-  /** 只取根会话的这些回合；子会话不限。给了值就跟随子 Agent 会话。 */
-  turnIds?: readonly string[]
-}
-
-export interface TraceInvocationReadResult {
-  records: TraceInvocationRecord[]
-  cursors: Map<string, TraceInvocationCursor>
-}
-
-const PageLimit = 32
+import type {
+  TraceInvocationRecord,
+  TraceInvocationReadInput,
+  TraceInvocationReadResult,
+} from '../types/trace.js'
+import { ActRuntimeTuning } from './tuning.js'
 
 /**
  * 按运行身份分页读取回执：根会话、子 Agent 会话与同根分支各有一份游标，同一调用只留一份。
@@ -65,12 +39,12 @@ export async function readTraceInvocations(
         sessionId,
         after: turnsDone ? Number.MAX_SAFE_INTEGER : after,
         activityAfter: activityDone ? Number.MAX_SAFE_INTEGER : activityAfter,
-        limit: PageLimit,
-        activityLimit: PageLimit,
+        limit: ActRuntimeTuning.ledgerPage,
+        activityLimit: ActRuntimeTuning.ledgerPage,
         fullContent: true,
       })
       if (page.rootSessionId !== rootSessionId || page.sessionId !== sessionId)
-        throw new AppError('PERMISSION', 'Trace session ownership does not match')
+        throw new AppError('PERMISSION', '追踪会话归属不匹配')
       for (const turn of page.turns) lastTurn = Math.max(lastTurn, turn.request.sequence)
       for (const entry of page.sessionActivity.entries) {
         lastActivity = Math.max(lastActivity, entry.startedSequence)
@@ -110,14 +84,14 @@ export async function readTraceInvocations(
         const next = page.nextAfter
         if (isNull(next)) turnsDone = true
         else if (isPresent(after) && next <= after)
-          throw new AppError('PROTOCOL', 'Trace turn cursor did not advance')
+          throw new AppError('PROTOCOL', '追踪回合游标未推进')
         else after = next
       }
       if (!activityDone) {
         const next = page.sessionActivity.nextAfter
         if (isNull(next)) activityDone = true
         else if (isPresent(activityAfter) && next <= activityAfter)
-          throw new AppError('PROTOCOL', 'Trace activity cursor did not advance')
+          throw new AppError('PROTOCOL', '追踪活动游标未推进')
         else activityAfter = next
       }
     } while (!turnsDone || !activityDone)

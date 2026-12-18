@@ -44,3 +44,42 @@ export function contextMaterialInput(
 export function contextEvidenceGuidance(promptLanguage?: 'en' | 'zh'): string {
   return prompt(promptLanguage, 'maintenance.guidance.evidence')
 }
+
+/** 从生成的 submit 合同中选出只读历史叙事子树，不向后台模型暴露其他补丁字段。 */
+export function historyNarrativeInput(schema: Readonly<Record<string, unknown>>, review = false) {
+  const root = contextMaterialInput(schema)
+  const properties = root.properties as Record<string, { $ref: string }>
+  const definitions: Record<string, unknown> = {}
+  const visit = (node: unknown) => {
+    if (!isPlainObject(node) && !isArray(node)) return
+    if (isPlainObject(node) && isString(node.$ref)) {
+      const key = node.$ref.split('/').at(-1)!
+      if (Object.hasOwn(definitions, key)) return
+      definitions[key] = (root.definitions as Record<string, unknown>)[key]
+      visit(definitions[key])
+    } else for (const child of Object.values(node)) visit(child)
+  }
+  visit(properties.volume)
+  const narrative = contextMaterialInput({ ...properties.volume, definitions })
+  if (!review) return narrative
+  // 建议只存在于本次后台提交协议，不能成为可写的计划补丁。
+  return {
+    ...narrative,
+    properties: {
+      ...(narrative.properties as Record<string, unknown>),
+      suggestedChecks: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['step', 'resultId', 'check'],
+          properties: {
+            step: { type: 'integer' },
+            resultId: { type: 'string' },
+            check: { type: 'string' },
+          },
+        },
+      },
+    },
+  }
+}

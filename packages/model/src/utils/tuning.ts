@@ -1,5 +1,7 @@
 /** model 包内可调的数字：超时、缓存、预算与截断长度，按用途分组，改这里一处就够。 */
 export const ModelTuning = Object.freeze({
+  /** 服务商建议缺省重试间隔，毫秒。 */
+  retryDelayMs: 2000,
   /** 远端模型目录发现。 */
   catalog: Object.freeze({
     /** 一次 `/models` 请求的硬超时，毫秒。 */

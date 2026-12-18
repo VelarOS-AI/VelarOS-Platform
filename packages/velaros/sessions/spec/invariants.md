@@ -13,5 +13,5 @@
 | INV-7 | 预取消不调用宿主；调用信号原样转交；取消后不再等待，迟到失败被观察 | 测试 | `spec/acceptance.test.ts` |
 | INV-8 | 真实代码面可执行 list、并行 ask 和 tell，程序可以处理错误码 | 测试 | `spec/acceptance.test.ts` |
 | INV-9 | 模板只有一次 import，使用真实声明且整份可运行；只寻址现有非 self 会话，不创建工作区 | 测试 | `spec/acceptance.test.ts`、`test/template.test.ts` |
-| INV-10 | 三个操作效果为 none，list 无入参，ask/tell 只允许 execute；私有端口和旧工作区字段不出现在模型面 | 测试 | `spec/acceptance.test.ts` |
+| INV-10 | list 无入参且效果为 none，ask/tell 是 write 效果，只允许 execute；私有端口和旧工作区字段不出现在模型面 | 测试 | `spec/acceptance.test.ts` |
 | INV-11 | 合同、类型、实现及工具函数遵守所有权；contracts 入口不加载 Node 内置模块 | 门禁 | `check:module-ownership` |

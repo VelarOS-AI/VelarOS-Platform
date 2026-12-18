@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'bun:test'
 
-import { syncWorkspaceScripts } from '../src/impl/WorkspaceScripts.js'
+import { syncWorkspaceScripts } from '../src/index.js'
 
 test('the catalog reflects local exports and omits a deleted script', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'workspace-scripts-'))

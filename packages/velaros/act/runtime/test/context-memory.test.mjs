@@ -1820,7 +1820,7 @@ test('observation cannot use the retired workspace write method', async (t) => {
       source:
         "import {memory as memoryApi} from 'velaros:system';const {update:edit}=memoryApi;await edit({key:'bad',baseRevision:0,body:'repeat'});",
     })
-  if (support.available) await assert.rejects(observe(), { code: 'SCRIPT_CHECK' })
+  if (support.available) await assert.rejects(observe(), { code: 'OBSERVATION_CHECK' })
   else await assert.rejects(observe(), { code: 'UNAVAILABLE' })
   await run(f)
   assert.equal((await f.memory.list({}, signal)).items.length, 0)
@@ -2343,7 +2343,7 @@ test('INV-52 current constraints and unresolved items remain separate from immut
   assert(!frame.prompt.includes('Now also support comments'))
   // 未解事项默认承接，逐项提供关闭证据才退出；否定尝试按有界索引累积。
   const [, newer] = await recent.volumes(signal)
-  const attempts = Array.from({ length: 18 }, (_, index) => `X${index}`)
+  const attempts = Array.from({ length: 26 }, (_, index) => `X${index}`)
   await recent.narrate(
     newer.ref,
     {
@@ -2361,7 +2361,7 @@ test('INV-52 current constraints and unresolved items remain separate from immut
   const narrative = (await recent.narratives(signal)).at(-1)
   assert(
     next.includes(
-      `：${JSON.stringify(['N2', 'N1', ...attempts.slice(0, 14)])}；另有 4 条没有列出，出处`
+      `：${JSON.stringify(['N2', 'N1', ...attempts.slice(0, 22)])}；另有 4 条没有列出，出处`
     )
   )
   assert(next.includes(narrative.ref.id))

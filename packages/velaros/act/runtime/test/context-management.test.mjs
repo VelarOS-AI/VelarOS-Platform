@@ -8,6 +8,19 @@ import { createContextRuntime } from '@velaros-ai/context'
 import { localContextStorage } from '@velaros-ai/context/node'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
 
+import { scriptOutputs } from '@velaros-ai/script'
+import {
+  historyTiming,
+  historyTimingEstimate,
+  historyLead,
+  reviewSteps,
+  supportedChecks,
+  workFocus,
+  historyWork,
+  projectWork,
+} from '../../../dist/act/runtime/utils/work-tree.js'
+import { historyResultText } from '../../../dist/act/runtime/utils/segment.js'
+import { AutomaticContext } from '../../../dist/act/runtime/impl/AutomaticContext.js'
 import { ProgramContext } from '../../../dist/act/runtime/impl/ProgramContext.js'
 import { RecentContext } from '../../../dist/act/runtime/impl/RecentContext.js'
 
@@ -992,3 +1005,723 @@ test('INV-53 automatic folds preserve mechanical volumes without paid narration;
   )
   assert.match(narrated_base, /否定尝试[^\n]*：\["printing again after \d+"/)
 })
+
+test('automatic history: actual missed seals only advance warm preparation for verified continuing work', async (t) => {
+  let work = 0,
+    round = 0
+  const dispatches = []
+  const model = {
+    nativeTools: true,
+    limits: { contextTokens: 40000, inputTokens: 24000, outputTokens: 2048 },
+    estimate: async (request) => ({
+      tokens:
+        request.mode === 'maintenance'
+          ? 1700
+          : work >= 7
+            ? round >= 3
+              ? round === 4 && work >= 8
+                ? 23000
+                : 19400
+              : 19900
+            : 17400,
+      precision: 'exact',
+      basis: 'fixture',
+    }),
+  }
+  const assistant = {
+    id: 'slow',
+    ...model,
+    async *stream(request, signal) {
+      dispatches.push([round, work])
+      if (round < 3) {
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+        return
+      }
+      const { records } = JSON.parse(request.materials[0].text)
+      yield {
+        type: 'tool-call',
+        value: {
+          name: 'submit',
+          id: 's',
+          input: {
+            summary: 'Tests inspected',
+            negativeAttempts: [],
+            unresolved: [],
+            evidence: [records.at(-1).ref],
+          },
+        },
+      }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  }
+  const f = await fixture(
+    t,
+    async function* (request) {
+      work++
+      if (round >= 3)
+        yield {
+          type: 'usage',
+          inputTokens: 17000 + work * 220,
+          cacheReadTokens: 16100,
+          outputTokens: 60,
+        }
+      if (work === 9) {
+        yield* done(request)
+        return
+      }
+      const program = block(request, "import {output} from 'velaros';output('x'.repeat(1000));")
+      const options = {
+        plan: [
+          { title: 'Inspect', status: 'in_progress' },
+          { title: 'Verify', status: 'pending', after: [1] },
+        ],
+      }
+      yield {
+        type: 'text',
+        text:
+          'Inspect ' +
+          work +
+          '\n' +
+          (round === 4 && work === 5
+            ? program.replace('execute()', 'execute(' + JSON.stringify(options) + ')')
+            : program),
+      }
+      yield { type: 'finish', reason: 'stop' }
+    },
+    {
+      protocol: { transport: 'text' },
+      modelTools: { concurrency: 2 },
+      context: {
+        sources: [],
+        memory: { recentRecords: 2 },
+        maintenance: { model: assistant, automatic: { mode: 'apply', minIntervalTurns: 8 } },
+      },
+    },
+    model
+  )
+  const rows = []
+  for (round = 1; round <= 4; round++) {
+    work = 0
+    await run(f, { task: 'new', text: 'Verify parser ' + round })
+    const ledger = await f.session.taskLedger()
+    assert.equal(ledger.totals.work.calls, 9)
+    if (round === 3) assert.equal(ledger.historyJobs.length, 0)
+    rows.push(
+      ...ledger.historyJobs.map((job) => [
+        job.schedule.trigger,
+        job.schedule.timing?.sealMisses ?? 0,
+        job.outcome,
+      ])
+    )
+  }
+  assert.deepEqual(
+    dispatches,
+    [
+      [1, 3],
+      [2, 3],
+      [4, 8],
+    ],
+    JSON.stringify(rows)
+  )
+  assert.deepEqual(rows, [
+    ['runway', 0, 'cancelled'],
+    ['runway', 0, 'cancelled'],
+    ['latency', 2, 'adopted'],
+  ])
+})
+
+test('automatic history: lead is bounded by measured headroom and seal cancellations are censored', () => {
+  const good = [
+    { ms: 1010, sealed: false },
+    { ms: 1809, sealed: false },
+  ]
+  const gaps = [280, 200, 220, 230, 7100]
+  assert.equal(historyTimingEstimate(gaps, good.slice(0, 1), 7), undefined)
+  assert.equal(historyTimingEstimate([200], good, 7), undefined)
+  const timing = historyTimingEstimate(gaps, good, 7)
+  assert.deepEqual(timing, {
+    intervalMs: 220,
+    preparationMs: 1809,
+    availableMs: 1540,
+    requiredTurns: 9,
+    intervalSamples: 5,
+    preparationSamples: 2,
+    sealMisses: 0,
+  })
+  const sample = {
+    cacheRatio: 0.9,
+    cacheSamples: 4,
+    safeTurns: 7,
+    growth: 220,
+    inputLimit: 24000,
+    inputTokens: 19400,
+    timing,
+  }
+  assert(historyLead(sample, false))
+  assert(!historyLead(sample, true))
+  assert.equal(
+    historyTiming({}, undefined, { ...sample, trigger: 'occupancy' }, false, false),
+    'latency'
+  )
+  for (const changes of [
+    { timing: undefined },
+    { safeTurns: 0 },
+    { safeTurns: 10 },
+    { inputTokens: 19100 },
+    { cacheRatio: null },
+    { cacheRatio: 0.1 },
+    { cacheSamples: 1 },
+  ])
+    assert(!historyLead({ ...sample, ...changes }, false))
+  const censored = historyTimingEstimate(
+    gaps,
+    [
+      { ms: 76, sealed: true },
+      { ms: 114, sealed: true },
+    ],
+    7
+  )
+  assert.equal(censored.preparationSamples, 0)
+  assert.equal(censored.sealMisses, 2)
+  assert.equal(censored.preparationMs, 114)
+  assert(historyLead({ ...sample, timing: censored }, false))
+})
+
+test('automatic history: work suggestions bind to visible step receipts and collaboration counts omit private messages', () => {
+  const plan = {
+    taskId: 't',
+    steps: [
+      { title: 'Run tests', status: 'pending', waitFor: ['execution'] },
+      { title: 'Review', status: 'pending', waitFor: ['worker'] },
+    ],
+  }
+  const jobs = [{ executionId: 'execution', status: 'failed', resultRef: 'r' }]
+  const children = [
+    {
+      id: 'worker',
+      parentTaskId: 't',
+      status: 'waiting',
+      pending: [{ message: 'PRIVATE_MESSAGE' }],
+    },
+    { id: 'stranger', parentTaskId: 'other', status: 'running' },
+  ]
+  const work = projectWork(plan, 't', jobs, children)
+  assert.deepEqual(workFocus(plan, work), { step: 2, action: 'reply' })
+  assert.deepEqual(workFocus(plan, projectWork(plan, 't', jobs, [])), { step: 1, action: 'review' })
+  const snapshot = historyWork({ taskId: 't', work, children, jobs }, plan)
+  assert.deepEqual(snapshot.collaboration, { running: 0, awaitingReply: 1, delivered: 0 })
+  assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE_MESSAGE/)
+  const visible = new Set(['r', 'other'])
+  const steps = reviewSteps(plan, snapshot, visible)
+  assert.deepEqual(steps, [{ step: 1, title: 'Run tests', status: 'review', resultIds: ['r'] }])
+  assert.deepEqual(reviewSteps({ ...plan, steps: plan.steps.slice(1) }, snapshot, visible), [])
+  assert.deepEqual(reviewSteps(plan, snapshot, new Set(['other'])), [])
+  const suggestion = { step: 1, resultId: 'r', check: 'Check CRLF failure' }
+  assert.deepEqual(
+    supportedChecks(steps, visible, [{ ...suggestion, resultId: 'other' }, suggestion, suggestion]),
+    [suggestion]
+  )
+  for (const bad of [
+    { step: 2 },
+    { resultId: 'unknown' },
+    { check: ' ' },
+    { check: 'x'.repeat(161) },
+  ])
+    assert.equal(supportedChecks(steps, visible, [{ ...suggestion, ...bad }]), undefined)
+  assert.equal(supportedChecks(steps, new Set(), [suggestion]), undefined)
+})
+
+test('automatic history: postpone only a verified last step with uninterrupted warm samples', () => {
+  const task = {
+    id: 'task',
+    plan: { taskId: 'task', steps: [{ status: 'done' }, { status: 'in_progress', after: [1] }] },
+    capsule: { openQuestions: [] },
+    mandatory: [],
+  }
+  const forecast = { trigger: 'occupancy', cacheRatio: 0.8, cacheSamples: 4, safeTurns: 2 }
+  const project = (jobs = [], children = [], plan = task.plan) =>
+    historyWork({
+      taskId: task.id,
+      jobs,
+      children,
+      work: projectWork(plan, task.id, jobs, children),
+    })
+  const decide = (work, changes = {}, state = task) =>
+    historyTiming(state, work, { ...forecast, ...changes }, false, false)
+  const ready = project()
+  assert.equal(decide(ready), 'final-step')
+  assert.equal(historyTiming(task, ready, forecast, true, false), 'explicit')
+  assert.equal(historyTiming(task, ready, forecast, false, true), 'resumed')
+  for (const trigger of ['faults', 'runway']) assert.equal(decide(ready, { trigger }), 'urgent')
+  for (const sample of [{ cacheRatio: null }, { cacheRatio: 0.1 }, { cacheSamples: 1 }])
+    assert.equal(decide(ready, sample), 'cache')
+  assert.equal(decide(ready, { safeTurns: 1 }), 'headroom')
+  assert.equal(decide(ready, {}, { ...task, plan: undefined }), 'no-plan')
+  const blocked = {
+    ...task.plan,
+    steps: [{ ...task.plan.steps[0], waitFor: ['undelivered'] }, task.plan.steps[1]],
+  }
+  assert.equal(decide(project([], [], blocked), {}, { ...task, plan: blocked }), 'unfinished')
+  assert.equal(decide(project([{ status: 'running' }])), 'busy')
+  assert.equal(decide(project([{ status: 'failed' }])), 'busy')
+  assert.equal(
+    decide(
+      project(
+        [],
+        ['a', 'b'].map((id) => ({ id, parentTaskId: 'task', status: 'running' }))
+      )
+    ),
+    'busy'
+  )
+  assert.equal(
+    decide(
+      project(
+        [],
+        [
+          {
+            parentTaskId: 'task',
+            status: 'completed',
+            result: { id: 'a' },
+            delivery: { status: 'completed' },
+            pending: ['question'],
+          },
+        ]
+      )
+    ),
+    'busy'
+  )
+  assert.equal(decide(ready, {}, { ...task, capsule: { openQuestions: ['?'] } }), 'busy')
+  assert.equal(
+    decide(ready, {}, { ...task, mandatory: [{ effect: 'unknown', outcome: 'succeeded' }] }),
+    'busy'
+  )
+})
+
+test('automatic history: bind the actual output suffix and put business evidence before process noise', () => {
+  const header = JSON.stringify({
+    origin: 'runtime-execution',
+    ref: { sessionId: 's', id: 'r' },
+    sourceRef: 'code',
+  })
+  const source = header + '\nOUTPUT\nprivate script\nOUTPUT\n'
+  const output = JSON.stringify({
+    executionId: 'x',
+    mode: 'execute',
+    checked: true,
+    metrics: { durationMs: 99 },
+    result: {
+      process: {
+        exitCode: 1,
+        launched: false,
+        timedOut: true,
+        signal: 'SIGTERM',
+        stdout: 'x'.repeat(3000),
+        stderr: 'failure',
+        confinement: { backend: 'none' },
+        logPath: '/tmp/private',
+      },
+      failed: true,
+      unsettled: ['publish'],
+      value: { default: 'C17' },
+    },
+  })
+  const entry = (text) => ({
+    role: 'user',
+    ref: 'r',
+    outputChars: text.length,
+    outputFingerprint: scriptOutputs.hash(['s', 'r', 'code', text]),
+  })
+  const view = historyResultText('s', entry(output), source + output)
+  assert.match(view.slice(0, 220), /C17/)
+  assert.doesNotMatch(view, /private|confinement|durationMs|executionId/)
+  const result = JSON.parse(view).result
+  assert.deepEqual(result.process, {
+    exitCode: 1,
+    launched: false,
+    timedOut: true,
+    signal: 'SIGTERM',
+  })
+  assert.deepEqual(result.unsettled, ['publish'])
+  assert.equal(result.failed, true)
+  assert.equal(result.stderr, 'failure')
+  assert.equal(result.stdout.length, 3000)
+  for (const text of ['test\nOUTPUT\nresult', '{"blocks":[]}\ntext', '{"result":{"value":"C17"}}'])
+    assert.equal(historyResultText('s', entry(text), source + text), text)
+  assert.equal(historyResultText('s', entry(output), source + output + '!'), undefined)
+  assert.equal(
+    historyResultText('s', entry(output), source.replace('code', 'other') + output),
+    undefined
+  )
+  assert.equal(
+    historyResultText('s', { ...entry(output), outputFingerprint: undefined }, source + output),
+    undefined
+  )
+})
+
+for (const mode of [
+  'plan-review',
+  'plan-changed',
+  'overflow',
+  'single',
+  'complete',
+  'apply',
+  'shadow',
+  'foreign',
+  'cancel',
+  'missing',
+  'serial',
+  'read',
+  'steer',
+  'stalled',
+  'budget',
+  'warm',
+  'incremental',
+  'tiny',
+  'reset',
+  'default',
+  'lazy',
+  'unavailable',
+  'disabled',
+]) {
+  test(`automatic history: independent maintenance without extra work turns (${mode})`, async (t) => {
+    let work = 0
+    let calls = 0
+    let cancelled = false
+    const first = Promise.withResolvers()
+    const batches = []
+    const keys = []
+    const dispatches = []
+    let beforeCompletion
+    const maintenance = {
+      id: 'context-only',
+      nativeTools: true,
+      limits: { contextTokens: 32000, inputTokens: 24000, outputTokens: 2048 },
+      estimate: async () => ({ tokens: 1700, precision: 'exact', basis: 'maintenance' }),
+      async *stream(request, signal) {
+        calls++
+        keys.push(request.cacheKey)
+        dispatches.push(work)
+        assert.equal(request.mode, 'maintenance')
+        const { records, previousSummary, work: review } = JSON.parse(request.materials[0].text)
+        if (mode.startsWith('plan-')) {
+          assert.equal(review.steps.length, 1)
+          assert.equal(review.steps[0].title, 'Check parser')
+        } else assert.equal(review, undefined)
+        if (mode === 'incremental' && calls === 2)
+          assert.equal(previousSummary, 'HISTORY_DIGEST_MARKER')
+        if (mode === 'stalled') await new Promise(() => {})
+        if (mode === 'cancel') {
+          await new Promise((resolve) =>
+            signal.addEventListener(
+              'abort',
+              () => {
+                cancelled = true
+                resolve()
+              },
+              { once: true }
+            )
+          )
+          return
+        }
+        if (records) batches.push(records.map((r) => r.ref.id))
+        const ref = records?.at(-1)?.ref ?? firstRef
+        firstRef = ref
+        if (['apply', 'reset', 'steer'].includes(mode)) await first.promise
+        const read = mode === 'read' && calls === 1
+        if (mode === 'overflow') {
+          for (let i = 0; i < 5; i++)
+            yield { type: 'tool-call', value: { name: 'read', id: 'r' + i, input: { ref } } }
+          yield { type: 'usage', inputTokens: 1100, outputTokens: 100, cacheReadTokens: 500 }
+          yield { type: 'finish', reason: 'stop' }
+          return
+        }
+        yield {
+          type: 'tool-call',
+          value: {
+            name: read ? 'read' : 'submit',
+            id: 'c' + calls,
+            input: read
+              ? { ref, offset: 0, limit: 100 }
+              : {
+                  ...(mode.startsWith('plan-')
+                    ? { suggestedChecks: [{ step: 1, resultId: ref.id, check: 'REVIEW_MARKER' }] }
+                    : {}),
+                  summary: 'HISTORY_DIGEST_MARKER' + (mode === 'tiny' ? 'x'.repeat(2400) : ''),
+                  negativeAttempts: [],
+                  unresolved: ['Verify parser'],
+                  evidence: [mode === 'foreign' ? { ...ref, sessionId: 'other' } : ref],
+                },
+          },
+        }
+        yield { type: 'usage', inputTokens: 1100, outputTokens: 100, cacheReadTokens: 500 }
+        yield { type: 'finish', reason: 'stop' }
+      },
+    }
+    let firstRef
+    const f = await fixture(
+      t,
+      async function* (request) {
+        if (request.mode === 'maintenance') {
+          assert.equal(mode, 'default')
+          yield* maintenance.stream(request)
+          return
+        }
+        work++
+        assert.equal(request.mode, 'work')
+        if (work === 5 && mode === 'reset')
+          await f.session.context.append({
+            kind: 'event',
+            title: 'search:history-reset',
+            body: '{}',
+          })
+        if (work === 5 && mode === 'steer') await f.session.steer('Preserve the public interface')
+        if (work === 6) first.resolve()
+        if (mode === 'warm')
+          yield { type: 'usage', inputTokens: 17000, outputTokens: 60, cacheReadTokens: 16100 }
+        if (work === 9) {
+          if (mode === 'warm') beforeCompletion = await f.storage.load('s')
+          yield* done(request)
+          return
+        }
+        yield {
+          type: 'text',
+          text:
+            'Checked parser ' +
+            work +
+            '\n' +
+            block(
+              request,
+              "import {output} from 'velaros';output('step " +
+                work +
+                "' + 'x'.repeat(" +
+                (mode === 'tiny'
+                  ? 1
+                  : ['read', 'single', 'overflow'].includes(mode)
+                    ? 2600
+                    : 1000) +
+                '));'
+            ).replace(
+              ' execute()',
+              mode.startsWith('plan-') && (work === 1 || (mode === 'plan-changed' && work === 5))
+                ? ' execute(' +
+                    JSON.stringify({
+                      plan: [
+                        { title: work === 1 ? 'Check parser' : 'Changed', status: 'in_progress' },
+                      ],
+                    }) +
+                    ')'
+                : ' execute()'
+            ),
+        }
+        yield { type: 'finish', reason: 'stop' }
+      },
+      {
+        protocol: { transport: 'text' },
+        modelTools: {
+          concurrency:
+            mode === 'serial' ? 1 : ['read', 'complete', 'overflow'].includes(mode) ? 4 : 2,
+        },
+        context: {
+          sources: [],
+          memory: { recentRecords: 2 },
+          maintenance:
+            mode === 'default'
+              ? undefined
+              : mode === 'disabled'
+                ? false
+                : {
+                    model:
+                      mode === 'missing'
+                        ? undefined
+                        : mode === 'lazy'
+                          ? async () => maintenance
+                          : mode === 'unavailable'
+                            ? async () => {
+                                throw new Error('offline')
+                              }
+                            : maintenance,
+                    automatic: {
+                      mode: mode === 'shadow' ? 'shadow' : 'apply',
+                      minIntervalTurns: mode === 'incremental' ? 3 : 20,
+                      maxTokensPerJob: mode === 'budget' ? 1200 : 24000,
+                      timeoutMs: 4500,
+                    },
+                  },
+        },
+      },
+      {
+        nativeTools: mode !== 'missing',
+        limits: { contextTokens: 40000, inputTokens: 24000, outputTokens: 2048 },
+        estimate: async (request) => ({
+          tokens: request.mode === 'maintenance' ? 1700 : work >= 7 ? 19900 : 17400,
+          precision: 'exact',
+          basis: 'work',
+        }),
+      }
+    )
+    await run(f, 'Fix the parser')
+    assert.equal(work, 9)
+    assert.equal(
+      calls,
+      ['missing', 'serial', 'budget', 'disabled', 'unavailable'].includes(mode)
+        ? 0
+        : ['read', 'incremental', 'default'].includes(mode)
+          ? 2
+          : 1
+    )
+    assert.equal(cancelled, mode === 'cancel')
+    if (
+      ['apply', 'shadow', 'disabled', 'serial', 'read', 'overflow', 'single', 'complete'].includes(
+        mode
+      )
+    ) {
+      const ledger = await f.session.taskLedger()
+      assert.equal(ledger.gaps, 0)
+      assert.equal(ledger.totals.work.calls, work)
+      assert.equal(ledger.totals.history.calls, calls)
+      assert.equal(
+        ledger.totals.history.unusedCalls,
+        ['shadow', 'overflow'].includes(mode) ? calls : 0
+      )
+      const receipts = ledger.requests.filter((r) => r.role === 'history').map((r) => r.history)
+      assert.deepEqual(
+        receipts.map((r) => r.outcome),
+        mode === 'overflow'
+          ? ['call-limit']
+          : mode === 'read'
+            ? ['read', 'submit']
+            : calls
+              ? ['submit']
+              : []
+      )
+      assert.deepEqual(
+        receipts.map((r) => r.readOffered),
+        mode === 'read' ? [true, false] : calls ? [mode === 'overflow'] : []
+      )
+      assert.equal(ledger.totals.history.knownInput, 1100 * calls)
+      if (mode === 'shadow') assert.equal(receipts[0].mode, 'shadow')
+    }
+    const expectedJobs = {
+      apply: 'adopted',
+      read: 'adopted',
+      serial: 'capacity',
+      budget: 'budget',
+      disabled: null,
+      shadow: 'shadow',
+      tiny: 'not-shorter',
+      overflow: 'rejected',
+      warm: 'ended-unsealed',
+      cancel: 'cancelled',
+    }
+    if (Object.hasOwn(expectedJobs, mode)) {
+      const ledger = await f.session.taskLedger()
+      assert.deepEqual(
+        ledger.historyJobs.map((j) => j.outcome),
+        expectedJobs[mode] ? [expectedJobs[mode]] : []
+      )
+      assert.equal(
+        ledger.historyJobs.flatMap((j) => j.requestIds).length,
+        ledger.totals.history.calls
+      )
+      if (mode === 'warm') {
+        assert.equal(ledger.historyJobs[0].schedule.reason, 'urgent')
+        assert(ledger.historyJobs[0].readyAt)
+        assert.equal(ledger.historyJobs[0].sealedAt, null)
+      }
+      if (mode === 'apply' || mode === 'tiny') {
+        assert(ledger.historyJobs[0].sealedAt)
+        assert.equal(ledger.historyJobs[0].schedule.cacheRatio, null)
+      }
+      assert.doesNotMatch(
+        JSON.stringify(ledger.historyJobs),
+        /HISTORY_DIGEST_MARKER|Checked parser|Fix the parser/
+      )
+    }
+    const records = (await f.storage.load('s')).records
+    assert(
+      !records.some(
+        (r) => r.title === 'context-maintenance:request' || r.title === 'context:projection-policy'
+      )
+    )
+    if (calls) {
+      assert(keys[0])
+      assert(keys.every((key) => key === keys[0]))
+      assert(!f.frames.some((frame) => frame.mode === 'work' && frame.cacheKey === keys[0]))
+    }
+    if (mode === 'incremental') {
+      assert.equal(batches.length, 2)
+      assert(!batches[1].some((ref) => batches[0].includes(ref)))
+    }
+    if (mode === 'warm') {
+      assert.ok(
+        dispatches[0] >= 8,
+        'hot caches defer optional work until pressure increases: ' + dispatches
+      )
+      assert.equal(f.frames.at(-1).contextStatus.segment.index, 1)
+      // 用新实例只读持久快照，既不依赖进程内候选也不再发模型请求。
+      const state = beforeCompletion
+      const record = state.records.findLast((r) => r.title === 'context-maintenance:prepared')
+      const { from, reset, digest } = JSON.parse(await f.storage.get('s', record.objectId))
+      const restore = (language) =>
+        new AutomaticContext(
+          's',
+          f.storage,
+          {},
+          { mode: 'apply' },
+          maintenance,
+          undefined,
+          language
+        )
+      const reopened = restore('zh')
+      assert.equal(await restore('en').candidate(state, from, digest.through, reset), undefined)
+      assert.deepEqual(await reopened.candidate(state, from, digest.through, reset), digest)
+      assert.equal(await reopened.candidate(state, from, digest.through, reset + 1), undefined)
+      assert.equal(await reopened.candidate(state, from, digest.through - 1, reset), undefined)
+      assert.equal(calls, 1)
+    }
+    if (mode.startsWith('plan-')) {
+      const state = await f.storage.load('s')
+      const candidate = state.records.find((r) => r.title === 'context-maintenance:prepared')
+      assert.equal(
+        JSON.parse(await f.storage.get('s', candidate.objectId)).digest.suggestedChecks[0].check,
+        'REVIEW_MARKER'
+      )
+      assert.equal(state.task.plan.steps[0].status, 'in_progress')
+      assert.equal(
+        f.frames.some((req) => baseText(req).includes('REVIEW_MARKER')),
+        mode === 'plan-review'
+      )
+    }
+    const used = [
+      'plan-review',
+      'plan-changed',
+      'single',
+      'complete',
+      'apply',
+      'read',
+      'incremental',
+      'warm',
+      'default',
+      'lazy',
+    ].includes(mode)
+    assert.equal(
+      records.some((r) => r.title === 'context-maintenance:prepared'),
+      used || mode === 'tiny'
+    )
+    assert.equal(
+      records.some((r) => r.title === 'context-maintenance:shadow'),
+      mode === 'shadow'
+    )
+    assert(!f.frames.slice(0, 7).some((req) => baseText(req).includes('HISTORY_DIGEST_MARKER')))
+    assert.equal(
+      f.frames.slice(7).some((req) => baseText(req).includes('HISTORY_DIGEST_MARKER')),
+      used && mode !== 'warm'
+    )
+    if (mode === 'apply') {
+      const task = (await f.storage.load('s')).task
+      assert.equal(task.usage.contextCalls, 1)
+      assert.equal(task.usage.mainCalls, 9)
+    }
+    assert.equal(records.filter((r) => /^script:.*:result$/.test(r.title)).length, 8)
+  })
+}
