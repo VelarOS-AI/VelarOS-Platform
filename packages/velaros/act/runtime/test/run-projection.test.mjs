@@ -178,10 +178,31 @@ test('INV-44 an error the run recovers from stops being its failure once a later
     'no decision',
     '协议未通过，正在修复：no decision',
   ])
-  // 之后没有回合再被接纳的 error 照旧留着，宿主据此说明运行为什么停下
-  p.applyLive({ type: 'error', runId: 'run', message: '任务的模型用量已到上限，已暂停' })
-  p.applyLive({ type: 'state', runId: 'run', status: 'waiting' })
-  assert.equal(p.snapshot().runs.run.failure, '任务的模型用量已到上限，已暂停')
+  p.applyLive({ type: 'error', runId: 'run', message: 'execution failed' })
+  p.applyLive({ type: 'state', runId: 'run', status: 'failed' })
+  assert.equal(p.snapshot().runs.run.failure, 'execution failed')
+})
+
+test('INV-44 explicit pauses preserve diagnostics without failing live or replayed runs', () => {
+  for (const kind of ['output-limit', 'usage-limit']) {
+    const pause = { kind, message: 'paused' }
+    const live = createActEventProjector()
+    const replay = createActEventProjector()
+    const events = [
+      { type: 'error', runId: 'run', message: 'repair' },
+      { type: 'state', runId: 'run', status: 'waiting', pause },
+    ]
+    events.forEach((event, i) => {
+      live.applyLive(event)
+      replay.apply({ sessionId: 'session', runId: 'run', sequence: i + 1, event })
+    })
+    const run = live.finish().runs.run
+    assert.deepEqual(replay.finish().runs.run, run)
+    assert.equal(run.status, 'waiting')
+    assert.deepEqual(run.notice, pause)
+    assert.equal(run.failure, undefined)
+    assert.deepEqual(run.errors, ['repair'])
+  }
 })
 
 test('runs remain isolated and snapshots cannot mutate internal input facts', () => {

@@ -711,7 +711,8 @@ test('child reservations cannot exceed the root model budget', async (t) => {
   assert.equal(main, 1)
   assert.equal(childCalls, 1)
   assert.equal(events.at(-1).status, 'waiting')
-  assert.match(events.findLast((e) => e.type === 'error').message, /用量已到上限/)
+  assert.equal(events.at(-1).pause.kind, 'usage-limit')
+  assert.match(events.at(-1).pause.message, /用量已到上限/)
 })
 
 test('child budget stops expose the reason, preserve accounting on resume, and clear after recovery', async (t) => {

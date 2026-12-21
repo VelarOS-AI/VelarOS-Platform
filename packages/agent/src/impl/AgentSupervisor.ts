@@ -343,6 +343,7 @@ class AgentSupervisor implements AgentSupervisorApi {
           resolveReady()
           // 停止原因独立于有界事件正文保留；后续已接受回合或成功核查清除已恢复的诊断。
           if (event.type === 'error' || event.type === 'stalled') diagnostic = event.message
+          else if (event.type === 'state' && event.pause) diagnostic = event.pause.message
           else if (event.type === 'accepted') diagnostic = undefined
           else if (event.type === 'completion')
             diagnostic = event.completed ? undefined : event.reason

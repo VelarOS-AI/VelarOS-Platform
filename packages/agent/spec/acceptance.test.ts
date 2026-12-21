@@ -5066,19 +5066,24 @@ test('consecutive output length truncations narrow the retry and pause without l
   f.options.execution.invoke = async (submission) => {
     executed.push((submission as { code: string }).code)
   }
-  const service = createActRunService(f.options)
+  let service = createActRunService(f.options)
   const events = []
   try {
     for await (const event of service.submit('work')) events.push(event)
     expect(calls).toBe(3)
     expect(executed).toEqual([])
-    const error = events.find((event) => event.type === 'error')
-    expect(error?.message).toContain('输出达到长度上限')
-    expect(error?.message).toContain('连续 3 次')
-    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'waiting' })
+    expect(events.some((event) => event.type === 'error')).toBe(false)
+    expect(events.at(-1)).toMatchObject({
+      type: 'state',
+      status: 'waiting',
+      pause: { kind: 'output-limit', message: expect.stringContaining('连续 3 次') },
+    })
     expect(prompts[1]).toContain('一个最小可验证步骤')
     expect(prompts[2]).toContain('最后一次重试')
     expect(prompts[2]).not.toContain('must-not-execute')
+    await service.close()
+    service = createActRunService(f.options)
+    expect((await service.events()).at(-1)?.event).toEqual(events.at(-1))
     for await (const event of service.submit('继续')) events.push(event)
     expect(events.at(-1)).toMatchObject({ type: 'state', status: 'completed' })
     expect(prompts[3]).not.toContain('最后一次重试')

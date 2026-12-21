@@ -164,7 +164,8 @@ test('search inside a business child cannot escape the root ledger', async (t) =
   assert.equal(searchCalls, 0)
   assert.equal((await f.session.view.inspect()).usage.contextCalls, 1)
   assert.equal(events.at(-1).status, 'waiting')
-  assert.match(events.findLast((event) => event.type === 'error').message, /用量已到上限/)
+  assert.equal(events.at(-1).pause.kind, 'usage-limit')
+  assert.match(events.at(-1).pause.message, /用量已到上限/)
 })
 
 test('a stricter host depth cap omits child search from executable declarations', async (t) => {

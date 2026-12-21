@@ -352,9 +352,13 @@ export class ActLoop implements ActLoopApi {
             await this.options.view.reserveModel('main', reservedTokens, budgetRequest)
           } catch (error) {
             if ((error as { code?: string }).code !== 'MODEL_BUDGET') throw error
-            yield { type: 'error', runId, message: '任务的模型用量已到上限，已暂停。' }
             yielded = true
-            yield { type: 'state', runId, status: 'waiting' }
+            yield {
+              type: 'state',
+              runId,
+              status: 'waiting',
+              pause: { kind: 'usage-limit', message: '任务的模型用量已到上限，已暂停。' },
+            }
             return
           }
           let dispatched = false
@@ -787,11 +791,14 @@ export class ActLoop implements ActLoopApi {
                   )
                   yielded = true
                   yield {
-                    type: 'error',
+                    type: 'state',
                     runId,
-                    message: `模型输出达到长度上限，连续 ${truncations} 次被截断。本轮程序未执行，已暂停。回复“继续”可从上次已确认的结果继续。`,
+                    status: 'waiting',
+                    pause: {
+                      kind: 'output-limit',
+                      message: `模型输出达到长度上限，连续 ${truncations} 次被截断。本轮程序未执行，已暂停。回复“继续”可从上次已确认的结果继续。`,
+                    },
                   }
-                  yield { type: 'state', runId, status: 'waiting' }
                   return
                 }
                 protocolRepair = false

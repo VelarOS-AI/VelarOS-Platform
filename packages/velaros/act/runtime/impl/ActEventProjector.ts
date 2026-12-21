@@ -160,6 +160,11 @@ class ActEventProjector implements ActEventProjectorApi {
     }
     if (event.type === 'state') {
       const { status } = event
+      if (status === 'waiting' && event.pause) {
+        // 先前的协议修复诊断保留在 errors，暂停本身不结算为失败。
+        const { failure: _failure, ...prior } = run
+        run = { ...prior, preview: '', notice: event.pause }
+      }
       const terminal = ['completed', 'cancelled', 'failed', 'context_blocked'].includes(status)
       if (terminal) this.ended.add(event.runId)
       const { notice: _notice, ...rest } = run

@@ -115,6 +115,46 @@ test('INV-97 同一维护请求消费真实工作树和去重回执，私有建�
   assert.equal(cost.adopted, true)
 })
 
+test('INV-97 简报保留计量语义，局部去除引用，凭据不进入请求、落盘和共享结果', async (t) => {
+  const hash = 'ab'.repeat(20)
+  const text = '统计 https://example.org/private?q=hidden 的 token 用量'
+  const { begin, directory, history, calls, suggestions } = await fixture(t, () => ({
+    ...brief(text),
+    objective: '核对提交 ' + hash + ' 的成本',
+    completed: [
+      '检查 "/Users/demo/private hidden" 的结果',
+      '核对 C:\\demo\\hidden 的结果',
+      'Token usage verified',
+    ],
+    artifacts: [
+      'access_token=hidden',
+      '密码 hidden',
+      'Bearer hidden',
+      'token: hidden',
+      'x'.repeat(28),
+    ],
+    suggestions: [{ ...suggestion, prompt: 'api_key=hidden' }],
+  }))
+  const run = begin('safe', { text })
+  run.steer('token=hidden')
+  await run.finish('completed', '检查 /home/demo/private 完成')
+  assert.deepEqual(await suggestions('safe'), [])
+  assert.equal(calls[0].input.request, '统计 … 的 token 用量')
+  assert.equal(calls[0].input.answer, '检查 … 完成')
+  const detail = await history.detail(directory)
+  assert.equal(detail.summary, '统计 … 的 token 用量')
+  assert.equal(detail.objective, '核对提交 … 的成本')
+  assert.deepEqual(detail.completed, ['检查 … 的结果', '核对 … 的结果', 'Token usage verified'])
+  assert.deepEqual(detail.artifacts, [])
+  for (const value of [
+    calls[0].request.compiledPrompt,
+    await readFile(join(directory, 'work-briefs.json'), 'utf8'),
+    JSON.stringify(await history.recent(directory)),
+    JSON.stringify(detail),
+  ])
+    assert.doesNotMatch(value, /example\.org|private|demo|hidden|abababab|xxxxxxxx/)
+})
+
 test('INV-97 同一上下文可以换题，明确延续才合并且不挤掉第三项', async (t) => {
   const { begin, directory, history, calls, suggestions } = await fixture(t, (_, n) =>
     brief('成果' + n, n === 4)

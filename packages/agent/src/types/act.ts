@@ -124,7 +124,13 @@ export type ActRunEvent =
       readonly inputId?: string
     }
   | { readonly type: 'answer'; readonly runId: string; readonly id: string }
-  | { readonly type: 'state'; readonly runId: string; readonly status: ActRunStatus }
+  | {
+      readonly type: 'state'
+      readonly runId: string
+      readonly status: ActRunStatus
+      /** 本次运行已暂停，等待用户继续。普通执行等待不携带此字段。 */
+      readonly pause?: { readonly kind: 'output-limit' | 'usage-limit'; readonly message: string }
+    }
   | { readonly type: 'text'; readonly runId: string; readonly text: string }
   /** 模型这一轮的思考摘要增量，只作展示：不进上下文、不落事件账，属于最近一个 turn 事件。 */
   | { readonly type: 'reasoning'; readonly runId: string; readonly text: string }
