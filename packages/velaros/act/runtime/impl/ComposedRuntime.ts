@@ -542,6 +542,26 @@ class ComposedRuntime implements VelarosRuntime {
     return registry ? withPackageEnvironment(prepared, registry) : prepared
   }
 
+  /** 每个工作会话独立维护历史，未指定辅助模型时沿用本会话的工作模型。 */
+  private automaticHistory(
+    id: string,
+    model: Optional<ModelDriver>,
+    context: VelarosRuntimeOptions['context']
+  ) {
+    const maintenance = context?.maintenance
+    if (maintenance === false) return
+    return new AutomaticContext(
+      id,
+      this.options.storage,
+      this.tools,
+      maintenance?.automatic ?? { mode: 'apply' },
+      maintenance?.model ?? model,
+      context,
+      this.options.promptLanguage,
+      model?.id
+    )
+  }
+
   private async openChild(job: AgentJob, input: Optional<AgentStart>, signal: AbortSignal) {
     const profile = this.options.agents?.profiles[job.profile]
     const parent = this.sessions.get(job.parentSessionId)
@@ -607,7 +627,21 @@ class ComposedRuntime implements VelarosRuntime {
       const node = profile.node ? this.sessionNode(prepared?.node) : undefined
       materials = node ? new ChildTaskMaterials(this.options.storage, node.directory) : undefined
       parentTask = await materials?.open(job, activity.signal)
+      const contextOptions = {
+        ...this.options.context,
+        memory: profile.memory ?? this.options.context?.memory,
+        limits: {
+          ...this.options.context?.limits,
+          ...(profile.budget === false
+            ? { modelCalls: undefined, modelTokens: undefined }
+            : { ...VelarosAgentBudget, ...profile.budget }),
+        },
+      }
+      const nested = (this.options.modelTools?.maxDepth ?? ModelToolLimits.maxDepth) >= 2
       session = new RuntimeSession(job.sessionId, {
+        automatic: nested
+          ? this.automaticHistory(job.sessionId, profile.model, contextOptions)
+          : undefined,
         promptLanguage: this.options.promptLanguage,
         readHistory: (read) => this.readHistory(rootSessionId, read),
         audience: 'worker',
@@ -625,7 +659,7 @@ class ComposedRuntime implements VelarosRuntime {
           .join('\n'),
         scheduled: () => this.maintenance?.scheduled(job.sessionId) ?? false,
         maintain:
-          this.maintenance && (this.options.modelTools?.maxDepth ?? ModelToolLimits.maxDepth) >= 2
+          this.maintenance && nested
             ? (input, signal) => this.maintenance!.maintain(job.sessionId, input, signal)
             : undefined,
         stores: this.stores.get(job.sessionId),
@@ -636,18 +670,10 @@ class ComposedRuntime implements VelarosRuntime {
         agents: this.agents,
         settleModelTools: (executionId) =>
           this.search?.settleExecution(job.sessionId, executionId) ?? Promise.resolve(),
-        memory: profile.memory,
+        memory: contextOptions.memory,
         protocol: this.options.protocol,
         journal: this.journal,
-        contextOptions: {
-          ...this.options.context!,
-          limits: {
-            ...this.options.context?.limits,
-            ...(profile.budget === false
-              ? { modelCalls: undefined, modelTokens: undefined }
-              : { ...VelarosAgentBudget, ...profile.budget }),
-          },
-        },
+        contextOptions,
         kernel: this.kernel,
         runner: this.options.runner,
         storage: this.options.storage,
@@ -919,19 +945,7 @@ class ComposedRuntime implements VelarosRuntime {
         this.tools.root(id)
         if (this.options.model) this.taskModels.set(id, this.options.model)
         const maintenance = this.options.context?.maintenance
-        const automatic =
-          maintenance === false
-            ? undefined
-            : new AutomaticContext(
-                id,
-                this.options.storage,
-                this.tools,
-                maintenance?.automatic ?? { mode: 'apply' },
-                maintenance?.model ?? this.options.model,
-                this.options.context,
-                this.options.promptLanguage,
-                this.options.model?.id
-              )
+        const automatic = this.automaticHistory(id, this.options.model, this.options.context)
         const projectMemory = prepared?.memory?.scopes.project
         session = new RuntimeSession(id, {
           automatic,

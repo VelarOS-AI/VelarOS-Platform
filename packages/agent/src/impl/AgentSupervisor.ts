@@ -8,7 +8,7 @@ import type { AgentJob, AgentResume, AgentStart } from '../types/delegation.js'
 import type { ActiveAgentJob } from '../types/runtime.js'
 import {
   agentCollaboration,
-  agentCollaborationConflicts,
+  assertAgentCollaborationAvailable,
   appendChildEvent,
   guidanceUnavailable,
 } from '../utils/delegation.js'
@@ -96,13 +96,6 @@ class AgentSupervisor implements AgentSupervisorApi {
       if (task) Object.assign(job, { parentTaskId: task.id })
       if (!isUndefined(input.collaboration))
         Object.assign(job, { collaboration: agentCollaboration(input.collaboration) })
-      Object.assign(
-        job,
-        agentCollaborationConflicts(
-          job,
-          [...this.active.values()].map((live) => live.job)
-        )
-      )
       this.assertAvailable(job)
       await this.save(job)
       this.launch(job, input.task, input, signal)
@@ -126,20 +119,11 @@ class AgentSupervisor implements AgentSupervisorApi {
         result: _result,
         delivery: _delivery,
         pending: _pending,
-        conflicts: _conflicts,
-        omittedConflicts: _omittedConflicts,
         ...rest
       } = prior
       const job: AgentJob = { ...rest, status: 'running', profile: input.profile ?? prior.profile }
       if (!isUndefined(input.collaboration))
         Object.assign(job, { collaboration: agentCollaboration(input.collaboration) })
-      Object.assign(
-        job,
-        agentCollaborationConflicts(
-          job,
-          [...this.active.values()].map((live) => live.job)
-        )
-      )
       this.assertAvailable(job)
       await this.save(job)
       this.failures.delete(job.sessionId)
@@ -171,7 +155,7 @@ class AgentSupervisor implements AgentSupervisorApi {
     }
     const job = JSON.parse((await this.options.storage.get(parent, record.objectId))!) as AgentJob
     return job.status === 'running' || job.status === 'waiting'
-      ? { ...job, status: 'interrupted' }
+      ? { ...job, status: 'interrupted', pending: [] }
       : job
   }
   public async wait(parent: string, id: string, signal: AbortSignal): Promise<AgentJob> {
@@ -179,7 +163,7 @@ class AgentSupervisor implements AgentSupervisorApi {
     const live = this.active.get(job.sessionId)
     const failure = this.failures.get(job.sessionId)
     if (failure?.parent === parent) this.assertNoFailure(job.sessionId)
-    while (live && this.active.has(job.sessionId) && !live.job.pending?.length) {
+    while (live && this.active.get(job.sessionId) === live && !live.job.pending?.length) {
       const revision = this.revisions.get(parent) ?? 0
       await this.waitChange(parent, revision, signal)
       const failed = this.failures.get(job.sessionId)
@@ -192,15 +176,21 @@ class AgentSupervisor implements AgentSupervisorApi {
     const job = await this.status(parent, id)
     const live = this.active.get(job.sessionId)
     const request = live?.job.pending?.find((item) => item.id === requestId)
-    if (!live?.session || !request)
+    if (!live?.session || !request || live.replying.has(requestId))
       throw new AppError('CONFLICT', '子运行请求已结束、被回答或需要中断恢复')
-    await live.session.answer({ id: request.id, runId: request.runId, value })
-    // 等到原事件流把回答持久化到父任务，随后 wait 不会再次返回同一请求。
-    while (
-      this.active.has(job.sessionId) &&
-      live.job.pending?.some((item) => item.id === requestId)
-    )
-      await this.waitChange(parent, this.revisions.get(parent) ?? 0, live.controller.signal)
+    live.replying.add(requestId)
+    try {
+      await live.session.answer({ id: request.id, runId: request.runId, value })
+      // 等到原事件流把回答持久化到父任务，随后 wait 不会再次返回同一请求。
+      while (
+        this.active.get(job.sessionId) === live &&
+        live.job.pending?.some((item) => item.id === requestId)
+      )
+        await this.waitChange(parent, this.revisions.get(parent) ?? 0, live.controller.signal)
+      this.assertNoFailure(job.sessionId)
+    } finally {
+      live.replying.delete(requestId)
+    }
   }
   public async send(
     parent: string,
@@ -304,6 +294,10 @@ class AgentSupervisor implements AgentSupervisorApi {
       this.active.has(job.sessionId)
     )
       throw new AppError('CONFLICT', '子运行并发额度耗尽或重复激活')
+    assertAgentCollaborationAvailable(
+      job,
+      [...this.active.values()].map(({ job }) => job)
+    )
   }
   private launch(
     job: AgentJob,
@@ -324,6 +318,7 @@ class AgentSupervisor implements AgentSupervisorApi {
       controller,
       ready,
       accepting: false,
+      replying: new Set(),
       promise: Promise.resolve(),
     }
     this.active.set(job.sessionId, live)
@@ -334,6 +329,7 @@ class AgentSupervisor implements AgentSupervisorApi {
       })
       const events: ActRunEvent[] = []
       let omittedEvents = 0
+      let finished: AgentJob
       let diagnostic: Optional<string>
       try {
         live.session = await this.options.open(structuredClone(job), request, controller.signal)
@@ -351,20 +347,23 @@ class AgentSupervisor implements AgentSupervisorApi {
           else if (event.type === 'completion')
             diagnostic = event.completed ? undefined : event.reason
           if (event.type === 'interaction') {
-            live.job = {
+            const next: AgentJob = {
               ...live.job,
               status: 'waiting',
               pending: [...(live.job.pending ?? []), event.request],
             }
-            await this.save(live.job)
+            await this.save(next)
+            live.job = next
             this.notify(job.parentSessionId)
           } else if (event.type === 'answer') {
-            live.job = {
+            const pending = live.job.pending?.filter((item) => item.id !== event.id) ?? []
+            const next: AgentJob = {
               ...live.job,
-              status: 'running',
-              pending: live.job.pending?.filter((item) => item.id !== event.id) ?? [],
+              status: pending.length ? 'waiting' : 'running',
+              pending,
             }
-            await this.save(live.job)
+            await this.save(next)
+            live.job = next
             this.wake(job.parentSessionId)
           }
           // 正文与最终验收进入摘要引用；完整逐事件历史已由子 ActRunService 持久化。
@@ -379,7 +378,7 @@ class AgentSupervisor implements AgentSupervisorApi {
         }
         const state = events.findLast((e) => e.type === 'state')
         const status = state?.type === 'state' ? state.status : 'failed'
-        live.job = {
+        finished = {
           ...job,
           status:
             status === 'completed'
@@ -391,16 +390,15 @@ class AgentSupervisor implements AgentSupervisorApi {
                   : 'failed',
         }
         if (status !== 'completed' && !isUndefined(diagnostic))
-          live.job = { ...live.job, error: diagnostic }
+          finished = { ...finished, error: diagnostic }
       } catch (error) {
-        live.job = {
+        finished = {
           ...job,
           status: controller.signal.aborted ? 'cancelled' : 'failed',
           error: String(error),
         }
       } finally {
         live.accepting = false
-        resolveReady()
       }
       {
         try {
@@ -409,22 +407,24 @@ class AgentSupervisor implements AgentSupervisorApi {
             kind: 'note',
             title: 'act:child-result',
             body: JSON.stringify({
-              job: live.job,
+              job: finished,
               events,
               omittedEvents,
               eventSource: { sessionId: job.sessionId, after: 0 },
             }),
           })
-          live.job = { ...live.job, result: result.ref }
+          finished = { ...finished, result: result.ref }
           if (this.options.deliver)
-            Object.assign(live.job, {
-              delivery: await this.options.deliver(structuredClone(live.job), { ...result.ref }),
+            Object.assign(finished, {
+              delivery: await this.options.deliver(structuredClone(finished), { ...result.ref }),
             })
-          await this.save(live.job)
+          await this.save(finished)
+          live.job = finished
         } catch (error) {
           this.recordFailure(job, error)
           throw error
         } finally {
+          resolveReady()
           signal.removeEventListener('abort', abort)
           this.active.delete(job.sessionId)
           this.notify(job.parentSessionId)

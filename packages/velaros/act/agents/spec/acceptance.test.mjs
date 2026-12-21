@@ -32,6 +32,10 @@ import { createTestRuntime as createRuntime } from '../../runtime/test/support/r
 
 test('INV-1 agents 的实际操作与模板一致', () =>
   verifyModule(agentsModule, new URL('../template.js', import.meta.url)))
+test('INV-1 派发声明说明拒绝条件，不再交付事后冲突快照', () => {
+  assert.match(VelarAgentsModule.declarations, /collaboration.*重叠.*拒绝/)
+  assert.doesNotMatch(VelarAgentsModule.declarations, /conflicts|omittedConflicts/)
+})
 test('INV-1 interaction 的实际操作与模板一致', () =>
   verifyModule(interactionModule, new URL('../interaction-template.js', import.meta.url)))
 test('INV-1 widget 的实际操作与模板一致', () =>

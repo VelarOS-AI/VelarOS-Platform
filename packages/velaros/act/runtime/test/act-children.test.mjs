@@ -394,12 +394,16 @@ test('an orphaned durable child admission is recovered by the next run without t
       parentTaskId: taskState.id,
       sessionId: 'agent:root:orphan',
       profile: 'reader',
-      status: 'running',
+      status: 'waiting',
+      pending: [{ id: 'stale', runId: 'prior', kind: 'input', message: 'obsolete' }],
     }),
   })
   const finished = []
   for await (const event of f.session.submit('continue')) finished.push(event)
   assert.equal(finished.at(-1).status, 'completed')
+  const [recovered] = await f.session.currentChildren()
+  assert.equal(recovered.status, 'interrupted')
+  assert.deepEqual(recovered.pending, [])
 })
 
 test('turn traces summarise the sub-tasks their executions started, with the latest state and answer', async (t) => {
@@ -1280,3 +1284,131 @@ for (const transport of ['text', 'tools']) {
     })
   }
 }
+
+for (const mode of ['default', 'configured', 'shallow'])
+  test('INV-31 child maintains only its own history within the shared budget: ' + mode, {
+    timeout: 20000,
+  }, async (t) => {
+    let work = 0,
+      main = 0
+    const owners = []
+    const refs = []
+    const drive = (id) => ({
+      ...model(async function* (request) {
+        if (request.mode === 'maintenance') {
+          owners.push(id)
+          const { records } = JSON.parse(request.materials[0].text)
+          refs.push(...records.map((r) => r.ref))
+          yield {
+            type: 'tool-call',
+            value: {
+              name: 'submit',
+              id: 's',
+              input: {
+                summary: 'child-only recap',
+                negativeAttempts: [],
+                unresolved: ['verify child result'],
+                evidence: [records.at(-1).ref],
+              },
+            },
+          }
+          yield { type: 'usage', inputTokens: 1100, outputTokens: 100 }
+          yield { type: 'finish', reason: 'stop' }
+          return
+        }
+        assert.equal(id, 'worker')
+        if (++work === 9) {
+          yield* done(request, 'worker finished')
+          return
+        }
+        yield task(
+          request,
+          `import {output} from 'velaros';output('step ${work}' + 'x'.repeat(1000));`
+        )
+        yield { type: 'finish', reason: 'stop' }
+      }),
+      id,
+      nativeTools: true,
+      limits: { contextTokens: 40000, inputTokens: 24000, outputTokens: 2048 },
+      estimate: async (request) => ({
+        tokens: request.mode === 'maintenance' ? 1700 : work >= 7 ? 19900 : 17400,
+        precision: 'exact',
+        basis: 'child',
+      }),
+    })
+    const f = await setup(t, {
+      protocol: { transport: 'text' },
+      context: {
+        sources: [],
+        maintenance: {
+          model: mode === 'configured' ? drive('helper') : undefined,
+          automatic: { mode: 'apply', minIntervalTurns: 20, maxTokensPerJob: 24000 },
+        },
+      },
+      modelTools: { maxDepth: mode === 'shallow' ? 1 : 2, concurrency: 4 },
+      agents: {
+        profiles: { read: { model: drive('worker'), modules: [], memory: { recentRecords: 2 } } },
+        concurrency: 1,
+        maxChildren: 1,
+      },
+      model: model(async function* (request) {
+        if (++main === 1) {
+          yield task(
+            request,
+            "import {start,wait} from 'velaros:agents';import {output} from 'velaros';const job=await start({task:'investigate'});output(await wait({id:job.id}));"
+          )
+          yield { type: 'finish', reason: 'stop' }
+        } else yield* done(request, 'parent complete')
+      }),
+    })
+    const events = []
+    for await (const event of f.session.submit('verify')) events.push(event)
+    assert.equal(events.at(-1).status, 'completed')
+    assert.equal(work, 9, JSON.stringify(events).slice(-900))
+    assert.equal(main, 2)
+    assert.deepEqual(
+      owners,
+      mode === 'shallow' ? [] : [mode === 'configured' ? 'helper' : 'worker']
+    )
+    assert.equal(refs.length > 0, mode !== 'shallow')
+    assert(refs.every((r) => r.sessionId.startsWith('agent:root:')))
+    assert.equal((await f.session.view.inspect()).usage.contextCalls, work + owners.length)
+  })
+
+test('INV-31 child delivers during parent completion and its result is observed exactly once', {
+  timeout: 15000,
+}, async (t) => {
+  const release = Promise.withResolvers()
+  t.after(() => release.resolve())
+  let main = 0
+  const child = model(async function* (request) {
+    await release.promise
+    yield* done(request, 'late evidence')
+  })
+  const f = await setup(t, {
+    agents: { profiles: { read: { model: child, modules: [] } }, concurrency: 1, maxChildren: 1 },
+    model: model(async function* (request) {
+      const frame = runtimeFrame(request)
+      if (++main === 1) {
+        yield task(
+          request,
+          "import {start} from 'velaros:agents';import {output} from 'velaros';output(await start({task:'check'}));"
+        )
+        yield { type: 'finish', reason: 'stop' }
+      } else if (main === 2) {
+        release.resolve()
+        assert.equal(frame.children[0].status, 'running')
+        await f.runtime.agents.wait('root', frame.children[0].id, AbortSignal.timeout(5000))
+        yield* done(request, 'provisional')
+      } else {
+        assert.equal(frame.children[0].status, 'completed')
+        assert(frame.children[0].delivery)
+        yield* done(request, 'verified')
+      }
+    }),
+  })
+  const events = []
+  for await (const event of f.session.submit('verify')) events.push(event)
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events).slice(-500))
+  assert.equal(main, 3)
+})

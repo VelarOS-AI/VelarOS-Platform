@@ -14,7 +14,7 @@ import type { ActRunServiceOptions } from '../src/contract/requires.js'
 import { createAgentSupervisor } from '../src/index.js'
 import { createActRunService } from '../src/index.js'
 import { sessionCacheKey } from '../src/utils/cache-key.js'
-import { agentCollaboration, agentCollaborationConflicts } from '../src/utils/delegation.js'
+import { agentCollaboration, assertAgentCollaborationAvailable } from '../src/utils/delegation.js'
 import { remainingFrameImages, requestChars } from '../src/utils/frame-prompt.js'
 import { boundedModelStream } from '../src/utils/model-stream.js'
 
@@ -38,7 +38,7 @@ test('collaboration normalizes lexical roots and rejects ambiguous write paths',
   expect(() => agentCollaboration({ root: '/repo', plannedWrites: ['a'.repeat(1025)] })).toThrow()
 })
 
-test('collaboration reports bounded verifiable overlaps without confusing prefix or task', () => {
+test('collaboration rejects overlapping paths without confusing prefix or task', () => {
   const base = {
     id: 'a',
     sessionId: 'a',
@@ -57,15 +57,7 @@ test('collaboration reports bounded verifiable overlaps without confusing prefix
     sessionId: 'b',
     collaboration: agentCollaboration({ root: 'c:/repo/src', plannedWrites: ['file.ts'] }),
   }
-  expect(agentCollaborationConflicts(job, [peer]).conflicts).toEqual([
-    {
-      jobId: 'b',
-      sessionId: 'b',
-      path: 'c:/repo/src',
-      otherPath: 'c:/repo/src/file.ts',
-      reason: 'path-overlap',
-    },
-  ])
+  expect(() => assertAgentCollaborationAvailable(job, [peer])).toThrow('c:/repo/src/file.ts')
   for (const other of [
     { ...peer, status: 'completed' as const },
     { ...peer, parentTaskId: 'old' },
@@ -75,19 +67,18 @@ test('collaboration reports bounded verifiable overlaps without confusing prefix
       collaboration: agentCollaboration({ root: 'c:/repo', plannedWrites: ['src-other'] }),
     },
   ])
-    expect(agentCollaborationConflicts(job, [other]).conflicts).toEqual([])
-  const peers = Array.from({ length: 70 }, (_, i) => ({ ...peer, id: `b${i}` }))
-  expect(agentCollaborationConflicts(job, peers).conflicts).toHaveLength(64)
-  expect(agentCollaborationConflicts(job, peers).omittedConflicts).toBe(6)
+    expect(() => assertAgentCollaborationAvailable(job, [other])).not.toThrow()
 })
 
-test('collaboration is advisory, durable, copied and refreshed on resume', async () => {
+test('collaboration rejects before launch and quota consumption, rechecks on resume and survives restart', async () => {
+  let launches = 0
   const store = storage()
   const options = {
     storage: store,
     concurrency: 4,
-    maxChildren: 10,
+    maxChildren: 2,
     async open() {
+      launches++
       return child(true)
     },
   }
@@ -101,42 +92,36 @@ test('collaboration is advisory, durable, copied and refreshed on resume', async
       signal
     )
     declaration.plannedWrites[0] = 'elsewhere'
+    expect(a.collaboration?.plannedWrites).toEqual(['src'])
+    const overlap = { root: 'c:/repo', plannedWrites: ['src/a.ts'] }
+    await expect(
+      supervisor.start('p', { task: 'b', profile: 'read', collaboration: overlap }, signal)
+    ).rejects.toThrow(a.id)
+    expect(launches).toBe(1)
     const b = await supervisor.start(
       'p',
-      {
-        task: 'b',
-        profile: 'read',
-        collaboration: { root: 'c:/repo', plannedWrites: ['src/a.ts'] },
-      },
+      { task: 'b', profile: 'read', collaboration: { ...overlap, plannedWrites: ['src-other'] } },
       signal
     )
-    expect(a.collaboration?.plannedWrites).toEqual(['src'])
-    expect(b.status).toBe('running')
-    expect(b.conflicts?.[0]?.jobId).toBe(a.id)
-    const old = await supervisor.start('p', { task: 'old client', profile: 'read' }, signal)
-    expect(old.collaboration).toBeUndefined()
-    expect(old.conflicts).toBeUndefined()
     await supervisor.cancel('p', b.id)
+    await expect(
+      supervisor.resume('p', b.id, { input: 'replace', collaboration: overlap }, signal)
+    ).rejects.toThrow(a.id)
+    expect(launches).toBe(2)
+    expect((await supervisor.status('p', b.id)).collaboration).toEqual(b.collaboration)
     const cleared = await supervisor.resume(
       'p',
       b.id,
-      { input: 'clear', collaboration: { root: 'c:/repo', plannedWrites: [] } },
+      { input: 'clear', collaboration: { ...overlap, plannedWrites: [] } },
       signal
     )
-    expect(cleared.conflicts).toEqual([])
+    expect(cleared.collaboration?.plannedWrites).toEqual([])
     await supervisor.cancel('p', b.id)
-    const replaced = await supervisor.resume(
-      'p',
-      b.id,
-      { input: 'replace', collaboration: { root: 'c:/repo', plannedWrites: ['src'] } },
-      signal
-    )
-    expect(replaced.conflicts?.[0]?.jobId).toBe(a.id)
     await supervisor.cancel('p', a.id)
+    await supervisor.resume('p', b.id, { input: 'replace', collaboration: overlap }, signal)
     await supervisor.cancel('p', b.id)
     const resumed = await supervisor.resume('p', b.id, { input: 'retain' }, signal)
-    expect(resumed.collaboration?.plannedWrites).toEqual(['src'])
-    expect(resumed.conflicts).toEqual([])
+    expect(resumed.collaboration).toEqual(overlap)
     await supervisor.cancel('p', b.id)
     const reopened = createAgentSupervisor(options)
     expect((await reopened.status('p', b.id)).collaboration).toEqual(resumed.collaboration)
@@ -3781,6 +3766,7 @@ test('shutdown waits for an in-flight admission before cancelling the created ch
 test('child request ownership, duplicate answers and interrupted recovery preserve the original run boundary', async () => {
   const store = storage()
   const answered = Promise.withResolvers<void>()
+  const both = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
   const signal = new AbortController().signal
   const request = {
@@ -3799,6 +3785,8 @@ test('child request ownership, duplicate answers and interrupted recovery preser
         ...child(),
         async *submit() {
           yield { type: 'interaction', runId: request.runId, request }
+          yield { type: 'interaction', runId: request.runId, request: { ...request, id: 'second' } }
+          both.resolve()
           await answered.promise
           yield { type: 'answer', runId: request.runId, id: request.id }
           await finish.promise
@@ -3815,7 +3803,9 @@ test('child request ownership, duplicate answers and interrupted recovery preser
   }
   const supervisor = createAgentSupervisor(options)
   const job = await supervisor.start('parent', { task: 'inspect', profile: 'read' }, signal)
+  await both.promise
   const waiting = await supervisor.wait('parent', job.id, signal)
+  expect(waiting.pending).toHaveLength(2)
   expect(waiting.status).toBe('waiting')
   expect(waiting.pending?.[0]?.kind).toBe('capability')
   await expect(supervisor.reply('other', job.id, request.id, true)).rejects.toThrow('不属于')
@@ -3832,8 +3822,12 @@ test('child request ownership, duplicate answers and interrupted recovery preser
     resumed = true
   })
   try {
-    await supervisor.reply('parent', job.id, request.id, { finishPhase: true })
-    expect((await supervisor.status('parent', job.id)).status).toBe('running')
+    const first = supervisor.reply('parent', job.id, request.id, { finishPhase: true })
+    await expect(supervisor.reply('parent', job.id, request.id, false)).rejects.toThrow('请求')
+    await first
+    const remaining = await supervisor.wait('parent', job.id, signal)
+    expect(remaining.status).toBe('waiting')
+    expect(remaining.pending?.map((x) => x.id)).toEqual(['second'])
     expect(resumed).toBe(false)
   } finally {
     finish.resolve()
@@ -3843,6 +3837,7 @@ test('child request ownership, duplicate answers and interrupted recovery preser
   expect((await supervisor.wait('parent', job.id, signal)).status).toBe('completed')
   await expect(supervisor.reply('parent', job.id, request.id, true)).rejects.toThrow('请求')
   expect(answers).toBe(1)
+  expect((await supervisor.status('parent', job.id)).pending).toBeUndefined()
   await supervisor.close()
   await reopened.close()
 })

@@ -729,12 +729,8 @@ const messages = {
     "en": "Work within the scope of this delegation. Parent-task inputs are available for checking relevant requirements. parentTask in the environment is a file index for the original inputs. goals lists them and attachment paths in input order. Fill excerpt gaps with Shell or node:fs."
   },
   "runtime.workflow.delegation-default": {
-    "zh": "最高档可并行分派独立交付物，给定范围和验收条件。",
-    "en": "At max depth, delegate independent deliverables in parallel with a defined scope and acceptance criteria."
-  },
-  "runtime.workflow.delegation-on-request": {
-    "zh": "用户明确要求子 Agent 协作时再派发独立子任务。",
-    "en": "Delegate standalone subtasks when the user explicitly asks for subagent collaboration."
+    "zh": "本次任务由主线和子任务分工处理。第一个 exec 必须先通过 import {start} from 'velaros:agents'; export default await start({task:'可独立交付的部分'}) 派发，再由你推进剩余部分并核验整合。用户禁止、简单任务、没有多个独立交付、已有分工、写冲突或存在依赖时禁止派发。",
+    "en": "Delegate proactively. Stay solo for simple or sequential tasks, overlapping writes or user opt-out. For substantial independent deliverables such as reviews across modules, the first exec must dispatch one part via import {start} from 'velaros:agents'; export default await start({task:'scope, constraints and evidence'}). Work on the rest concurrently. Reassess when work.ready changes. Avoid duplicates. Verify and integrate."
   },
   "runtime.workflow.execute": {
     "zh": "execute：合并输入和要求明确的操作，只有中间结果影响方案才分轮。高风险或不可逆操作先查影响和授权。按风险验收。只提交已有改动时核对范围和 Git 回执，用户、仓库或风险要求时补测。",
@@ -833,12 +829,12 @@ const messages = {
     "en": "When unsure which capabilities exist, or before the first use of a module or operation."
   },
   "runtime.workflow.tools.delegate-subtask.guidance": {
-    "zh": "用 start({task}) 派发，wait({id}) 收结果。约定写入范围，主线集成交付。",
-    "en": "Assign with start({task}) and collect with wait({id}). Bound the write scope and integrate results on the main thread."
+    "zh": "await start({task})，写清范围、约束和验收。并行修改声明 collaboration:{root,plannedWrites}。待答用 reply，补充用 send。只剩等待时用 waitAny({ids}) 或返回进度，不轮询。",
+    "en": "Use await start({task}) with scope, constraints and checks. Declare parallel edits via collaboration:{root,plannedWrites}. Use reply for questions and send for guidance. When idle use waitAny({ids}) or return progress. Never poll."
   },
   "runtime.workflow.tools.delegate-subtask.when": {
-    "zh": "复杂任务有可独立完成的交付物，适合让子 Agent 自行调查、修改和验证。",
-    "en": "A complex task has an independent deliverable a subagent can investigate, edit, and verify."
+    "zh": "可独立审查、实现或验证，主线有其他工作。",
+    "en": "A separate review, implementation or verification can run alongside main work."
   },
   "runtime.workflow.tools.dev-edit.guidance": {
     "zh": "用 velaros:project 的 commit 提交项目事务；常用编辑参数可封装进自己的会话脚本再调用。文本替换传完整的 oldText/newText 且原文唯一，多项变更传数组；多行文本用 blobs 绑定并在 JS 中逐项组装。全文编辑用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 用完整提交参数。权限拒绝时停止。",
@@ -969,8 +965,8 @@ const messages = {
     "en": "For cross-module changes, check integration paths, existing data, and recovery behavior."
   },
   "runtime.workflow.worker": {
-    "zh": "子任务只处理分配范围。",
-    "en": "Work within the assigned scope."
+    "zh": "只做分配的工作，交付结论、证据和遗留问题。阻塞时通过已授权的 velaros:interaction.ask 向主线提问，勿轮询。",
+    "en": "Stay within scope. Deliver findings, evidence and open issues. When blocked, ask the parent via velaros:interaction.ask if available. Do not poll."
   }
 } as const
 /** 按宿主语言渲染当前提示词，替换值保持其原始语言。 */

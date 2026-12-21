@@ -47,6 +47,8 @@ export interface ActRequestPrefix {
 
 /** 调度器持有活动权；持久状态不包含这些进程对象。 */
 export interface ActiveAgentJob {
+  /** 已接纳且仍等待回答落盘的请求。 */
+  readonly replying: Set<string>
   /** 当前不可变状态。 */
   job: AgentJob
   /** 父取消及宿主取消共用的信号。 */

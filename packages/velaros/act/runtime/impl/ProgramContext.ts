@@ -2285,6 +2285,9 @@ export class ProgramContext implements ProgramContextApi {
       }))
     const previousRefs = state.previousVisible ?? []
     const currentRefs = results.map((item) => item.ref)
+    const childRecords = (snapshot?.records ?? []).filter(
+      (r) => r.title?.startsWith('act:child:') && r.sequence > reset
+    )
     const body = JSON.stringify({
       decision: {
         frameId,
@@ -2295,13 +2298,9 @@ export class ProgramContext implements ProgramContextApi {
       goals: view.goals,
       capsule: view.capsule,
       children: await Promise.all(
-        [
-          ...new Map(
-            (snapshot?.records ?? [])
-              .filter((r) => r.title?.startsWith('act:child:') && r.sequence > reset)
-              .map((r) => [r.title, r])
-          ).values(),
-        ].map(async (r) => JSON.parse((await this.storage.get(this.sessionId, r.objectId))!))
+        [...new Map(childRecords.map((r) => [r.title, r])).values()].map(async (r) =>
+          JSON.parse((await this.storage.get(this.sessionId, r.objectId))!)
+        )
       ),
       mandatory: view.mandatory.filter(
         (item) =>
@@ -2323,6 +2322,7 @@ export class ProgramContext implements ProgramContextApi {
       },
       programFrame: {
         id: frameId,
+        childrenRevision: childRecords.at(-1)?.sequence,
         completedTurns: state.completedTurns,
         resultsRevision: state.resultsRevision ?? 0,
       },

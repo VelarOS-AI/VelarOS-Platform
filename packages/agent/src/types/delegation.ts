@@ -6,16 +6,6 @@
 export interface AgentJob {
   /** 本次运行的可选写范围声明；仅词法规范化，不解析符号链接。 */
   readonly collaboration?: AgentStart['collaboration']
-  /** start/resume 时同父任务活动兄弟的声明重叠快照，不是实时锁或无冲突保证。 */
-  readonly conflicts?: ReadonlyArray<{
-    readonly jobId: string
-    readonly sessionId: string
-    readonly path: string
-    readonly otherPath: string
-    readonly reason: 'path-overlap'
-  }>
-  /** 提示超过 64 条时省略的重叠数。 */
-  readonly omittedConflicts?: number
   /** 已落盘且仍待处理的子运行请求，答案通过 reply 绑定原运行。 */
   readonly pending?: ReadonlyArray<{
     readonly id: string
@@ -40,11 +30,11 @@ export interface AgentJob {
  * 子任务只选择宿主配置，不接受模型自行注入能力或驱动；能做的事与父任务一样。
  * @AgentView
  * 派发子任务：task 写清楚要它完成什么；它直接继承你的能力与权限（模块、写入、共享空间），不用另外声明。
- * task 写清分工、约束和交付要求，并行编辑时明确负责的文件。Node 子任务自动收到有界的父任务原始输入，环境中的 parentTask 文件提供全文与附件，摘录有缺口时按需补读。
+ * task 写清分工、约束和交付要求，并行编辑用 collaboration 声明负责的路径，与活动兄弟声明重叠会在启动或续跑前拒绝。Node 子任务自动收到有界的父任务原始输入，环境中的 parentTask 文件提供全文与附件，摘录有缺口时按需补读。
  * profile 可省，省略就用宿主给的第一个配置（profiles() 里能看到）；materials 把已有原文引用复制给它（最多 32 条）。
  */
 export interface AgentStart {
-  /** 可选协调声明，不是权限或锁；未声明不等于只读。root 为绝对路径，plannedWrites 最多 32 个相对路径前缀（不用 glob），每项及 root 最多 1024 字符。空数组表示没有声明范围。 */
+  /** 可选协调声明，不授予权限或锁定文件；未声明不等于只读。root 为绝对路径，plannedWrites 最多 32 个相对路径前缀（不用 glob），每项及 root 最多 1024 字符。空数组表示没有声明范围。 */
   readonly collaboration?: {
     readonly root: string
     readonly plannedWrites: readonly string[]

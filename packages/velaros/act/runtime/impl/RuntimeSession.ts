@@ -835,15 +835,6 @@ export class RuntimeSession implements VelarosSession {
                   )
                 )
             }
-            if (stage === 'execute' && canDelegate)
-              rules.push(
-                prompt(
-                  this.promptLanguage,
-                  depth === 'max'
-                    ? 'runtime.workflow.delegation-default'
-                    : 'runtime.workflow.delegation-on-request'
-                )
-              )
             return rules
           }),
         ].join('\n')}`,
@@ -866,6 +857,21 @@ export class RuntimeSession implements VelarosSession {
         condition: `nativeTools=${nativeTools}`,
         text: `\n${(nativeTools ? nativeProtocolRules : protocolRules)(this.config, this.promptLanguage, snapshotPlans.length > 0)}`,
       },
+      ...(canDelegate &&
+      dependencies.workflowCustomization?.mode !== 'replace' &&
+      isUndefined(dependencies.workflowCustomization?.stages?.execute)
+        ? [
+            {
+              id: 'platform.runtime.delegation',
+              owner: '@velaros-ai/velaros',
+              audience,
+              source: 'runtime/workflow',
+              enabled: true,
+              condition: 'main with authorized agents and default execute stage',
+              text: '\n' + prompt(this.promptLanguage, 'runtime.workflow.delegation-default'),
+            } as const,
+          ]
+        : []),
       {
         id: 'platform.runtime.snapshot-plans',
         owner: '@velaros-ai/velaros',
@@ -1147,6 +1153,20 @@ export class RuntimeSession implements VelarosSession {
               request.materials.findLast((item) => item.origin === 'runtime-view')!.text
             )
             if (dependencies.scheduled?.()) return true
+            // 最后一个子任务可能在主模型生成答复时交付。以本帧读到的同一批持久记录为界，避免直接收尾。
+            const revision = frame.partitions.runtime.programFrame.childrenRevision
+            if (
+              revision &&
+              dependencies.agents &&
+              frame.partitions.runtime.children?.some(
+                (child: AgentJob) => child.status === 'running' || child.status === 'waiting'
+              )
+            ) {
+              const latest = await dependencies.storage.selectSnapshot(id, [
+                { titlePrefix: 'act:child:', latest: true },
+              ])
+              if ((latest?.records[0]?.sequence ?? 0) > revision) return true
+            }
             const state = await this.programs.state()
             if (state.pendingObservationHistory || state.pendingDynamicExchanges?.length)
               return true
@@ -1779,7 +1799,9 @@ export class RuntimeSession implements VelarosSession {
             stable.seenOperations,
             (id) => this.dependencies.kernel.describe(id),
             budget,
-            advice?.operations
+            advice?.operations,
+            !runtime.children?.length &&
+              isUndefined(this.dependencies.workflowCustomization?.stages?.execute)
           )
         runtime.toolRoutes = choose()
         const resolve = this.dependencies.routingModel
@@ -4351,7 +4373,7 @@ export class RuntimeSession implements VelarosSession {
         {
           kind: 'audit',
           title: `act:child:${job.id}`,
-          body: JSON.stringify({ ...job, status: 'interrupted' }),
+          body: JSON.stringify({ ...job, status: 'interrupted', pending: [] }),
         },
         signal
       )

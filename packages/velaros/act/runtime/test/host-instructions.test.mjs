@@ -247,15 +247,15 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
   ).find(({ id }) => id === 'platform/delegate-subtask')
   assert.equal(delegation.use, undefined)
   assert.match(parentFrames[0].compiledPrompt, /platform\/delegate-subtask/)
-  assert.match(delegation.guidance, /start\(\{task\}\).*wait\(\{id\}\)/)
-  assert.match(parentFrames[0].instructions, /最高档可并行分派独立交付物/)
-  assert.doesNotMatch(childFrames[0].instructions, /最高档可并行分派独立交付物/)
+  assert.match(delegation.guidance, /start\(\{task\}\).*waitAny\(\{ids\}\)/)
+  assert.match(parentFrames[0].instructions, /主线和子任务分工/)
+  assert.doesNotMatch(childFrames[0].instructions, /主线和子任务分工/)
   assert.ok(
     !routes(inventory(childFrames[0]).workflow.execute, 'velaros:agents', 'start').some(
       ({ id }) => id === 'platform/delegate-subtask'
     )
   )
-  assert.match(childFrames[0].instructions, /子任务只处理分配范围/)
+  assert.match(childFrames[0].instructions, /只做分配的工作.*证据.*velaros:interaction.ask/)
   assert.ok(
     !inventory(childFrames[0]).capabilities.some((item) =>
       ['velaros:office', 'velaros:agents'].includes(item.module)
@@ -1780,15 +1780,16 @@ for (const [executionDepth, expected] of [
       assert.match(lines[line + 1], rule)
     }
     assert.ok(tree.investigate.capabilities.some(({ member }) => member === 'modules'))
-    assert.ok(
-      !routes(tree.execute, 'velaros:agents', 'start').some(
-        ({ id }) => id === 'platform/delegate-subtask'
-      )
+    const start = routes(tree.execute, 'velaros:agents', 'start').find(
+      ({ id }) => id === 'platform/delegate-subtask'
     )
-    assert.doesNotMatch(text, /最高档可并行分派独立交付物/)
-    if (executionDepth !== 'max') {
+    if (executionDepth === 'max') {
+      assert(!start)
+      assert.doesNotMatch(text, /主线和子任务分工/)
+    } else {
       assert.ok(capabilities.some(({ module }) => module === 'velaros:agents'))
-      assert.match(text, /用户明确要求子 Agent 协作时再派发独立子任务/)
+      assert.ok(start)
+      assert.match(text, /主线和子任务分工.*第一个 exec.*用户禁止.*写冲突/)
     }
     if (executionDepth === 'low') {
       assert.doesNotMatch(text, /维护 task.plan/)

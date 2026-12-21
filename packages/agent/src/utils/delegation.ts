@@ -61,14 +61,9 @@ export function agentCollaboration(
   return { root, plannedWrites: [...new Set(plannedWrites)] }
 }
 
-/** 仅对同父逻辑任务活动兄弟生成有界重叠快照，不阻止任何运行。 */
-export function agentCollaborationConflicts(
-  job: AgentJob,
-  peers: readonly AgentJob[]
-): Pick<AgentJob, 'conflicts' | 'omittedConflicts'> {
-  if (!job.collaboration) return {}
-  const conflicts: Array<NonNullable<AgentJob['conflicts']>[number]> = []
-  let omittedConflicts = 0
+/** 只在同一父任务内拒绝活动兄弟已声明的相交写范围，权限仍由宿主裁决。 */
+export function assertAgentCollaborationAvailable(job: AgentJob, peers: readonly AgentJob[]): void {
+  if (!job.collaboration) return
   const full = (root: string, path: string) =>
     path === '.' ? root.replace(/\/$/, '') : `${root.replace(/\/$/, '')}/${path}`
   for (const peer of peers) {
@@ -85,20 +80,17 @@ export function agentCollaborationConflicts(
         const a = full(job.collaboration.root, path)
         const b = full(peer.collaboration.root, otherPath)
         if (a !== b && !a.startsWith(`${b}/`) && !b.startsWith(`${a}/`)) continue
-        if (conflicts.length >= AgentCollaborationLimits.conflicts) {
-          omittedConflicts++
-          continue
-        }
-        conflicts.push({
-          jobId: peer.id,
-          sessionId: peer.sessionId,
-          path: a,
-          otherPath: b,
-          reason: 'path-overlap',
-        })
+        throw AppError.withFields(
+          'CONFLICT',
+          `写范围 ${a} 与子任务 ${peer.id} 的 ${b} 重叠，请等待其结束或重新划分范围`,
+          {
+            jobId: peer.id,
+            path: a,
+            otherPath: b,
+          }
+        )
       }
   }
-  return { conflicts, omittedConflicts }
 }
 
 /** 引导拒绝带上权威状态和显式续跑入口，不把收束误报成暂时未就绪。 */

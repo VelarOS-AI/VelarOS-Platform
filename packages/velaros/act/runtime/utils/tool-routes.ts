@@ -1,6 +1,7 @@
 import type { ContextContent, TaskPlan } from '@velaros-ai/context'
 import type { ModuleDescription } from '@velaros-ai/kernel'
 
+import { AgentsModuleId } from '../../agents/contract/constants.js'
 import { SystemPackageSpecifier } from '../../system/contract/constants.js'
 import { moduleInputGuide } from '../../system/utils/module-declaration.js'
 import type { RuntimeInventory } from '../types/inventory.js'
@@ -72,6 +73,21 @@ export function namedToolBranches(inventory: RuntimeInventory, text: string) {
   )
 }
 
+/** 用户主动限制分工时不额外推荐派发。判定只影响工具提示，不改变授权。 */
+function soloRequest(text: string) {
+  return /独自|只由你|单独完成|(?:不|禁止|别|避免).{0,12}(?:代理|协作|委派|并行|分工|派发|助手|agent)|\b(?:alone|solo|yourself)\b|(?:no|without|not|don't).{0,20}(?:agent|delegat|parallel)/iu.test(
+    text
+  )
+}
+
+/** 用户明确要求分项交付并汇总时提示协作，不从历史和材料推断。 */
+function separateDeliverables(text: string) {
+  return (
+    /各自|分别|逐个|逐项|in parallel|separately|individually|for each/iu.test(text) &&
+    /汇总|整合|综合|合并|最后|consolidat|synthesi[sz]|combin|summari[sz]|integrat/iu.test(text)
+  )
+}
+
 /** 只为精确匹配或已校验的操作提供短期参考，绝不调用操作。完整的授权目录、固定选路和模型工具定义保持不变。 */
 export function toolRoutes(
   inventory: RuntimeInventory,
@@ -81,7 +97,8 @@ export function toolRoutes(
   seen: ReadonlyMap<string, number>,
   describe: (id: string) => ModuleDescription,
   budget: number,
-  advice?: readonly { module: string; operation: string }[]
+  advice?: readonly { module: string; operation: string }[],
+  allowDelegation = false
 ) {
   const active = activeText(plan, work, goals)
   if (
@@ -154,6 +171,51 @@ export function toolRoutes(
       text.indexOf(a.operation) - text.indexOf(b.operation) ||
       a.module.localeCompare(b.module)
   )
+  // 有计划时只看依赖图，无计划时只在首次选路考虑明确的分项交付。
+  if (
+    allowDelegation &&
+    !candidates.length &&
+    !modules.size &&
+    !work?.focus &&
+    !seen.has(JSON.stringify([AgentsModuleId, 'start'])) &&
+    !soloRequest(
+      goals.findLast((g) => !g.earlier)?.text?.slice(0, ActRuntimeTuning.routeInputChars) ?? ''
+    )
+  ) {
+    const branch = inventory.branches?.find(
+      (b) =>
+        b.id === 'platform/delegate-subtask' &&
+        b.use?.module === AgentsModuleId &&
+        b.use.operation === 'start'
+    )
+    const other =
+      plan &&
+      work?.ready &&
+      work.ready.length >= 2 &&
+      plan.steps.some((s) => s.after?.length || s.waitFor?.length)
+        ? work.ready.find(
+            (n) =>
+              n !== step &&
+              plan.steps[n - 1]?.status === 'pending' &&
+              !plan.steps[n - 1]?.waitFor?.length
+          )
+        : undefined
+    if (
+      (other || (!plan && !work && !seen.size && separateDeliverables(text))) &&
+      branch &&
+      inventory.capabilities.some(
+        (c) => c.module === AgentsModuleId && !c.member && Object.hasOwn(c.operations, 'start')
+      )
+    )
+      candidates.push({
+        named: false,
+        module: AgentsModuleId,
+        operation: 'start',
+        stage: branch.stage,
+        branch: branch.id,
+        step: other,
+      })
+  }
   // 精确匹配始终优先。辅助选择只提供身份，权限、阶段与声明从本帧重新取得。
   if (!candidates.length && advice) {
     for (const { module, operation } of advice) {

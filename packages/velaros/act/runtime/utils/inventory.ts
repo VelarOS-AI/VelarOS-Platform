@@ -290,7 +290,7 @@ export function platformWorkflow(
       ]
     : []
   if (execute || observe) branches.push(branch('blobs', 'execute'))
-  if (execute && depth === 'max')
+  if (execute)
     branches.push(
       branch('delegate-subtask', 'execute', {
         module: AgentsModuleId,

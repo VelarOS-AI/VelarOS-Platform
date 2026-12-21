@@ -11,6 +11,7 @@ import {
 } from '../../../dist/act/runtime/utils/tool-routes.js'
 import { executionUsage } from '../../../dist/act/runtime/utils/tool-usage.js'
 import { memoryFrameTail } from '../../../dist/act/runtime/utils/context-memory.js'
+import { VelarAgentsModule } from '../../../dist/act/agents/contract/surface.js'
 import { VelarOfficeModule } from '../../../dist/office/contract/surface.js'
 import { VelarBrowserModule } from '../../../dist/browser/contract/surface.js'
 import { VelarComputerModule } from '../../../dist/computer/contract/surface.js'
@@ -18,9 +19,12 @@ import { createTestRuntime, createTestStorage, testBinding } from './support/run
 
 const modules = { module: 'velaros:system', member: 'modules', operations: { search: 'search' } }
 const describe = (id) => {
-  const surface = [VelarOfficeModule, VelarBrowserModule, VelarComputerModule].find(
-    (s) => s.specifier === id
-  )
+  const surface = [
+    VelarOfficeModule,
+    VelarBrowserModule,
+    VelarComputerModule,
+    VelarAgentsModule,
+  ].find((s) => s.specifier === id)
   return { ...surface, binding: { moduleId: id } }
 }
 const card = (surface) => ({
@@ -212,4 +216,79 @@ test('INV-57 实际请求只在动态尾部交付，账本按任务复算且离�
   } finally {
     await lease.close()
   }
+})
+
+test('INV-57 就绪的独立步骤只推荐一次派发，阻塞、已有分工或无授权时不推送', () => {
+  const plan = {
+    steps: [
+      { title: '接口审查', status: 'in_progress' },
+      { title: '部署审查', status: 'pending' },
+      { title: '验收', status: 'pending', after: [1, 2] },
+    ],
+  }
+  const branch = {
+    id: 'platform/delegate-subtask',
+    stage: 'execute',
+    use: { module: 'velaros:agents', operation: 'start' },
+  }
+  const seen = new Map()
+  const choose = (work = { ready: [1, 2] }, allow = true, branches = [branch]) =>
+    toolRoutes(
+      { capabilities: [modules, card(VelarAgentsModule)], branches },
+      plan,
+      work,
+      [],
+      seen,
+      describe,
+      4096,
+      undefined,
+      allow
+    )
+  assert.equal(choose({ ready: [1] }), undefined)
+  assert.equal(choose({ ready: [1, 2], focus: { action: 'reply' } }), undefined)
+  assert.equal(choose(undefined, false), undefined)
+  assert.equal(choose(undefined, true, []), undefined)
+  const routes = choose()
+  assert.equal(routes[0].step, 2)
+  assert.equal(routes[0].branch, branch.id)
+  rememberToolRoutes(seen, routes)
+  assert.equal(choose(), undefined)
+})
+
+test('INV-57 分项交付与汇总可提示分工，不读取旧消息，不覆盖独自完成的要求', () => {
+  const inventory = {
+    capabilities: [modules, card(VelarAgentsModule)],
+    branches: [
+      {
+        id: 'platform/delegate-subtask',
+        stage: 'execute',
+        use: { module: 'velaros:agents', operation: 'start' },
+      },
+    ],
+  }
+  const choose = (text, earlier = false) =>
+    toolRoutes(
+      inventory,
+      undefined,
+      undefined,
+      [{ text, earlier }],
+      new Map(),
+      describe,
+      4096,
+      undefined,
+      true
+    )
+  const text = '分别核实每个组件的最低版本和受影响的功能，汇总成表。'
+  assert.equal(choose(text)?.[0].operation, 'start')
+  assert.equal(
+    choose('Review each project separately, then summarize findings.')?.[0].module,
+    'velaros:agents'
+  )
+  assert.equal(choose(text, true), undefined)
+  assert.equal(
+    choose('Review each project separately and summarize the findings yourself.'),
+    undefined
+  )
+  assert.equal(choose('不要分工。' + text), undefined)
+  assert.equal(choose('请逐项检查安装步骤。'), undefined)
 })
