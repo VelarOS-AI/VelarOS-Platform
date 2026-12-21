@@ -16,7 +16,6 @@ import {
   OfficeMarkItDownInputExtensions,
   officeOperations,
   OfficePdfLimits,
-  OfficePreviewLimits,
   VelarOfficeModule,
 } from '../index.js'
 import { sanitizePreviewHtml } from '../utils/preview/sanitize.js'
