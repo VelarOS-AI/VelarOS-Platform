@@ -26,3 +26,17 @@ export function selectModuleExports(
     ),
   }
 }
+
+/** 参数和回执只交付一次 TS 声明，保留调用权限与副作用。 */
+export function moduleMetadata({ binding, summary, operations }: ModuleDescription) {
+  return {
+    binding,
+    summary,
+    operations: Object.fromEntries(
+      Object.entries(operations).map(([name, { effects, allowedModes }]) => [
+        name,
+        { effects, allowedModes },
+      ])
+    ),
+  }
+}

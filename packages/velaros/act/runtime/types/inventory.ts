@@ -73,6 +73,8 @@ export type WorkflowProvider = (
 
 /** 当前授权能力的简短入口；完整声明与示例按需查询。 */
 export interface RuntimeCapabilityHint {
+  /** 仅展示有选路的操作时，标明模块可查的操作总数。 */
+  readonly operationCount?: number
   /** 程序导入的公共模块名。 */
   readonly module: string
   /** 系统组合包的值导出名。 */

@@ -18,7 +18,7 @@ import type {
   SystemOperationMatch,
 } from '../types/modules.js'
 import { isSystemMember, systemMembers } from '../utils/members.js'
-import { selectModuleExports } from '../utils/module-declaration.js'
+import { moduleMetadata, selectModuleExports } from '../utils/module-declaration.js'
 
 /** 当前会话的规范包目录。 */
 export interface SystemCatalogApi {
@@ -31,6 +31,7 @@ export interface SystemCatalogApi {
 }
 
 export class SystemCatalog implements SystemCatalogApi {
+  private readonly guides = new WeakMap<ModuleDescription, Map<string, Nullable<string>>>()
   private readonly indexes = new WeakMap<ModuleDescription, ScriptModuleIndex>()
 
   public constructor(private readonly host: ModulesHost) {}
@@ -93,7 +94,12 @@ export class SystemCatalog implements SystemCatalogApi {
     const available = this.available(sessionId)
     const ids = new Set(available.map((item) => item.binding.moduleId))
     const members = new Map(systemMembers((id) => ids.has(id)).map(([member, id]) => [id, member]))
-    const matches: Array<{ rank: number; item: SystemOperationMatch }> = []
+    const matches: Array<{
+      rank: number
+      item: SystemOperationMatch
+      description: ModuleDescription
+      name: string
+    }> = []
     for (const card of available) {
       const id = card.binding.moduleId
       const member = members.get(id)
@@ -119,23 +125,17 @@ export class SystemCatalog implements SystemCatalogApi {
         const schema = input.$ref?.startsWith('#/definitions/')
           ? input.definitions?.[input.$ref.slice('#/definitions/'.length)]
           : input
-        // 只在指定包的精确方法命中时解析一次，普通关键词检索不编译声明。
-        const guide =
-          rank === 0 && query.module
-            ? scriptPackageCompiler.inputGuide(description.declarations, id, name)
-            : null
         matches.push({
           rank,
+          description,
+          name,
           item: {
             module,
             operation,
-            ...(guide && guide.length <= SystemCatalogLimits.searchInputChars
-              ? { inputGuide: guide }
-              : {}),
             summary: summary.slice(0, SystemCatalogLimits.searchSummaryChars),
             effects,
             ...(allowedModes ? { allowedModes } : {}),
-            ...(schema?.type === 'object' && !schema.anyOf && schema.required
+            ...(schema?.type === 'object' && !schema.anyOf && schema.required?.length
               ? { required: schema.required }
               : {}),
           },
@@ -153,8 +153,32 @@ export class SystemCatalog implements SystemCatalogApi {
       SystemCatalogLimits.maxSearchPage,
       Math.max(1, Math.trunc(query.limit ?? SystemCatalogLimits.searchPage))
     )
+    // 只解析本页精确命中。缓存绑定不可变声明，授权、排序和页预算始终由当前请求决定。
+    let remaining: number = SystemCatalogLimits.searchPageInputChars
+    const items = matches.slice(offset, offset + limit).map(({ rank, description, name, item }) => {
+      if (rank !== 0 || !remaining) return item
+      let cached = this.guides.get(description)
+      if (!cached) {
+        cached = new Map()
+        this.guides.set(description, cached)
+      }
+      if (!cached.has(name))
+        cached.set(
+          name,
+          scriptPackageCompiler.inputGuide(
+            description.declarations,
+            description.binding.moduleId,
+            name,
+            SystemCatalogLimits.searchInputChars
+          )
+        )
+      const inputGuide = cached.get(name)
+      if (!inputGuide || inputGuide.length > remaining) return item
+      remaining -= inputGuide.length
+      return { ...item, inputGuide }
+    })
     return {
-      items: matches.slice(offset, offset + limit).map(({ item }) => item),
+      items,
       nextOffset: offset + limit < matches.length ? offset + limit : null,
     }
   }
@@ -171,7 +195,7 @@ export class SystemCatalog implements SystemCatalogApi {
         'VALIDATION',
         `exports 必须包含 1 到 ${SystemCatalogLimits.maxExports} 个非空导出名`
       )
-    const includeTemplate = input.template ?? isUndefined(selectedNames)
+    const includeTemplate = input.template === true
     if (module !== SystemPackageSpecifier) {
       if (isSystemMember(module) || !this.host.allows(sessionId, module))
         throw new AppError('CAPABILITY_DENIED', '当前会话没有此能力')
@@ -181,7 +205,8 @@ export class SystemCatalog implements SystemCatalogApi {
       const template = description.template ?? ''
       const index = this.moduleIndex(full)
       return {
-        ...description,
+        ...moduleMetadata(description),
+        declarations: description.declarations,
         template: includeTemplate ? template : '',
         contentRevision: index.contentRevision,
         specifier: module,
@@ -221,19 +246,12 @@ export class SystemCatalog implements SystemCatalogApi {
       specifier: module,
       contentRevision: this.systemRevision(members),
       space: 'system',
-      exports:
-        isUndefined(selectedNames) && includeTemplate
-          ? descriptions
-          : Object.fromEntries(
-              Object.entries(descriptions).map(([name, description]) => [
-                name,
-                {
-                  binding: description.binding,
-                  summary: description.summary,
-                  operations: description.operations,
-                },
-              ])
-            ),
+      exports: Object.fromEntries(
+        Object.entries(descriptions).map(([name, description]) => [
+          name,
+          moduleMetadata(description),
+        ])
+      ),
       declarations: compiled.granted.map((item) => item.declarations).join('\n'),
       template: !includeTemplate
         ? ''

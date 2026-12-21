@@ -10,8 +10,8 @@ export const prompts = {
         placement: 'system',
         messages: {
           tree: {
-            zh: '从 runtime.inventory.workflow 选操作，帧尾资源 input 可直接使用。onDemand 列系统成员名和专用模块名。从 velaros:system 导入 modules，用途、参数先查 modules.search({module,query:方法名}) 的 items，读 inputGuide 核对组合要求。跨包搜索省略 module，目录用 modules.list()。需要完整类型再查 modules.describe({module,exports})，只打印相关 declarations 片段。系统方法写「成员.方法」，模板用 template:true。',
-            en: 'Choose from runtime.inventory.workflow. Use matching frame-tail resource input directly. onDemand lists system members and specialist modules. Import {modules} from velaros:system. For usage and parameters first read items from modules.search({module,query:methodName}), including inputGuide for constraints. Omit module for cross-package search. Use modules.list() for the index. For full types print relevant slices of declarations from modules.describe({module,exports}) (member.method for system operations, template:true for examples).',
+            zh: '从 runtime.inventory.workflow 按用途选包，直接用帧尾资源 input。onDemand 和标有 operationCount 的包按需查。查用途、必填项或入参只需一次搜索，所有同名操作及组合约束见 items 的 inputGuide。写法如下（系统操作用「成员.方法」）：\nimport {modules} from "velaros:system"; export default (await modules.search({query:"方法名"})).items\n目录用 list()。仅当需要完整类型时用 describe({module,exports}) 的 declarations，示例加 template:true。',
+            en: 'Choose by purpose in runtime.inventory.workflow. Use frame-tail resource input directly. Discover onDemand and operationCount packages as needed. One search gives usage and inputGuide constraints for all matching methods. Use member.method for system calls.\nimport {modules} from "velaros:system"; export default (await modules.search({query:"methodName"})).items\nUse list() for the index. Only use declarations from describe({module,exports}) for full types. Set template:true for examples.',
           },
         },
       },
@@ -181,8 +181,8 @@ export const prompts = {
               en: 'When unsure which capabilities exist, or before the first use of a module or operation.',
             },
             guidance: {
-              zh: '先在 runtime.inventory 的能力卡片和 route 里按任务找模块与操作；需要细节就按需查说明，不猜参数：用 velaros:system 的 modules.search / modules.list 搜模块，modules.describe 取该模块的真实 TS 声明（操作、参数、返回值），或读 index.json 的能力 documentationPath。各模块用法一致：import {操作} from "velaros:xxx"（命名导出）或 import * as 模块；用 TS 声明的类型调用 await 操作(input)，无参可省略；先看声明再调用，结果和错误都按真实返回核对；只调用已授权的操作，不绕过权限。',
-              en: 'Find modules and operations by task in runtime.inventory cards and routes; read details on demand instead of guessing arguments: use velaros:system modules.search / modules.list to find modules, modules.describe to get the real TS declarations (operations, parameters, returns), or read the capability documentationPath in index.json. Every module follows the same usage: import {operation} from "velaros:xxx" (named exports) or import * as module; call await operation(input) using the TS declaration, omitting input when there are no parameters; read declarations before calling and check actual results and errors; call only granted operations and never bypass permissions.',
+              zh: '按已授权模块的参数说明调用。使用 import {操作} from "velaros:xxx" 或 import * as 模块，执行 await 操作(input)，无参可省略。可从 index.json 的 documentationPath 核对声明。能在同一程序完成的操作和回读验证一起执行，按真实结果和错误判断。',
+              en: 'Use authorized operations with documented arguments. Use import {operation} from "velaros:xxx" or import * as module and await operation(input), omitting input for no arguments. Check documentationPath in index.json for declarations. Combine actions and read-back checks in one program when possible. Verify actual results and errors.',
             },
           },
         },

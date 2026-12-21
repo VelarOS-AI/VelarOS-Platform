@@ -67,7 +67,7 @@ output(usage.template, { type: 'code' }); // 按需读取模型用法；精确�
 | `system.store.remove` | `execute` | `write` | 按版本删除一个对象，保留墓碑。 |
 | `system.store.create` | `execute` | `write` | 创建一个独立的持久空间，返回稳定 id；重启之后用 list 找回来。 |
 | `system.modules.list` | `observe`、`execute` | `none` | 分页列出模块，可按 space 只看系统成员或业务能力。 |
-| `system.modules.search` | `observe`、`execute` | `none` | 按 query 查操作。指定公开包 module 和精确方法名时优先返回参数指南 inputGuide。limit 默认 5、最多 20。 |
+| `system.modules.search` | `observe`、`execute` | `none` | 按 query 查操作。精确方法名可跨包读取 inputGuide，module 可选。limit 默认 5、最多 20。 |
 | `system.modules.describe` | `observe`、`execute` | `none` | 读模块或指定导出的合同；exports 可同次读取多个导出及去重的依赖类型，系统方法用成员.方法。 |
 | `system.executions.read` | `observe`、`execute` | `none` | 按游标读取状态与有界 stdout/stderr；运行时合并输出变化，避免逐行查询。终态后仍可取剩余输出。 |
 | `system.executions.wait` | `observe`、`execute` | `none` | 等待已有执行结束并读取有界输出；waitMs 为整数毫秒 1..60000，省略时等待终态，模型的短等待按最少 15000 毫秒处理。只在需要中间输出时用 read，不要轮询。到期返回当前状态，目标继续运行；终态或 unknown 立即返回。取消仅结束等待，不能等待自身。 |

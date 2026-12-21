@@ -1,13 +1,13 @@
 /**
  * 能力发现：只列本会话真能 import 的模块，列出来的直接 import，不用申请；列不出来的这个会话装不上，换现有的能力做，或者在回复里说明缺什么。
- * 拿不准某个模块怎么用时 describe 它，把 declarations 或 template 用 output 交出来再看。
+ * 先 search 方法名核对参数。需要完整类型再 describe，示例需 template:true。
  */
 declare module 'velaros:modules' {
   /** 分页列出模块，可按 space 只看系统成员或业务能力。
    */
   export function list(input?: SystemModuleQuery): Promise<SystemModulePage>
 
-  /** 按 query 查操作。指定公开包 module 和精确方法名时优先返回参数指南 inputGuide。limit 默认 5、最多 20。
+  /** 按 query 查操作。精确方法名可跨包读取 inputGuide，module 可选。limit 默认 5、最多 20。
    */
   export function search(input: SystemOperationQuery): Promise<SystemOperationPage>
 
@@ -47,7 +47,7 @@ declare module 'velaros:modules' {
 
   /**
    * 要读哪个模块的合同：module 是 import 用的名字。exports 选择 1 到 64 个导出名（函数或类型），共同规则和依赖类型只返回一次。
-   * 指定导出时默认不附整模块模板，需要示例传 template: true；不指定导出时保留完整声明和模板。template: false 可只取声明。
+   * 默认只读声明与调用限制。需要示例传 template: true。
    * 读 velaros:system 时，exports 可用成员名（如 memory）或成员.导出名（如 memory.save）。只选成员内的导出时返回所需声明与类型；整成员模板用成员名和 template: true 请求。
    */
   interface SystemModuleDescribeInput {
@@ -58,7 +58,7 @@ declare module 'velaros:modules' {
 
   /**
    * 模块的合同：declarations 是所选导出与依赖的 TypeScript 声明，含模块共同规则；未指定导出时给完整声明。template 是按请求交回的用法示例（只是示例，按需要改写；未请求或外部模块没有示例时为空字符串），正文要 output 之后才看得到。
-   * operations 按操作名给出摘要、入参与回执的 schema、效果与允许的入口；读整个 velaros:system 时 exports 按成员给出各自的这些内容。
+   * operations 按操作名给出效果与允许的入口；读整个 velaros:system 时 exports 按成员给出各自的这些内容。
    */
   interface SystemModuleDescription {
     readonly specifier: string
@@ -91,7 +91,7 @@ declare module 'velaros:modules' {
     readonly effects: 'none' | 'write'
     readonly allowedModes?: readonly ('execute' | 'observe')[]
     readonly required?: readonly string[]
-    /** 精确指定公开包与操作名时附带的参数说明，含组合约束，不展开专属回执类型。 */
+    /** 精确方法名命中时按页预算附带参数约束，可跨包。嵌套类型按注释用 describe 补读，系统类型加成员名前缀。 */
     readonly inputGuide?: string
   }
 

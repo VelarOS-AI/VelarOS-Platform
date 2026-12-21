@@ -322,7 +322,10 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
     const card = first.capabilities.find((item) => item.module === module)
     const description = f.runtime.describe(module)
     assert.ok(card.summary && description.summary.startsWith(card.summary))
-    assert.deepEqual(Object.keys(card.operations), Object.keys(description.operations))
+    if (Object.keys(description.operations).length > 5) {
+      assert.equal(card.operationCount, Object.keys(description.operations).length)
+      assert.ok(Object.values(card.operations).every((node) => node.routes?.length))
+    } else assert.deepEqual(Object.keys(card.operations), Object.keys(description.operations))
     for (const [name, { summary, routes }] of Object.entries(card.operations)) {
       if (['velaros:browser', 'velaros:computer'].includes(module) && !routes?.length)
         assert.equal(summary, undefined)
@@ -365,13 +368,26 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
       (operation) => `${module}/${member ? `${member}.` : ''}${operation}`
     )
   )
-  const deferred = listed.filter((name) =>
-    first.onDemand.some((member) =>
-      name.startsWith(member.startsWith('velaros:') ? `${member}/` : `velaros:system/${member}.`)
-    )
+  const deferred = listed.filter(
+    (name) =>
+      (first.capabilities.some(
+        (card) => card.operationCount && name.startsWith(card.module + '/')
+      ) &&
+        !frameOperations.includes(name)) ||
+      first.onDemand.some((member) =>
+        name.startsWith(member.startsWith('velaros:') ? `${member}/` : `velaros:system/${member}.`)
+      )
   )
   assert.deepEqual([...frameOperations, ...deferred].toSorted(), listed.toSorted())
   assert(deferred.includes('velaros:system/store.get'))
+  const sheet = await f.session.execute({
+    source:
+      "import {modules} from 'velaros:system'; export default (await modules.search({query:'createSpreadsheet'})).items[0].inputGuide",
+  })
+  assert.match(sheet.result.value, /interface OfficeSpreadsheetInput/)
+  assert.match(sheet.result.value, /outputPath: string/)
+  assert.match(sheet.result.value, /exports: .*SpreadsheetSheetInput/)
+  assert.ok(sheet.result.value.length <= 2400)
   const module = 'velaros:browser'
   const query = 'click'
   const lookup = await f.session.execute({
@@ -380,6 +396,7 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
   const [operation] = lookup.result.value.items
   assert.equal(operation.module, module)
   assert.equal(operation.operation, query)
+  assert.equal(Object.hasOwn(operation, 'required'), false)
   assert.match(operation.inputGuide, /interface BrowserClickInput/)
   assert.match(operation.inputGuide, /target.*x.*y/)
   assert.doesNotMatch(operation.inputGuide, /interface BrowserActed/)
@@ -395,7 +412,18 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
   const [hit] = search.result.value.items
   assert.equal(hit.module, 'velaros:system')
   assert.equal(hit.operation, 'store.get')
-  assert.equal(hit.inputGuide, undefined)
+  assert.match(hit.inputGuide, /function get/)
+  const clicks = await f.session.execute({
+    source:
+      "import {modules} from 'velaros:system'; export default (await modules.search({query:'click'})).items.filter(i=>i.operation==='click')",
+  })
+  const exact = clicks.result.value
+  assert.deepEqual(
+    exact.map((i) => i.module),
+    ['velaros:browser', 'velaros:computer']
+  )
+  assert.ok(exact.every((i) => i.inputGuide?.includes('function click')))
+  assert.ok(exact.reduce((total, i) => total + i.inputGuide.length, 0) <= 4800)
   assert.deepEqual(hit.required, ['store', 'key'])
   assert.equal(hit.effects, 'none')
   assert.ok(hit.summary)
@@ -645,13 +673,20 @@ test('INV-57 changing live resources does not reduce the stable capability index
         module: use.module,
         stage: 'investigate',
         summary: 'Find resources',
-        operations: { load: 'Load one resource' },
+        operations: { load: 'Load one resource', a: 'a', b: 'b', c: 'c', d: 'd', e: 'e' },
+      },
+      {
+        module: 'velaros:system',
+        member: 'modules',
+        stage: 'investigate',
+        summary: 'Discovery',
+        operations: { list: 'List', search: 'Search', describe: 'Describe' },
       },
     ],
     packages: [{ name: 'execa', fallbackVersion: '1.0.0' }],
     skills: [],
     branches: [{ id: 'platform/tool', stage: 'execute', when: 'Run a program' }],
-    totals: { capabilities: 1, packages: 1, skills: 0, branches: 1 },
+    totals: { capabilities: 2, packages: 1, skills: 0, branches: 1 },
   }
   const withLive = {
     ...base,
@@ -674,6 +709,8 @@ test('INV-57 changing live resources does not reduce the stable capability index
   }
   const baseline = presentInventory(boundedInventory(base, maxChars))
   const projected = presentInventory(boundedInventory(withLive, maxChars))
+  assert.equal(baseline.workflow.investigate.capabilities[0].operationCount, 6)
+  assert.deepEqual(baseline.workflow.investigate.capabilities[0].operations, {})
   assert.deepEqual(inventoryForFrame(projected, false), baseline)
   const live = inventoryForFrame(projected, true)
   assert.ok(JSON.stringify(live).length <= maxChars / 4)
@@ -754,7 +791,9 @@ test('the work tree exposes Feature only when the module is mounted', async (t) 
       assert.notEqual(event.type, 'error')
     assert.equal(
       firstFrame.capabilities.some(
-        (item) => item.module === 'velaros:features' && Object.hasOwn(item.operations, 'load')
+        (item) =>
+          item.module === 'velaros:features' &&
+          item.operationCount === VelarFeaturesModule.methods.length
       ),
       available
     )

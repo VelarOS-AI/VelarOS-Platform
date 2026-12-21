@@ -128,7 +128,7 @@ test('INV-3 目录集中展示系统包，成员合同和模板可直接检查�
   await execute(f.session, result.value.template)
   const root = await execute(
     f.session,
-    `${prelude}const description=await system.modules.describe({module:'velaros:system'});if(!description.exports)throw new Error('missing exports');output({template:description.template,modules:description.exports.modules,goal:description.exports.goal,operations:Object.entries(description.exports).flatMap(([member,definition])=>Object.keys(definition.operations).map(name=>member+'.'+name))});`
+    `${prelude}const description=await system.modules.describe({module:'velaros:system',template:true});if(!description.exports)throw new Error('missing exports');output({template:description.template,modules:description.exports.modules,goal:description.exports.goal,operations:Object.entries(description.exports).flatMap(([member,definition])=>Object.keys(definition.operations).map(name=>member+'.'+name))});`
   )
   assert.deepEqual(listing.value.items[0].operations.toSorted(), root.value.operations.toSorted())
   await execute(f.session, root.value.template)
@@ -194,7 +194,7 @@ test('INV-3 业务模板统一通过 describe 按需读取，查询本身不运�
   })
   const result = await execute(
     f.session,
-    `${prelude}import * as program from 'velaros:program';output({description:await system.modules.describe({module:'velaros:example'}),programKeys:Object.keys(program).sort()});`
+    `${prelude}import * as program from 'velaros:program';output({description:await system.modules.describe({module:'velaros:example',template:true}),programKeys:Object.keys(program).sort()});`
   )
   assert.equal(result.value.description.template, template)
   assert.deepEqual(result.value.programKeys, ['blobs', 'input'])
@@ -284,6 +284,36 @@ test('INV-6 结果租约和历史源码读取使用同一归档，统一读取�
   )
 })
 
+test('INV-7 精确命中按页分配参数预算，换页不沿用上一页的剩余额度', () => {
+  const cards = ['a', 'b', 'c'].map((id) => {
+    const moduleId = 'velaros:' + id
+    return {
+      binding: { moduleId },
+      summary: id,
+      operations: ['read'],
+      description: {
+        binding: { moduleId },
+        declarations: `declare module '${moduleId}' { /** ${id.repeat(1800)} */ export function read(input: string): void }`,
+        operations: { read: { summary: 'read', input: { type: 'string' }, effects: 'none' } },
+      },
+    }
+  })
+  const kernel = {
+    list: () => ({ items: cards, nextOffset: null }),
+    describe: (id) => cards.find((c) => c.binding.moduleId === id).description,
+  }
+  const catalog = new SystemCatalog({ kernel: () => kernel, allows: () => true })
+  const page = catalog.search('s', { query: 'read' })
+  assert.deepEqual(
+    page.items.map((hit) => !!hit.inputGuide),
+    [true, true, false]
+  )
+  assert.match(
+    catalog.search('s', { query: 'read', offset: 2 }).items[0].inputGuide,
+    /function read/
+  )
+})
+
 test('INV-7 过滤授权后分页，不出现空页跳过可见能力', async () => {
   const definitions = ['a', 'b', 'c', 'd'].map((name) => ({
     binding: { moduleId: `velaros:${name}`, instanceId: name, generation: 1, schemaRevision: '1' },
@@ -314,7 +344,7 @@ test('INV-7 过滤授权后分页，不出现空页跳过可见能力', async ()
           return kernel.describe(id)
         },
       }),
-      allows: (_session, id) => ['velaros:b', 'velaros:d'].includes(id),
+      allows: (session, id) => session !== 'revoked' && ['velaros:b', 'velaros:d'].includes(id),
     })
     const page = catalog.list('s', { limit: 1, space: 'capability' })
     assert.deepEqual(
@@ -335,7 +365,7 @@ test('INV-7 过滤授权后分页，不出现空页跳过可见能力', async ()
     })
     const callsBeforeDirectLookup = listCalls
     assert.equal(
-      catalog.describe('s', { module: 'velaros:b' }).template,
+      catalog.describe('s', { module: 'velaros:b', template: true }).template,
       kernel.describe('velaros:b').template
     )
     assert.equal(listCalls, callsBeforeDirectLookup)
@@ -355,12 +385,14 @@ test('INV-7 过滤授权后分页，不出现空页跳过可见能力', async ()
     assert.equal(more.nextOffset, null)
     described.length = 0
     const exact = catalog.search('s', { query: 'read', module: 'velaros:d' })
-    const { inputGuide, ...hit } = exact.items[0]
+    const { inputGuide } = exact.items[0]
     assert.match(inputGuide, /export function read\(/)
-    assert.deepEqual({ ...exact, items: [hit] }, more)
+    assert.deepEqual(exact, more)
+    assert.deepEqual(catalog.search('revoked', { query: 'read' }).items, [])
     assert.equal(exact.items.length, 1)
     assert.deepEqual(catalog.search('s', { query: 'read', module: 'velaros:a' }).items, [])
     assert.deepEqual(described, ['velaros:d'])
+    assert.equal(catalog.search('s', { query: 'rea' }).items[0].inputGuide, undefined)
     assert.deepEqual(catalog.search('s', { query: 'read', space: 'system' }).items, [])
     assert.throws(() => catalog.search('s', { query: '  ' }), { code: 'VALIDATION' })
     const restricted = new SystemCatalog({
@@ -434,6 +466,11 @@ test('INV-3 业务模块按导出名读合同：只交回它与它用到的类�
     assert.deepEqual(Object.keys(write.operations), ['write'])
     assert.equal(write.specifier, 'velaros:docs')
     assert.equal(write.template, '')
+    assert.equal(catalog.describe('s', { module: 'velaros:docs' }).template, '')
+    assert.deepEqual(
+      Object.keys(write.operations.write).filter((k) => write.operations.write[k] !== undefined),
+      ['effects']
+    )
     assert.equal(
       catalog.describe('s', { module: 'velaros:docs', exports: ['write'], template: true })
         .template,

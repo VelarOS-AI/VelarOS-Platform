@@ -16,7 +16,9 @@ prepareSession: async ({ parentSessionId }) => parentSessionId === null ? {
 
 ## 模型操作
 
-`modules.list` 分页列出完整授权包。`modules.search({query,module})` 可按公开包名精确限定范围，省略 module 时查全部授权包。未授权包与不存在的包均返回空页。在本次授权的可调用操作中按精确名称、名称片段、操作说明和模块信息排序，每页默认 5 项、最多 20 项。命中包含公开模块、操作名、效果、可用模式及简单对象可确定的顶层必填参数。指定公开包且精确命中方法时，inputGuide 保留原始签名、模块规则和参数依赖，省去返回类型专用正文。超过 2400 字符的指南整体省略。required 为空不代表没有组合约束。将结果的 module 和 operation 传给 `modules.describe({module,exports:[operation]})` 即可读取精确合同。搜索与清单不会请求模型或增加授权。
+`modules.list` 分页列出完整授权包。`modules.search({query,module})` 可按公开包名精确限定范围，省略 module 时查全部授权包。未授权包与不存在的包均返回空页。在本次授权的可调用操作中按精确名称、名称片段、操作说明和模块信息排序，每页默认 5 项、最多 20 项。命中包含公开模块、操作名、效果、可用模式及简单对象可确定的顶层必填参数。精确命中公开操作时，不限包名也能获取 inputGuide。先按授权过滤并分页，再生成签名和入参说明。每项 2400 字符，每页共 4800 字符。超出单项预算先折叠嵌套类型，保留共同规则和完整顶层参数，仍过长则省略。没有确定的顶层必填项时省去 required，组合约束以声明为准。参数指南按不可变描述对象缓存，检索结果和授权不缓存。将结果的 module 和 operation 传给 `modules.describe({module,exports:[operation]})` 即可读取精确合同。搜索与清单不会请求模型或增加授权。
+
+`describe` 对整包与指定导出统一采用显式模板请求。operations 仅保留 effects、allowedModes，系统成员不再重复正文与模板。声明包含实际输入与回执类型。
 
 `memory.recall({ query })` 按主题查已授权归属。用户明确要求记住时用 `memory.save({ text })`，给召回的 `id` 可修改原条目。用户要求忘记时用 `memory.remove({ id })`。保存和删除只在 execute 中调用。
 

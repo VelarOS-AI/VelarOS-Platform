@@ -16,14 +16,14 @@ import type {
 /**
  * @AgentView
  * 能力发现：只列本会话真能 import 的模块，列出来的直接 import，不用申请；列不出来的这个会话装不上，换现有的能力做，或者在回复里说明缺什么。
- * 拿不准某个模块怎么用时 describe 它，把 declarations 或 template 用 output 交出来再看。
+ * 先 search 方法名核对参数。需要完整类型再 describe，示例需 template:true。
  */
 export interface ModulesOperationsApi {
   /** @AgentView 分页列出模块，可按 space 只看系统成员或业务能力。
    * @OperationEffect none
    */
   list(input: Optional<SystemModuleQuery>, ctx: ModulesOperationContext): Promise<SystemModulePage>
-  /** @AgentView 按 query 查操作。指定公开包 module 和精确方法名时优先返回参数指南 inputGuide。limit 默认 5、最多 20。
+  /** @AgentView 按 query 查操作。精确方法名可跨包读取 inputGuide，module 可选。limit 默认 5、最多 20。
    * @OperationEffect none
    */
   search(input: SystemOperationQuery, ctx: ModulesOperationContext): Promise<SystemOperationPage>

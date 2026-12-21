@@ -25,7 +25,12 @@ export interface ScriptPackageCompilerApi {
     names: readonly string[]
   ): ScriptModuleExportsSlice
   /** 供操作检索阅读的签名与参数说明，省略只被返回值引用的类型正文。 */
-  inputGuide(declarations: string, specifier: string, operation: string): Nullable<string>
+  inputGuide(
+    declarations: string,
+    specifier: string,
+    operation: string,
+    maxChars: number
+  ): Nullable<string>
   /** 真实值导出与实际声明、模板的内容版本；不授予能力，也不表示模型已读。 */
   index(declarations: string, specifier: string, template?: string): ScriptModuleIndex
 }
@@ -87,8 +92,13 @@ class ScriptPackageCompiler implements ScriptPackageCompilerApi {
     return sliceModuleExports(declarations, specifier, names)
   }
 
-  public inputGuide(declarations: string, specifier: string, operation: string): Nullable<string> {
-    return createModuleExportSlicer(declarations, specifier, true)([operation]).declarations
+  public inputGuide(
+    declarations: string,
+    specifier: string,
+    operation: string,
+    maxChars: number
+  ): Nullable<string> {
+    return createModuleExportSlicer(declarations, specifier, maxChars)([operation]).declarations
   }
 
   public index(declarations: string, specifier: string, template = ''): ScriptModuleIndex {

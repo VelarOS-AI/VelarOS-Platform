@@ -113,7 +113,7 @@ export function sliceModuleExports(
 export function createModuleExportSlicer(
   declarations: string,
   specifier: string,
-  inputGuide = false
+  inputChars?: number
 ): (names: readonly string[]) => ScriptModuleExportsSlice {
   const file = ts.createSourceFile(
     DeclarationFileName,
@@ -143,29 +143,45 @@ export function createModuleExportSlicer(
     const moduleDocs = file.text.slice(module.getFullStart(), module.getStart(file)).trim()
 
     const picked = new Set<ts.Statement>()
+    const direct = new Set(requested)
     const pending = [...requested]
     for (let next = pending.pop(); !isUndefined(next); next = pending.pop())
       for (const statement of byName.get(next) ?? []) {
         if (picked.has(statement)) continue
         picked.add(statement)
         // 参数指南保留原始签名，但不递归展开回执。入参与回执共用的类型仍由参数引用带入。
-        if (inputGuide && ts.isFunctionDeclaration(statement) && requested.includes(next)) {
-          for (const parameter of statement.parameters)
-            pending.push(...referencedTypeNames(parameter))
-          for (const parameter of statement.typeParameters ?? [])
-            pending.push(...referencedTypeNames(parameter))
+        if (
+          !isUndefined(inputChars) &&
+          ts.isFunctionDeclaration(statement) &&
+          requested.includes(next)
+        ) {
+          for (const parameter of [...statement.parameters, ...(statement.typeParameters ?? [])])
+            for (const name of referencedTypeNames(parameter)) {
+              direct.add(name)
+              pending.push(name)
+            }
         } else pending.push(...referencedTypeNames(statement))
       }
-    const text = body
-      .filter((statement) => picked.has(statement))
-      .map((statement) => statement.getFullText(file).replace(/^\n+/u, ''))
-      .join('\n')
-    const prefix = moduleDocs ? `${moduleDocs}\n` : ''
-    return {
-      declarations: `${prefix}declare module '${specifier}' {\n${text}\n}`,
-      exports,
-      missing,
+    const render = (keep: Set<ts.Statement>, note = '') => {
+      const text = body
+        .filter((statement) => keep.has(statement))
+        .map((statement) => statement.getFullText(file).replace(/^\n+/u, ''))
+        .join('\n')
+      const prefix = moduleDocs ? `${moduleDocs}\n` : ''
+      return `${prefix}declare module '${specifier}' {\n${text}${note}\n}`
     }
+    const full = render(picked)
+    if (isUndefined(inputChars) || full.length <= inputChars)
+      return { declarations: full, exports, missing }
+    // 只折叠嵌套声明，保留全部重载、共同规则与直接参数的约束，绝不截断字段。
+    const roots = new Set([...direct].flatMap((name) => byName.get(name) ?? []))
+    const omitted = new Set<string>()
+    for (const statement of roots)
+      for (const name of referencedTypeNames(statement))
+        if (byName.get(name)?.some((node) => picked.has(node) && !roots.has(node)))
+          omitted.add(name)
+    const brief = render(roots, `\n  // modules.describe exports: ${[...omitted].join(', ')}`)
+    return { declarations: brief.length <= inputChars ? brief : null, exports, missing }
   }
 }
 

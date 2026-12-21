@@ -18,6 +18,8 @@ export const ActRuntimeTuning = Object.freeze({
   inventorySummaryChars: 180,
   /** 每个可搜索业务模块预留两条完整简介的空间，覆盖项目事务与代码查询。超出时保留方法名与固定选路。 */
   inventoryOperationChars: 360,
+  /** 超过操作搜索的默认一页时，首帧按用途展示业务包。 */
+  inventoryInlineOperations: 5,
   /** 当前运行状态的目标字符上限；不可裁剪的事实超过它时明确报告。 */
   stateChars: 8192,
   /** 当前状态细节的软预算份额，必要事实仍由最终请求核对。 */

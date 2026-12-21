@@ -718,11 +718,14 @@ test('INV-16 模型创建多个同名空间，相同键互不影响；observe �
   assert.match(frame.observation.text, /A/)
   assert.match(frame.observation.text, /B/)
   assert.equal((await execute(f.session, 'output(await store.list({}));')).items.length, 3)
-  const denied = await f.session.execute({
-    source: "import {state} from 'velaros:system';state.get({key:'x'});",
-  })
-  assert(denied.result.failed)
-  assert.match(denied.result.process.stderr, /does not provide an export named 'state'/)
+  await assert.rejects(
+    f.session.execute({
+      source: "import {state} from 'velaros:system';state.get({key:'x'});",
+    }),
+    (error) =>
+      error.code === 'SCRIPT_CHECK' &&
+      error.diagnostics.some((d) => d.code === 2305 && d.message.includes('state'))
+  )
 })
 test('INV-16 observe 不能创建空间；归档立即阻止新读取且目录撤回', async (t) => {
   const f = await fixture(t)

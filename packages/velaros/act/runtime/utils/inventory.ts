@@ -45,21 +45,27 @@ export function presentInventory(input: RuntimeInventory) {
                 .map(({ stage: _stage, operations, ...capability }) => ({
                   ...capability,
                   operations: Object.fromEntries(
-                    Object.entries(operations).map(
-                      ([operation, summary]) =>
-                        [
-                          operation,
-                          {
-                            summary: summary || undefined,
-                            routes: routes
-                              .get(operationKey({ ...capability, operation }))
-                              ?.map(({ use: _use, stage: routeStage, ...route }) => ({
-                                ...route,
-                                stage: routeStage === stage ? undefined : routeStage,
-                              })),
-                          },
-                        ] as const
-                    )
+                    Object.entries(operations)
+                      .filter(
+                        ([operation]) =>
+                          !capability.operationCount ||
+                          routes.has(operationKey({ ...capability, operation }))
+                      )
+                      .map(
+                        ([operation, summary]) =>
+                          [
+                            operation,
+                            {
+                              summary: summary || undefined,
+                              routes: routes
+                                .get(operationKey({ ...capability, operation }))
+                                ?.map(({ use: _use, stage: routeStage, ...route }) => ({
+                                  ...route,
+                                  stage: routeStage === stage ? undefined : routeStage,
+                                })),
+                            },
+                          ] as const
+                      )
                   ),
                 })),
               branches: branches
@@ -91,7 +97,7 @@ export function inventoryForFrame(
         if (!live && input.onDemand?.includes(capability.member ?? capability.module)) return []
         const entries = Object.entries(operations).flatMap(([operation, node]) => {
           const routes = routesForFrame(node.routes)
-          if (live && !routes?.length) return []
+          if ((live || capability.operationCount) && !routes?.length) return []
           return [
             [
               operation,
@@ -400,13 +406,21 @@ export function boundedInventory(input: RuntimeInventory, maxChars: number): Run
         item.member === 'modules' &&
         Object.hasOwn(item.operations, 'search')
     )
-  // 用途较长的业务模块只常驻模块简介和方法名。固定选路保留操作说明，实时选路不能改变稳定前缀。
+  // 有搜索能力时，大包只常驻用途和选路，小包按说明长度保留方法名。固定选路保留操作说明，实时选路不能改变稳定前缀。
   const pinned = input.capabilities
     .filter((item) => !deferred.includes(item))
     .map((item) => {
+      // 发现 API 的具体用法已由稳定指令交付，避免每帧再复制三条操作文档。
+      if (searchable && item.module === SystemPackageSpecifier && item.member === 'modules')
+        return {
+          ...item,
+          operations: Object.fromEntries(Object.keys(item.operations).map((name) => [name, ''])),
+        }
       if (!searchable || item.member || !item.summary || item.summary === item.module) return item
       const entries = Object.entries(item.operations)
+      const compact = entries.length > ActRuntimeTuning.inventoryInlineOperations
       if (
+        !compact &&
         entries.reduce(
           (chars, [, summary]) =>
             chars + Math.min(summary.length, ActRuntimeTuning.inventorySummaryChars),
@@ -421,6 +435,7 @@ export function boundedInventory(input: RuntimeInventory, maxChars: number): Run
       )
       return {
         ...item,
+        ...(compact ? { operationCount: entries.length } : {}),
         operations: Object.fromEntries(
           entries.map(([name, summary]) => [name, routed.has(name) ? summary : ''])
         ),

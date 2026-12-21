@@ -75,14 +75,22 @@ test('定向参数指南保留重载、共同规则和递归参数，不展开�
    type Point = {x: number}
    interface Result { items: Query[] }
  }`
-  const guide = scriptPackageCompiler.inputGuide(source, 'demo', 'read')!
+  const guide = scriptPackageCompiler.inputGuide(source, 'demo', 'read', 2400)!
   expect(guide).toContain('先核对权限')
   expect(guide).toContain('参数须给定位方式')
   expect(guide).toContain('type Point')
   expect(guide).toContain('input: string')
   expect(guide).not.toContain('interface Result')
   expect(guide).not.toContain('clear')
-  expect(scriptPackageCompiler.inputGuide(source, 'demo', 'absent')).toBeNull()
+  expect(scriptPackageCompiler.inputGuide(source, 'demo', 'absent', 2400)).toBeNull()
+  const large = source.replace('x: number', 'x: number /*' + 'x'.repeat(2000) + '*/')
+  const brief = scriptPackageCompiler.inputGuide(large, 'demo', 'read', 400)!
+  expect(brief.length).toBeLessThanOrEqual(400)
+  expect(brief).toContain('参数须给定位方式')
+  expect(brief).toContain('input: string')
+  expect(brief).toContain('exports: Point')
+  expect(brief).not.toContain('type Point')
+  expect(scriptPackageCompiler.inputGuide(large, 'demo', 'read', 20)).toBeNull()
   expect(scriptPackageCompiler.sliceExports(source, 'demo', ['read']).declarations).toContain(
     'interface Result'
   )
