@@ -56,6 +56,8 @@ export const ActRuntimeTuning = Object.freeze({
   peerCandidates: 6,
   /** 同会话最多保留的选路身份数。 */
   routingCacheSize: 16,
+  /** 成功分类的复用上限，命中不延长语义有效期。 */
+  routingCacheMs: 300_000,
   /** 当前模型与工作树能力组用于评估的最近付费样本。 */
   routingSamples: 6,
   /** 达到最小样本量后才允许因低收益暂停调用。 */
@@ -212,16 +214,12 @@ export const HistoryTuning = Object.freeze({
 
 /** 工作简报的目录、上下文、调度和生成上限。 */
 export const BriefLimits = Object.freeze({
-  /** 一个宿主并发整理会话数上限。 */
-  concurrency: 2,
   /** 每个会话保留的最近任务数。 */
   history: 3,
   /** 连续进度更新的最小间隔，毫秒。 */
   intervalMs: 30_000,
   /** 单次模型调用超时，毫秒。 */
   timeoutMs: 15_000,
-  /** 全局排队上限，任务数。 */
-  pending: 24,
   /** 单次处理事实或计划步骤的数量上限。 */
   facts: 24,
   /** 单项执行证据的字符上限。 */
@@ -240,4 +238,26 @@ export const BriefLimits = Object.freeze({
   answerChars: 4200,
   /** 单次可返回的后续建议条数。 */
   suggestions: 3,
+})
+
+/** 供应商池用滚动窗口保护前台和当前任务的辅助工作。 */
+export const ModelPoolLimits = Object.freeze({
+  /** 实际结算后继续占用额度的窗口。 */
+  windowMs: 60_000,
+  /** 可选推理每分钟上限。 */
+  calls: 60,
+  /** 四次完整历史作业的额度。 */
+  tokens: 96_000,
+  /** 低优先级任务使用的额度占比。 */
+  optionalShare: 0.75,
+  /** 每个供应商等待中的可选请求数。 */
+  pending: 24,
+  /** 会阻塞主线的可选分类最多等候的毫秒数。 */
+  decisionWaitMs: 120,
+  /** 自动历史压缩可等候的毫秒数。 */
+  historyWaitMs: 4000,
+  /** 收尾简报可等候的毫秒数。 */
+  briefWaitMs: 6000,
+  /** 项目记忆可等候的毫秒数。 */
+  memoryWaitMs: 3000,
 })

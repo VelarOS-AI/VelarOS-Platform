@@ -19,9 +19,15 @@ export interface ToolAdvisorRun {
   observation?: RoutingObservation
 }
 
+/** 每项选择只保留原始有效期，最近使用次序由 Map 维护。 */
+export interface CachedSelection<T> {
+  expires: number
+  value: T
+}
+
 /** 失败冷却只影响本会话新请求，已有选择仍可命中。 */
 export interface ToolAdvisorCache {
-  readonly entries: Map<string, ToolAdvice>
+  readonly entries: Map<string, CachedSelection<ToolAdvice>>
   resumeAt: number
 }
 

@@ -1,5 +1,6 @@
 import { readFile, writeFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { AppError } from '@velaros-ai/core/error'
 import { isArray, isPlainObject, isString, Log, waitWithSignal } from '@velaros-ai/core'
 import type { ModelTurnDelta } from '@velaros-ai/kernel'
 import { createProviderRequestCompiler, modelRequestDispatcher } from '@velaros-ai/model'
@@ -180,6 +181,7 @@ export async function writeBriefs(
 export async function generateBrief(
   options: SessionBriefOptions,
   taskId: string,
+  final: boolean,
   evidence: (compact: boolean) => string,
   signal: AbortSignal,
   adopt: (brief: WorkBrief, suggestions: BriefSuggestion[], continues: boolean) => boolean
@@ -196,7 +198,7 @@ export async function generateBrief(
           instructions: prompt(language, 'maintenance.routing.brief'),
           cacheKey: 'session-brief-v4-' + language,
           mode: 'maintenance',
-          background: 'history',
+          background: final ? 'brief' : 'progress',
           history: [],
           materials: [{ ref: 'work', origin: 'work-brief', text, totalChars: text.length }],
           compiledPrompt: text,
@@ -224,11 +226,15 @@ export async function generateBrief(
   try {
     for await (const delta of modelRequestDispatcher.stream(
       driver,
-      { ...compiled.request, budgetRequestId: requestId },
+      {
+        ...compiled.request,
+        budgetRequestId: requestId,
+        backgroundTokens: compiled.estimate.tokens + compiled.request.outputTokens,
+      },
       signal,
       async () => {
         signal.throwIfAborted()
-        if (!authorized()) throw new Error('工作简报权限已变更')
+        if (!authorized()) throw new AppError('PERMISSION', '工作简报权限已变更')
         meter.dispatched = true
       }
     )) {

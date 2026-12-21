@@ -120,7 +120,11 @@ export async function proposeMemory(
   let done = false
   for await (const delta of modelRequestDispatcher.stream(
     model,
-    { ...compiled.request, budgetRequestId: requestId },
+    {
+      ...compiled.request,
+      budgetRequestId: requestId,
+      backgroundTokens: compiled.estimate.tokens + compiled.request.outputTokens,
+    },
     signal,
     async () => {
       signal.throwIfAborted()

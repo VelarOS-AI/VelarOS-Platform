@@ -197,11 +197,13 @@ import {
   routingHistory,
 } from '../utils/routing-evaluation.js'
 import { executionUsage } from '../utils/tool-usage.js'
-import type { ToolAdvice, ToolAdvisorRun } from '../types/tool-advisor.js'
+import type { CachedSelection, ToolAdvice, ToolAdvisorRun } from '../types/tool-advisor.js'
 import {
   adviseTools,
   routingCatalog,
   classifyRouting,
+  readSelection,
+  rememberSelection,
   parseDivision,
   reviewPeers,
   reviewCandidate,
@@ -568,11 +570,14 @@ export class RuntimeSession implements VelarosSession {
   private explicitMemory = false
   private conventionTopics: string[] = []
   private readonly runInputs = new Set<string>()
-  private readonly routingCache = { entries: new Map<string, ToolAdvice>(), resumeAt: 0 }
+  private readonly routingCache = {
+    entries: new Map<string, CachedSelection<ToolAdvice>>(),
+    resumeAt: 0,
+  }
   private routing: ToolAdvisorRun = { attempted: true }
   private routingInput?: string
   private reviewInput?: string
-  private readonly divisionCache = new Map<string, readonly string[]>()
+  private readonly divisionCache = new Map<string, CachedSelection<readonly string[]>>()
   private readonly seenOperations = new Map<string, number>()
   /** 短标记按会话登记，重开句柄也不复用已发出的控制身份。 */
   private static readonly frameMarkerRecordPrefix = 'runtime:frame-marker:'
@@ -1647,7 +1652,7 @@ export class RuntimeSession implements VelarosSession {
       model.id,
       policy?.routeKey ?? (typeof policy?.model !== 'function' ? policy?.model?.id : undefined),
     ])
-    let picks = reusable ? this.divisionCache.get(key) : undefined
+    let picks = reusable ? readSelection(this.divisionCache, key) : undefined
     let requestId: Optional<string>
     const taskId = task.id
     this.routing.attempted = true
@@ -1664,6 +1669,7 @@ export class RuntimeSession implements VelarosSession {
         }),
         instructions,
         language: this.promptLanguage,
+        role: 'division',
         cacheKey: peers.length ? 'task-peers-v1-' : 'task-division-v1-',
         resolve: routingModel,
         view: this.view,
@@ -1687,11 +1693,7 @@ export class RuntimeSession implements VelarosSession {
       if (!result) return
       picks = result.picks
       requestId = result.requestId
-      if (reusable) {
-        if (this.divisionCache.size >= ActRuntimeTuning.routingCacheSize)
-          this.divisionCache.delete(this.divisionCache.keys().next().value!)
-        this.divisionCache.set(key, picks)
-      }
+      if (reusable) rememberSelection(this.divisionCache, key, picks)
     }
     signal.throwIfAborted()
     if (

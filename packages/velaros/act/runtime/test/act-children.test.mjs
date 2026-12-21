@@ -1421,7 +1421,8 @@ async function reviewFixture(t, options = {}) {
   const helper = model(async function* (req, signal) {
     stats.calls++
     options.entered?.resolve()
-    assert.equal(req.background, 'routing')
+    assert.equal(req.background, 'division')
+    assert.ok(req.backgroundTokens >= req.outputTokens)
     stats.input = JSON.parse(req.compiledPrompt)
     if (!options.peers) assert.deepEqual(stats.input, { task: options.text ?? reviewText })
     if (options.slow || options.entered)

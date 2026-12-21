@@ -65,4 +65,4 @@ prepare、beforeDispatch、handler、领域 reconcile 即使不响应 signal，�
 
 验证：`spec/model-continuation.test.ts`。
 
-后台任务标签含 routing，仅用于宿主并发与计量，不改变模型消息布局和可复用前缀。验证见 `spec/model-continuation.test.ts`。
+后台身份 routing、division、history、brief、progress、memory 与预留量 backgroundTokens 仅用于宿主调度与计量，不改变模型消息布局和可复用前缀。验证见 `spec/model-continuation.test.ts`。

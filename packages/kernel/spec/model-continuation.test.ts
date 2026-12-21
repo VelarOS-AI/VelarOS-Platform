@@ -29,7 +29,17 @@ test('dynamic observation exchanges and protocol have complete non-retained boun
   }
   const before = structuredClone(request)
   const first = modelRequestEncoder.layout(request)
-  expect(modelRequestEncoder.layout({ ...request, background: 'routing' })).toEqual(first)
+  for (const background of [
+    'history',
+    'memory',
+    'routing',
+    'division',
+    'brief',
+    'progress',
+  ] as const)
+    expect(modelRequestEncoder.layout({ ...request, background, backgroundTokens: 2048 })).toEqual(
+      first
+    )
   const second = modelRequestEncoder.layout({
     ...request,
     dynamic: { ...request.dynamic!, id: 'frame-2', text: 'state B' },

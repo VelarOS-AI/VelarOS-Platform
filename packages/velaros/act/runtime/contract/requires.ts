@@ -601,3 +601,13 @@ export interface SessionBriefOptions {
   /** 调用模型和提交结果前再次核对授权。 */
   authorized(): boolean
 }
+
+/** 同一供应商并发池的宿主额度。任务自身的硬预算另行核对。 */
+export interface ModelPoolOptions {
+  /** 同时打开的真实流总数，至少一个位置留给前台。 */
+  readonly capacity: number
+  /** 每分钟可选辅助请求的最大派发次数。 */
+  readonly callsPerMinute?: number
+  /** 每分钟可选辅助请求的总令牌上限。 */
+  readonly tokensPerMinute?: number
+}

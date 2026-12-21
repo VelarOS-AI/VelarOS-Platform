@@ -11,6 +11,7 @@ import { VelarosRunLimits } from '../contract/constants.js'
 import type { RuntimeInventory } from '../types/inventory.js'
 import type { TaskModelReceipt } from '../types/trace.js'
 import type {
+  CachedSelection,
   ToolAdvice,
   ToolAdvisorRun,
   ToolAdvisorCache,
@@ -264,7 +265,7 @@ export async function adviseTools(input: {
   ])
   if (run.attempted) return run.advice?.key === key ? run.advice : undefined
   run.attempted = true
-  const cached = input.reusable ? cache.get(key) : undefined
+  const cached = input.reusable ? readSelection(cache, key) : undefined
   const start = performance.now()
   const profile = scriptOutputs.hash([
     input.profileScope,
@@ -302,6 +303,7 @@ export async function adviseTools(input: {
       start,
       instructions,
       text,
+      role: 'routing',
       cacheKey: 'tool-routing-v1-',
       outputTokens: ActRuntimeTuning.routingOutputTokens,
       maxChars: ActRuntimeTuning.routingAnswerChars,
@@ -330,10 +332,7 @@ export async function adviseTools(input: {
       module: catalog[i]!.module,
       operation: catalog[i]!.operation,
     }))
-    if (input.reusable) {
-      if (cache.size >= ActRuntimeTuning.routingCacheSize) cache.delete(cache.keys().next().value!)
-      cache.set(key, { key, operations })
-    }
+    if (input.reusable) rememberSelection(cache, key, { key, operations })
     return (run.advice = { key, operations, requestId })
   } finally {
     if (
@@ -350,6 +349,7 @@ export async function classifyRouting<T>(input: {
   start: number
   text: string
   instructions: string
+  role: 'routing' | 'division'
   cacheKey: string
   taskId: string
   cache: ToolAdvisorCache
@@ -386,7 +386,7 @@ export async function classifyRouting<T>(input: {
           instructions,
           cacheKey: input.cacheKey + language,
           mode: 'maintenance',
-          background: 'routing',
+          background: input.role,
           history: [],
           materials: [{ ref: 'routing', origin: 'workflow', text, totalChars: text.length }],
           compiledPrompt: text,
@@ -408,7 +408,11 @@ export async function classifyRouting<T>(input: {
       invalid = false
     for await (const delta of modelRequestDispatcher.stream(
       model,
-      { ...compiled.request, budgetRequestId: requestId },
+      {
+        ...compiled.request,
+        budgetRequestId: requestId,
+        backgroundTokens: compiled.estimate.tokens + compiled.request.outputTokens,
+      },
       signal,
       async () => {
         signal.throwIfAborted()
@@ -467,4 +471,31 @@ export async function classifyRouting<T>(input: {
       })
     }
   }
+}
+
+/** 只命中同一会话与授权身份的未过期选择。命中刷新淘汰次序，不延期。 */
+export function readSelection<T>(
+  cache: Map<string, CachedSelection<T>>,
+  key: string,
+  now = performance.now()
+) {
+  const entry = cache.get(key)
+  if (!entry) return
+  cache.delete(key)
+  if (entry.expires <= now) return
+  cache.set(key, entry)
+  return entry.value
+}
+
+/** 缓存已通过协议校验的操作或分工结果，不保存原始请求与响应。 */
+export function rememberSelection<T>(
+  cache: Map<string, CachedSelection<T>>,
+  key: string,
+  value: T,
+  now = performance.now()
+) {
+  cache.delete(key)
+  for (const [k, entry] of cache) if (entry.expires <= now) cache.delete(k)
+  if (cache.size >= ActRuntimeTuning.routingCacheSize) cache.delete(cache.keys().next().value!)
+  cache.set(key, { value, expires: now + ActRuntimeTuning.routingCacheMs })
 }

@@ -901,11 +901,11 @@ test('automatic memory excludes revoked, conflicting, deleted, shadow, duplicate
 })
 
 test('shared account pool reserves foreground capacity and holds a cancelled stream until physical close', async () => {
-  const single = createModelPool(1)
-  const pool = createModelPool(2)
+  const single = createModelPool({ capacity: 1 })
+  const pool = createModelPool({ capacity: 2 })
   const signal = AbortSignal.timeout(3000)
   const foreground = { mode: 'work' }
-  const history = { mode: 'maintenance', background: 'history' }
+  const history = { mode: 'maintenance', background: 'history', backgroundTokens: 100 }
   let dispatched = 0
   let release
   let aborted
@@ -946,14 +946,17 @@ test('shared account pool reserves foreground capacity and holds a cancelled str
   await first.next()
   const second = send(pool, foreground)
   await stopped
-  await assert.rejects(send(pool, history), { code: 'UNAVAILABLE' })
+  const waiting = send(pool, history)
+  assert.equal(pool.snapshot().waitingBackground, 1)
   assert.equal(dispatched, 1)
   await first.return()
   await second
-  await assert.rejects(send(pool, history), { code: 'UNAVAILABLE' })
+  assert.equal(pool.snapshot().waitingBackground, 1)
+  assert.equal(dispatched, 2)
   release()
   await assert.rejects(job)
-  assert.equal(dispatched, 2)
+  await waiting
+  assert.equal(dispatched, 3)
 })
 
 test('project recall targets a bound topic once and never reads the directory', async (t) => {
@@ -1013,17 +1016,22 @@ test('rate limit cooldown skips assistant dispatch without consuming another for
       else yield { type: 'finish', reason: 'stop' }
     },
   }
-  const account = createModelPool(4)
+  const account = createModelPool({ capacity: 4 })
   const signal = AbortSignal.timeout(1000)
   const send = (pool, background) =>
     Array.fromAsync(
-      pool.bind(driver).stream({ mode: background ? 'maintenance' : 'work', background }, signal)
+      pool
+        .bind(driver)
+        .stream(
+          { mode: background ? 'maintenance' : 'work', background, backgroundTokens: 100 },
+          signal
+        )
     )
   await send(account)
   await assert.rejects(send(account, 'history'), { code: 'UNAVAILABLE' })
   await assert.rejects(send(account, 'memory'), { code: 'UNAVAILABLE' })
   await send(account)
-  await send(createModelPool(4), 'history')
+  await send(createModelPool({ capacity: 4 }), 'history')
   assert.equal(calls, 3)
 })
 
@@ -1353,4 +1361,224 @@ test('task ledger pages session activities, counts repeated reads and isolates n
   assert(!JSON.stringify(ledger).includes('verify a page'))
   await submit(session, { task: 'new', text: 'next' })
   assert.equal((await session.taskLedger()).tools.calls, 0)
+})
+
+function scheduledPool(options, run) {
+  const pool = createModelPool({ capacity: 2, ...options })
+  const starts = []
+  const driver = pool.bind({
+    id: 'pool-fixture',
+    estimate,
+    limits,
+    async *stream(request, signal) {
+      const role = request.background ?? 'work'
+      starts.push(role)
+      if (run) yield* run(role, signal)
+      yield { type: 'finish', reason: 'stop' }
+    },
+  })
+  const send = (role, tokens = 100, signal = AbortSignal.timeout(3000), dispatch) =>
+    Array.fromAsync(
+      driver.stream(
+        {
+          mode: role ? 'maintenance' : 'work',
+          background: role,
+          backgroundTokens: tokens,
+        },
+        signal,
+        dispatch
+      )
+    )
+  return { pool, send, starts }
+}
+
+test('INV-98 shared priorities reserve the foreground and never queue incremental progress', async () => {
+  const entered = Promise.withResolvers(),
+    resume = Promise.withResolvers()
+  const { pool, starts, send } = scheduledPool({}, async function* (role) {
+    if (role === 'memory') {
+      entered.resolve()
+      await resume.promise
+    }
+  })
+  const first = send('memory')
+  await entered.promise
+  const queued = ['brief', 'history', 'division', 'routing'].map((role) => send(role))
+  await assert.rejects(send('progress'), { code: 'UNAVAILABLE' })
+  await send()
+  assert.equal(pool.snapshot().waitingBackground, 4)
+  assert.equal(pool.snapshot().calls, 1)
+  resume.resolve()
+  await Promise.all([first, ...queued])
+  assert.deepEqual(starts, ['memory', 'work', 'division', 'routing', 'history', 'brief'])
+  assert.equal(pool.snapshot().tokens, 500)
+  assert.equal(pool.snapshot().active, 0)
+})
+
+test('INV-98 reserve atomically, refund unsent work and use actual usage without discounting cache tokens', async () => {
+  const { pool, send } = scheduledPool(
+    { capacity: 4, tokensPerMinute: 1000, callsPerMinute: 4 },
+    async function* (role) {
+      if (role === 'brief')
+        yield { type: 'usage', inputTokens: 300, outputTokens: 25, cacheReadTokens: 250 }
+    }
+  )
+  await assert.rejects(
+    send('memory', 750, undefined, async () => {
+      throw new Error('revoked')
+    }),
+    /revoked/
+  )
+  assert.equal(pool.snapshot().calls, 0)
+  const task = send('brief', 700)
+  await assert.rejects(send('progress', 100), { code: 'UNAVAILABLE' })
+  await task
+  assert.equal(pool.snapshot().tokens, 325)
+  assert.equal(pool.snapshot().cacheReadTokens, 250)
+  await send('memory', 425)
+  await assert.rejects(send('brief', 1), { code: 'UNAVAILABLE' })
+  await send('history', 249)
+  await assert.rejects(send('routing', 2), { code: 'UNAVAILABLE' })
+  await send('division', 1)
+  await send()
+  assert.equal(pool.snapshot().tokens, 1000)
+  assert.equal(pool.snapshot().calls, 4)
+})
+
+test('INV-98 dispatch quota protects decisions, usage overrun blocks further optional calls only', async () => {
+  const { pool, send } = scheduledPool({ callsPerMinute: 4 })
+  for (let i = 0; i < 3; i++) await send('memory')
+  await assert.rejects(send('brief'), { code: 'UNAVAILABLE' })
+  await send('routing')
+  await assert.rejects(send('division'), { code: 'UNAVAILABLE' })
+  await send()
+  assert.equal(pool.snapshot().calls, 4)
+  const other = scheduledPool({ tokensPerMinute: 100 }, async function* () {
+    yield { type: 'usage', inputTokens: 200, outputTokens: 50 }
+  })
+  await other.send('routing', 90)
+  await assert.rejects(other.send('history', 1), { code: 'UNAVAILABLE' })
+  await other.send()
+  assert.equal(other.pool.snapshot().tokens, 250)
+})
+
+test('INV-98 queue timeout, user cancellation and provider cooldown drop waiting entries without charging', async () => {
+  const entered = Promise.withResolvers(),
+    resume = Promise.withResolvers()
+  const { pool, starts, send } = scheduledPool({}, async function* (role) {
+    if (role === 'history') {
+      entered.resolve()
+      await resume.promise
+      yield {
+        type: 'error',
+        code: 'provider',
+        httpStatus: 429,
+        retryAfterMs: 10000,
+        message: 'busy',
+      }
+    }
+  })
+  const active = send('history')
+  await entered.promise
+  const ctl = new AbortController()
+  const stale = send('memory', 100, ctl.signal)
+  ctl.abort()
+  await assert.rejects(stale, { name: 'AbortError' })
+  await assert.rejects(send('routing'), { code: 'UNAVAILABLE' })
+  const pending = send('brief')
+  resume.resolve()
+  await assert.rejects(pending, { code: 'UNAVAILABLE' })
+  await active
+  assert.equal(pool.snapshot().waitingBackground, 0)
+  assert.equal(pool.snapshot().calls, 1)
+  assert.ok(pool.snapshot().cooldownMs > 0)
+  await send()
+  assert.deepEqual(starts, ['history', 'work'])
+})
+
+test('INV-98 foreground preemption selects the least urgent live stream', async () => {
+  const ready = Promise.withResolvers(),
+    release = Promise.withResolvers()
+  const aborted = []
+  let count = 0
+  const { pool, send } = scheduledPool({ capacity: 4 }, async function* (role, signal) {
+    if (++count === 4) ready.resolve()
+    if (count <= 4)
+      await Promise.race([
+        release.promise,
+        new Promise((resolve) =>
+          signal.addEventListener(
+            'abort',
+            () => {
+              aborted.push(role)
+              resolve()
+            },
+            { once: true }
+          )
+        ),
+      ])
+  })
+  const active = Promise.allSettled(
+    ['memory', 'progress', 'history', undefined].map((r) => send(r))
+  )
+  await ready.promise
+  await send()
+  release.resolve()
+  const results = await active
+  assert.deepEqual(aborted, ['progress'])
+  assert.equal(results[1].status, 'rejected')
+  assert.equal(pool.snapshot().preempted, 1)
+  assert.equal(pool.snapshot().active, 0)
+})
+
+test('INV-98 concurrent admissions choose work and decision ahead of progress without cancelling a paid call', async () => {
+  const { send, starts, pool } = scheduledPool()
+  const results = await Promise.allSettled([
+    send('progress'),
+    send('history'),
+    send('division'),
+    send(),
+  ])
+  assert.equal(results[0].reason.code, 'UNAVAILABLE')
+  assert.deepEqual(starts.slice(0, 2).sort(), ['division', 'work'])
+  assert.equal(starts.at(-1), 'history')
+  assert.equal(pool.snapshot().preempted, 0)
+  assert.equal(pool.snapshot().calls, 2)
+})
+
+test('INV-98 window expiry restores quota and bounded queue replaces only the least urgent waiter', async (t) => {
+  let now = 100
+  t.mock.method(performance, 'now', () => now)
+  const limited = scheduledPool({ callsPerMinute: 1 })
+  await limited.send('routing')
+  now += 59999
+  await assert.rejects(limited.send('history'), { code: 'UNAVAILABLE' })
+  now++
+  await limited.send('history')
+  assert.equal(limited.pool.snapshot().calls, 1)
+
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers()
+  const { pool, send, starts } = scheduledPool({}, async function* (role) {
+    if (role === 'history') {
+      entered.resolve()
+      await release.promise
+    }
+  })
+  const first = send('history')
+  await entered.promise
+  const controller = new AbortController()
+  const queue = Array.from({ length: 24 }, () => send('memory', 100, controller.signal))
+  const settled = Promise.allSettled(queue)
+  const priority = send('division')
+  assert.equal(pool.snapshot().waitingBackground, 24)
+  await assert.rejects(send('memory'), { code: 'UNAVAILABLE' })
+  controller.abort()
+  release.resolve()
+  await Promise.all([first, priority])
+  const results = await settled
+  assert.equal(results.at(-1).reason.code, 'UNAVAILABLE')
+  assert.ok(results.slice(0, -1).every((r) => r.reason.name === 'AbortError'))
+  assert.deepEqual(starts, ['history', 'division'])
+  assert.equal(pool.snapshot().calls, 2)
 })

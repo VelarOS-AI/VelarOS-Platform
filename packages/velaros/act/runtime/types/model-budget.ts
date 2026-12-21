@@ -39,3 +39,17 @@ export interface ModelBudgetSettlement {
   readonly targets: ReadonlyArray<{ readonly sessionId: string; readonly taskId: string }>
   readonly status: 'pending' | 'settled' | 'archived'
 }
+
+/** 无正文的供应商调度快照，窗口计量包含在途占位。 */
+export interface ModelPoolSnapshot {
+  active: number
+  activeBackground: number
+  waiting: number
+  waitingBackground: number
+  calls: number
+  tokens: number
+  cacheReadTokens: number
+  skipped: number
+  preempted: number
+  cooldownMs: number
+}

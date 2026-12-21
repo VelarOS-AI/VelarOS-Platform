@@ -15,6 +15,8 @@ import { projectWork } from '../../../dist/act/runtime/utils/work-tree.js'
 import {
   routingCatalog,
   parseRouting,
+  readSelection,
+  rememberSelection,
   parseDivision,
   reviewCandidate,
 } from '../../../dist/act/runtime/utils/tool-advisor.js'
@@ -461,4 +463,16 @@ test('INV-57 分工只检查协议和原文边界，不按领域词重判模型�
   ])
     assert.equal(parseDivision(answer, text), undefined)
   assert.equal(reviewCandidate(text + ' api_key=example'), false)
+})
+
+test('INV-98 已校验选择按最近使用淘汰，空选择可复用，命中不延长有效期', () => {
+  const entries = new Map()
+  for (let i = 0; i < 16; i++) rememberSelection(entries, String(i), [], 0)
+  assert.deepEqual(readSelection(entries, '0', 100), [])
+  rememberSelection(entries, 'new', ['tool'], 200)
+  assert.equal(entries.size, 16)
+  assert.equal(readSelection(entries, '1', 201), undefined)
+  assert.deepEqual(readSelection(entries, '0', 299999), [])
+  assert.equal(readSelection(entries, '0', 300000), undefined)
+  assert.deepEqual(readSelection(entries, 'new', 300000), ['tool'])
 })

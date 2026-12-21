@@ -813,7 +813,11 @@ export class AutomaticContext implements AutomaticContextApi {
       let overflow = false
       try {
         for await (const part of model.stream(
-          { ...compiled.request, budgetRequestId: requestId },
+          {
+            ...compiled.request,
+            budgetRequestId: requestId,
+            backgroundTokens: compiled.estimate.tokens + compiled.request.outputTokens,
+          },
           signal,
           async () => {
             await validate()

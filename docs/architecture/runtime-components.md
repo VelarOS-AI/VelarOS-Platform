@@ -30,9 +30,7 @@ Model 编译最终出线的请求，并在驱动内适配供应商流、原生�
 
 ## Kernel
 
-模型请求的后台身份 `routing` 用于区分工具选路的并发准入、估算样本与账本。与 `history`、`memory` 同样不编码进供应商消息。
-
-中立请求的 `background` 只标识历史或项目记忆的可选派发，供宿主准入与用量审计，不编码为模型输入。省略时按前台处理，紧急维护也保留前台优先级。
+中立请求的 `background` 标识工具选路 routing、分工 division、自动历史 history、收尾简报 brief、进度 progress 和项目记忆 memory。各后台身份独立校准输入估算，编译后由运行时附加 `backgroundTokens` 表示本次预留总量。两个字段仅供宿主调度和用量核对，不改变供应商消息或可复用前缀。省略后台身份时按前台处理，紧急维护保留前台优先级。
 
 宿主显式提供模块定义。进程内部使用 `createKernel()` 注册模块，可选本机守护进程通过 `bootKernelDaemon({ modules })` 装配。守护进程和客户端使用同一版 wire 协议，v3 提供能力发现、会话、调用和事件。通过 [ADR 0030](../decisions/0030-retire-mod-distribution.md) 查看协议升级与旧安装数据的处理。
 

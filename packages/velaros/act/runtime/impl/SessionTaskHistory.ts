@@ -35,7 +35,7 @@ export interface SessionTaskHistoryApi {
   close(): Promise<void>
 }
 
-/** 每个会话一个在途请求，串行发布。高优先级收尾覆盖进度更新。 */
+/** 每个会话合并在途更新，供应商并发和等待次序交给统一调度池。 */
 class SessionTaskHistory implements SessionTaskHistoryApi {
   private readonly storage = createKeyedSerialQueue()
   private readonly jobs = new Map<
@@ -47,29 +47,12 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       cancel: () => void
     }
   >()
-  private readonly queue = new Map<symbol, { final: boolean; start: () => Promise<void> }>()
-  private active = 0
   private closed = false
-
-  /** 全局并发受限，不让大量会话的进度更新排在收尾之前。 */
-  private drain() {
-    if (this.closed || this.active >= BriefLimits.concurrency) return
-    const entries = [...this.queue]
-    const item = entries.find(([, job]) => job.final) ?? entries[0]
-    if (!item) return
-    this.queue.delete(item[0])
-    this.active++
-    void item[1].start().finally(() => {
-      this.active--
-      this.drain()
-    })
-  }
 
   /** 输入只作为意图证据，在模型成功归纳前不进入目录摘要。 */
   public begin(options: SessionBriefOptions): SessionBriefRunApi {
     const { directory, taskId, inputId, language } = options
     this.jobs.get(directory)?.cancel()
-    const token = Symbol()
     const done = Promise.withResolvers<void>()
     const changes = new Map<string, string>()
     const seen = new Map<string, string>()
@@ -100,7 +83,6 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
     })
     const release = () => {
       timers.dispose()
-      this.queue.delete(token)
       controller?.abort()
       if (this.jobs.get(directory) === job) this.jobs.delete(directory)
       done.resolve()
@@ -115,98 +97,80 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       })
     }
     const schedule = (final: boolean) => {
-      if (
-        !current() ||
-        !options.model ||
-        (!final && (controller || timer || this.queue.has(token)))
-      )
-        return
-      const enqueue = () => {
+      if (!current() || !options.model || (!final && (controller || timer))) return
+      const generate = async () => {
         timer = undefined
         if (!current()) return
-        if (this.queue.size >= BriefLimits.pending) {
-          if (final) release()
-          return
-        }
-        this.queue.set(token, {
-          final,
-          start: async () => {
-            const revision = version
-            const active = new AbortController()
-            controller = active
-            const signal = AbortSignal.any([
-              active.signal,
-              AbortSignal.timeout(BriefLimits.timeoutMs),
-            ])
-            try {
-              const rows = await records
-              if (!current() || signal.aborted) return
-              const suggest =
-                final && record.status === 'completed' && options.suggestions && !options.origin
-              const text = (compact: boolean) =>
-                JSON.stringify({
-                  previous: compact ? record.brief?.summary : record.brief,
-                  priorTask:
-                    !record.brief && rows[1]?.taskId === taskId
-                      ? compact
-                        ? rows[1].brief?.summary
-                        : rows[1].brief
-                      : undefined,
-                  request: briefText(
-                    options.origin ? options.text.replace(options.origin, '…') : options.text,
-                    BriefLimits.textChars
-                  ),
-                  status: record.status,
-                  work: compact
-                    ? {
-                        ready: work?.ready,
-                        collaboration: work?.collaboration,
-                        steps: work?.steps?.slice(-4),
-                      }
-                    : work,
-                  changes: [...changes.values()]
-                    .slice(compact ? -4 : 0)
-                    .map((value) => JSON.parse(value)),
-                  answer,
-                  suggest,
-                })
-              await waitWithSignal(
-                generateBrief(options, taskId, text, signal, (brief, suggestions, continues) => {
-                  if (!current() || revision !== version || signal.aborted) return false
-                  if (!record.brief && continues && rows[1]?.taskId === taskId && rows[1].brief) {
-                    record.startedAt = rows[1].startedAt
-                    rows.splice(1, 1)
-                    if (displaced) rows.push(displaced)
+        const revision = version
+        const active = new AbortController()
+        controller = active
+        const signal = AbortSignal.any([active.signal, AbortSignal.timeout(BriefLimits.timeoutMs)])
+        try {
+          const rows = await records
+          if (!current() || signal.aborted) return
+          const suggest =
+            final && record.status === 'completed' && options.suggestions && !options.origin
+          const text = (compact: boolean) =>
+            JSON.stringify({
+              previous: compact ? record.brief?.summary : record.brief,
+              priorTask:
+                !record.brief && rows[1]?.taskId === taskId
+                  ? compact
+                    ? rows[1].brief?.summary
+                    : rows[1].brief
+                  : undefined,
+              request: briefText(
+                options.origin ? options.text.replace(options.origin, '…') : options.text,
+                BriefLimits.textChars
+              ),
+              status: record.status,
+              work: compact
+                ? {
+                    ready: work?.ready,
+                    collaboration: work?.collaboration,
+                    steps: work?.steps?.slice(-4),
                   }
-                  record.brief = brief
-                  record.summary = brief.summary
-                  record.suggestions = suggest ? suggestions : []
-                  record.stale = false
-                  changes.clear()
-                  return true
-                }),
-                signal
-              )
-            } catch {
-              if (current() && !active.signal.aborted)
-                Log.tag('WorkBrief').debug('简报维护未完成，保留上一版')
-            } finally {
-              if (controller === active) controller = undefined
-              if (current() && revision === version) await persist()
-              if (final) release()
-              else if (current() && !ended && revision !== version) schedule(false)
-            }
-          },
-        })
-        this.drain()
+                : work,
+              changes: [...changes.values()]
+                .slice(compact ? -4 : 0)
+                .map((value) => JSON.parse(value)),
+              answer,
+              suggest,
+            })
+          await waitWithSignal(
+            generateBrief(options, taskId, final, text, signal, (brief, suggestions, continues) => {
+              if (!current() || revision !== version || signal.aborted) return false
+              if (!record.brief && continues && rows[1]?.taskId === taskId && rows[1].brief) {
+                record.startedAt = rows[1].startedAt
+                rows.splice(1, 1)
+                if (displaced) rows.push(displaced)
+              }
+              record.brief = brief
+              record.summary = brief.summary
+              record.suggestions = suggest ? suggestions : []
+              record.stale = false
+              changes.clear()
+              return true
+            }),
+            signal
+          )
+        } catch {
+          if (current() && !active.signal.aborted)
+            Log.tag('WorkBrief').debug('简报维护未完成，保留上一版')
+        } finally {
+          if (controller === active) controller = undefined
+          if (current() && revision === version) await persist()
+          if (final) release()
+          else if (current() && !ended && revision !== version) schedule(false)
+        }
       }
-      if (final) enqueue()
+      if (final) void generate()
       else {
         timer = timers.after(
           Math.max(0, earliest - Date.now()),
           () => {
             earliest = Date.now() + BriefLimits.intervalMs
-            enqueue()
+            void generate()
           },
           { unref: true }
         )
@@ -262,7 +226,6 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         ended = true
         version++
         timers.dispose()
-        this.queue.delete(token)
         controller?.abort()
         record.status = status
         record.stale = true
