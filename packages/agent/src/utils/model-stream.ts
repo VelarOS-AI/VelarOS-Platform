@@ -4,6 +4,23 @@ import { AppError } from '@velaros-ai/core/error'
 import type { ModelDriver, ModelTurnDelta, ModelTurnRequest } from '@velaros-ai/kernel'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
 
+import { AgentTuning } from './tuning.js'
+
+/** 驱动等待提示只作下限，不能清零本地退避，也不逐次倍增服务端给出的秒数。 */
+export function transportRetryDelay(
+  index: number,
+  hintMs: number,
+  rateLimited: boolean,
+  random = Math.random()
+): number {
+  const base = rateLimited ? AgentTuning.rateLimitDelayMs : AgentTuning.streamRetryDelayMs
+  const minimum = Math.max(hintMs, base * 2 ** index)
+  return Math.min(
+    AgentTuning.retryMaxDelayMs,
+    Math.ceil(minimum * (1 + random * AgentTuning.retryJitterRatio))
+  )
+}
+
 /** 先校验供应商事实，再交给持久账本；取消也不能绕过协议检查。 */
 function checkUsage(delta: Extract<ModelTurnDelta, { type: 'usage' }>): void {
   if (

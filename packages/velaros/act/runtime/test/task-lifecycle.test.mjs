@@ -1477,7 +1477,7 @@ test('INV-98 queue timeout, user cancellation and provider cooldown drop waiting
         type: 'error',
         code: 'provider',
         httpStatus: 429,
-        retryAfterMs: 10000,
+        retryAfterMs: 0,
         message: 'busy',
       }
     }

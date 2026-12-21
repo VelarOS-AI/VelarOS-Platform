@@ -91,6 +91,8 @@ export type ActRunEvent =
   | {
       readonly type: 'model-retry'
       readonly reason: 'transport' | 'output-limit'
+      /** 仅传输重试携带绝对截止时间，重放事件不重置倒计时。 */
+      readonly retry?: { readonly at: number; readonly rateLimited: boolean }
       readonly runId: string
       readonly turnId: string
       readonly message: string

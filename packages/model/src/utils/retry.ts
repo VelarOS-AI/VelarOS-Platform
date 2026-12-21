@@ -107,7 +107,12 @@ export function planProviderRetry(
   const rateLimited =
     facts.statuses.has(429) ||
     facts.codes.has('RATE_LIMIT_EXCEEDED') ||
-    includesAny(lower, ['rate limit', 'too many requests', 'resource exhausted'])
+    includesAny(lower, [
+      'rate limit',
+      'too many requests',
+      'resource exhausted',
+      'tpm (tokens per minute) limit',
+    ])
   // 网关的心跳/保活帧被 SDK 当作补全响应解析时，会抛联合校验失败；这不是请求本身错了。
   const heartbeatPayload = isHeartbeatPayload(lower, facts.codes)
   const network =
@@ -141,7 +146,7 @@ export function planProviderRetry(
   )
   const retryAfterMs = retryAfter(facts.headers, options.now ?? Date.now())
   const exponential = initialDelayMs * 2 ** Math.max(0, options.retryIndex - 1)
-  const delayMs = Math.min(maxDelayMs, Math.max(0, retryAfterMs ?? exponential))
+  const delayMs = Math.min(maxDelayMs, Math.max(exponential, retryAfterMs ?? 0))
   const kind = rateLimited ? 'rate-limit' : network ? 'network' : 'provider'
   const decision: ModelProviderRetryDecision = {
     kind,

@@ -30,7 +30,7 @@ import type {
 import type { ActRequestPrefix, ActRequestTranscript } from '../types/runtime.js'
 import { sessionCacheKey } from '../utils/cache-key.js'
 import { framedRequest, remainingFrameImages, requestChars } from '../utils/frame-prompt.js'
-import { boundedModelStream } from '../utils/model-stream.js'
+import { boundedModelStream, transportRetryDelay } from '../utils/model-stream.js'
 import { prompt } from '../utils/prompts.generated.js'
 import { AgentTuning, ContextPlanTuning } from '../utils/tuning.js'
 
@@ -487,7 +487,13 @@ export class ActLoop implements ActLoopApi {
                         ? 'MODEL_OUTPUT_LIMIT'
                         : 'MODEL_PROVIDER',
                     delta.message,
-                    { retryAfterMs: delta.retryAfterMs, maxRetries: delta.maxRetries }
+                    {
+                      retryAfterMs: delta.retryAfterMs,
+                      maxRetries: delta.maxRetries,
+                      rateLimited:
+                        delta.httpStatus === 429 ||
+                        /\bTPM \(Tokens Per Minute\) limit\b/iu.test(delta.message),
+                    }
                   )
                 if (delta.type === 'usage') {
                   // 字节计量使用整笔用量作为文本上界，不从实测值猜减图片或密文成本。
@@ -857,12 +863,17 @@ export class ActLoop implements ActLoopApi {
                   throw new AppError('CONTEXT_BUDGET', '截断重试请求超过上下文预算')
                 continue
               }
-              const { retryAfterMs: retryDelay, maxRetries } = error as {
+              const {
+                retryAfterMs: retryDelay,
+                maxRetries,
+                rateLimited = false,
+              } = error as {
+                rateLimited?: boolean
                 retryAfterMs?: number
                 maxRetries?: number
               }
               const retryLimit = Math.min(
-                AgentTuning.providerRetries,
+                rateLimited ? AgentTuning.rateLimitRetries : AgentTuning.providerRetries,
                 maxRetries ?? AgentTuning.providerRetries
               )
               if (
@@ -873,7 +884,8 @@ export class ActLoop implements ActLoopApi {
                 providerRetries < retryLimit
               ) {
                 // 此响应尚未被接受，没有任何脚本被派发；每次重新请求继续计入预算和追踪。
-                const delayMs = Math.min(30_000, retryDelay! * 2 ** providerRetries)
+                const delayMs = transportRetryDelay(providerRetries, retryDelay!, rateLimited)
+                const retry = { at: Date.now() + delayMs, rateLimited }
                 const attempt = ++providerRetries
                 await this.options.context.append(
                   {
@@ -884,6 +896,7 @@ export class ActLoop implements ActLoopApi {
                       attempt,
                       executed: false,
                       delayMs,
+                      retry,
                     }),
                   },
                   controller.signal
@@ -892,13 +905,14 @@ export class ActLoop implements ActLoopApi {
                   yield {
                     type: 'model-retry',
                     reason: 'transport',
+                    retry,
                     runId,
                     turnId: audit.ref.id,
                     message: error instanceof Error ? error.message : String(error),
                     attempt,
                     maxAttempts: retryLimit,
                   }
-                await modelProviderRetry.wait(delayMs, attemptSignal)
+                await modelProviderRetry.wait(Math.max(0, retry.at - Date.now()), attemptSignal)
                 continue
               }
               if (

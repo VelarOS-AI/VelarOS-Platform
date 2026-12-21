@@ -46,3 +46,5 @@
 | INV-22 | SDK 的有界 JSON responseBody 中永久失败机器码优先于可重试 HTTP 状态；客户端收到服务端错误文案，未知或无效正文与请求字段不被序列化进诊断 | 测试 | `test/stream-interruption.test.ts` |
 
 | INV-23 | 模型选择只必填供应商与模型；类型入口和 unknown 入口均从当次系统配置解析未覆盖的凭据与地址，单次覆盖不改写配置，停用或缺失供应商仍拒绝执行；环境与目录默认值接受缺席覆盖 | 测试 | `spec/acceptance.test.ts` |
+
+| INV-24 | 供应商零等待和短等待不能清除本地指数退避，较长提示在配置上限内生效 | 测试 | `test/ModelProfilesAndUsage.test.ts` |

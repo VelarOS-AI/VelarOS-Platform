@@ -259,7 +259,10 @@ class ModelPool implements ModelPoolApi {
           delta.code === 'provider' &&
           (delta.httpStatus === 429 || delta.retryAfterMs)
         ) {
-          const delay = delta.retryAfterMs ?? ActRuntimeTuning.backgroundCooldownMs
+          const delay =
+            delta.httpStatus === 429
+              ? Math.max(ActRuntimeTuning.backgroundCooldownMs, delta.retryAfterMs ?? 0)
+              : (delta.retryAfterMs ?? ActRuntimeTuning.backgroundCooldownMs)
           if (Number.isFinite(delay) && delay > 0) {
             this.resumeAt = Math.max(this.resumeAt, performance.now() + delay)
             for (const item of [...this.waiting]) item.cancel()

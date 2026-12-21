@@ -65,7 +65,23 @@ describe('Model profiles and usage common layer', () => {
     expect(await probe).toBe(true)
   })
 
-  test('owns provider-neutral transient retry classification and bounds', () => {
+  test('INV-24 owns provider-neutral transient retry classification and bounds', () => {
+    for (const headers of [
+      { 'retry-after': '0' },
+      { 'retry-after-ms': '0' },
+      { 'retry-after': '1' },
+    ]) {
+      expect(
+        modelProviderRetry.plan({ status: 429, responseHeaders: headers }, { retryIndex: 2 })
+      ).toMatchObject({ kind: 'rate-limit', delayMs: 4000 })
+    }
+    expect(
+      modelProviderRetry.plan(
+        { message: 'TPM (Tokens Per Minute) limit of the model is exceeded.' },
+        { retryIndex: 1 }
+      )
+    ).toMatchObject({ kind: 'rate-limit' })
+
     expect(
       modelProviderRetry.plan(
         { status: 429, headers: { 'retry-after': '3' } },

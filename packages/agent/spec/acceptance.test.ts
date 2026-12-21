@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, test, spyOn } from 'bun:test'
 
 import type { ContextStorage } from '@velaros-ai/context'
 import { ContextLimits, createContextRuntime, createContextView } from '@velaros-ai/context'
@@ -8,6 +8,7 @@ import { localContextStorage } from '@velaros-ai/context/node'
 import { AppError } from '@velaros-ai/core/error'
 import type { ModelHistoryMessage, ModelTurnRequest } from '@velaros-ai/kernel'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
+import { modelProviderRetry } from '@velaros-ai/model'
 
 import type { ActChildSession } from '../src/contract/requires.js'
 import type { ActRunServiceOptions } from '../src/contract/requires.js'
@@ -16,7 +17,7 @@ import { createActRunService } from '../src/index.js'
 import { sessionCacheKey } from '../src/utils/cache-key.js'
 import { agentCollaboration, assertAgentCollaborationAvailable } from '../src/utils/delegation.js'
 import { remainingFrameImages, requestChars } from '../src/utils/frame-prompt.js'
-import { boundedModelStream } from '../src/utils/model-stream.js'
+import { boundedModelStream, transportRetryDelay } from '../src/utils/model-stream.js'
 
 test('collaboration normalizes lexical roots and rejects ambiguous write paths', () => {
   const input = { root: 'C:\\Work\\temp\\..\\Repo\\', plannedWrites: ['SRC\\a', './SRC/a', '.'] }
@@ -4385,7 +4386,13 @@ test('INV-47 retrying an interrupted unaccepted frame resets decoding and never 
   }
   const service = createActRunService(f.options)
   const events = []
-  for await (const event of service.submit('work')) events.push(event)
+  const wait = spyOn(modelProviderRetry, 'wait').mockResolvedValue(undefined)
+  try {
+    for await (const event of service.submit('work')) events.push(event)
+    expect(wait).toHaveBeenCalledTimes(1)
+  } finally {
+    wait.mockRestore()
+  }
   expect(requests).toBe(4)
   expect(decoded).toBe(3)
   expect(executed).toEqual(['first', 'second'])
@@ -4429,59 +4436,93 @@ test('INV-47 retrying an interrupted unaccepted frame resets decoding and never 
   await service.close()
 })
 
+test('INV-47 服务端零延迟不能取消本地退避，限流等待跨过一分钟', () => {
+  const delays = (limited: boolean, random: number) =>
+    [0, 1, 2, 3, 4].map((n) => transportRetryDelay(n, 0, limited, random))
+  expect(delays(false, 0)).toEqual([2000, 4000, 8000, 16000, 30000])
+  expect(delays(false, 1)).toEqual([2400, 4800, 9600, 19200, 30000])
+  expect(delays(true, 0).slice(0, 3)).toEqual([10000, 20000, 30000])
+  expect(transportRetryDelay(1, 12000, false, 0)).toBe(12000)
+})
+
 test('INV-47 interrupted response retries are bounded and permanent rejection or cancellation never retries', async () => {
-  for (const mode of ['transient', 'gateway-reset', 'permanent', 'cancelled'] as const) {
-    const f = runFixture()
-    const controller = new AbortController()
-    let calls = 0
-    let executed = 0
-    f.options.execution.invoke = async () => {
-      executed++
-    }
-    f.options.model.stream = async function* () {
-      calls++
-      yield { type: 'text', text: 'complete-looking unaccepted fixture' }
-      if (mode === 'cancelled') controller.abort()
-      yield {
-        type: 'error',
-        code: 'provider',
-        message: 'fixture interrupted',
-        ...(mode === 'permanent' ? {} : { retryAfterMs: 0 }),
-        ...(mode === 'gateway-reset' ? { maxRetries: 2 } : {}),
+  const wait = spyOn(modelProviderRetry, 'wait').mockResolvedValue(undefined)
+  try {
+    for (const mode of [
+      'transient',
+      'gateway-reset',
+      'rate-limit',
+      'permanent',
+      'cancelled',
+    ] as const) {
+      const f = runFixture()
+      const controller = new AbortController()
+      let calls = 0
+      let executed = 0
+      f.options.execution.invoke = async () => {
+        executed++
       }
-    }
-    const service = createActRunService(f.options)
-    const events = []
-    for await (const event of service.submit('work', controller.signal)) events.push(event)
-    expect(calls).toBe(mode === 'transient' ? 6 : mode === 'gateway-reset' ? 3 : 1)
-    expect(
-      events
-        .filter((event) => event.type === 'model-retry')
-        .map(({ attempt, maxAttempts }) => [attempt, maxAttempts])
-    ).toEqual(
-      mode === 'transient'
-        ? [
-            [1, 5],
-            [2, 5],
-            [3, 5],
-            [4, 5],
-            [5, 5],
-          ]
-        : mode === 'gateway-reset'
+      f.options.model.stream = async function* () {
+        calls++
+        yield { type: 'text', text: 'complete-looking unaccepted fixture' }
+        if (mode === 'cancelled') controller.abort()
+        yield {
+          type: 'error',
+          code: 'provider',
+          message: 'fixture interrupted',
+          ...(mode === 'permanent' ? {} : { retryAfterMs: 0 }),
+          ...(mode === 'gateway-reset' ? { maxRetries: 2 } : {}),
+          ...(mode === 'rate-limit' ? { httpStatus: 429 } : {}),
+        }
+      }
+      const service = createActRunService(f.options)
+      const events = []
+      for await (const event of service.submit('work', controller.signal)) events.push(event)
+      expect(calls).toBe(
+        mode === 'transient' ? 6 : mode === 'gateway-reset' ? 3 : mode === 'rate-limit' ? 4 : 1
+      )
+      for (const ev of events)
+        if (ev.type === 'model-retry') {
+          expect(ev.retry?.rateLimited).toBe(mode === 'rate-limit')
+          expect(ev.retry?.at).toBeGreaterThan(Date.now())
+        }
+      expect(
+        events
+          .filter((event) => event.type === 'model-retry')
+          .map(({ attempt, maxAttempts }) => [attempt, maxAttempts])
+      ).toEqual(
+        mode === 'transient'
           ? [
-              [1, 2],
-              [2, 2],
+              [1, 5],
+              [2, 5],
+              [3, 5],
+              [4, 5],
+              [5, 5],
             ]
-          : []
-    )
-    expect(executed).toBe(0)
-    expect(events.some((event) => event.type === 'accepted')).toBe(false)
-    expect(events.some((event) => event.type === 'usage')).toBe(false)
-    expect(events.at(-1)).toMatchObject({
-      type: 'state',
-      status: mode === 'cancelled' ? 'cancelled' : 'failed',
-    })
-    await service.close()
+          : mode === 'rate-limit'
+            ? [
+                [1, 3],
+                [2, 3],
+                [3, 3],
+              ]
+            : mode === 'gateway-reset'
+              ? [
+                  [1, 2],
+                  [2, 2],
+                ]
+              : []
+      )
+      expect(executed).toBe(0)
+      expect(events.some((event) => event.type === 'accepted')).toBe(false)
+      expect(events.some((event) => event.type === 'usage')).toBe(false)
+      expect(events.at(-1)).toMatchObject({
+        type: 'state',
+        status: mode === 'cancelled' ? 'cancelled' : 'failed',
+      })
+      await service.close()
+    }
+  } finally {
+    wait.mockRestore()
   }
 })
 

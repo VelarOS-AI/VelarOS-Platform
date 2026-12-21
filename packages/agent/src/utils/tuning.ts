@@ -4,6 +4,14 @@ export const AgentTuning = Object.freeze({
   eventPage: 100,
   /** 一次模型回合在首次请求后的最大传输重连次数。 */
   providerRetries: 5,
+  /** 限流时用三次等待跨过一分钟，减少向同一配额窗口重发大请求。 */
+  rateLimitRetries: 3,
+  /** 限流后的首次等待时间，毫秒。 */
+  rateLimitDelayMs: 10_000,
+  /** 单次重试等待上限，毫秒。 */
+  retryMaxDelayMs: 30_000,
+  /** 重试时间最多额外增加的比例，避免并发请求同时重发。 */
+  retryJitterRatio: 0.2,
   /** 输出被长度上限截断后，自动要求模型拆小重来的次数上限。 */
   truncationRetries: 3,
   /** 服务商拒绝过大的输出上限时，自动回退一档重试的次数上限。 */
