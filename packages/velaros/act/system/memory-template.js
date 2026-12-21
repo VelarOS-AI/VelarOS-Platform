@@ -3,12 +3,12 @@ import { memory } from 'velaros:system'
 
 const { recall, save, remove } = memory
 
-async function lookUpConvention(query) {
-  output(await recall({ query }))
+async function lookUpConvention(query, scope) {
+  output(await recall({ query, scope }))
 }
 
-async function remember(text) {
-  output(await save({ text }))
+async function remember(text, scope) {
+  output(await save({ text, scope }))
 }
 
 async function forget(id) {

@@ -9,6 +9,10 @@ export const prompts = {
         target: 'runtime',
         placement: 'system',
         messages: {
+          memory: {
+            zh: 'memory 可用 scope：{0}。查项目或保存项目决定用 project，个人偏好用 user，成员经验用 person。新增指定 scope，更新和删除用召回的 id。多库默认不查云端。',
+            en: 'memory scopes: {0}. Use project for project facts, user for personal preferences, person for member knowledge. Specify scope on insert, returned id on change/removal. Mixed libraries exclude cloud unless scoped.',
+          },
           tree: {
             zh: '从 runtime.inventory.workflow 选包，已有 inputGuide 或声明就直接用。方法或参数不明先查，禁止猜测。onDemand 和带 operationCount 的包按需查。通过 modules.search 核实操作名，再用 exports 指定真实名称。查整包省略 exports，禁止传 ["*"]。业务包无通用 describe/help。系统操作用成员.方法。\nimport {modules} from "velaros:system"; export default (await modules.search({query:"方法名"})).items\nmodules.list() 查目录，(await modules.describe({module,exports})).declarations 查完整类型，示例加 template:true。',
             en: 'Select from runtime.inventory.workflow. Use the given inputGuide or declaration. Never guess methods or arguments. Look up unknowns, onDemand and operationCount entries via modules.search, then describe exact exports together. Omit exports for the full module. Never use ["*"]. No package-level describe/help. Use member.method for system calls.\nimport {modules} from "velaros:system"; export default (await modules.search({query:"methodName"})).items\nUse modules.list() for the index and (await modules.describe({module,exports})).declarations for full types. Add template:true for examples.',
@@ -70,8 +74,8 @@ export const prompts = {
               en: 'The current request depends on a past preference, convention, or decision.',
             },
             guidance: {
-              zh: 'memory.recall({query}) 用已知名称或主题。',
-              en: 'Call memory.recall({query}) with a known name or topic.',
+              zh: 'memory.recall({query,scope}) 按主题指定归属，查项目用 project。',
+              en: 'Use memory.recall({query,scope}) by topic. Use project for project facts.',
             },
           },
         },
@@ -336,8 +340,8 @@ export const prompts = {
               en: 'The user asks to remember or update information for future sessions.',
             },
             guidance: {
-              zh: 'memory.save({text})。更新传条目的 id。completed 才表示已保存。',
-              en: 'Call memory.save({text}). Pass the item id to update. Only completed confirms a save.',
+              zh: 'memory.save({text,scope})。更新传原 id。completed 才表示已保存。',
+              en: 'Use memory.save({text,scope}). Pass the original id to update. Only completed confirms a save.',
             },
           },
         },

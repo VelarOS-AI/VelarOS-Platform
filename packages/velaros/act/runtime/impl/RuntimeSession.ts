@@ -68,7 +68,7 @@ import {
   ScriptLeaseLimits,
   StoreProjectionLimits,
 } from '../../system/contract/constants.js'
-import type { ExecutionsPort } from '../../system/contract/requires.js'
+import type { ExecutionsPort, SessionMemoryAccess } from '../../system/contract/requires.js'
 import type {
   ContextCandidateValidator,
   ProgramCatalogPort,
@@ -312,6 +312,8 @@ export interface RuntimeSessionDependencies {
   readonly reviewWorker?: ModelDriver['limits']
   /** 按需绑定当次后台驱动，无容量则跳过。 */
   readonly routingModel?: (signal: AbortSignal) => Promise<ModelDriver | undefined>
+  /** 仅将本次会话的授权范围名称投影给工作模型。 */
+  readonly memoryAccess?: SessionMemoryAccess
   /** 仅主会话绑定的项目约定读取口。 */
   readonly projectMemory?: MemoryScopeApi
   /** 宿主是否主动安排了材料整理。 */
@@ -835,6 +837,15 @@ export class RuntimeSession implements VelarosSession {
           : `task-frame: executionDepth=${depth}`,
         text: `\n${[
           prompt(this.promptLanguage, 'runtime.workflow.tree'),
+          ...(dependencies.memoryAccess
+            ? [
+                prompt(
+                  this.promptLanguage,
+                  'runtime.workflow.memory',
+                  Object.keys(dependencies.memoryAccess.scopes).join('|')
+                ),
+              ]
+            : []),
           ...WorkflowStages.flatMap((stage) => {
             const configured = dependencies.workflowCustomization?.stages?.[stage]
             if (!isUndefined(configured) || dependencies.workflowCustomization?.mode === 'replace')
@@ -1548,6 +1559,7 @@ export class RuntimeSession implements VelarosSession {
         const entry = await memory.readConvention(id, signal)
         if (entry && entry.id === id && projectStatement(entry.content)?.id === id)
           entries.push({ id: 'project:' + id, revision: entry.revision, text: entry.content })
+        if (entries.length === 2) break
       } catch (error) {
         signal.throwIfAborted()
         Log.tag('ActRuntime').debug('跳过不可读项目约定', error)

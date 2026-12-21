@@ -28,7 +28,7 @@ export interface MemoryConsolidationApi {
 
 class MemoryConsolidation implements MemoryConsolidationApi {
   private readonly jobs = new Map<string, { project: string; controller: AbortController }>()
-  private readonly admissions = new Map<string, { id: string; token: symbol }>()
+  private readonly admissions = new Map<string, { id: string; token: symbol; issuedAt: number }>()
   private tail = Promise.resolve()
   private pending = 0
   private closed = false
@@ -36,7 +36,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
   public begin(sessionId: string, project: string) {
     this.invalidate(sessionId, project)
     const token = Symbol()
-    this.admissions.set(project, { id: sessionId, token })
+    this.admissions.set(project, { id: sessionId, token, issuedAt: Date.now() })
     if (this.admissions.size > MemoryConsolidationLimits.pending) {
       this.admissions.delete(this.admissions.keys().next().value!)
     }
@@ -105,6 +105,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
       )
       const evidence = {
         ...statement,
+        issuedAt: grant.issuedAt,
         source,
         taskId: task.taskId,
         ref,
@@ -157,7 +158,14 @@ class MemoryConsolidation implements MemoryConsolidationApi {
           const { id, source, text } = evidence
           if (evidence.withdraw) {
             if (!shadow && authorized())
-              await memory.withdrawSuggestion(project, id, source, evidence.value, signal)
+              await memory.withdrawSuggestion(
+                project,
+                id,
+                source,
+                evidence.value,
+                evidence.issuedAt,
+                signal
+              )
             return
           }
           const reservation = shadow

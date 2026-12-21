@@ -664,7 +664,7 @@ test('project conventions require unambiguous exact, non-secret user evidence', 
   const text = '修好构建。以后这个项目统一用 Bun。'
   const match = projectStatement(text)
   assert.equal(text.slice(match.start, match.end), '以后这个项目统一用 Bun')
-  assert.equal(projectStatement('For this project, always use pnpm.').id, 'auto-packages')
+  assert.equal(projectStatement('For this project, always use pnpm.').id, 'auto-packages-js')
 })
 
 test('project assistant verifies a completed task before close and publishes once without a session or memory read', async (t) => {
@@ -762,14 +762,14 @@ test('project assistant verifies a completed task before close and publishes onc
   assert.doesNotMatch(JSON.stringify(ledger), /private|修好构建/)
   const [saved] = await memory.list()
   assert.equal(saved.content, '以后这个项目统一用 Bun')
-  assert.equal(saved.id, 'auto-packages')
+  assert.equal(saved.id, 'auto-packages-js')
   await memory.remove({ id: saved.id })
   assert.equal(
     await createMemoryStore({ root })
       .scope('project:one')
       .reserveSuggestion(
         'one',
-        { id: saved.id, source: 'e'.repeat(64), text, value: 'bun' },
+        { id: saved.id, source: 'e'.repeat(64), text, value: 'bun', issuedAt: 1 },
         AbortSignal.timeout(1000)
       ),
     null
@@ -824,10 +824,10 @@ test('automatic memory excludes revoked, conflicting, deleted, shadow, duplicate
         calls++
         if (mode === 'revoke') allowed = false
         if (mode === 'stale') queue.invalidate('s')
-        if (mode === 'deleted') await memory.remove({ id: 'auto-packages' })
+        if (mode === 'deleted') await memory.remove({ id: 'auto-packages-js' })
         if (mode === 'edit')
           await memory.save({
-            id: 'auto-packages',
+            id: 'auto-packages-js',
             title: 'edited',
             description: 'desc',
             type: 'work',
@@ -888,7 +888,7 @@ test('automatic memory excludes revoked, conflicting, deleted, shadow, duplicate
       stale: 'cancelled',
     }
     assert.equal(
-      (await memory.conventionState('auto-packages', AbortSignal.timeout(1000)))?.status,
+      (await memory.conventionState('auto-packages-js', AbortSignal.timeout(1000)))?.status,
       terminal[mode],
       mode
     )
@@ -991,9 +991,9 @@ test('project recall targets a bound topic once and never reads the directory', 
   const session = await runtime.openSession('project')
   await submit(session, '帮我安装依赖')
   await submit(session, '总结一下')
-  assert.deepEqual(reads, ['auto-packages'])
+  assert.deepEqual(reads, ['auto-packages-js', 'auto-packages-python'])
   assert.deepEqual(frames[0].projectConventions, [
-    { id: 'project:auto-packages', revision: 'v1', text: '本项目统一用 Bun' },
+    { id: 'project:auto-packages-js', revision: 'v1', text: '本项目统一用 Bun' },
   ])
   assert.equal(frames[1].projectConventions, undefined)
 })
@@ -1041,7 +1041,7 @@ test('explicit project corrections replace only automatic revisions, suspend sta
   const scope = () => createMemoryStore({ root }).scope('project:a')
   const memory = scope()
   const signal = AbortSignal.timeout(5000)
-  const id = 'auto-packages'
+  const id = 'auto-packages-js'
   const source = (n) => String(n).repeat(64)
   const input = (content) => ({ id, content, type: 'work', description: content, title: content })
   const bun = '本项目统一用 Bun'
@@ -1050,7 +1050,7 @@ test('explicit project corrections replace only automatic revisions, suspend sta
   const reserve = async (n, s) => {
     const reservation = await memory.reserveSuggestion(
       'a',
-      { ...projectStatement(s), source: source(n) },
+      { ...projectStatement(s), source: source(n), issuedAt: n },
       signal
     )
     reservations.set(n, reservation)
@@ -1096,12 +1096,18 @@ test('automatic memory settles skips, retries only failed attempts and rejects s
   t.after(() => rm(root, { recursive: true, force: true }))
   const open = () => createMemoryStore({ root }).scope('project:p')
   const scope = open()
-  const id = 'auto-packages'
+  const id = 'auto-packages-js'
   const signal = AbortSignal.timeout(5000)
   const reserve = (source, value) =>
     open().reserveSuggestion(
       'p',
-      { id, source: source.repeat(64), value, text: '本项目统一用 ' + value },
+      {
+        id,
+        source: source.repeat(64),
+        value,
+        text: '本项目统一用 ' + value,
+        issuedAt: Number(source),
+      },
       signal
     )
   const accept = (reservation, value) =>
@@ -1123,8 +1129,8 @@ test('automatic memory settles skips, retries only failed attempts and rejects s
   assert.equal((await state()).status, 'skipped')
   assert.equal(await reserve('2', 'pnpm'), null)
   assert.equal(await open().readConvention(id, signal), null)
-  assert.equal(await scope.withdrawSuggestion('p', id, '3'.repeat(64), 'npm', signal), false)
-  assert(await scope.withdrawSuggestion('p', id, '4'.repeat(64), 'bun', signal))
+  assert.equal(await scope.withdrawSuggestion('p', id, '3'.repeat(64), 'npm', 3, signal), false)
+  assert(await scope.withdrawSuggestion('p', id, '4'.repeat(64), 'bun', 4, signal))
   assert.equal((await state()).status, 'withdrawn')
   const first = await reserve('5', 'pnpm')
   assert(await scope.settleSuggestion(first, 'failed'))
@@ -1143,7 +1149,7 @@ test('automatic memory settles skips, retries only failed attempts and rejects s
     assert.equal(await open().readConvention(id, signal), null)
     const replacement = await reserve('6', 'npm')
     await assert.rejects(accept(interrupted, 'npm'), { code: 'CONFLICT' })
-    assert(await scope.withdrawSuggestion('p', id, '7'.repeat(64), 'npm', signal))
+    assert(await scope.withdrawSuggestion('p', id, '7'.repeat(64), 'npm', 7, signal))
     await assert.rejects(accept(replacement, 'npm'), { code: 'CONFLICT' })
     assert.equal((await state()).status, 'withdrawn')
   } finally {
@@ -1270,12 +1276,12 @@ test('an exact withdrawal deactivates only the named automatic value without a m
     await rm(root, { recursive: true, force: true })
   })
   const signal = AbortSignal.timeout(5000)
-  const id = 'auto-packages',
+  const id = 'auto-packages-js',
     source = 'a'.repeat(64),
     content = '本项目统一用 Bun'
   const reservation = await memory.reserveSuggestion(
     'demo',
-    { id, source, text: content, value: 'bun' },
+    { id, source, text: content, value: 'bun', issuedAt: 1 },
     signal
   )
   const saved = await memory.acceptSuggestion(
@@ -1581,4 +1587,63 @@ test('INV-98 window expiry restores quota and bounded queue replaces only the le
   assert.ok(results.slice(0, -1).every((r) => r.reason.name === 'AbortError'))
   assert.deepEqual(starts, ['history', 'division'])
   assert.equal(pool.snapshot().calls, 2)
+})
+
+test('parallel project toolchains survive replacement, withdrawal, deletion and delayed proposals', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'toolchains-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const open = () => createMemoryStore({ root }).scope('project:mixed')
+  const signal = AbortSignal.timeout(5000)
+  const propose = async (value, n, issuedAt = n) => {
+    const item = projectStatement('本项目统一用 ' + value)
+    const token = await open().reserveSuggestion(
+      'mixed',
+      { ...item, source: String(n).repeat(64), issuedAt },
+      signal
+    )
+    if (!token) return false
+    await open().acceptSuggestion(
+      { id: item.id, type: 'work', content: item.text, title: item.text, description: item.text },
+      token,
+      signal
+    )
+    return true
+  }
+  for (const [offset, value] of [
+    'Bun',
+    'uv',
+    'Vitest',
+    'Playwright',
+    'Ruff',
+    'Biome',
+    'pnpm',
+  ].entries())
+    assert(await propose(value, offset + 1))
+  const all = await open().list()
+  assert.equal(all.length, 6)
+  const read = async (id) => (await open().readConvention('auto-' + id, signal))?.content
+  assert.equal(await read('packages-js'), '本项目统一用 pnpm')
+  assert.equal(await read('packages-python'), '本项目统一用 uv')
+  assert.equal(await propose('npm', 8, 1), false)
+  assert.equal(
+    await open().withdrawSuggestion('mixed', 'auto-packages-js', 'a'.repeat(64), 'pnpm', 1, signal),
+    false
+  )
+  assert.equal(
+    await open().withdrawSuggestion('mixed', 'auto-packages-js', 'a'.repeat(64), 'pnpm', 8, signal),
+    true
+  )
+  assert.equal(await read('packages-js'), undefined)
+  assert.equal(await read('packages-python'), '本项目统一用 uv')
+  const id = 'auto-packages-python'
+  await open().remove({ id })
+  const barrier = (await open().conventionState(id, signal)).issuedAt
+  assert.equal(await propose('pip', 8, barrier - 1), false)
+  assert.equal(await propose('uv', 2, barrier + 1), false)
+  assert.equal(await propose('pip', 9, barrier + 1), true)
+  assert.equal(await read('packages-python'), '本项目统一用 pip')
+  const { projectTopics } = await import('../../../dist/act/runtime/utils/memory-consolidation.js')
+  assert.deepEqual(projectTopics('安装 Python 依赖'), ['auto-packages-python'])
+  assert.deepEqual(projectTopics('运行端到端测试'), ['auto-tests-e2e'])
+  assert.deepEqual(projectTopics('执行前端测试'), ['auto-tests-js'])
 })

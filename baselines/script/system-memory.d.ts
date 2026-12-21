@@ -15,6 +15,8 @@ declare module 'velaros:system-memory' {
   /** 按主题查相关记忆，query 最多 2000 个字符。 */
   interface RecallMemoryInput {
     readonly query: string
+    /** 只检索指定归属。省略时合并默认可查的库，不会查询要求点名的云端库。 */
+    readonly scope?: MemoryScopeKind
   }
 
   /** 供本轮参考的少量长期记忆。partial 表示部分归属暂时不可用，unavailable 表示均不可用。 */
@@ -27,7 +29,7 @@ declare module 'velaros:system-memory' {
     }>
   }
 
-  /** 保存一条可跨会话复用的事实。text 最多 20000 个字符。更新时传召回得到的 id（最多 240 字符），维持原归属。只在用户指定不同归属时提供 scope。 */
+  /** 保存一条可跨会话复用的事实。text 最多 20000 个字符。更新时传召回得到的 id（最多 240 字符），维持原归属。有多个归属时新增必须传 scope。项目约定传 project，个人偏好传 user，成员经验传 person。 */
   interface SaveMemoryInput {
     readonly text: string
     readonly id?: string

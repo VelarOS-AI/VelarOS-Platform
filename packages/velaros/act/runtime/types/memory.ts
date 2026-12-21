@@ -137,6 +137,7 @@ export interface RuntimeCompletedTask {
  * 自动提案只有原文、位置、来源和已验证的主题。模型无法创建任意键或改写原话。
  */
 export interface MemoryConsolidationResult {
+  readonly issuedAt: number
   readonly value: string
   readonly withdraw?: true
   readonly id: string

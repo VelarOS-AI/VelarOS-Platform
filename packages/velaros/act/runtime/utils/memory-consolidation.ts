@@ -9,6 +9,29 @@ import {
 import { MemoryConsolidationLimits, VelarosRunLimits } from '../contract/constants.js'
 import { prompt } from './prompts.generated.js'
 
+const conventionValues: Record<string, string[]> = {
+  'packages-js': ['bun', 'npm', 'pnpm', 'yarn'],
+  'packages-python': ['uv', 'poetry', 'pip'],
+  'formatter-js': ['biome', 'prettier'],
+  'formatter-python': ['ruff', 'black'],
+  'formatter-go': ['gofmt'],
+  'formatter-cpp': ['clang-format'],
+  'tests-js': ['jest', 'vitest', 'mocha'],
+  'tests-python': ['pytest'],
+  'tests-e2e': ['playwright', 'cypress'],
+  'language-js': ['typescript', 'javascript'],
+  'language-python': ['python'],
+  'language-jvm': ['java', 'kotlin'],
+  'language-cpp': ['c++'],
+  'language-rust': ['rust'],
+  'language-go': ['go'],
+  'language-swift': ['swift'],
+  'language-dotnet': ['c#'],
+  writing: ['中文', '简体中文', '繁体中文', '英文', 'english', 'chinese'],
+  quotes: ['双引号', '单引号'],
+  indent: ['两个空格缩进', '四个空格缩进', 'tabs', 'spaces'],
+}
+
 /** 只接纳单行独立的项目约定，放弃引文、否定、模糊纠正、示例、复合条件和显式记忆请求。 */
 export function projectStatement(input: string) {
   if (
@@ -37,27 +60,7 @@ export function projectStatement(input: string) {
     )
   const value = match?.[1]?.toLowerCase()
   if (!value) return
-  const topics: Record<string, string[]> = {
-    packages: ['bun', 'npm', 'pnpm', 'yarn', 'uv', 'poetry', 'pip'],
-    formatter: ['biome', 'prettier', 'ruff', 'black', 'gofmt', 'clang-format'],
-    tests: ['jest', 'vitest', 'pytest', 'mocha', 'playwright', 'cypress'],
-    language: [
-      'typescript',
-      'javascript',
-      'python',
-      'rust',
-      'go',
-      'java',
-      'kotlin',
-      'swift',
-      'c++',
-      'c#',
-    ],
-    writing: ['中文', '简体中文', '繁体中文', '英文', 'english', 'chinese'],
-    quotes: ['双引号', '单引号'],
-    indent: ['两个空格缩进', '四个空格缩进', 'tabs', 'spaces'],
-  }
-  const topic = Object.keys(topics).find((k) => topics[k]!.includes(value))
+  const topic = Object.keys(conventionValues).find((k) => conventionValues[k]!.includes(value))
   if (!topic) return
   const start = input.lastIndexOf(text)
   return { id: 'auto-' + topic, value, text, start, end: start + text.length }
@@ -146,7 +149,7 @@ export async function proposeMemory(
   return done && answer.trim() === 'skip' ? 'skipped' : 'failed'
 }
 
-/** 只按用户明示的主题寻址，最多两条。遇到反向指令或显式存删，交给工作模型自行核对。 */
+/** 只按用户明示的主题和技术栈定向寻址，最多探查八个键，调用方只交付两条。遇到反向指令或显式存删，交给工作模型自行核对。 */
 export function projectTopics(input: string) {
   if (projectStatement(input) || projectWithdrawal(input)) return []
   if (
@@ -155,18 +158,50 @@ export function projectTopics(input: string) {
     )
   )
     return []
-  const topics: Record<string, RegExp> = {
-    packages:
-      /依赖|包管理|装包|安装包|\b(?:dependencies|package manager|install|npm|pnpm|bun|yarn)\b/i,
-    tests: /测试|单测|\b(?:tests?|testing|pytest|jest|vitest)\b/i,
-    formatter: /格式化|\b(?:format|formatter|lint|prettier|biome)\b/i,
-    writing: /文档语言|写作语言|documentation language/i,
-    quotes: /引号|quotation marks/i,
-    indent: /缩进|indentation/i,
-    language: /编程语言|programming language/i,
+  const js =
+    /\b(?:javascript|typescript|node|npm|pnpm|bun|yarn|vitest|jest|mocha|biome|prettier)\b|前端/i.test(
+      input
+    )
+  const python = /\b(?:python|uv|pip|poetry|pytest|ruff|black)\b/i.test(input)
+  const e2e = /端到端|\b(?:e2e|playwright|cypress)\b/i.test(input)
+  const stacks = [js && 'js', python && 'python'].filter(Boolean)
+  const defaults = stacks.length ? stacks : ['js', 'python']
+  const topics: string[] = []
+  if (
+    /依赖|包管理|装包|安装包|\b(?:dependencies|package manager|install|npm|pnpm|bun|yarn|uv|pip|poetry)\b/i.test(
+      input
+    )
+  )
+    topics.push(...defaults.map((stack) => 'packages-' + stack))
+  if (/测试|单测|\b(?:tests?|testing|pytest|jest|vitest|mocha)\b/i.test(input) || e2e) {
+    if (e2e) topics.push('tests-e2e')
+    if (!e2e || stacks.length) topics.push(...defaults.map((stack) => 'tests-' + stack))
+    if (!e2e && !stacks.length) topics.push('tests-e2e')
   }
-  return Object.keys(topics)
-    .filter((k) => topics[k]!.test(input))
-    .slice(0, 2)
-    .map((k) => 'auto-' + k)
+  if (
+    /格式化|\b(?:format|formatter|lint|prettier|biome|ruff|black|gofmt|clang-format)\b/i.test(input)
+  ) {
+    const native = /\b(?:go|gofmt)\b/i.test(input)
+      ? 'go'
+      : /c\+\+|clang-format/i.test(input)
+        ? 'cpp'
+        : undefined
+    topics.push(
+      ...(native ? [native] : stacks.length ? stacks : [...defaults, 'go', 'cpp']).map(
+        (stack) => 'formatter-' + stack
+      )
+    )
+  }
+  if (/文档语言|写作语言|documentation language/i.test(input)) topics.push('writing')
+  if (/引号|quotation marks/i.test(input)) topics.push('quotes')
+  if (/缩进|indentation/i.test(input)) topics.push('indent')
+  if (/编程语言|programming language/i.test(input)) {
+    const languages = Object.keys(conventionValues).filter((key) => key.startsWith('language-'))
+    const words = new Set(input.toLowerCase().match(/[a-z][a-z0-9+#-]*/g) ?? [])
+    const named = languages.filter((key) =>
+      conventionValues[key]!.some((value) => words.has(value))
+    )
+    topics.push(...(named.length ? named : languages))
+  }
+  return topics.slice(0, 8).map((k) => 'auto-' + k)
 }

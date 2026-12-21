@@ -301,3 +301,7 @@ INV-78、INV-83 随无生产注入方的领域验收器和报告框架退役；�
 - 选路和分工的会话缓存按最近使用顺序淘汰，命中不续期。失败、超时和未派发不写入选择缓存。
 
 验证见 `test/task-lifecycle.test.mjs`、`test/tool-advisor.test.mjs` 和 `test/act-children.test.mjs`。
+
+## 项目约定的范围与时序
+
+独立约定按技术栈分别预留和撤回。任务接纳时间随候选进入条目锁，删除、更正后迟到的旧提案不能覆盖当前版本。项目检索只交付至多两项已核验的约定。验证见 `test/task-lifecycle.test.mjs` 的多技术栈、撤回和并发用户编辑场景。

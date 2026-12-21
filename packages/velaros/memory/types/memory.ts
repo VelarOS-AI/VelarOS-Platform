@@ -84,6 +84,8 @@ export interface ConventionReservation {
 
 /** 本地项目的自动约定生命周期。来源与被替代版本只保留散列，不保存旧正文。 */
 export interface ConventionState {
+  /** 来源任务开始时间，撤回和删除同样留下时间屏障。 */
+  readonly issuedAt?: number
   readonly attempt?: string
   readonly statementHash?: string
   readonly proposedHash?: string

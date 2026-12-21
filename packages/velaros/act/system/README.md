@@ -61,7 +61,7 @@ if (goal?.status === 'active') await session.controlGoal({ baseRevision: goal.re
 - `modules.list` 的真实 `exports` 可直接作为查询名称；`contentRevision` 标识声明与模板正文。`describe({module,exports:['read','edit']})` 同次交回去重的类型闭包与模块共同规则；整包和指定导出都只在 `template:true` 时返回示例。operations 只含效果与允许模式，输入和回执统一从声明读取。查询与版本号不授予权限，也不代表模型已看到正文。
 - `programs.publish` 检查并归档完整源码与附属模块，不执行；新名称的 `baseRevision` 为 0，更新同名程序带当前名称版本。目录交回不可变 `sourceRef`、源码 `contentRevision` 和发布时依赖身份；后续按正常 `execute({sourceRef,input,blobs})` 复用，每次仍核对当前权限、模式与真实回执。名称、用途和参数说明是作者数据；查询先按授权及任务重置边界过滤，旧版本不会替代当前名称，也不恢复已失效的来源权限。
 - 模型写 `import { modules, goal, memory, materials, store } from 'velaros:system'`；同一会话每个成员只挂一种投影，按装配与授权取第一个可用的，实际操作与可用条件见 [Act 能力目录](../README.md)。
-- `prepareSession` 的 `memory` 指定允许的用户、项目或人员归属及默认写入归属。每份归属可接 Markdown 作用域，也可通过 `SessionMemoryPort` 接自定义提供方。子任务须独立绑定。
+- `prepareSession` 的 `memory` 指定授权归属。多库新增明确指定目标，按归属检索不访问其他库。每份归属可接 Markdown 作用域，也可通过 `SessionMemoryPort` 接自定义提供方。子任务须独立绑定。
 - 不给 `stores` 时主会话在 `session:<id>` 的边界里建自己的空间，返回 `undefined` 就不挂 store；子任务只拿父任务经 `agents.start` 显式交出的权限子集，没有创建权，续跑时重新核对。
 - 目标只在主会话：宿主的 `getGoal`、`updateGoal`、`controlGoal` 与模型的 `goal` 共用一份按版本追加的账本，版本不对抛 `GOAL_CONFLICT`、不合法的状态变化抛 `GOAL_INPUT`；删除只留 `removed` 墓碑，暂停的目标不会因新消息恢复。有依据的 `done` 按完成核查合同收尾。
 - 宿主随提交给出的目标正文完整保存，`goal.get` 返回全文，模型建立目标与更新依据仍受既有内容上限约束。工作帧的 `objectiveInRecord`、`reasonInRecord` 给出原文 `ref`、`pointer` 与 UTF-16 长度，可用 `materials.read` 分页读取；当前目标跨任务可读，历史版本沿用材料授权。

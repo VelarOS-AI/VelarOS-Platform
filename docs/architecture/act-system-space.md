@@ -6,7 +6,7 @@
 
 模型在执行协议的 `plan` 选项维护任务进度，通过 `goal` 读取目标。`materials` 按引用读取输入、源码、执行结果和回执。Runtime 按容量调度上下文整理。具备目录发现且没有固定工作流引用时，系统成员 store、programs、environment、goal、executions 和专用模块 velaros:devtools、velaros:cdp 只在 onDemand 列出名字。动态工作流单独携带当轮需要的操作。授权仍由实际调用处核对。整理支线不开放 executions。
 
-宿主通过 `prepareSession` 返回 `memory`。`primary` 决定默认写入归属，`scopes` 给出实际允许访问的项目、用户或人员。每份归属可以使用现有 Markdown 作用域或宿主的 `SessionMemoryPort`。子任务独立绑定，搜索和整理不读取长期记忆。
+宿主通过 `prepareSession` 返回 `memory`。`primary` 仅在单库时允许默认写入，设为 `null` 时始终要求明确指定，`scopes` 给出实际允许访问的项目、用户或人员。每份归属可以使用现有 Markdown 作用域或宿主的 `SessionMemoryPort`。子任务独立绑定，搜索和整理不读取长期记忆。
 
 ```ts
 prepareSession: async ({ parentSessionId }) => parentSessionId === null ? {
@@ -20,7 +20,7 @@ prepareSession: async ({ parentSessionId }) => parentSessionId === null ? {
 
 `describe` 对整包与指定导出统一采用显式模板请求。operations 仅保留 effects、allowedModes，系统成员不再重复正文与模板。声明包含实际输入与回执类型。
 
-`memory.recall({ query })` 按主题查已授权归属。用户明确要求记住时用 `memory.save({ text })`，给召回的 `id` 可修改原条目。用户要求忘记时用 `memory.remove({ id })`。保存和删除只在 execute 中调用。
+`memory.recall({ query, scope })` 只查指定归属，不可用时不改查其他库。多库省略 `scope` 时排除标记了 `explicitRecall` 的端口。用户明确要求记住时用 `memory.save({ text, scope })`，多库新增必须传入目标归属，给召回的 `id` 可修改原条目。用户要求忘记时用 `memory.remove({ id })`。保存和删除只在 execute 中调用。
 
 当前任务按提供的引用使用 `materials.read`。找不到引用时用 `materials.list`，已替代的执行结果用 `materials.release` 释放展示。源码和调用回执沿用原始任务授权。
 
@@ -59,7 +59,7 @@ const runtime = await createRuntime({
 });
 ```
 
-同作用域的主会话共享长期记忆，不同作用域按原目录规则隔离；主会话打开时固定端口，模型参数不包含 scope。任务记录由 Runtime 维护。用户明确要求跨会话保存时调用 `memory.save`。召回保持原库按更新时间排序，query 对 id、标题、描述、标签和正文进行大小写不敏感的字面匹配。`recall({})` 默认最多 8 条，每页最多 32 条；返回 `{items,total,nextOffset}`，items 含完整 MemoryEntry。它不做语义搜索或事实验证。
+作用域由宿主绑定，模型只能选择已授权的 user、person 或 project。召回结果为 `{status,items}`，条目带归属、含归属前缀的 ID 和正文。跨库优先正文完全相同，再比较整句包含和主题词命中。相关性相同时，按库内名次交错，首选归属打破同名次的平局。合并后最多交付 8 条。单库故障在组合查询中报告 partial，全部不可用报告 unavailable。
 
 长期库不会自动全文进入请求。主模型可在 execute 中按需召回并 output，结果通过既有租约回收；需要持续查看时可将 recall 放入 observe。整理工具可以整理已召回材料的展示，主线通过 save/remove 显式变更长期库。另行授权的[项目约定流程](core-and-storage.md#memory)只处理根用户的确定原句。支线需要某条记忆时，由主线将已召回材料显式分享。
 

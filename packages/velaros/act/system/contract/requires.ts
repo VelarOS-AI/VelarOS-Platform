@@ -69,8 +69,8 @@ export interface LongTermMemoryHost {
 
 /** 宿主为当前会话选定的后台记忆服务。人员身份和服务选择由产品决定。 */
 export interface SessionMemoryAccess {
-  /** 省略归属时写入的范围，必须包含在授权列表内。 */
-  readonly primary: MemoryScopeKind
+  /** 同等命中时的首选归属。仅在单一归属时允许缺省写入，null 要求明确指定。 */
+  readonly primary: MemoryScopeKind | null
   /** 当前会话可访问的范围与对应实现。 */
   readonly scopes: Readonly<
     Partial<Record<MemoryScopeKind, SessionMemoryPort | MemoryScopePort | MemoryScopeApi>>
@@ -79,6 +79,8 @@ export interface SessionMemoryAccess {
 
 /** 一份获授权的长期记忆。后台回执保持实际完成状态。 */
 export interface SessionMemoryPort {
+  /** 多库会话中，检索词只有点名这个归属时才能发给此端口。 */
+  readonly explicitRecall?: boolean
   /** 按主题查当前归属中的相关条目。 */
   recall(query: string, signal: AbortSignal): Promise<ReadonlyArray<{ id: string; text: string }>>
   /** 新增或按原 ID 更新条目，requestId 标识本次调用。 */

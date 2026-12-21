@@ -22,6 +22,7 @@ import {
   memoryId,
   memoryReference,
   memoryText,
+  rankMemories,
   scopePort,
   sessionMemoryPort,
   writeEffect,
@@ -108,12 +109,18 @@ export class SystemMemoryOperations
     const scopes = Object.entries(access.scopes) as Array<
       [MemoryScopeKind, SessionMemoryPort | MemoryScopePort]
     >
-    scopes.sort(
+    const selected =
+      input.scope !== undefined
+        ? [[input.scope, scopePort(access, input.scope)] as const]
+        : scopes.filter(
+            ([, port]) => scopes.length === 1 || !sessionMemoryPort(port).explicitRecall
+          )
+    selected.sort(
       ([left], [right]) => Number(right === access.primary) - Number(left === access.primary)
     )
     ctx.abortSignal.throwIfAborted()
     const results = await Promise.allSettled(
-      scopes.map(async ([scope, port]) => {
+      selected.map(async ([scope, port]) => {
         const records = await sessionMemoryPort(port).recall(query, ctx.abortSignal)
         return records.map(({ id, text }) => ({ id: memoryId(scope, id), text, scope }))
       })
@@ -127,7 +134,10 @@ export class SystemMemoryOperations
           : successful.length === results.length
             ? 'completed'
             : 'partial',
-      items: successful.flatMap(({ value }) => value).slice(0, MemoryRecallLimits.page),
+      items: rankMemories(
+        query,
+        successful.map(({ value }) => value)
+      ),
     }
   }
 
@@ -140,7 +150,11 @@ export class SystemMemoryOperations
     const reference = input.id === undefined ? undefined : memoryReference(input.id)
     if (reference && input.scope && input.scope !== reference.scope)
       throw new AppError('VALIDATION', '更新记忆时不能更改归属')
-    const scope = reference?.scope ?? input.scope ?? access.primary
+    const scope =
+      reference?.scope ??
+      input.scope ??
+      (Object.keys(access.scopes).length === 1 ? access.primary : null)
+    if (!scope) throw new AppError('VALIDATION', '请明确指定要保存的记忆归属 scope')
     const receipt = await scopePort(access, scope).save(
       { text, id: reference?.id, requestId: ctx.invocationId },
       ctx.abortSignal

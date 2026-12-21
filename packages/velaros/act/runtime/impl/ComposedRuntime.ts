@@ -643,6 +643,7 @@ class ComposedRuntime implements VelarosRuntime {
       }
       const nested = (this.options.modelTools?.maxDepth ?? ModelToolLimits.maxDepth) >= 2
       session = new RuntimeSession(job.sessionId, {
+        memoryAccess: prepared?.memory,
         automatic: nested
           ? this.automaticHistory(job.sessionId, profile.model, contextOptions)
           : undefined,
@@ -952,6 +953,7 @@ class ComposedRuntime implements VelarosRuntime {
         const automatic = this.automaticHistory(id, this.options.model, this.options.context)
         const projectMemory = prepared?.memory?.scopes.project
         session = new RuntimeSession(id, {
+          memoryAccess: prepared?.memory,
           automatic,
           reviewWorker:
             this.options.agents?.automatic === false

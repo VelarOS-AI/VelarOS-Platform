@@ -50,7 +50,7 @@ export interface MemoryScopeApi extends MemoryScopePort {
   /** 预留项目内自动版本。删除和显式编辑优先，明确更正期间旧值停止自动召回。 */
   reserveSuggestion(
     project: string,
-    candidate: { id: string; source: string; text: string; value: string },
+    candidate: { id: string; source: string; text: string; value: string; issuedAt: number },
     signal: AbortSignal
   ): Promise<Nullable<ConventionReservation>>
   /** 未采用的预留也要按尝试身份结算。取消后的清理独立于已中止的任务信号。 */
@@ -64,6 +64,7 @@ export interface MemoryScopeApi extends MemoryScopePort {
     id: string,
     source: string,
     value: string,
+    issuedAt: number,
     signal: AbortSignal
   ): Promise<boolean>
   /** 只消费当前来源和预留版本，冲突时不写入。 */
@@ -75,6 +76,7 @@ export interface MemoryScopeApi extends MemoryScopePort {
 }
 
 export class MemoryScope implements MemoryScopeApi {
+  private static readonly conventionId = /^auto-[a-z][a-z0-9-]{0,47}$/
   constructor(
     private readonly scope: string,
     private readonly directory: string
@@ -95,7 +97,7 @@ export class MemoryScope implements MemoryScopeApi {
   }
 
   public async readConvention(id: string, signal: AbortSignal): Promise<Nullable<MemoryEntry>> {
-    if (!this.scope.startsWith('project:') || !/^auto-[a-z-]{1,48}$/.test(id)) return null
+    if (!this.scope.startsWith('project:') || !MemoryScope.conventionId.test(id)) return null
     const raw = await readTextIfExists(join(this.directory, memoryFileName(id)), signal)
     if (!isPresent(raw)) return null
     const state = await this.state(join(this.directory, memoryFileName(id)), raw, signal)
@@ -112,7 +114,7 @@ export class MemoryScope implements MemoryScopeApi {
     id: string,
     signal: AbortSignal
   ): Promise<Nullable<ConventionState>> {
-    if (!this.scope.startsWith('project:') || !/^auto-[a-z-]{1,48}$/.test(id)) return null
+    if (!this.scope.startsWith('project:') || !MemoryScope.conventionId.test(id)) return null
     const path = join(this.directory, memoryFileName(id))
     const raw = await readTextIfExists(path, signal)
     return this.state(path, raw, signal)
@@ -141,13 +143,14 @@ export class MemoryScope implements MemoryScopeApi {
 
   public async reserveSuggestion(
     project: string,
-    candidate: { id: string; source: string; text: string; value: string },
+    candidate: { id: string; source: string; text: string; value: string; issuedAt: number },
     signal: AbortSignal
   ): Promise<Nullable<ConventionReservation>> {
-    const { id, source, value } = candidate
+    const { id, source, value, issuedAt } = candidate
     if (
       this.scope !== 'project:' + project ||
-      !/^auto-[a-z-]{1,48}$/.test(id) ||
+      !Number.isSafeInteger(issuedAt) ||
+      !MemoryScope.conventionId.test(id) ||
       !/^[a-f0-9]{64}$/.test(source)
     )
       return null
@@ -159,7 +162,8 @@ export class MemoryScope implements MemoryScopeApi {
         const raw = await readTextIfExists(path, signal)
         const prior = await this.state(path, raw, signal)
         if (
-          prior?.status === 'deleted' ||
+          (prior?.issuedAt !== undefined && issuedAt < prior.issuedAt) ||
+          (prior?.status === 'deleted' && issuedAt === prior.issuedAt) ||
           prior?.status === 'manual' ||
           (prior?.source === source && prior.status !== 'failed')
         )
@@ -174,6 +178,7 @@ export class MemoryScope implements MemoryScopeApi {
         }
         const next: ConventionState = {
           status: 'pending',
+          issuedAt,
           source,
           revision: reservation.revision,
           attempt: reservation.attempt,
@@ -193,7 +198,7 @@ export class MemoryScope implements MemoryScopeApi {
     reservation: ConventionReservation,
     status: 'skipped' | 'failed' | 'cancelled'
   ) {
-    if (!this.scope.startsWith('project:') || !/^auto-[a-z-]{1,48}$/.test(reservation.id))
+    if (!this.scope.startsWith('project:') || !MemoryScope.conventionId.test(reservation.id))
       return false
     const path = join(this.directory, memoryFileName(reservation.id))
     return withMemoryWriteLock(path, async () => {
@@ -210,11 +215,13 @@ export class MemoryScope implements MemoryScopeApi {
     id: string,
     source: string,
     value: string,
+    issuedAt: number,
     signal: AbortSignal
   ) {
     if (
       this.scope !== 'project:' + project ||
-      !/^auto-[a-z-]{1,48}$/.test(id) ||
+      !Number.isSafeInteger(issuedAt) ||
+      !MemoryScope.conventionId.test(id) ||
       !/^[a-f0-9]{64}$/.test(source)
     )
       return false
@@ -227,12 +234,14 @@ export class MemoryScope implements MemoryScopeApi {
         const hash = memoryRevision(value)
         if (
           !current ||
+          (current.issuedAt !== undefined && issuedAt < current.issuedAt) ||
           current.status === 'withdrawn' ||
           (current.acceptedHash !== hash && current.proposedHash !== hash)
         )
           return false
         const next: ConventionState = {
           status: 'withdrawn',
+          issuedAt,
           revision: current.revision,
           source: current.source,
           withdrawnBy: source,
@@ -251,7 +260,7 @@ export class MemoryScope implements MemoryScopeApi {
   ): Promise<MemorySaved> {
     if (
       !this.scope.startsWith('project:') ||
-      !/^auto-[a-z-]{1,48}$/.test(input.id) ||
+      !MemoryScope.conventionId.test(input.id) ||
       reservation.id !== input.id ||
       !/^[a-f0-9]{64}$/.test(reservation.source)
     )
@@ -276,7 +285,7 @@ export class MemoryScope implements MemoryScopeApi {
       path,
       async () => {
         const previous = await readTextIfExists(path, signal)
-        let acceptedHash: Optional<string>
+        let accepted: Optional<ConventionState>
         if (reservation) {
           const state = await this.state(path, previous, signal)
           if (
@@ -284,7 +293,7 @@ export class MemoryScope implements MemoryScopeApi {
             state.statementHash !== memoryRevision(entry.content)
           )
             throw new AppError('CONFLICT', '项目记忆来源或预留版本已失效')
-          acceptedHash = state.proposedHash
+          accepted = state
           assertMemoryExpected(previous, state.revision)
         } else assertMemoryExpected(previous, entry.expectedRevision)
         const current = isPresent(previous) ? parseMemoryContents(entry.id, previous) : null
@@ -301,7 +310,8 @@ export class MemoryScope implements MemoryScopeApi {
             ? {
                 status: 'active',
                 source: reservation.source,
-                acceptedHash,
+                issuedAt: accepted?.issuedAt,
+                acceptedHash: accepted?.proposedHash,
                 revision,
                 replaces: previous ? memoryRevision(previous) : undefined,
                 expiresAt: Date.now() + ConventionLimits.lifetimeMs,
@@ -332,12 +342,19 @@ export class MemoryScope implements MemoryScopeApi {
         const previous = await readTextIfExists(path, signal)
         assertMemoryExpected(previous, expected)
         signal?.throwIfAborted()
-        if (automatic)
+        if (automatic) {
+          const state = await this.state(path, previous, signal)
           await writeFileAtomically(
             path + '.suggestion',
-            JSON.stringify({ status: 'deleted', revision: null }),
+            JSON.stringify({
+              status: 'deleted',
+              revision: null,
+              issuedAt: Date.now(),
+              source: state?.source,
+            }),
             { signal }
           )
+        }
         return { removed: await removeFileIfExists(path) }
       },
       signal

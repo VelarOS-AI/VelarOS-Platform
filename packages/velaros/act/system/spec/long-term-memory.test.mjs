@@ -104,7 +104,7 @@ test('INV-12 authorized scopes share a single generated contract and keep their 
   assert.deepEqual((await p1.list())[0].tags, ['old'])
   const personal = await run(
     first,
-    "output(await memory.save({text:'Release with the person checklist.'}));"
+    "output(await memory.save({scope:'person', text:'Release with the person checklist.'}));"
   )
   const project = await run(
     first,
@@ -119,7 +119,7 @@ test('INV-12 authorized scopes share a single generated contract and keep their 
       same,
       "output((await memory.recall({query:'Release'})).items.map(item=>item.scope));"
     ),
-    ['person', 'person', 'project']
+    ['person', 'project', 'person']
   )
   const other = await open(f.runtime, 'another-person')
   assert.deepEqual(
@@ -182,9 +182,12 @@ test('INV-12 a custom provider preserves partial reads, pending writes and host 
     status: 'partial',
     items: [{ id: 'person:custom-id', text: 'A preference', scope: 'person' }],
   })
-  assert.deepEqual(await run(session, "output(await memory.save({text:'Remember this.'}));"), {
-    status: 'pending',
-  })
+  assert.deepEqual(
+    await run(session, "output(await memory.save({scope:'person',text:'Remember this.'}));"),
+    {
+      status: 'pending',
+    }
+  )
   assert.equal(calls.length, 1)
   assert(calls[0].requestId)
   assert.equal(
@@ -287,4 +290,65 @@ test('INV-12 anonymous children get no implicit scope and an explicitly prepared
     events.push(event)
   assert.equal(events.at(-1).status, 'completed', JSON.stringify(events.at(-1)))
   assert.deepEqual(audience, ['worker', 'participant'])
+})
+
+test('scoped search never dispatches to other libraries, even on failure, and implicit cloud reads are excluded in mixed sessions', async () => {
+  const { SystemMemoryOperations } = await import(
+    '../../../dist/act/system/impl/SystemMemoryOperations.js'
+  )
+  const ops = new SystemMemoryOperations()
+  const calls = []
+  const local = {
+    recall: async () => {
+      calls.push('project')
+      return [{ id: 'release', text: '发布流程' }]
+    },
+  }
+  const remote = {
+    explicitRecall: true,
+    recall: async () => {
+      calls.push('user')
+      throw Error('offline')
+    },
+  }
+  const ctx = {
+    longTerm: { primary: 'user', scopes: { user: remote, project: local } },
+    abortSignal: new AbortController().signal,
+  }
+  const query = '发布流程'
+  assert.equal((await ops.recall({ query }, ctx)).items[0].scope, 'project')
+  assert.equal((await ops.recall({ query, scope: 'project' }, ctx)).status, 'completed')
+  assert.deepEqual(calls, ['project', 'project'])
+  assert.equal((await ops.recall({ query, scope: 'user' }, ctx)).status, 'unavailable')
+  await assert.rejects(ops.recall({ query, scope: 'person' }, ctx), { code: 'PERMISSION' })
+  assert.deepEqual(calls, ['project', 'project', 'user'])
+  await assert.rejects(ops.save({ text: query }, ctx), { code: 'VALIDATION' })
+  ctx.longTerm = { primary: null, scopes: { project: local } }
+  await assert.rejects(ops.save({ text: query }, ctx), { code: 'VALIDATION' })
+})
+
+test('an exact project match outranks eight personal partial hits through the real memory API', async (t) => {
+  const f = await fixture(t, (store) => ({
+    prepareSession: async () => ({
+      memory: {
+        primary: 'user',
+        scopes: { user: store.scope('user:mock'), project: store.scope('project:mock') },
+      },
+    }),
+  }))
+  const save = (name, id, content) =>
+    f.store
+      .scope(name + ':mock')
+      .save({ id, type: 'work', title: content, description: content, content })
+  for (let i = 0; i < 8; i++) await save('user', 'weak-' + i, '发布 版本 ' + i)
+  await save('project', 'release', '发布流程')
+  const session = await open(f.runtime, 'rank')
+  const hits = await run(session, "output((await memory.recall({query:'发布流程'})).items)")
+  assert.equal(hits.length, 8)
+  assert.equal(hits[0].id, 'project:release')
+  assert.equal(
+    (await run(session, "output((await memory.recall({query:'发布流程',scope:'project'})).items)"))
+      .length,
+    1
+  )
 })

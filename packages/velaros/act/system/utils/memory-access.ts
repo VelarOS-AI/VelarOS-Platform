@@ -36,24 +36,48 @@ export function scopePort(access: SessionMemoryAccess, kind: MemoryScopeKind): S
   return sessionMemoryPort(port)
 }
 
+/** 对同一次召回复用查询的规范化文字与去重后的主题词。 */
+function memoryScorer(query: string) {
+  const needle = query.normalize('NFKC').toLowerCase()
+  const topics = [
+    ...new Set(
+      [...segmenter.segment(needle)]
+        .filter(({ isWordLike, segment }) => isWordLike && segment.length >= 2)
+        .map(({ segment }) => segment)
+    ),
+  ]
+  return (value: string) => {
+    const text = value.normalize('NFKC').toLowerCase()
+    if (text === needle) return topics.length + 2
+    if (text.includes(needle)) return topics.length + 1
+    return topics.filter((word) => text.includes(word)).length
+  }
+}
+
+/** 先比较完整匹配与主题词覆盖。相同相关性保留提供方内部次序，并在归属之间交替。 */
+export function rankMemories<T extends { text: string }>(
+  query: string,
+  groups: readonly (readonly T[])[]
+) {
+  const score = memoryScorer(query)
+  return groups
+    .flatMap((group) => group.map((item, rank) => ({ item, score: score(item.text), rank })))
+    .sort((a, b) => b.score - a.score || a.rank - b.rank)
+    .slice(0, MemoryRecallLimits.page)
+    .map(({ item }) => item)
+}
+
 /** Markdown 记忆库用同一套召回与版本检查；宿主也可注入自己的服务。 */
 export function sessionMemoryPort(value: SessionMemoryPort | MemoryScopePort): SessionMemoryPort {
   if ('recall' in value) return value
   return {
     async recall(query, signal) {
-      const needle = query.normalize('NFKC').toLowerCase()
-      const topics = [...segmenter.segment(needle)]
-        .filter(({ isWordLike, segment }) => isWordLike && segment.length >= 2)
-        .map(({ segment }) => segment)
+      const score = memoryScorer(query)
       return (await value.list(signal))
         .filter(({ validity }) => !validity || validity === 'active' || validity === 'manual')
         .map((entry) => {
-          const content = [entry.id, entry.title, entry.description, ...entry.tags, entry.content]
-            .join(' ')
-            .normalize('NFKC')
-            .toLowerCase()
-          const hits = topics.filter((word) => content.includes(word)).length
-          return { entry, score: content.includes(needle) ? topics.length + 1 : hits }
+          const metadata = [entry.id, entry.title, entry.description, ...entry.tags].join(' ')
+          return { entry, score: Math.max(score(entry.content), score(metadata)) }
         })
         .filter(({ score }) => score > 0)
         .sort((left, right) => right.score - left.score)
