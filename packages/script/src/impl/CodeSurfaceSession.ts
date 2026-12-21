@@ -34,6 +34,7 @@ import { composeProgramResult, describeProgramOversize } from '../utils/result.j
 import { CodeSurfaceTuning } from '../utils/tuning.js'
 
 import type { CodeProgramCheckerApi } from './CodeProgramChecker.js'
+import { nodeProgramChecker } from './NodeProgramChecker.js'
 
 /** 代码面会话。 */
 export interface CodeSurfaceSessionApi {
@@ -128,13 +129,13 @@ class CodeSurfaceSession implements CodeSurfaceSessionApi {
     // 交给模型的图：不进程序，也不进文字结果，单独收着，程序跑完跟在结果旁边回去。
     const attachments: CodeAttachment[] = []
     let calls = 0
-    // 宿主显式选择的兼容检查器可剥离类型，模块链接交给 Node。
+    // 原生 Node 只擦除入口类型，附属 JS 文件必须原样交给链接器。
     const normalized = {
       source: checked.transpiled ?? source,
       modules: Object.fromEntries(
         Object.entries(program.modules ?? {}).map(([path, text]) => [
           path,
-          checked.wroteTypeScript ? stripTypes(text) : text,
+          checked.wroteTypeScript && this.checker !== nodeProgramChecker ? stripTypes(text) : text,
         ])
       ),
     }

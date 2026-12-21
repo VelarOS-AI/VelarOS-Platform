@@ -52,6 +52,8 @@ Context 保存输入、证据对象、任务与状态投影，并把 SQLite 作�
 
 ## Script
 
+原生 Node 提交和执行共用入口检查。正常 JavaScript 直接通过语法检查时无转译开销。只有入口诊断全部指向 TypeScript 专属语法才尝试类型擦除。Node 内置擦除器保留行列和普通导入，缺少该接口的宿主只对类型标注和断言等使用 TypeScript 编译器，排版可能变化。两条路径都复检 JavaScript，保留原有能力检查，附属模块和 Python 不改写。见 module-semantics 测试。
+
 原生 Node 程序执行前检查裸变量的静态绑定，保留 typeof 探测和宿主全局。授权模块按本次真实声明核对命名空间、别名、字符串方法名和直接动态导入。参数检查覆盖确定的必填项、未知字段、数量和直接字面量冲突。诊断给出行列及可用导出或签名，禁止自动改写业务调用。动态键、无法稳定推断的值和可选调用仍由运行时处理，授权与 schema 校验始终保留。Python 通过提示自检并由解释器报告错误。见 capability-arguments 和 execution-observability 测试。
 
 宿主可以将 `pythonExecutable` 指向 Python 3 解释器绝对路径，省略时从 PATH 绝对目录查找，设为 false 关闭。默认语言为 Node。启用后，模型可提交 `{"code":"print(sum(velaros_input))","options":{"language":"python","input":[1,2]}}`。Python 复用进程审批、工作目录、日志、超时、进程树取消和结果归档，通过标准输入接收源码和 JSON 数据，原文绑定在 velaros_blobs 中。Python 的语法错误由解释器报告。只读观察、工作区脚本模块与内核 RPC 仍使用 Node。宿主负责提供解释器及依赖。

@@ -418,6 +418,26 @@ test('static checks reject unbound calls before execution', async () => {
   )
 })
 
+test('text execution checks the erased TypeScript entry before any write', async (t) => {
+  const f = await fixture(t, async function* (request, state) {
+    if (state.calls === 1) {
+      assert.match(request.instructions + request.protocol, /TypeScript/)
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute',
+          "import {write} from 'test:ops';const value: string = 'unsafe';await write(value);await 'literal'();"
+        ),
+      }
+      yield finish
+    } else yield* done(request)
+  })
+  assertDone(await collect(f))
+  assert.deepEqual(f.writes, [])
+  assert.match(f.frames[1].results[0].text, /字面量不能当作函数调用/)
+})
+
 test('whole-response preflight rejects later invalid code without executing an earlier valid block', async (t) => {
   const f = await fixture(t, async function* (request, f) {
     if (f.calls === 1) {

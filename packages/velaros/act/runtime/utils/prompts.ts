@@ -643,8 +643,8 @@ export const prompts = {
             en: 'Put the control header on its own line: frame marker, space, declaration. Close with the same marker on its own line. Do not nest blocks.',
           },
           source: {
-            zh: '{0}(options?) 段内默认写 JavaScript。',
-            en: 'The {0}(options?) block defaults to JavaScript.',
+            zh: '{0}(options?) 默认写 JavaScript，勿写 TypeScript 类型标注或断言。',
+            en: 'The {0}(options?) block defaults to JavaScript. Omit TypeScript annotations and assertions.',
           },
           jobs: {
             zh: '已有执行用空段 control 控制：kind:"read" 查看进度与中间输出（不阻塞），kind:"stop" 请求停止，kind:"wait" 仅在需要阻塞时等终态（显式 waitMs 整数 1..60000ms，下限按 15000ms，到期返状态）。后台执行完成会自动把结果交回后续上下文，不需要为取结果反复等待。read/wait 用 cursor 续读，limit 默认 {1}、最多 {2} 个 UTF-16 字符，read/stop 5000ms。等待单槽，独立于查停和普通槽。timeoutMs 程序计时。',
@@ -730,8 +730,8 @@ export const prompts = {
             en: 'Submit JSON objects matching the tool schemas.',
           },
           source: {
-            zh: 'code 默认 JavaScript。options 直接传 JSON 对象。',
-            en: 'code defaults to JavaScript. Pass options as a JSON object.',
+            zh: 'code 默认写 JavaScript，勿写 TypeScript 类型标注或断言。options 直接传 JSON 对象。',
+            en: 'code defaults to JavaScript. Omit TypeScript annotations and assertions. Pass options as a JSON object.',
           },
           options: {
             zh: 'options.input 与 options.inputRef 二选一。程序通过 import {input} from "velaros:program" 读取。',

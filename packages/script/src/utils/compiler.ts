@@ -3,13 +3,19 @@
  * 我们自己写的代码模版另外照声明做完整类型检查（模型交的程序不走那一条）。
  * 全是纯函数，所以不放在类里；`CodeProgramChecker` 只负责按什么顺序用它们。
  */
+import nodeModule from 'node:module'
 import ts from 'typescript'
 
 import { isEmpty, isNotNull, isNull, isString, isUndefined } from '@velaros-ai/core'
 
 import { CodeSurfaceDiagnosticCodes, NodeRuntimePackagePrefix } from '../contract/constants.js'
-import type { CodeProgramDiagnostic, ScriptModuleExportsSlice } from '../types/script.js'
+import type {
+  CodeProgramCheckResult,
+  CodeProgramDiagnostic,
+  ScriptModuleExportsSlice,
+} from '../types/script.js'
 
+import { rejectWithDiagnostics } from './budget.js'
 import { renderDiagnosticFrame } from './diagnostics.js'
 import { readModuleReferences } from './module-form.js'
 import { readCapabilityNamespace } from './program.js'
@@ -330,6 +336,85 @@ export function missingCapabilityModules(input: {
 /** TS8xxx 是「这个语法只能在 TypeScript 文件里用」那一族；只有整份诊断都落在这一族里才算手滑。 */
 export function isTypeScriptOnlySyntax(code: number): boolean {
   return code >= 8000 && code < 8100
+}
+
+/** 对入口原文和擦除结果按同一套 JavaScript 语法检查。 */
+export function diagnoseNodeEntry(source: string): CodeProgramDiagnostic[] {
+  const file = ts.createSourceFile(
+    'program.js',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS
+  )
+  const program = ts.createProgram(
+    ['program.js'],
+    {
+      allowJs: true,
+      noLib: true,
+      noResolve: true,
+      noEmit: true,
+      target: ts.ScriptTarget.Latest,
+      module: ts.ModuleKind.ESNext,
+    },
+    {
+      getSourceFile: (name) => (name === 'program.js' ? file : undefined),
+      getDefaultLibFileName: () => '',
+      writeFile: () => {},
+      getCurrentDirectory: () => '/',
+      getCanonicalFileName: (name) => name,
+      useCaseSensitiveFileNames: () => true,
+      getNewLine: () => '\n',
+      fileExists: (name) => name === 'program.js',
+      readFile: (name) => (name === 'program.js' ? source : undefined),
+    }
+  )
+  return program.getSyntacticDiagnostics(file).map((d) => toDiagnostic(d, file.fileName))
+}
+
+/** 原生 Node 两道检查共用同一份擦除规则。只处理入口，不改库文件、用户数据和正常 JS。 */
+export function checkNodeSource(
+  source: string,
+  diagnose: (source: string) => CodeProgramDiagnostic[]
+): CodeProgramCheckResult {
+  const diagnostics = diagnose(source)
+  if (!diagnostics.length) return { ok: true }
+  if (!diagnostics.every((d) => !d.file && isTypeScriptOnlySyntax(d.code)))
+    return rejectWithDiagnostics(diagnostics)
+  let transpiled: string
+  if (typeof nodeModule.stripTypeScriptTypes === 'function') {
+    try {
+      // strip 模式保留行列和普通导入，拒绝需要生成运行时代码的枚举、参数属性等。
+      transpiled = nodeModule.stripTypeScriptTypes(source, { mode: 'strip' })
+    } catch (error) {
+      if (
+        !['ERR_INVALID_TYPESCRIPT_SYNTAX', 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX'].includes(
+          (error as { code: string }).code
+        )
+      )
+        throw error
+      return rejectWithDiagnostics(diagnostics)
+    }
+  } else {
+    // Bun 等宿主未提供 Node 擦除器。仅允许类型标注、断言等，不做运行时语法降级。
+    if (!diagnostics.every((d) => [8010, 8013, 8016, 8037].includes(d.code)))
+      return rejectWithDiagnostics(diagnostics)
+    const output = ts.transpileModule(source, {
+      fileName: TypeScriptProgramFileName,
+      reportDiagnostics: true,
+      compilerOptions: {
+        target: ts.ScriptTarget.ESNext,
+        module: ts.ModuleKind.ESNext,
+        verbatimModuleSyntax: true,
+      },
+    })
+    if (output.diagnostics?.length) return rejectWithDiagnostics(diagnostics)
+    transpiled = output.outputText
+  }
+  const remaining = diagnose(transpiled)
+  return remaining.length
+    ? rejectWithDiagnostics(remaining)
+    : { ok: true, transpiled, wroteTypeScript: true }
 }
 
 /**

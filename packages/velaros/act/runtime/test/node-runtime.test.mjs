@@ -2274,6 +2274,44 @@ test('native runtime archives long output and bounds escaped preview JSON, inclu
   assert.ok((await readFile(result.result.process.logPath)).length > 100000)
 })
 
+test('native exec erases TypeScript annotations before running the model script once', async (t) => {
+  const f = await fixture(t)
+  const requests = []
+  const code = `import {appendFile} from 'node:fs/promises'
+interface Options { verbose?: boolean }
+const run = async (cmd: string, args: string[], opts: any = {}) => ({cmd, args, ...opts})
+const output = await run('node', ['--version'], {verbose:true} satisfies Options)
+await appendFile('calls.txt', JSON.stringify(output as object))`
+  const runtime = await createRuntime({
+    node: f.node,
+    context: { maintenance: false },
+    storage: localContextStorage({ path: join(f.root, 'typed.sqlite') }),
+    model: {
+      id: 'typed-native',
+      nativeTools: true,
+      limits: { contextTokens: 128000, inputTokens: 120000, outputTokens: 4000 },
+      estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
+      async *stream(request) {
+        requests.push(request)
+        if (requests.length === 1)
+          yield { type: 'tool-call', value: { id: 'typed', name: 'exec', input: { code } } }
+        else yield nativeDone('已完成。')
+        yield { type: 'finish', reason: 'stop' }
+      },
+    },
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('typed')
+  for await (const event of session.submit('记录调用参数。')) assert.notEqual(event.type, 'error')
+  assert.equal(requests.length, 2)
+  assert.match(requests[0].instructions + requests[0].protocol, /TypeScript/)
+  assert.deepEqual(JSON.parse(await readFile(join(f.cwd, 'calls.txt'), 'utf8')), {
+    cmd: 'node',
+    args: ['--version'],
+    verbose: true,
+  })
+})
+
 test('native syntax errors do not execute an earlier file mutation', async (t) => {
   const f = await fixture(t)
   const runtime = await createRuntime({
@@ -2291,6 +2329,20 @@ test('native syntax errors do not execute an earlier file mutation', async (t) =
     }),
     { code: 'SCRIPT_CHECK', executed: false }
   )
+  for (const invalid of [
+    'const value: number = ;',
+    'enum Mode { Read, Write }',
+    'const value: string = missingName;',
+    "const value: string = 'ok'; await import('velaros:ungranted');",
+  ]) {
+    await assert.rejects(
+      session.execute({
+        source:
+          "import {writeFile} from 'node:fs/promises';await writeFile('forbidden','x');" + invalid,
+      }),
+      { code: 'SCRIPT_CHECK', executed: false }
+    )
+  }
   await assert.rejects(readFile(join(f.cwd, 'forbidden')), { code: 'ENOENT' })
 })
 

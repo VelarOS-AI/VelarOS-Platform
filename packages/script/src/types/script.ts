@@ -33,9 +33,8 @@ export interface CodeProgramRequest {
    * Python 直接提交源码，由解释器执行并通过 print 输出，使用 velaros_input 和 velaros_blobs 读取参数。
    * 默认 JavaScript ES 模块支持普通 `import`、顶层 `await` 与 `export`。
    *
-   * 写 JavaScript 而不是 TypeScript：执行之前只查语法、核对每个 import 落得到，不查类型；
-   * 字段名拼错、入参形状错由运行时当场报（能力的入参按 schema 校验，写错的那次调用不生效）。
-   * 中间不必转译，因而没有转译带来的行号错位，报给模型的位置永远是它写的那一行。
+   * 请写 JavaScript。普通 JS 原样执行，原生 Node 可在预检时擦除入口里误写的类型标注。
+   * 擦除结果仍须通过 JS 预检。能力调用参数按声明预检，执行时按 schema 校验。
    */
   source: string
   /** 这份脚本在脚本库里的路径（`lib/changelog.js`），它里面的相对 import 从这里算；直接跑的代码没有路径，从库根算。 */

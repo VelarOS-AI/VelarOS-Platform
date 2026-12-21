@@ -14,6 +14,7 @@ import type {
 } from '../types/script.js'
 import { rejectWithDiagnostics } from '../utils/budget.js'
 import {
+  checkNodeSource,
   diagnoseCapabilityCalls,
   diagnoseSyntax,
   joinGrantedDeclarations,
@@ -139,10 +140,15 @@ class KernelScriptSession implements KernelScriptSessionApi {
         capabilities: joinGrantedDeclarations('', surface.granted),
         nativeImports: true,
       }
-      const diagnostics = diagnoseSyntax(target, false)
-      if (diagnostics.length) return rejectWithDiagnostics(diagnostics)
-      const calls = diagnoseCapabilityCalls(target, false)
-      return calls.length ? rejectWithDiagnostics(calls) : { ok: true }
+      const checked = checkNodeSource(target.source, (source) =>
+        diagnoseSyntax({ ...target, source }, false)
+      )
+      if (!checked.ok) return checked
+      const calls = diagnoseCapabilityCalls(
+        { ...target, source: checked.transpiled ?? target.source },
+        false
+      )
+      return calls.length ? rejectWithDiagnostics(calls) : checked
     }
     return codeProgramChecker.check({ ...program, granted: surface.granted })
   }

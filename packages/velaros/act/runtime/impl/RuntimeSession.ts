@@ -2898,8 +2898,10 @@ export class RuntimeSession implements VelarosSession {
             (d) => (d.code >= 1000 && d.code < 2000) || (d.code >= 8000 && d.code < 8100)
           )
         preflight = { syntaxError, retryOf }
-        if (candidate.language !== 'python' && check.ok && !check.wroteTypeScript) {
-          const issue = checkModelProgram(candidate)
+        if (candidate.language !== 'python' && check.ok) {
+          const issue = checkModelProgram(
+            check.transpiled === undefined ? candidate : { ...candidate, source: check.transpiled }
+          )
           if (issue) check = { ok: false, diagnostics: [issue] }
         } else if (!check.ok && syntaxError && !check.omitted && 'source' in program) {
           const repair = proposeRepair(candidate, check.diagnostics, script)

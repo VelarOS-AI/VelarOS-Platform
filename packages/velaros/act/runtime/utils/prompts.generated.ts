@@ -521,8 +521,8 @@ const messages = {
     "en": "Use empty code and options.snapshot:{provider,plan,input} from the authorized catalog and contract."
   },
   "protocol.native.source": {
-    "zh": "code 默认 JavaScript。options 直接传 JSON 对象。",
-    "en": "code defaults to JavaScript. Pass options as a JSON object."
+    "zh": "code 默认写 JavaScript，勿写 TypeScript 类型标注或断言。options 直接传 JSON 对象。",
+    "en": "code defaults to JavaScript. Omit TypeScript annotations and assertions. Pass options as a JSON object."
   },
   "protocol.native.source-reuse": {
     "zh": "用 options.sourceRef 或 options.edits 时 code 为空。",
@@ -629,8 +629,8 @@ const messages = {
     "en": "Register a snapshot in an empty block via {0}({snapshot:{provider:\"provider\",plan:\"plan\",input:{}}}). Use the authorized catalog and contract."
   },
   "protocol.text.source": {
-    "zh": "{0}(options?) 段内默认写 JavaScript。",
-    "en": "The {0}(options?) block defaults to JavaScript."
+    "zh": "{0}(options?) 默认写 JavaScript，勿写 TypeScript 类型标注或断言。",
+    "en": "The {0}(options?) block defaults to JavaScript. Omit TypeScript annotations and assertions."
   },
   "protocol.text.tail": {
     "zh": "当前标记与示例见帧尾。",

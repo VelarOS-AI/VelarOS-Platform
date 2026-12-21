@@ -318,6 +318,21 @@ test('INV-40 Node 显式预检核对当前能力及可达附属模块，原生�
       if (result.ok) throw new Error('可达模块必须通过当前合同检查')
       expect(result.diagnostics.some((diagnostic) => diagnostic.file === 'lib/step.js')).toBe(true)
     }
+    expect(check("const options = {cmd:'cmd: string'};")).toEqual({ ok: true })
+    const typed = check(
+      "import {read} from 'velaros:proof'; const run = async (cmd: string, args: string[], opts: any = {}) => read();"
+    )
+    expect(typed).toMatchObject({ ok: true, wroteTypeScript: true })
+    if (typed.ok) expect(typed.transpiled).not.toContain(': string')
+    const invalid = check(
+      "import {read} from 'velaros:proof'; const count: number = 1; await read(count, count);"
+    )
+    expect(invalid.ok).toBe(false)
+    if (!invalid.ok) expect(invalid.diagnostics.some((d) => d.code === 2554)).toBe(true)
+    expect(check('enum Mode { Read, Write }').ok).toBe(false)
+    expect(
+      check("import './step.js'; const n: number = 1;", { 'step.js': 'const n: number = 1;' }).ok
+    ).toBe(false)
     const dynamic = { source: "const target = 'velaros:' + 'proof'; await import(target);" }
     const session = createKernelScriptSession({
       runtime,

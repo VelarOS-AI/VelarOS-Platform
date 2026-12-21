@@ -1,10 +1,5 @@
-import ts from 'typescript'
-
-import { isEmpty } from '@velaros-ai/core'
-
 import type { CodeProgramCheckResult, GrantedModule } from '../types/script.js'
-import { rejectWithDiagnostics } from '../utils/budget.js'
-import { renderDiagnosticFrame } from '../utils/diagnostics.js'
+import { checkNodeSource, diagnoseNodeEntry } from '../utils/compiler.js'
 
 import type { CodeProgramCheckerApi } from './CodeProgramChecker.js'
 
@@ -21,46 +16,7 @@ class NodeProgramChecker implements NodeProgramCheckerApi {
   }): CodeProgramCheckResult {
     // Python 由已批准的解释器编译，不能用 TypeScript 解析或在审批前启动进程。
     if (input.language === 'python') return { ok: true }
-    const file = ts.createSourceFile(
-      'program.js',
-      input.source,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.JS
-    )
-    const program = ts.createProgram(
-      ['program.js'],
-      {
-        allowJs: true,
-        noLib: true,
-        noResolve: true,
-        noEmit: true,
-        target: ts.ScriptTarget.Latest,
-        module: ts.ModuleKind.ESNext,
-      },
-      {
-        getSourceFile: (name) => (name === 'program.js' ? file : undefined),
-        getDefaultLibFileName: () => '',
-        writeFile: () => {},
-        getCurrentDirectory: () => '/',
-        getCanonicalFileName: (name) => name,
-        useCaseSensitiveFileNames: () => true,
-        getNewLine: () => '\n',
-        fileExists: (name) => name === 'program.js',
-        readFile: (name) => (name === 'program.js' ? input.source : undefined),
-      }
-    )
-    const diagnostics = program.getSyntacticDiagnostics(file).map((diagnostic) => {
-      const point = file.getLineAndCharacterOfPosition(diagnostic.start ?? 0)
-      return {
-        code: diagnostic.code,
-        message: ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
-        line: point.line + 1,
-        column: point.character + 1,
-        frame: renderDiagnosticFrame(file, point.line + 1, point.character + 1),
-      }
-    })
-    return !isEmpty(diagnostics) ? rejectWithDiagnostics(diagnostics) : { ok: true }
+    return checkNodeSource(input.source, diagnoseNodeEntry)
   }
 
   public missingModules(): string[] {
