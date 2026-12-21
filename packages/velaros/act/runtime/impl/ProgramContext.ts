@@ -2506,6 +2506,7 @@ export class ProgramContext implements ProgramContextApi {
         imagesOmitted: shown < uploads.length || imageReferences.some((item) => !item.attached),
         userImages: batch && {
           total: uploads.length,
+          attachmentId: uploads.length === 1 ? uploads[0]!.ref.id : undefined,
           previewsInRequest: shown,
           overview:
             uploads.length > 1

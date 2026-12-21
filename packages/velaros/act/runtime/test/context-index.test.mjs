@@ -72,6 +72,17 @@ test('single image stays unchanged, unsupported batch falls back to a truthful b
     assert.equal(frame.images[0].data, 'YWJj')
     assert.equal(frame.images[0].label, '1. png')
     assert.equal(status.userImages.previewsInRequest, 1)
+    const manifestId = status.userImages.read.input.ref.id
+    if (i === 1) {
+      assert.equal(status.userImages.attachmentId, record.ref.id)
+      for (const id of [record.ref.id, manifestId, manifestId + '#1'])
+        assert.equal((await f.memory.readImageAttachment(id, true, signal())).data, image.data)
+    } else {
+      assert.equal(status.userImages.attachmentId, undefined)
+      await assert.rejects(f.memory.readImageAttachment(manifestId, true, signal()), {
+        code: 'VALIDATION',
+      })
+    }
     assert.equal(status.userImages.overview?.attached, i === 1 ? undefined : false)
     assert.equal(status.imagesOmitted, i === 2)
   }
@@ -81,9 +92,80 @@ test('single image stays unchanged, unsupported batch falls back to a truthful b
   await f.view.end('completed')
   const next = await f.context.append({ kind: 'user', body: 'new task' })
   await f.view.begin(next.ref, signal(), 'new')
+  await assert.rejects(f.memory.readImageAttachment(entries[0].ref.id, true, signal()), {
+    code: 'NOT_FOUND',
+  })
   await assert.rejects(f.memory.readImageAttachment(prefix + '1', false, signal()), {
     code: 'NOT_FOUND',
   })
+})
+
+test('a replacement model can read the single original by upload or manifest after a rejected request', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'runtime-image-resume-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'context.sqlite')
+  const canvas = createCanvas(2, 2)
+  const original = canvas.toBuffer('image/png').toString('base64')
+  const preview = createCanvas(1, 1).toBuffer('image/png').toString('base64')
+  let batchId
+  for (const id of ['denied', 'replacement']) {
+    const frames = []
+    const runtime = await createTestRuntime({
+      storage: localContextStorage({ path }),
+      context: { maintenance: false },
+      model: {
+        id,
+        limits: { contextTokens: 128000, inputTokens: 110000, outputTokens: 2000 },
+        estimate: async () => ({ tokens: 3000, precision: 'exact', basis: 'fixture' }),
+        async *stream(request) {
+          frames.push(request)
+          if (id === 'denied')
+            yield {
+              type: 'error',
+              code: 'provider',
+              httpStatus: 403,
+              message: 'model not activated',
+            }
+          else yield* done(request, 'ok')
+        },
+      },
+    })
+    try {
+      const session = await runtime.openSession('photo')
+      let final
+      const input =
+        id === 'denied'
+          ? {
+              text: '查看照片',
+              images: [
+                {
+                  type: 'image-data',
+                  mediaType: 'image/png',
+                  data: original,
+                  label: 'photo.png',
+                  preview: { mediaType: 'image/png', data: preview },
+                },
+              ],
+            }
+          : '继续'
+      for await (const event of session.submit(input)) final = event
+      assert.equal(final.status, id === 'denied' ? 'failed' : 'completed')
+      assert.equal(frames.length, 1)
+      const info = runtimeFrame(frames[0]).materialStatus.userImages
+      assert.equal(frames[0].images[0].data, preview)
+      assert.notEqual(info.attachmentId, info.read.input.ref.id)
+      if (id === 'denied') batchId = info.read.input.ref.id
+      else {
+        assert.equal(info.read.input.ref.id, batchId)
+        for (const ref of [batchId, info.attachmentId]) {
+          assert.equal((await session.readImageAttachment(ref, false, signal())).data, preview)
+          assert.equal((await session.readImageAttachment(ref, true, signal())).data, original)
+        }
+      }
+    } finally {
+      await runtime.close()
+    }
+  }
 })
 
 test('a 200-image upload delivers one numbered overview and recalls image 200 by number', async (t) => {

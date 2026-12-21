@@ -1144,8 +1144,8 @@ export const prompts = {
             en: 'When overview.attached, one numbered sheet covers all uploads in row order; otherwise only the first previewsInRequest previews are attached. A sheet does not prove details. For image N (1-based), use velaros:images view({files:[{attachmentId:overview.attachmentPrefix+N,original:true}]}); region crops the original. Treat undelivered images as unread.',
           },
           'user-images': {
-            zh: '清单数组按上传顺序编号。本帧随请求交付前 previewsInRequest 张预览。分批调用 velaros:images 的 view({files:[{attachmentId:ref.id}]}) 看预览；需要细节时加 original:true 或 region。全量检查要逐批记录每张的结果及失败，先释放已完成批次的结果租约再读下一批；未附图不得当作已看。',
-            en: "The manifest is ordered by upload. This request delivers the first previewsInRequest previews. Use velaros:images view({files:[{attachmentId:ref.id}]}) to view in batches, adding original:true or region for detail. Record each image and failure during a full review and release the completed batch's leases before reading the next. Treat unshown images as unread.",
+            zh: '单图用 userImages.attachmentId，不用 read 的清单引用。previewsInRequest 为 1 时本帧已附预览。需要细节时用 velaros:images 的 view({files:[{attachmentId:userImages.attachmentId,original:true}]}) 或加 region 看局部。未交付的图片不得当作已看。',
+            en: 'Use userImages.attachmentId for this image. The read reference identifies its manifest. A preview is attached only if previewsInRequest is 1. For detail use velaros:images view({files:[{attachmentId:userImages.attachmentId,original:true}]}) or add region for a crop. Do not claim to see an undelivered image.',
           },
           'deferred-images': {
             zh: 'deferred 图片本帧没有交付，不能声称已看。先用 materials.release({ref: resultRef}) 释放旧结果（包括本批来源）的租约，再按原路径分批 images.view，每帧合计最多 20 张/20 MiB，单图最多 4 MiB；超大图先缩小。read 仅回读归档 JSON，不展示像素。持续观察的图像需修改 observe 减少数量或 clear 后分批查看；release 不会清除持续观察。用户图片占满时本轮没有剩余图像容量，需在新任务仅附必要图片；仅释放工具结果不能解决。不会自动补送。',

@@ -564,22 +564,31 @@ export class ContextMemory implements ContextMemoryApi {
   ): Promise<ModelImage> {
     // 序号绑定不可变批次，后续其他上传不会改变既有编号。仍经原有附件授权链。
     const selection = /^([^#]+)#([1-9]\d*)$/u.exec(id)
-    if (selection) {
-      const { record: batch } = await this.materialSnapshot(
-        { sessionId: this.id, id: selection[1]! },
-        signal
-      )
-      if (batch?.title !== 'user:image-batch')
-        throw new AppError('NOT_FOUND', '当前任务中没有这批上传图片')
-      const manifest = await this.storage.get(this.id, batch.objectId)
+    const ref = { sessionId: this.id, id: selection?.[1] ?? id }
+    let { record } = await this.materialSnapshot(ref, signal)
+    if (record?.title === 'user:image-batch') {
+      const manifest = await this.storage.get(this.id, record.objectId)
       const entries: Array<{ ref: ContextRef }> = manifest ? JSON.parse(manifest) : []
-      const selected = entries[Number(selection[2]) - 1]?.ref
+      if (!selection && entries.length > 1)
+        throw new AppError(
+          'VALIDATION',
+          `这批有 ${entries.length} 张图片，请按上传顺序指定 attachmentId，例如 ${id}#1`
+        )
+      const selected = entries[selection ? Number(selection[2]) - 1 : 0]?.ref
       if (!selected || selected.sessionId !== this.id)
         throw new AppError('NOT_FOUND', '上传图片序号越界')
-      id = selected.id
+      // 单图清单也能唯一指向附件。批次和附件分别授权，禁止串到其他任务或其他上传。
+      const batchSource = record.sources[0]
+      record = (await this.materialSnapshot(selected, signal)).record
+      if (
+        !batchSource ||
+        record?.sources[0]?.id !== batchSource.id ||
+        record.sources[0]?.sessionId !== batchSource.sessionId
+      )
+        throw new AppError('NOT_FOUND', '上传图片不属于该批次')
+    } else if (selection) {
+      throw new AppError('NOT_FOUND', '当前任务中没有这批上传图片')
     }
-    const ref = { sessionId: this.id, id }
-    const { record } = await this.materialSnapshot(ref, signal)
     if (record?.title !== 'user:image')
       throw new AppError('NOT_FOUND', '当前任务中没有这张上传图片')
     const body = await this.storage.get(this.id, record.objectId)
