@@ -1237,6 +1237,9 @@ test('work tree retains receipts beyond the result lease and the ledger scopes c
   assert.equal(l.totals.work.unknown, 6)
   assert.equal(l.tools.calls, 5, JSON.stringify(l.tools))
   assert.equal(l.tools.discovery, 5, JSON.stringify(l.tools))
+  const stats = (await session.taskLedger({ toolUsage: true })).tools.session
+  assert.equal(stats.directory.repeated, 4)
+  assert.equal(stats.exchanges.exec, 5)
   assert.equal(l.estimatedCost, null)
   assert.deepEqual(frames.at(-1).runtime.work.ready, [1])
   assert.deepEqual(frames.at(-1).runtime.work.focus, { step: 1, action: 'verify' })
@@ -1247,6 +1250,9 @@ test('work tree retains receipts beyond the result lease and the ledger scopes c
   assert.notEqual(fresh.taskId, l.taskId)
   assert.equal(fresh.totals.work.calls, 1)
   assert.equal(fresh.tools.calls, 0)
+  const reset = (await session.taskLedger({ toolUsage: true })).tools.session
+  assert.deepEqual(reset.operations, [])
+  assert.equal(reset.exchanges.exec, undefined)
   assert.equal(frames.at(-1).runtime.work, undefined)
 })
 

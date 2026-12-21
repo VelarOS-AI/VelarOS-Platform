@@ -18,7 +18,11 @@ import type {
   SystemOperationMatch,
 } from '../types/modules.js'
 import { isSystemMember, systemMembers } from '../utils/members.js'
-import { moduleMetadata, selectModuleExports } from '../utils/module-declaration.js'
+import {
+  moduleInputGuide,
+  moduleMetadata,
+  selectModuleExports,
+} from '../utils/module-declaration.js'
 
 /** 当前会话的规范包目录。 */
 export interface SystemCatalogApi {
@@ -31,7 +35,6 @@ export interface SystemCatalogApi {
 }
 
 export class SystemCatalog implements SystemCatalogApi {
-  private readonly guides = new WeakMap<ModuleDescription, Map<string, Nullable<string>>>()
   private readonly indexes = new WeakMap<ModuleDescription, ScriptModuleIndex>()
 
   public constructor(private readonly host: ModulesHost) {}
@@ -157,22 +160,7 @@ export class SystemCatalog implements SystemCatalogApi {
     let remaining: number = SystemCatalogLimits.searchPageInputChars
     const items = matches.slice(offset, offset + limit).map(({ rank, description, name, item }) => {
       if (rank !== 0 || !remaining) return item
-      let cached = this.guides.get(description)
-      if (!cached) {
-        cached = new Map()
-        this.guides.set(description, cached)
-      }
-      if (!cached.has(name))
-        cached.set(
-          name,
-          scriptPackageCompiler.inputGuide(
-            description.declarations,
-            description.binding.moduleId,
-            name,
-            SystemCatalogLimits.searchInputChars
-          )
-        )
-      const inputGuide = cached.get(name)
+      const inputGuide = moduleInputGuide(description, name)
       if (!inputGuide || inputGuide.length > remaining) return item
       remaining -= inputGuide.length
       return { ...item, inputGuide }

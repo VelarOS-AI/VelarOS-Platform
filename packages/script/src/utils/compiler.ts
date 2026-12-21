@@ -113,7 +113,8 @@ export function sliceModuleExports(
 export function createModuleExportSlicer(
   declarations: string,
   specifier: string,
-  inputChars?: number
+  inputChars?: number,
+  parametersOnly = false
 ): (names: readonly string[]) => ScriptModuleExportsSlice {
   const file = ts.createSourceFile(
     DeclarationFileName,
@@ -165,8 +166,13 @@ export function createModuleExportSlicer(
     const render = (keep: Set<ts.Statement>, note = '') => {
       const text = body
         .filter((statement) => keep.has(statement))
-        .map((statement) => statement.getFullText(file).replace(/^\n+/u, ''))
+        .map((statement) =>
+          parametersOnly && ts.isFunctionDeclaration(statement)
+            ? statement.getText(file)
+            : statement.getFullText(file).replace(/^\n+/u, '')
+        )
         .join('\n')
+      if (parametersOnly) return text + note
       const prefix = moduleDocs ? `${moduleDocs}\n` : ''
       return `${prefix}declare module '${specifier}' {\n${text}${note}\n}`
     }

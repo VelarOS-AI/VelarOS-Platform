@@ -130,6 +130,8 @@ export const SystemCatalogLimits = Object.freeze({
   searchSummaryChars: 180,
   /** 精确查询单项参数指南最多展示的字符数，超出时先折叠嵌套类型。 */
   searchInputChars: 2400,
+  /** 帧尾只展开本次匹配的输入声明。 */
+  routeInputChars: 920,
   /** 一次搜索中所有参数指南共用的字符预算。 */
   searchPageInputChars: 4800,
   /** 同次合同查询最多选多少个导出。 */

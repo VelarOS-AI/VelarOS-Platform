@@ -2,6 +2,37 @@ import { isNull, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { ModuleDescription } from '@velaros-ai/kernel'
 import { scriptPackageCompiler } from '@velaros-ai/script'
+import { SystemCatalogLimits } from '../contract/constants.js'
+
+const guides = new WeakMap<ModuleDescription, Map<string, Nullable<string>>>()
+
+/** 仅按不可变描述、输出形式和操作名缓存，授权和页预算分别在调用处核对。 */
+export function moduleInputGuide(
+  description: ModuleDescription,
+  name: string,
+  form: 'module' | 'parameters' = 'module'
+): Nullable<string> {
+  let cached = guides.get(description)
+  if (!cached) {
+    cached = new Map()
+    guides.set(description, cached)
+  }
+  const key = form + ':' + name
+  if (!cached.has(key))
+    cached.set(
+      key,
+      scriptPackageCompiler.inputGuide(
+        description.declarations,
+        description.binding.moduleId,
+        name,
+        form === 'module'
+          ? SystemCatalogLimits.searchInputChars
+          : SystemCatalogLimits.routeInputChars,
+        form
+      )
+    )
+  return cached.get(key) ?? null
+}
 
 /** 按真实导出裁剪声明、依赖类型和操作，保留同一份生成合同。 */
 export function selectModuleExports(

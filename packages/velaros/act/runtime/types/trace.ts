@@ -1,6 +1,7 @@
 import type { ContextRecord } from '@velaros-ai/context'
 import type { ProviderRequestAudit } from '@velaros-ai/model/contracts'
 
+import type { TaskToolUsage } from './tool-usage.js'
 import type { ModelToolBinding } from './model-tools.js'
 import type { ObservationCollection, ScriptControlReceipt } from './runtime.js'
 
@@ -463,6 +464,8 @@ export interface TaskLedger {
     }
   >
   readonly tools: {
+    /** 主会话的详细计数，由 toolUsage 选项开启。外层合计仍包含任务支线。 */
+    session?: TaskToolUsage
     calls: number
     failed: number
     unresolved: number

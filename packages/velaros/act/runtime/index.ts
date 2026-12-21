@@ -143,6 +143,7 @@ export type {
   ActTraceRecord,
   ActTurnTrace,
 } from './types/trace.js'
+export type { TaskToolUsage, ToolOperationUsage } from './types/tool-usage.js'
 export type { TaskLedgerOptions } from './contract/requires.js'
 export type {
   HistoryJob,

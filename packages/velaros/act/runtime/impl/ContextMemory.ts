@@ -159,7 +159,8 @@ export interface ContextMemoryApi {
   acknowledge(
     frameId: string,
     signal: AbortSignal,
-    request?: ModelTurnRequest
+    request?: ModelTurnRequest,
+    toolRoutes?: readonly { module: string; operation: string }[]
   ): Promise<Optional<ScriptDecisionBasis>>
   /** 最终历史已选择后核对正文证明；候选证明直到接受响应才绑定实际消息。 */
   reconcile(
@@ -2148,7 +2149,8 @@ export class ContextMemory implements ContextMemoryApi {
   public async acknowledge(
     frameId: string,
     signal: AbortSignal,
-    request?: ModelTurnRequest
+    request?: ModelTurnRequest,
+    toolRoutes?: readonly { module: string; operation: string }[]
   ): Promise<Optional<ScriptDecisionBasis>> {
     const selected = await this.storage.selectSnapshot(this.id, [
       { title: `context:frame:${frameId}`, latest: true },
@@ -2276,7 +2278,10 @@ export class ContextMemory implements ContextMemoryApi {
         carriers: authorized,
       }
     }
-    const acceptedBody = accepted ? JSON.stringify({ ...JSON.parse(body), accepted }) : body
+    const acceptedBody =
+      accepted || toolRoutes?.length
+        ? JSON.stringify({ ...JSON.parse(body), accepted, toolRoutes })
+        : body
     if (!previous || (await this.storage.get(this.id, previous.objectId)) !== acceptedBody)
       await this.context.append(
         { kind: 'audit', title: 'context:delivered', body: acceptedBody, sources: [frame.ref] },

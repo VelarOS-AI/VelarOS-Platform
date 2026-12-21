@@ -525,6 +525,7 @@ export function memoryFrameTail(
       'environment',
       'executionTime',
       'inventory',
+      'toolRoutes',
       'decisions',
       'projectConventions',
     ]) {
@@ -533,6 +534,7 @@ export function memoryFrameTail(
       if (JSON.stringify(value) === JSON.stringify(old)) continue
       if (
         key === 'inventory' ||
+        key === 'toolRoutes' ||
         key === 'decisions' ||
         key === 'projectConventions' ||
         !value ||
@@ -570,12 +572,19 @@ export function memoryFrameTail(
     return { ...next, dynamic: { ...next.dynamic, text } }
   }
   const observation = frame.partitions.observation
-  const { environment, executionTime, inventory, decisions, projectConventions } =
+  const { environment, executionTime, inventory, toolRoutes, decisions, projectConventions } =
     frame.partitions.runtime ?? {}
   const liveInventory = inventoryForFrame(inventory, true)
   const runtime =
-    environment || executionTime || liveInventory || decisions || projectConventions
-      ? { environment, executionTime, inventory: liveInventory, decisions, projectConventions }
+    environment || executionTime || liveInventory || toolRoutes || decisions || projectConventions
+      ? {
+          environment,
+          executionTime,
+          inventory: liveInventory,
+          toolRoutes,
+          decisions,
+          projectConventions,
+        }
       : undefined
   if (
     !observation?.sourceRef &&
@@ -588,7 +597,11 @@ export function memoryFrameTail(
       dynamic: runtime && {
         id: frame.frameId,
         text: JSON.stringify({ origin: 'runtime-state', runtime }),
-        ...(liveInventory || decisions || projectConventions || environment?.preloadedScripts
+        ...(liveInventory ||
+        toolRoutes ||
+        decisions ||
+        projectConventions ||
+        environment?.preloadedScripts
           ? {}
           : { hostStateOnly: true as const }),
       },
@@ -675,6 +688,7 @@ export function memoryFrameTail(
   // 空观察的可用性和宿主状态可走独立指令后缀；观测证据和能力分支仍是普通材料。
   const hostStateOnly =
     !liveInventory &&
+    !toolRoutes &&
     !decisions &&
     !projectConventions &&
     !environment?.preloadedScripts &&
@@ -792,6 +806,7 @@ function frameDisplay(body: string, promptLanguage?: 'en' | 'zh'): MemoryFrameDi
     environment: _environment,
     executionTime: _executionTime,
     decisions: _decisions,
+    toolRoutes: _toolRoutes,
     projectConventions: _projectConventions,
     inventory,
     ...runtime

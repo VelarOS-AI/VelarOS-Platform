@@ -188,6 +188,8 @@ import type { TaskLedgerOptions } from '../contract/requires.js'
 import type { TaskLedger } from '../types/trace.js'
 import { historyWork, projectWork } from '../utils/work-tree.js'
 import { readTaskLedger } from '../utils/task-ledger.js'
+import { executionUsage } from '../utils/tool-usage.js'
+import { rememberToolRoutes, rememberToolUsage, toolRoutes } from '../utils/tool-routes.js'
 import { RuntimeTrace } from './RuntimeTrace.js'
 import { ScriptTurnDecoder } from './ScriptTurnDecoder.js'
 import type { SessionGoalApi } from './SessionGoal.js'
@@ -330,7 +332,7 @@ export interface RuntimeSessionDependencies {
 
 /** 一个会话共享上下文，模型回合有序，执行任务按并发预算运行。 */
 export interface VelarosSession {
-  /** 按当前逻辑任务汇总主线、分支和交付后记忆请求；全量读取，仅供宿主按需诊断。 */
+  /** 读取当前任务模型和调用账本，可显式请求主会话操作明细。 */
   taskLedger(options?: TaskLedgerOptions): Promise<Nullable<TaskLedger>>
   /** 按当前任务的附件 ID 读取上传预览或原图。 */
   readImageAttachment(id: string, original: boolean, signal: AbortSignal): Promise<ModelImage>
@@ -540,6 +542,7 @@ export class RuntimeSession implements VelarosSession {
   private explicitMemory = false
   private conventionTopics: string[] = []
   private readonly runInputs = new Set<string>()
+  private readonly seenOperations = new Map<string, number>()
   /** 短标记按会话登记，重开句柄也不复用已发出的控制身份。 */
   private static readonly frameMarkerRecordPrefix = 'runtime:frame-marker:'
   private readonly frameMarkers = new Set<string>()
@@ -1543,6 +1546,7 @@ export class RuntimeSession implements VelarosSession {
       environment,
       inventory,
       plan: this.dependencies.tool ? undefined : (await this.view.inspect())?.plan,
+      seenOperations: new Map(this.seenOperations),
       receipts: dynamicState.receipts,
       previousVisible: dynamicState.previousVisible,
       environmentVersion,
@@ -1725,6 +1729,22 @@ export class RuntimeSession implements VelarosSession {
         stable.previousVisible
       )
       if (work) runtime.work = work
+      if (
+        this.dependencies.workflowCustomization?.mode !== 'replace' &&
+        this.dependencies.audience !== 'worker' &&
+        this.contextPhase === 'work' &&
+        (!stable.plan || stable.plan.taskId === runtime.taskId)
+      ) {
+        runtime.toolRoutes = toolRoutes(
+          stable.inventory,
+          stable.plan,
+          work,
+          frame.partitions.task.goals,
+          stable.seenOperations,
+          (id) => this.dependencies.kernel.describe(id),
+          Math.min(Math.floor(maxChars / 12), maxChars - projected.body.length - extra)
+        )
+      }
     }
     if (goal) frame.partitions.runtime.goal = goal
     if (goalControl) frame.partitions.runtime.goalControl = goalControl
@@ -1871,6 +1891,7 @@ export class RuntimeSession implements VelarosSession {
       combined.throwIfAborted()
       this.runDeadline = Date.now() + this.dependencies.limits.timeoutMs
       this.runInputs.clear()
+      this.seenOperations.clear()
       this.explicitMemory = false
       this.conventionTopics = this.dependencies.projectMemory
         ? projectTopics(typeof input === 'string' ? input : (input.text ?? ''))
@@ -3106,7 +3127,22 @@ export class RuntimeSession implements VelarosSession {
           const current = this.decisions.get(item.executionId)
           if (current?.revision === item.revision) this.decisions.delete(item.executionId)
         }
-        this.acceptedDecision = await this.memory.acknowledge(frame.frameId, signal, request)
+        const routes =
+          request.dynamic &&
+          frame.partitions.runtime.toolRoutes?.flatMap(
+            (route: { module?: string; modules?: string[]; operation: string }) =>
+              (route.modules ?? (route.module ? [route.module] : [])).map((module) => ({
+                module,
+                operation: route.operation,
+              }))
+          )
+        this.acceptedDecision = await this.memory.acknowledge(
+          frame.frameId,
+          signal,
+          request,
+          routes
+        )
+        if (routes?.length) rememberToolRoutes(this.seenOperations, routes)
         if (frame.partitions.runtime.stores)
           await this.dependencies.stores?.acknowledge(frame.partitions.runtime.stores)
       }
@@ -3912,6 +3948,8 @@ export class RuntimeSession implements VelarosSession {
           )
       const persisted = result?.checked ? { ...result, attachments: undefined } : result
       const dependencies = await this.dependencies.journal.list(this.id, executionId)
+      if (!this.dependencies.tool && mode === 'execute' && dependencies.length)
+        rememberToolUsage(this.seenOperations, executionUsage(dependencies))
       const recoverable =
         failure ||
         !result?.checked ||

@@ -20,6 +20,16 @@ export const ActRuntimeTuning = Object.freeze({
   inventoryOperationChars: 360,
   /** 超过操作搜索的默认一页时，首帧按用途展示业务包。 */
   inventoryInlineOperations: 5,
+  /** 一帧最多主动提示的操作数。 */
+  routeOperations: 2,
+  /** 动态选路数组序列化后的 UTF-8 字节上限。 */
+  routeBytes: 2200,
+  /** 本次输入最多用于精确匹配的字符数。 */
+  routeInputChars: 4096,
+  /** 当前运行去重的近期操作身份数。 */
+  routeSignals: 64,
+  /** 一个未消费的操作在同一次提交中最多提示两轮，支持先生成再核验。 */
+  routeDeliveries: 2,
   /** 当前运行状态的目标字符上限；不可裁剪的事实超过它时明确报告。 */
   stateChars: 8192,
   /** 当前状态细节的软预算份额，必要事实仍由最终请求核对。 */

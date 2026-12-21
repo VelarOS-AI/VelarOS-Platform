@@ -76,6 +76,11 @@ test('定向参数指南保留重载、共同规则和递归参数，不展开�
    interface Result { items: Query[] }
  }`
   const guide = scriptPackageCompiler.inputGuide(source, 'demo', 'read', 2400)!
+  const parameters = scriptPackageCompiler.inputGuide(source, 'demo', 'read', 2400, 'parameters')!
+  expect(parameters).toContain('参数须给定位方式')
+  expect(parameters).toContain('input: string')
+  expect(parameters).not.toContain('declare module')
+  expect(parameters).not.toContain('interface Result')
   expect(guide).toContain('先核对权限')
   expect(guide).toContain('参数须给定位方式')
   expect(guide).toContain('type Point')

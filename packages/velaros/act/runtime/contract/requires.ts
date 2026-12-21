@@ -556,6 +556,8 @@ export interface NodeRuntimeOptions
 
 /** 宿主按调用的实际归属提供同币种单价；未给出时不推断总价。 */
 export interface TaskLedgerOptions {
+  /** 仅在显式审计时重算主会话的推荐、查阅与调用统计。 */
+  readonly toolUsage?: boolean
   /** 只在宿主有可靠定价时提供。 */
   readonly price?: (receipt: TaskModelReceipt) => Optional<TaskModelPrice>
   /** 长任务离线审计可主动取消。 */

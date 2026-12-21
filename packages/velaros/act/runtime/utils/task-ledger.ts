@@ -1,4 +1,5 @@
 import { readdir, readFile, writeFile, rename, rm } from 'node:fs/promises'
+import { readToolUsage } from './tool-usage.js'
 import { ActRuntimeTuning } from './tuning.js'
 import { join } from 'node:path'
 import { sha256Hex } from '@velaros-ai/core'
@@ -257,6 +258,9 @@ export async function readTaskLedger(
     estimatedCost = estimatedCost === null || cost === null ? null : estimatedCost + cost
   }
   const tools = {
+    ...(options.toolUsage
+      ? { session: await readToolUsage(session, task.id, records, storage, options.signal) }
+      : {}),
     calls: invocations.size,
     failed: 0,
     unresolved: 0,

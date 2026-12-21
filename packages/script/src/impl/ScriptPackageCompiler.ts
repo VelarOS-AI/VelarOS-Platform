@@ -24,12 +24,13 @@ export interface ScriptPackageCompilerApi {
     specifier: string,
     names: readonly string[]
   ): ScriptModuleExportsSlice
-  /** 供操作检索阅读的签名与参数说明，省略只被返回值引用的类型正文。 */
+  /** 供操作检索阅读的签名与参数说明，省略专属回执类型。parameters 仅交付签名和输入类型，完整模块规则从目录读取。 */
   inputGuide(
     declarations: string,
     specifier: string,
     operation: string,
-    maxChars: number
+    maxChars: number,
+    form?: 'module' | 'parameters'
   ): Nullable<string>
   /** 真实值导出与实际声明、模板的内容版本；不授予能力，也不表示模型已读。 */
   index(declarations: string, specifier: string, template?: string): ScriptModuleIndex
@@ -96,9 +97,15 @@ class ScriptPackageCompiler implements ScriptPackageCompilerApi {
     declarations: string,
     specifier: string,
     operation: string,
-    maxChars: number
+    maxChars: number,
+    form?: 'module' | 'parameters'
   ): Nullable<string> {
-    return createModuleExportSlicer(declarations, specifier, maxChars)([operation]).declarations
+    return createModuleExportSlicer(
+      declarations,
+      specifier,
+      maxChars,
+      form === 'parameters'
+    )([operation]).declarations
   }
 
   public index(declarations: string, specifier: string, template = ''): ScriptModuleIndex {
