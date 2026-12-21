@@ -1,6 +1,6 @@
 /**
  * 记忆库：`MemoryStore` 与工厂 `createMemoryStore`，接口 `MemoryStoreApi` 在本文件的类上方。
- * 宿主给一个根目录；根下一个作用域一个目录。作用域字符串由产品层给，记忆不解释它，只按它隔离。
+ * 宿主给一个根目录；根下一个作用域一个目录。作用域字符串由产品层给，目录按原串隔离。
  */
 
 import { isAbsolute, join } from 'node:path'
@@ -26,8 +26,8 @@ import { MemoryScope } from './MemoryScope.js'
 export interface MemoryStoreApi {
   /** 同步核对删除输入并返回独立快照，供宿主在自己的写屏障前准入；不读磁盘，不承诺当前版本或删除已提交，remove 仍会重新核对。 */
   prepareRemove(input: MemoryIdInput): MemoryIdInput
-  /** 取一个作用域：之后的读写只落在它的目录里。作用域是产品层给的任意非空字符串，记忆不解释它，按字符串逐字区分。 */
-  scope(scope: string): MemoryScopeApi
+  /** 取一个作用域：之后的读写只落在它的目录里。project: 前缀绑定项目，其他范围由宿主显式授予个人或成员自动整理权。 */
+  scope(scope: string, privateOwner?: 'user' | 'person'): MemoryScopeApi
   /** 列出有记忆的作用域，给管理页用：作用域原串、条数、最近一次更新，最近更新的在前。 */
   listScopes(): Promise<MemoryScopeSummary[]>
 }
@@ -39,10 +39,10 @@ export class MemoryStore implements MemoryStoreApi {
     return removeInput(input)
   }
 
-  public scope(scope: string): MemoryScopeApi {
+  public scope(scope: string, privateOwner?: 'user' | 'person'): MemoryScopeApi {
     if (!scope.trim())
       throw new AppError('VALIDATION', '作用域是空的：产品层要给一个非空的作用域字符串')
-    return new MemoryScope(scope, join(this.root, scopeDirectoryName(scope)))
+    return new MemoryScope(scope, join(this.root, scopeDirectoryName(scope)), privateOwner)
   }
 
   public async listScopes(): Promise<MemoryScopeSummary[]> {

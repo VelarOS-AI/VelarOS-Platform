@@ -1,3 +1,4 @@
+import type { MemoryScopeApi } from '@velaros-ai/velaros/memory'
 import type { ModelTurnDelta } from '@velaros-ai/kernel'
 import type { TaskModelReceipt } from '../types/trace.js'
 import { saveMaintenanceReceipt } from '../utils/task-ledger.js'
@@ -6,18 +7,16 @@ import { Log, sha256Hex, waitWithSignal } from '@velaros-ai/core'
 import { MemoryConsolidationLimits } from '../contract/constants.js'
 import type { MemoryConsolidationOptions } from '../contract/requires.js'
 import type { MemoryConsolidationResult } from '../types/memory.js'
-import {
-  projectStatement,
-  projectWithdrawal,
-  proposeMemory,
-} from '../utils/memory-consolidation.js'
+import { memoryStatement, proposeMemory } from '../utils/memory-consolidation.js'
 
-/** 宿主持有的低优先级项目记忆队列。运行句柄关闭之前只核验来源，完成发布之后才启动。 */
+/** 宿主持有的低优先级本地记忆队列。运行句柄关闭之前只核验来源，完成发布之后才启动。 */
 export interface MemoryConsolidationApi {
-  /** 提交时固定项目代次。同项目其他会话后续提交会使旧授权失效。 */
-  begin(sessionId: string, project: string): symbol
+  /** 从宿主已授予的本地端口选择唯一目标，不对未知意图或云端做推断。 */
+  select(text: string, scopes: readonly (MemoryScopeApi | undefined)[]): MemoryScopeApi | undefined
+  /** 提交时固定归属代次，同一范围后续候选会使旧授权失效。 */
+  begin(sessionId: string, ownerKey: string): symbol
   /** 新输入、取消、删除、撤权均可撤销在途作业。 */
-  invalidate(sessionId: string, project?: string): void
+  invalidate(sessionId: string, ownerKey?: string): void
   /** 固定原句。返回的发布操作幂等，未调用则不会派发。 */
   prepare(options: MemoryConsolidationOptions): Promise<Optional<() => void>>
   /** 等待已交接的作业。 */
@@ -27,39 +26,48 @@ export interface MemoryConsolidationApi {
 }
 
 class MemoryConsolidation implements MemoryConsolidationApi {
-  private readonly jobs = new Map<string, { project: string; controller: AbortController }>()
+  private readonly jobs = new Map<string, { ownerKey: string; controller: AbortController }>()
   private readonly admissions = new Map<string, { id: string; token: symbol; issuedAt: number }>()
   private tail = Promise.resolve()
   private pending = 0
   private closed = false
 
-  public begin(sessionId: string, project: string) {
-    this.invalidate(sessionId, project)
+  public select(text: string, scopes: readonly (MemoryScopeApi | undefined)[]) {
+    const selected = scopes.filter(
+      (memory) => memory?.automation && memoryStatement(text, memory.automation.kind)
+    )
+    return selected.length === 1 ? selected[0] : undefined
+  }
+
+  public begin(sessionId: string, ownerKey: string) {
+    this.invalidate(sessionId, ownerKey)
     const token = Symbol()
-    this.admissions.set(project, { id: sessionId, token, issuedAt: Date.now() })
+    this.admissions.set(ownerKey, { id: sessionId, token, issuedAt: Date.now() })
     if (this.admissions.size > MemoryConsolidationLimits.pending) {
       this.admissions.delete(this.admissions.keys().next().value!)
     }
     return token
   }
-  public invalidate(sessionId: string, project?: string) {
+  public invalidate(sessionId: string, ownerKey?: string) {
     for (const [scope, grant] of this.admissions)
-      if (grant.id === sessionId || scope === project) this.admissions.delete(scope)
+      if (grant.id === sessionId || scope === ownerKey) this.admissions.delete(scope)
     for (const [id, job] of this.jobs)
-      if (id === sessionId || job.project === project) {
+      if (id === sessionId || job.ownerKey === ownerKey) {
         job.controller.abort()
         this.jobs.delete(id)
       }
   }
 
   public async prepare(options: MemoryConsolidationOptions) {
-    const { session, input, project } = options
-    const grant = this.admissions.get(project)
+    const { session, input, memory } = options
+    if (!memory.automation) return
+    const { key: ownerKey, kind } = memory.automation
+    const grant = this.admissions.get(ownerKey)
     if (!grant || grant.token !== options.admission || grant.id !== session.id) return
-    const statement = projectStatement(input.text) ?? projectWithdrawal(input.text)
+    const statement = memoryStatement(input.text, kind)
     if (
       this.closed ||
-      !project ||
+      !ownerKey ||
       !statement ||
       !input.id ||
       input.id.startsWith('peer-') ||
@@ -69,8 +77,8 @@ class MemoryConsolidation implements MemoryConsolidationApi {
       return
     const id = session.id
     const controller = new AbortController()
-    this.admissions.delete(project)
-    this.jobs.set(id, { project, controller })
+    this.admissions.delete(ownerKey)
+    this.jobs.set(id, { ownerKey, controller })
     const release = () => {
       if (this.jobs.get(id)?.controller === controller) this.jobs.delete(id)
     }
@@ -101,7 +109,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
         return
       }
       const source = await sha256Hex(
-        JSON.stringify([project, id, input.id, statement.id, statement.text])
+        JSON.stringify([ownerKey, id, input.id, statement.id, statement.text])
       )
       const evidence = {
         ...statement,
@@ -112,7 +120,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
         objectId: page.record.objectId,
       }
       return this.publisher(
-        project,
+        ownerKey,
         evidence,
         controller,
         release,
@@ -126,12 +134,12 @@ class MemoryConsolidation implements MemoryConsolidationApi {
       )
     } catch (error) {
       release()
-      Log.tag('MemoryConsolidation').debug('跳过无法核验的项目记忆', error)
+      Log.tag('MemoryConsolidation').debug('跳过无法核验的长期记忆', error)
     }
   }
 
   private publisher(
-    project: string,
+    ownerKey: string,
     evidence: MemoryConsolidationResult,
     controller: AbortController,
     release: () => void,
@@ -155,11 +163,12 @@ class MemoryConsolidation implements MemoryConsolidationApi {
       this.tail = this.tail
         .then(async () => {
           if (signal.aborted || !authorized()) return
-          const { id, source, text } = evidence
+          const { source, text, topics } = evidence
+          let id = evidence.id
           if (evidence.withdraw) {
             if (!shadow && authorized())
               await memory.withdrawSuggestion(
-                project,
+                ownerKey,
                 id,
                 source,
                 evidence.value,
@@ -168,10 +177,15 @@ class MemoryConsolidation implements MemoryConsolidationApi {
               )
             return
           }
-          const reservation = shadow
-            ? null
-            : await memory.reserveSuggestion(project, evidence, signal)
-          if (!shadow && !reservation) return
+          // 自然语言的主题在分类后才确定，拒绝候选不得使已生效的偏好失效。
+          if (topics && !shadow)
+            for (const topic of topics) {
+              const prior = await memory.readConvention('auto-rule-' + topic, signal)
+              if (prior?.content === text) return
+            }
+          let reservation =
+            shadow || topics ? null : await memory.reserveSuggestion(ownerKey, evidence, signal)
+          if (!topics && !shadow && !reservation) return
           let outcome: 'skipped' | 'failed' | 'cancelled' = 'failed'
           let adopted = false
           try {
@@ -191,7 +205,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
             const start = performance.now()
             try {
               const decision = await waitWithSignal(
-                proposeMemory(driver, text, language, signal, authorized, requestId, meter),
+                proposeMemory(driver, text, language, signal, authorized, requestId, meter, topics),
                 signal
               )
               signal.throwIfAborted()
@@ -199,28 +213,40 @@ class MemoryConsolidation implements MemoryConsolidationApi {
                 outcome = 'cancelled'
                 return
               }
-              if (decision !== 'propose') {
+              if (typeof decision === 'object') {
+                id = 'auto-rule-' + decision.topic
+                if (!shadow)
+                  reservation = await memory.reserveSuggestion(
+                    ownerKey,
+                    { ...evidence, id },
+                    signal
+                  )
+              } else if (decision !== 'propose') {
                 outcome = decision
                 return
               }
               if (!reservation) {
-                Log.tag('MemoryConsolidation').debug('项目记忆候选', { source, id })
+                Log.tag('MemoryConsolidation').debug('长期记忆候选', { source, id })
+                return
+              }
+              if (!authorized()) {
+                outcome = 'cancelled'
                 return
               }
               const saved = await memory.acceptSuggestion(
                 {
                   id,
-                  type: 'work',
+                  type: memory.automation?.kind === 'user' ? 'user' : 'work',
                   title: text,
                   description: text,
                   content: text,
-                  tags: ['project'],
+                  tags: [memory.automation!.kind, ...(topics ? [id.slice(10)] : [])],
                 },
                 reservation,
                 signal
               )
               adopted = true
-              Log.tag('MemoryConsolidation').debug('已保存项目约定', {
+              Log.tag('MemoryConsolidation').debug('已保存长期约定', {
                 source,
                 id,
                 revision: saved.revision,
@@ -259,7 +285,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
           }
         })
         .catch((error: unknown) => {
-          if (!signal.aborted) Log.tag('MemoryConsolidation').debug('未写入项目记忆', error)
+          if (!signal.aborted) Log.tag('MemoryConsolidation').debug('未写入长期记忆', error)
         })
         .finally(() => {
           this.pending--

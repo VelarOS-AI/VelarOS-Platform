@@ -527,7 +527,7 @@ export function memoryFrameTail(
       'inventory',
       'toolRoutes',
       'decisions',
-      'projectConventions',
+      'recalledMemory',
     ]) {
       const value = current.runtime[key]
       const old = before.runtime[key]
@@ -536,7 +536,7 @@ export function memoryFrameTail(
         key === 'inventory' ||
         key === 'toolRoutes' ||
         key === 'decisions' ||
-        key === 'projectConventions' ||
+        key === 'recalledMemory' ||
         !value ||
         !old ||
         Object.keys(old).some((k) => !Object.hasOwn(value, k))
@@ -572,18 +572,18 @@ export function memoryFrameTail(
     return { ...next, dynamic: { ...next.dynamic, text } }
   }
   const observation = frame.partitions.observation
-  const { environment, executionTime, inventory, toolRoutes, decisions, projectConventions } =
+  const { environment, executionTime, inventory, toolRoutes, decisions, recalledMemory } =
     frame.partitions.runtime ?? {}
   const liveInventory = inventoryForFrame(inventory, true)
   const runtime =
-    environment || executionTime || liveInventory || toolRoutes || decisions || projectConventions
+    environment || executionTime || liveInventory || toolRoutes || decisions || recalledMemory
       ? {
           environment,
           executionTime,
           inventory: liveInventory,
           toolRoutes,
           decisions,
-          projectConventions,
+          recalledMemory,
         }
       : undefined
   if (
@@ -600,7 +600,7 @@ export function memoryFrameTail(
         ...(liveInventory ||
         toolRoutes ||
         decisions ||
-        projectConventions ||
+        recalledMemory ||
         environment?.preloadedScripts
           ? {}
           : { hostStateOnly: true as const }),
@@ -690,7 +690,7 @@ export function memoryFrameTail(
     !liveInventory &&
     !toolRoutes &&
     !decisions &&
-    !projectConventions &&
+    !recalledMemory &&
     !environment?.preloadedScripts &&
     !observation.history &&
     !observation.dynamicExchanges?.length &&
@@ -807,7 +807,7 @@ function frameDisplay(body: string, promptLanguage?: 'en' | 'zh'): MemoryFrameDi
     executionTime: _executionTime,
     decisions: _decisions,
     toolRoutes: _toolRoutes,
-    projectConventions: _projectConventions,
+    recalledMemory: _recalledMemory,
     inventory,
     ...runtime
   } = frame.partitions.runtime

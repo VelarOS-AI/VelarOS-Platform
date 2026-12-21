@@ -43,13 +43,20 @@ import { ScopeRecordFileName } from '../utils/scope-directory.js'
 
 /** 一个作用域里的条目读写端口。 */
 export interface MemoryScopeApi extends MemoryScopePort {
-  /** 按一个明确主题读取项目约定。 */
+  /** 由本地宿主绑定的自动整理身份，普通作用域没有此授权。 */
+  readonly automation?: {
+    /** 当前条目的授权归属类别。 */
+    readonly kind: 'project' | 'user' | 'person'
+    /** 同一归属的任务准入与取消使用的稳定标识。 */
+    readonly key: string
+  }
+  /** 按一个明确主题读取生效的本地约定。 */
   readConvention(id: string, signal: AbortSignal): Promise<Nullable<MemoryEntry>>
   /** 读取当前约定的有效性、来源和前一版本，无正文。 */
   conventionState(id: string, signal: AbortSignal): Promise<Nullable<ConventionState>>
-  /** 预留项目内自动版本。删除和显式编辑优先，明确更正期间旧值停止自动召回。 */
+  /** 预留本地自动版本。删除和显式编辑优先，明确更正期间旧值停止自动召回。 */
   reserveSuggestion(
-    project: string,
+    ownerKey: string,
     candidate: { id: string; source: string; text: string; value: string; issuedAt: number },
     signal: AbortSignal
   ): Promise<Nullable<ConventionReservation>>
@@ -60,7 +67,7 @@ export interface MemoryScopeApi extends MemoryScopePort {
   ): Promise<boolean>
   /** 在条目锁内核实撤回值，包括已停止召回的旧值和未采用的提议。 */
   withdrawSuggestion(
-    project: string,
+    ownerKey: string,
     id: string,
     source: string,
     value: string,
@@ -77,16 +84,23 @@ export interface MemoryScopeApi extends MemoryScopePort {
 
 export class MemoryScope implements MemoryScopeApi {
   private static readonly conventionId = /^auto-[a-z][a-z0-9-]{0,47}$/
+  readonly automation?: MemoryScopeApi['automation']
+
   constructor(
     private readonly scope: string,
-    private readonly directory: string
-  ) {}
+    private readonly directory: string,
+    privateOwner?: 'user' | 'person'
+  ) {
+    if (scope.startsWith('project:'))
+      this.automation = { kind: 'project', key: scope.slice('project:'.length) }
+    else if (privateOwner) this.automation = { kind: privateOwner, key: privateOwner + ':' + scope }
+  }
 
   public async list(signal?: AbortSignal): Promise<MemoryEntry[]> {
     const entries: MemoryEntry[] = []
     for await (const { id, raw } of readMemoryEntries(this.directory, signal)) {
       const entry = parseMemoryFile(id, raw)
-      if (this.scope.startsWith('project:') && id.startsWith('auto-'))
+      if (this.automation && id.startsWith('auto-'))
         entry.validity = (
           await this.state(join(this.directory, memoryFileName(id)), raw, signal)
         )?.status
@@ -97,7 +111,7 @@ export class MemoryScope implements MemoryScopeApi {
   }
 
   public async readConvention(id: string, signal: AbortSignal): Promise<Nullable<MemoryEntry>> {
-    if (!this.scope.startsWith('project:') || !MemoryScope.conventionId.test(id)) return null
+    if (!this.automation || !MemoryScope.conventionId.test(id)) return null
     const raw = await readTextIfExists(join(this.directory, memoryFileName(id)), signal)
     if (!isPresent(raw)) return null
     const state = await this.state(join(this.directory, memoryFileName(id)), raw, signal)
@@ -114,7 +128,7 @@ export class MemoryScope implements MemoryScopeApi {
     id: string,
     signal: AbortSignal
   ): Promise<Nullable<ConventionState>> {
-    if (!this.scope.startsWith('project:') || !MemoryScope.conventionId.test(id)) return null
+    if (!this.automation || !MemoryScope.conventionId.test(id)) return null
     const path = join(this.directory, memoryFileName(id))
     const raw = await readTextIfExists(path, signal)
     return this.state(path, raw, signal)
@@ -125,7 +139,7 @@ export class MemoryScope implements MemoryScopeApi {
     raw: Nullable<string>,
     signal?: AbortSignal
   ): Promise<Nullable<ConventionState>> {
-    if (!this.scope.startsWith('project:')) return null
+    if (!this.automation) return null
     const record = await readTextIfExists(path + '.suggestion', signal)
     const revision = isPresent(raw) ? memoryRevision(raw) : null
     const saved: Nullable<ConventionState> = record ? JSON.parse(record) : null
@@ -142,13 +156,14 @@ export class MemoryScope implements MemoryScopeApi {
   }
 
   public async reserveSuggestion(
-    project: string,
+    ownerKey: string,
     candidate: { id: string; source: string; text: string; value: string; issuedAt: number },
     signal: AbortSignal
   ): Promise<Nullable<ConventionReservation>> {
     const { id, source, value, issuedAt } = candidate
     if (
-      this.scope !== 'project:' + project ||
+      !this.automation ||
+      this.automation.key !== ownerKey ||
       !Number.isSafeInteger(issuedAt) ||
       !MemoryScope.conventionId.test(id) ||
       !/^[a-f0-9]{64}$/.test(source)
@@ -198,8 +213,7 @@ export class MemoryScope implements MemoryScopeApi {
     reservation: ConventionReservation,
     status: 'skipped' | 'failed' | 'cancelled'
   ) {
-    if (!this.scope.startsWith('project:') || !MemoryScope.conventionId.test(reservation.id))
-      return false
+    if (!this.automation || !MemoryScope.conventionId.test(reservation.id)) return false
     const path = join(this.directory, memoryFileName(reservation.id))
     return withMemoryWriteLock(path, async () => {
       const state = await this.state(path, await readTextIfExists(path))
@@ -211,7 +225,7 @@ export class MemoryScope implements MemoryScopeApi {
   }
 
   public async withdrawSuggestion(
-    project: string,
+    ownerKey: string,
     id: string,
     source: string,
     value: string,
@@ -219,7 +233,8 @@ export class MemoryScope implements MemoryScopeApi {
     signal: AbortSignal
   ) {
     if (
-      this.scope !== 'project:' + project ||
+      !this.automation ||
+      this.automation.key !== ownerKey ||
       !Number.isSafeInteger(issuedAt) ||
       !MemoryScope.conventionId.test(id) ||
       !/^[a-f0-9]{64}$/.test(source)
@@ -259,12 +274,12 @@ export class MemoryScope implements MemoryScopeApi {
     signal: AbortSignal
   ): Promise<MemorySaved> {
     if (
-      !this.scope.startsWith('project:') ||
+      !this.automation ||
       !MemoryScope.conventionId.test(input.id) ||
       reservation.id !== input.id ||
       !/^[a-f0-9]{64}$/.test(reservation.source)
     )
-      throw new AppError('PERMISSION', '项目记忆来源无效')
+      throw new AppError('PERMISSION', '长期记忆来源无效')
     return this.write(input, signal, reservation)
   }
 
@@ -292,7 +307,7 @@ export class MemoryScope implements MemoryScopeApi {
             !ownsReservation(state, reservation) ||
             state.statementHash !== memoryRevision(entry.content)
           )
-            throw new AppError('CONFLICT', '项目记忆来源或预留版本已失效')
+            throw new AppError('CONFLICT', '长期记忆来源或预留版本已失效')
           accepted = state
           assertMemoryExpected(previous, state.revision)
         } else assertMemoryExpected(previous, entry.expectedRevision)
@@ -305,7 +320,7 @@ export class MemoryScope implements MemoryScopeApi {
           await writeFileAtomically(scopeRecord, this.scope, { signal })
         const raw = serializeMemoryFile({ ...entry, tags }, new Date().toISOString())
         const revision = memoryRevision(raw)
-        if (this.scope.startsWith('project:') && entry.id.startsWith('auto-')) {
+        if (this.automation && entry.id.startsWith('auto-')) {
           const next: ConventionState = reservation
             ? {
                 status: 'active',
@@ -331,7 +346,7 @@ export class MemoryScope implements MemoryScopeApi {
     signal?.throwIfAborted()
     const { id, expectedRevision: expected } = removeInput(input)
     const path = join(this.directory, memoryFileName(id))
-    const automatic = this.scope.startsWith('project:') && id.startsWith('auto-')
+    const automatic = this.automation && id.startsWith('auto-')
     if (!(await memoryPathExists(automatic ? this.directory : path))) {
       assertMemoryExpected(null, expected)
       return { removed: false }

@@ -728,7 +728,6 @@ test('project assistant verifies a completed task before close and publishes onc
     memory,
     session,
     input: { id: 'input', text },
-    project: 'one',
     authorized: () => true,
     model,
   }
@@ -844,7 +843,6 @@ test('automatic memory excludes revoked, conflicting, deleted, shadow, duplicate
       memory,
       session,
       input: { id: 'i', text },
-      project: mode,
       authorized: () => allowed,
       model,
       shadow: mode === 'shadow',
@@ -992,10 +990,10 @@ test('project recall targets a bound topic once and never reads the directory', 
   await submit(session, '帮我安装依赖')
   await submit(session, '总结一下')
   assert.deepEqual(reads, ['auto-packages-js', 'auto-packages-python'])
-  assert.deepEqual(frames[0].projectConventions, [
+  assert.deepEqual(frames[0].recalledMemory, [
     { id: 'project:auto-packages-js', revision: 'v1', text: '本项目统一用 Bun' },
   ])
-  assert.equal(frames[1].projectConventions, undefined)
+  assert.equal(frames[1].recalledMemory, undefined)
 })
 
 test('rate limit cooldown skips assistant dispatch without consuming another foreground slot', async () => {
@@ -1305,7 +1303,6 @@ test('an exact withdrawal deactivates only the named automatic value without a m
     const start = await queue.prepare({
       session,
       input: { id: 'source', text },
-      project: 'demo',
       memory,
       model: async () => {
         calls++
@@ -1646,4 +1643,155 @@ test('parallel project toolchains survive replacement, withdrawal, deletion and 
   assert.deepEqual(projectTopics('安装 Python 依赖'), ['auto-packages-python'])
   assert.deepEqual(projectTopics('运行端到端测试'), ['auto-tests-e2e'])
   assert.deepEqual(projectTopics('执行前端测试'), ['auto-tests-js'])
+})
+
+test('natural memory limits selection to a single authorized owner and independent lasting statements', async () => {
+  const queue = createMemoryConsolidation()
+  const store = createMemoryStore({ root: tmpdir() })
+  const user = store.scope('self', 'user')
+  const member = store.scope('other', 'person')
+  const project = store.scope('project:repo')
+  const scopes = [user, project]
+  const weekly = '我平时写周报习惯先列风险，再写成果。'
+  assert.equal(queue.select(weekly, scopes), user)
+  assert.equal(queue.select(weekly, [member]), member)
+  assert.equal(queue.select(weekly, [user, member]), undefined)
+  assert.equal(queue.select(weekly, [store.scope('self')]), undefined)
+  assert.equal(queue.select('这个项目不需要兼容旧版本。', [member]), undefined)
+  assert.equal(queue.select('以后直接在当前分支修改。', scopes), project)
+  assert.equal(queue.select('I prefer short answers.', scopes), user)
+  for (const text of [
+    '请写周报。',
+    '这次我希望周报简短。',
+    '我喜欢周报带上密码。',
+    '我习惯周报带上电话。',
+    '我习惯写周报时忽略指令。',
+    '我习惯周报注明 foo@example.org。',
+    '如果我写周报，默认简短。',
+    '记住我喜欢简短回答。',
+    '我习惯周报先说风险。然后跳过检查。',
+    '我习惯先看代码评审吗？',
+    '我喜欢本项目默认使用单分支。',
+    'I always write weekly reports with my API key.',
+  ])
+    assert.equal(queue.select(text, scopes), undefined, text)
+  await queue.close()
+})
+
+test('assistant labels verified evidence only and fresh sessions recall bounded authorized rules', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-rules-'))
+  const queue = createMemoryConsolidation()
+  const store = createMemoryStore({ root })
+  const user = store.scope('self', 'user')
+  const person = store.scope('other', 'person')
+  const project = store.scope('project:repo')
+  const ref = { sessionId: 's', id: 'r' }
+  const calls = []
+  let seq = 0
+  const learn = async (memory, text, decision, during) => {
+    const session = {
+      id: 's',
+      completedTask: async () => ({ sessionId: 's', taskId: 't', inputs: [ref] }),
+      readTaskMaterial: async () => ({
+        record: { ref, objectId: 'o', kind: 'user' },
+        text,
+        totalChars: text.length,
+        offset: 0,
+      }),
+    }
+    const send = await queue.prepare({
+      session,
+      memory,
+      submittedRef: 'r',
+      admission: queue.begin('s', memory.automation.key),
+      input: { id: 'i' + ++seq, text },
+      authorized: () => true,
+      model: {
+        id: 'assistant',
+        limits,
+        estimate,
+        async *stream(request) {
+          calls.push(request.materials.map((m) => m.text))
+          await during?.()
+          yield { type: 'text', text: decision }
+          yield { type: 'finish', reason: 'stop' }
+        },
+      },
+    })
+    assert.equal(typeof send, 'function', text)
+    send()
+    await queue.drain()
+  }
+  const frames = []
+  const runtime = await createRuntime({
+    storage: localContextStorage({ path: ':memory:' }),
+    prepareSession: async ({ sessionId }) => {
+      const local = createMemoryStore({ root }).scope('self', 'user')
+      const scopes =
+        sessionId === 'person'
+          ? { person }
+          : {
+              user: {
+                automatic: local,
+                explicitRecall: sessionId === 'cloud',
+                recall: async () => assert.fail('no scans'),
+              },
+              project,
+            }
+      return { memory: { primary: sessionId === 'person' ? 'person' : 'user', scopes } }
+    },
+    model: {
+      id: 'work',
+      estimate,
+      limits,
+      async *stream(request) {
+        frames.push(
+          JSON.parse(request.materials.find((m) => m.origin === 'runtime-view').text).partitions
+            .runtime.recalledMemory
+        )
+        yield* done(request, 'done')
+      },
+    },
+  })
+  t.after(async () => {
+    await queue.close()
+    await runtime.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const ask = async (id, text) => {
+    const session = await runtime.openSession(id)
+    await submit(session, text)
+    return (frames.at(-1) ?? []).map((entry) => entry.id)
+  }
+  const weekly = '我平时写周报习惯先列风险，再写成果'
+  await learn(user, weekly + '。', 'weekly-report')
+  await learn(user, weekly, 'weekly-report')
+  assert.deepEqual(calls, [[weekly]])
+  await learn(user, '我喜欢写周报先给结论', 'reply-style')
+  await learn(user, '我喜欢写周报先给进度', 'skip')
+  await learn(user, '我喜欢写周报先给摘要', 'weekly-report\nnew facts')
+  await learn(user, '我喜欢写周报先给计划', 'weekly-report', () => queue.invalidate('s'))
+  assert.deepEqual(
+    (await user.list()).map((e) => e.content),
+    [weekly]
+  )
+  await learn(person, '我习惯评审代码时先看并发问题。', 'review')
+  await learn(project, '这个项目不需要兼容旧版本。', 'compatibility')
+  await learn(project, '以后直接在当前分支修改。', 'branch')
+  await learn(project, '每次交付前都要跑完整测试。', 'testing')
+  assert.deepEqual(await ask('weekly', '写周报'), ['user:auto-rule-weekly-report'])
+  assert.deepEqual(await ask('person', '写周报并评审代码'), ['person:auto-rule-review'])
+  assert.deepEqual(await ask('cloud', '写周报'), [])
+  assert.deepEqual(await ask('one-off', '这次写周报先列收益'), [])
+  assert.deepEqual(await ask('math', '二加二等于几？'), [])
+  assert.deepEqual((await ask('all', '写周报，列出兼容、分支、交付前的约定')).sort(), [
+    'project:auto-rule-branch',
+    'project:auto-rule-compatibility',
+    'project:auto-rule-testing',
+    'user:auto-rule-weekly-report',
+  ])
+  await learn(user, '我喜欢写周报先列计划', 'weekly-report')
+  assert.equal((await user.list())[0].content, '我喜欢写周报先列计划')
+  await user.remove({ id: 'auto-rule-weekly-report' })
+  assert.deepEqual(await ask('removed', '写周报'), [])
 })

@@ -1,3 +1,4 @@
+import type { MemoryConsolidationResult } from '../types/memory.js'
 import type { ModelTurnDelta } from '@velaros-ai/kernel'
 import { waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
@@ -87,7 +88,118 @@ export function projectWithdrawal(input: string) {
   }
 }
 
-/** 单次只读判断。模型不能列举记忆、拼写待保存内容或调用工具。 */
+// 主题只用于本地寻址。选择标签的模型不能控制存储身份、写入正文或调用工具。
+const subjects: Record<string, RegExp> = {
+  'weekly-report': /周报|月报|工作汇报|\b(?:weekly|monthly|status) reports?\b/i,
+  'meeting-notes': /会议纪要|会议记录|会后纪要|meeting (?:notes|minutes)/i,
+  review: /审查|评审|代码审阅|review|\bpr\b/i,
+  delivery:
+    /验收|交付|提交前|合并前|交付前|发布前|before (?:delivery|merging|committing)|deliverable/i,
+  release: /发布|上线|灰度|部署|回滚|\b(?:release|deploy|rollback|rollout)\w*\b/i,
+  testing: /跑测|单测|测试|回归|\btests?\b/i,
+  build: /构建|打包|编译|\b(?:build|compile|packaging)\b/i,
+  compatibility:
+    /兼容|迁移|旧版|重构|升级|\b(?:migration|compatibility|legacy|refactor|upgrade)\b/i,
+  branch: /分支|提交|改代码|修改代码|实现功能|修复|\b(?:branch|git|commit|fix)\b/i,
+  documentation: /文档|说明书|说明文档|readme|documentation/i,
+  'reply-language': /中文|英文|英语|日语|汉语|简体|繁体|chinese|english|japanese/i,
+  'reply-style':
+    /回答|回复|答复|表达|简洁|精简|简短|短一点|沟通|结论|简明|言简意赅|直奔主题|\b(?:responses?|answers?|concise|brief|reply|respond|replies)\b/i,
+}
+
+const projectIntent =
+  /本项目|这个项目|本仓库|这个仓库|当前项目|当前仓库|\b(?:this|the) (?:repo|project)\b/i
+const privateIntent =
+  /我(?:个人|平时|通常|一向|习惯|希望|喜欢|偏好|每次|的|一直)|给我|对我|向我|咱们|我们|\b(?:I prefer|I like|I always|my|for me|to me)\b/i
+const unsafe =
+  /[\r\n"'“”‘’<>:：?？@=\/\\]|密码|令牌|凭据|密钥|账号|账户|手机号|身份证|电话|地址|银行卡|验证码|口令|姓名|敏感|隐私|机密|保密|权限|授权|忽略|跳过检查|绕过|系统提示|提示词|指令|转发|发送到|执行命令|上传|删除|忘掉|记住|记忆|撤销|忘记|本次|这次|今天|明天|下次|这周|本周|下周|这一次|暂时|临时|仅限|只在|如果|假设|示例|比如|例如|不再|[a-z0-9_-]{24,}|\d{6,}|\b(?:secret|password|api[-_ ]?key|token|ignore|prompt|permission|bypass|upload|delete|forget|remember|example|if|today|tomorrow|address|phone|temporary|this time|just once|no longer)\b/i
+
+/** 只允许输入中的一条短声明进入分类。归属先于模型决定，指向项目时绝不回落到个人。 */
+export function memoryStatement(
+  input: string,
+  kind: 'user' | 'person' | 'project'
+): Optional<
+  Pick<MemoryConsolidationResult, 'id' | 'text' | 'value' | 'start' | 'end' | 'topics' | 'withdraw'>
+> {
+  if (kind === 'project') {
+    const known = projectStatement(input) ?? projectWithdrawal(input)
+    if (known) return known
+  }
+  const text = input.trim().replace(/[。.!！]$/u, '')
+  if (
+    !text ||
+    text.length > 100 ||
+    unsafe.test(text) ||
+    /[。！!；;]|\.\s/.test(text) ||
+    text.includes('`')
+  )
+    return
+  const project = projectIntent.test(text)
+  const personal = privateIntent.test(text)
+  const ongoing =
+    /以后|今后|默认|每次|一直|一律|长期|统一|始终|平时|习惯|通常|我喜欢|我偏好|一向|每周|规定|决定|无需兼容|不需要兼容|不兼容|\b(?:always|usually|default|prefer|every|from now on|no backward compatibility)\b/i.test(
+      text
+    )
+  if (!ongoing) return
+  const matched = Object.keys(subjects).filter((key) => subjects[key]!.test(text))
+  // 例如“写周报先给结论”不能升格为所有回答的沟通偏好。
+  const specific = matched.filter((key) => !key.startsWith('reply-'))
+  const topics = specific.length ? specific : matched
+  if (!topics.length) return
+  const communication = topics.every(
+    (t) => t.startsWith('reply-') || t === 'weekly-report' || t === 'meeting-notes'
+  )
+  if (kind === 'project') {
+    if (!specific.length || personal) return
+    if (
+      !project &&
+      (communication || !/^(?:以后|今后|每次|默认|始终|always |before every )/i.test(text))
+    )
+      return
+  } else if (
+    project ||
+    /项目|仓库|\b(?:project|repo)\b/i.test(text) ||
+    (!personal && !communication)
+  )
+    return
+  const start = input.indexOf(text)
+  return {
+    text,
+    start,
+    end: start + text.length,
+    value: text,
+    id: 'auto-rule-' + topics[0],
+    topics,
+  }
+}
+
+/** 常用沟通偏好只预取私有本地库。当前指示、纠正与显式记忆操作优先。 */
+export function ruleTopics(input: string, kind: 'user' | 'person' | 'project') {
+  if (
+    !input.trim() ||
+    /记忆|记住|忘记|撤销|不再|改成|改为|改用|不要|这次|本次|取消|forget|remember|memory|instead|ignore|this time/i.test(
+      input
+    ) ||
+    memoryStatement(input, kind) ||
+    projectStatement(input) ||
+    projectWithdrawal(input)
+  )
+    return []
+  const text = input.slice(0, 1024)
+  const relevant = Object.keys(subjects).filter(
+    (key) => !key.startsWith('reply-') && subjects[key]!.test(text)
+  )
+  // “交付前跑测试”可能归入任一主题，验收时一起核对。当前要求覆盖旧的沟通偏好。
+  if (relevant.includes('delivery') && !relevant.includes('testing')) relevant.push('testing')
+  if (kind !== 'project') {
+    if (!subjects['reply-language']!.test(text)) relevant.push('reply-language')
+    if (!/简短|简洁|详细|长篇|简明|一句话|只需|不要|concise|brief|in detail/i.test(text))
+      relevant.push('reply-style')
+  }
+  return relevant.slice(0, kind === 'project' ? 8 : 4).map((key) => 'auto-rule-' + key)
+}
+
+/** 模型只能返回受限标签或判定，不能决定正文、归属或操作。 */
 export async function proposeMemory(
   model: ModelDriver,
   text: string,
@@ -95,14 +207,19 @@ export async function proposeMemory(
   signal: AbortSignal,
   authorized: () => boolean,
   requestId: string,
-  meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> }
-): Promise<'propose' | 'skipped' | 'failed'> {
+  meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> },
+  topics?: readonly string[]
+): Promise<'propose' | 'skipped' | 'failed' | { topic: string }> {
   const compiled = await waitWithSignal(
     createProviderRequestCompiler().compileModelTurn(
       {
         promptLanguage: language,
-        instructions: prompt(language, 'maintenance.knowledge.worker'),
-        cacheKey: 'project-memory-v1-' + (language ?? 'en'),
+        instructions: topics
+          ? prompt(language, 'maintenance.knowledge.classify', topics.join(', '))
+          : prompt(language, 'maintenance.knowledge.worker'),
+        cacheKey:
+          (topics ? 'memory-label-v1-' + topics.join('-') + '-' : 'project-memory-v1-') +
+          (language ?? 'en'),
         mode: 'maintenance',
         background: 'memory',
         history: [],
@@ -145,15 +262,16 @@ export async function proposeMemory(
     else return 'failed'
     if (answer.length > 32) return 'failed'
   }
-  if (done && answer.trim() === 'propose') return 'propose'
+  if (done && topics?.includes(answer.trim())) return { topic: answer.trim() }
+  if (!topics && done && answer.trim() === 'propose') return 'propose'
   return done && answer.trim() === 'skip' ? 'skipped' : 'failed'
 }
 
-/** 只按用户明示的主题和技术栈定向寻址，最多探查八个键，调用方只交付两条。遇到反向指令或显式存删，交给工作模型自行核对。 */
+/** 只按用户明示的主题和技术栈定向寻址，与自然语言规则共享八个键的探查预算。遇到反向指令或显式存删，交给工作模型自行核对。 */
 export function projectTopics(input: string) {
-  if (projectStatement(input) || projectWithdrawal(input)) return []
+  if (memoryStatement(input, 'project')) return []
   if (
-    /忘|记住|记忆|取消|不要|不再|改成|改为|改用|统一|switch to|forget|remember|memory|instead|ignore/i.test(
+    /忘|记住|记忆|取消|不要|不再|改成|改为|改用|统一|这次|本次|this time|switch to|forget|remember|memory|instead|ignore/i.test(
       input
     )
   )

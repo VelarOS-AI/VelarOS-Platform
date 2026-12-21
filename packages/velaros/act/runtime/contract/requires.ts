@@ -493,11 +493,9 @@ export interface MemoryConsolidationOptions {
   readonly admission: symbol
   /** 本轮 submit 已接纳的用户原文引用。 */
   readonly submittedRef: string
-  /** 复核授权所需的项目身份。 */
-  readonly project: string
   /** 关闭句柄前核对原始输入及任务状态。 */
   readonly session: Pick<VelarosSession, 'id' | 'completedTask' | 'readTaskMaterial'>
-  /** 仅支持本地项目范围的版本化端口。 */
+  /** 已授权的本地项目、个人或成员记忆端口。 */
   readonly memory: MemoryScopeApi
   /** 与本轮工作同一授权域的辅助模型。 */
   readonly model: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>)

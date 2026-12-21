@@ -61,7 +61,7 @@ const runtime = await createRuntime({
 
 作用域由宿主绑定，模型只能选择已授权的 user、person 或 project。召回结果为 `{status,items}`，条目带归属、含归属前缀的 ID 和正文。跨库优先正文完全相同，再比较整句包含和主题词命中。相关性相同时，按库内名次交错，首选归属打破同名次的平局。合并后最多交付 8 条。单库故障在组合查询中报告 partial，全部不可用报告 unavailable。
 
-长期库不会自动全文进入请求。主模型可在 execute 中按需召回并 output，结果通过既有租约回收；需要持续查看时可将 recall 放入 observe。整理工具可以整理已召回材料的展示，主线通过 save/remove 显式变更长期库。另行授权的[项目约定流程](core-and-storage.md#memory)只处理根用户的确定原句。支线需要某条记忆时，由主线将已召回材料显式分享。
+长期库不会自动全文进入请求。主模型可在 execute 中按需召回并 output，结果通过既有租约回收；需要持续查看时可将 recall 放入 observe。整理工具可以整理已召回材料的展示，主线通过 save/remove 显式变更长期库。另行授权的[本地自动记忆流程](core-and-storage.md#memory)只处理根用户的确定原句。支线需要某条记忆时，由主线将已召回材料显式分享。
 
 ## 持久 store 与共享
 

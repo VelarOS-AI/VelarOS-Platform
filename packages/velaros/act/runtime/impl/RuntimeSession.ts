@@ -102,7 +102,7 @@ import type {
   RuntimeNoteRetention,
 } from '../types/memory.js'
 import type { MemoryScopeApi } from '@velaros-ai/velaros/memory'
-import { projectStatement, projectTopics } from '../utils/memory-consolidation.js'
+import { memoryStatement, projectTopics, ruleTopics } from '../utils/memory-consolidation.js'
 import type { ContextMemoryPolicy } from '../types/memory.js'
 import type {
   ObservationHistoryResult,
@@ -570,7 +570,11 @@ export class RuntimeSession implements VelarosSession {
   private runController?: AbortController
   /** 本次运行收到的输入（提交与运行中的追加引导）；帧里不在其中的目标来自此前的运行。 */
   private explicitMemory = false
-  private conventionTopics: string[] = []
+  private conventionTopics: {
+    scope: 'user' | 'person' | 'project'
+    id: string
+    memory: MemoryScopeApi
+  }[] = []
   private readonly runInputs = new Set<string>()
   private readonly routingCache = {
     entries: new Map<string, CachedSelection<ToolAdvice>>(),
@@ -1550,19 +1554,49 @@ export class RuntimeSession implements VelarosSession {
     }
   }
 
+  /** 首次工作帧只探查与当前任务相关的本地键。专用工具、子会话、云端口不继承偏好。 */
+  private recallTopics(text: string) {
+    const targets: typeof this.conventionTopics = []
+    if (this.dependencies.tool || this.dependencies.audience === 'worker' || !text.trim())
+      return targets
+    const project = this.dependencies.projectMemory
+    if (project && (!project.automation || project.automation.kind === 'project')) {
+      const keys = [...ruleTopics(text, 'project'), ...projectTopics(text)]
+      for (const id of keys.slice(0, 8)) targets.push({ scope: 'project', memory: project, id })
+    }
+    for (const scope of ['user', 'person'] as const) {
+      const port = this.dependencies.memoryAccess?.scopes[scope]
+      if (!port || ('explicitRecall' in port && port.explicitRecall)) continue
+      const memory =
+        'readConvention' in port ? port : 'automatic' in port ? port.automatic : undefined
+      if (!memory || memory.automation?.kind !== scope) continue
+      for (const id of ruleTopics(text, scope)) targets.push({ scope, id, memory })
+    }
+    return targets
+  }
+
   private async readConventions(signal: AbortSignal) {
-    const memory = this.dependencies.projectMemory
-    if (!memory?.readConvention || !this.conventionTopics.length) return
     const entries = []
-    for (const id of this.conventionTopics) {
+    let projects = 0
+    for (const { scope, id, memory } of this.conventionTopics) {
+      if (scope === 'project' && projects === 3) continue
       try {
         const entry = await memory.readConvention(id, signal)
-        if (entry && entry.id === id && projectStatement(entry.content)?.id === id)
-          entries.push({ id: 'project:' + id, revision: entry.revision, text: entry.content })
-        if (entries.length === 2) break
+        if (!entry || entry.id !== id) continue
+        const original = memoryStatement(entry.content, scope)
+        if (!original || original.withdraw) continue
+        if (
+          original.topics
+            ? !original.topics.some((topic) => 'auto-rule-' + topic === id)
+            : original.id !== id
+        )
+          continue
+        entries.push({ id: scope + ':' + id, revision: entry.revision, text: entry.content })
+        if (scope === 'project') projects++
+        if (entries.length === 4) break
       } catch (error) {
         signal.throwIfAborted()
-        Log.tag('ActRuntime').debug('跳过不可读项目约定', error)
+        Log.tag('ActRuntime').debug('跳过不可读的本地约定', error)
       }
     }
     return entries.length ? entries : undefined
@@ -1874,7 +1908,7 @@ export class RuntimeSession implements VelarosSession {
       incremental:
         nativeTools && this.dependencies.model?.id.startsWith('openai-compatible-gateway/'),
       decisions: this.decisionFrame(),
-      projectConventions: await this.readConventions(signal),
+      recalledMemory: await this.readConventions(signal),
       observationHistory: history,
       observationScope,
       observationLease: dynamicState.observationLease,
@@ -1999,7 +2033,7 @@ export class RuntimeSession implements VelarosSession {
       JSON.stringify(executionTime).length +
       JSON.stringify(environment).length +
       JSON.stringify(inventory).length +
-      (stable.projectConventions ? JSON.stringify(stable.projectConventions).length : 0) +
+      (stable.recalledMemory ? JSON.stringify(stable.recalledMemory).length : 0) +
       (stable.plan ? JSON.stringify(stable.plan).length : 0) +
       (goal ? JSON.stringify(goal).length : 0) +
       (goalControl ? JSON.stringify(goalControl).length : 0) +
@@ -2012,8 +2046,7 @@ export class RuntimeSession implements VelarosSession {
       stable.observationHistoryHead?.scopeFingerprint !== stable.observationScope
     )
       delete frame.partitions.observation.snapshotId
-    if (stable.projectConventions)
-      frame.partitions.runtime.projectConventions = stable.projectConventions
+    if (stable.recalledMemory) frame.partitions.runtime.recalledMemory = stable.recalledMemory
     if (stable.decisions) frame.partitions.runtime.decisions = stable.decisions
     if (isFalse(this.config.observationPrograms))
       frame.partitions.observation.availability = {
@@ -2342,9 +2375,7 @@ export class RuntimeSession implements VelarosSession {
           ? this.routingInput
           : undefined
       this.explicitMemory = false
-      this.conventionTopics = this.dependencies.projectMemory
-        ? projectTopics(typeof input === 'string' ? input : (input.text ?? ''))
-        : []
+      this.conventionTopics = this.recallTopics(this.reviewInput ?? '')
       this.goalSeed = options.goal?.trim() || undefined
       let completed = false
       try {

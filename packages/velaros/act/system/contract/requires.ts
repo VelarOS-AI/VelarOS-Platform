@@ -79,6 +79,8 @@ export interface SessionMemoryAccess {
 
 /** 一份获授权的长期记忆。后台回执保持实际完成状态。 */
 export interface SessionMemoryPort {
+  /** 宿主可为本地用户或成员单独授权定向预取，云端适配器不提供。 */
+  readonly automatic?: MemoryScopeApi
   /** 多库会话中，检索词只有点名这个归属时才能发给此端口。 */
   readonly explicitRecall?: boolean
   /** 按主题查当前归属中的相关条目。 */
