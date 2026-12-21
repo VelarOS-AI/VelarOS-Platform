@@ -35,7 +35,7 @@ export function nativeProtocolRules(
   snapshots: boolean
 ): string {
   const config = protocolConfig(options)
-  const { allowed, defaultRetain } = config
+  const { allowed } = config
   const observationPrograms = allowed.includes('observe') && !isFalse(config.observationPrograms)
   const name = (kind: 'blobs' | 'observe' | 'execute' | 'done') => nativeToolName(kind, config)
   const hasProgram = allowed.includes('execute') || observationPrograms
@@ -63,8 +63,7 @@ export function nativeProtocolRules(
           JSON.stringify({
             code: '',
             options: { control: { kind: 'wait', executionId: '<executionId>' } },
-          }),
-          defaultRetain
+          })
         )
       : '',
     observationPrograms ? prompt(promptLanguage, 'protocol.native.observe', name('observe')) : '',

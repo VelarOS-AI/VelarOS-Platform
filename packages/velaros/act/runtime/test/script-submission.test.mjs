@@ -24,7 +24,7 @@ async function fixture(
   stream = async function* (request) {
     yield* done(request)
   },
-  { declareObservationSupport = false, runner } = {}
+  { declareObservationSupport = false, runner, defaultRetain = 'segment' } = {}
 ) {
   const root = await mkdtemp(join(tmpdir(), 'script-submit-'))
   const path = join(root, 'state.sqlite')
@@ -85,6 +85,7 @@ async function fixture(
     const delegate = createNodeCodeRunner(executionEnvironment)
     try {
       return await createRuntime({
+        protocol: { defaultRetain },
         storage,
         modules,
         model,
@@ -515,15 +516,19 @@ test('close drains a blocked recovery read and never starts its admitted model a
 })
 
 test('one model call publishes observer, executes once and sends fresh context with a leased result', async (t) => {
-  const f = await fixture(t, async function* (request, frames) {
-    if (frames.length === 1) {
-      yield turn(request, {
-        observe: { source: observe },
-        execute: { source: execute, retainTurns: 2 },
-      })
-      yield { type: 'finish', reason: 'stop' }
-    } else yield* done(request)
-  })
+  const f = await fixture(
+    t,
+    async function* (request, frames) {
+      if (frames.length === 1) {
+        yield turn(request, {
+          observe: { source: observe },
+          execute: { source: execute },
+        })
+        yield { type: 'finish', reason: 'stop' }
+      } else yield* done(request)
+    },
+    { defaultRetain: 2 }
+  )
   await f.submit()
   const support = f.observationSupport
   if (!support.available) {
@@ -601,15 +606,19 @@ test('either invalid candidate rejects the entire submission before publishing o
 })
 
 test('INV-11 implicit edits bind to the displayed observation and can accompany execution', async (t) => {
-  const f = await fixture(t, async function* (request, frames) {
-    if (frames.length === 1) {
-      yield turn(request, {
-        observe: { edits: [{ oldText: 'value:await read()', newText: 'current:await read()' }] },
-        execute: { source: execute, retainTurns: 1 },
-      })
-      yield { type: 'finish', reason: 'stop' }
-    } else yield* done(request)
-  })
+  const f = await fixture(
+    t,
+    async function* (request, frames) {
+      if (frames.length === 1) {
+        yield turn(request, {
+          observe: { edits: [{ oldText: 'value:await read()', newText: 'current:await read()' }] },
+          execute: { source: execute },
+        })
+        yield { type: 'finish', reason: 'stop' }
+      } else yield* done(request)
+    },
+    { defaultRetain: 1 }
+  )
   if (!f.observationSupport.available) {
     await assertUnavailableComposite(f)
     return

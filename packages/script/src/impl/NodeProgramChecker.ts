@@ -15,10 +15,12 @@ export interface NodeProgramCheckerApi extends CodeProgramCheckerApi {}
 class NodeProgramChecker implements NodeProgramCheckerApi {
   public check(input: {
     source: string
-    language?: 'node'
+    language?: 'node' | 'python'
     granted: readonly GrantedModule[]
     modules?: Readonly<Record<string, string>>
   }): CodeProgramCheckResult {
+    // Python 由已批准的解释器编译，不能用 TypeScript 解析或在审批前启动进程。
+    if (input.language === 'python') return { ok: true }
     const file = ts.createSourceFile(
       'program.js',
       input.source,
@@ -67,7 +69,7 @@ class NodeProgramChecker implements NodeProgramCheckerApi {
 
   public typecheck(input: {
     source: string
-    language?: 'node'
+    language?: 'node' | 'python'
     granted: readonly GrantedModule[]
   }): CodeProgramCheckResult {
     return this.check(input)

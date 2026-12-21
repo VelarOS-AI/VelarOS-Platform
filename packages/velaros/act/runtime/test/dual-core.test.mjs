@@ -477,7 +477,7 @@ test('A24: malformed model response fails before acceptance, script dispatch or 
   let calls = 0
   const model = driver(async function* (request) {
     calls++
-    yield turn(request, { execute: { source: 123 } })
+    yield turn(request, { execute: { source: 'throw Error()', modules: 123 } })
     yield { type: 'finish', reason: 'stop' }
   })
   const f = await fixture(t, { model, limits })

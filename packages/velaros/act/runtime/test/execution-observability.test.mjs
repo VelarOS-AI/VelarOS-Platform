@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { localContextStorage } from '@velaros-ai/context/node'
 import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 
+import { ExecutionQueue } from '../../../dist/act/runtime/impl/ExecutionQueue.js'
 import { ProgramContext } from '../../../dist/act/runtime/impl/ProgramContext.js'
 import { createNodeExecutionEnvironment } from '../../../dist/act/runtime/node.js'
 import { createLocalShellHost } from '../../../dist/execution/local.js'
@@ -953,7 +954,7 @@ for (const transport of ['text', 'tools'])
       JSON.stringify(f.frames.map((frame) => frame.jobs))
     )
     assert.equal(
-      (await f.programs.state()).jobs.length,
+      (await f.programs.state()).receipts.length,
       3,
       'one ordinary job plus exactly one read and one stop'
     )
@@ -1282,7 +1283,9 @@ for (const transport of ['tools', 'text']) {
         await f.session.steer('Stop the existing task now.')
         await running
         assert.equal(f.controller.signal.aborted, false, 'wait blocked the stop control')
-        const jobs = (await f.programs.state()).jobs
+        const state = await f.programs.state()
+        // 控制回执展示一次后回收正文，终态仍由工作树索引保留。
+        const jobs = state.receipts
         assert.equal(jobs.length, 3)
         assert.equal(jobs.find((job) => job.executionId === target).status, 'cancelled')
         assert(
@@ -1621,3 +1624,86 @@ for (const transport of ['tools', 'text']) {
     assert.equal(f.events.at(-1).status, 'completed')
   })
 }
+
+test('FIFO transfers one slot, skips cancelled work and isolates wait and stop', async () => {
+  const q = new ExecutionQueue({ maxBlocks: 4, concurrency: 1 })
+  const submit = (id, kind) => {
+    const ticket = q.register(id, kind && { kind, executionId: 'first' })
+    return q.acquire(id, ticket.signal)
+  }
+  await submit('first')
+  const second = submit('second')
+  const cancelled = submit('cancelled')
+  let started = false
+  const last = submit('last').then(() => (started = true))
+  await submit('wait', 'wait')
+  assert.throws(() => q.check([{ control: { kind: 'wait' } }]), { code: 'SCRIPT_QUEUE_LIMIT' })
+  q.check([{ control: { kind: 'stop' } }])
+  await submit('stop', 'stop')
+  q.controller('cancelled').abort()
+  await assert.rejects(cancelled, { name: 'AbortError' })
+  q.finish('cancelled')
+  q.release('first')
+  await second
+  assert.equal(started, false)
+  q.finish('first')
+  assert.equal(started, false)
+  q.finish('second')
+  await last
+  for (const id of ['last', 'stop', 'wait']) q.finish(id)
+  q.check([{ control: { kind: 'wait' } }])
+})
+
+for (const transport of ['tools', 'text']) {
+  test(
+    transport + ' coalesces one short background result without polling the model',
+    async (t) => {
+      const f = await fixture(t, transport, async (f) => {
+        if (f.requests.length === 1)
+          return [{ code: 'console.log(123 * 456)', options: { async: true } }]
+        assert.equal(f.frames.at(-1).jobs[0].status, 'succeeded')
+        assert.equal(f.frames.at(-1).jobs.length, 1)
+      })
+      await f.collect()
+      assert.equal(f.requests.length, 2)
+    }
+  )
+}
+
+test('Python execution keeps its language and output in the host trace', async (t) => {
+  const f = await fixture(t, 'tools', async (f) => {
+    if (f.requests.length === 1)
+      return [{ code: 'print(123*456)', options: { language: 'python' } }]
+  })
+  if (!f.session.executionRunner.python) return t.skip('Python 3 not installed')
+  await f.collect()
+  const trace = await f.session.trace(f.events.find((event) => event.type === 'turn').turnId)
+  assert.equal(trace.executions[0].language, 'python')
+  assert.match(trace.executions[0].processOutput, /56088/)
+})
+
+test('stopping the middle dependency settles immediately without releasing the final step early', async (t) => {
+  const f = await fixture(t, 'tools', async (f) => {
+    if (f.requests.length === 1)
+      return [{ code: held }, { code: 'throw Error("must not start")' }, { code: dependent }]
+  })
+  const running = f.collect()
+  try {
+    await waitFile(f.root, 'started')
+    const queued = (await f.programs.state()).jobs.filter((j) => j.status === 'queued')
+    assert.equal(queued.length, 2)
+    const signal = f.controller.signal
+    const input = { executionId: queued[0].executionId }
+    await f.session.executions.stop(input, 'host', signal)
+    await until(async () => (await f.session.executions.read(input, signal)).status === 'cancelled')
+    assert.equal(
+      (await f.session.executions.read({ executionId: queued[1].executionId }, signal)).status,
+      'queued'
+    )
+    assert.equal(f.requests.length, 1)
+  } finally {
+    await writeFile(join(f.root, 'release'), 'go')
+    await running
+  }
+  assert.equal(await readFile(join(f.root, 'second'), 'utf8'), 'yes')
+})

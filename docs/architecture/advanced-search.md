@@ -25,7 +25,7 @@ search 是 execute-only，由 Kernel 的 allowedModes 校验真实入口，别�
 
 搜索子任务通过 `velaros:evidence` 获取候选和原文，`velaros:system` 提供当前授权的运行工具，例如用 `materials` 读取本会话归档。工作树、模块发现和派发按同一会话授权过滤，跨会话的长期记忆仅在业务会话装配。证据读取返回 ID、原文引用和版本，由 EvidenceAccess 核验。
 
-搜索以 blobs/execute/done 维护和运行脚本，默认 retain:'task'。每次接受的响应和真实结果进入同一对象存储中的有序历史。交付用 `velaros:evidence` 的 `report`：入参类型就是报告合同，交付前先过 typecheck，引用没读过的证据 ID 当场拒绝，最后一轮收尾时它仍然可用：
+搜索以 blobs/execute/done 维护和运行脚本，由宿主指定 `defaultRetain: 'task'`。每次接受的响应和真实结果进入同一对象存储中的有序历史。交付用 `velaros:evidence` 的 `report`：入参类型就是报告合同，交付前先过 typecheck，引用没读过的证据 ID 当场拒绝，最后一轮收尾时它仍然可用：
 
 ```js
 import {report} from 'velaros:evidence';

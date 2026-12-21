@@ -373,7 +373,7 @@ export function capabilityHints(
 
 /** 按稳定清单和帧尾各自的预算收拢，宿主资源的变化不折叠稳定能力。 */
 export function boundedInventory(input: RuntimeInventory, maxChars: number): RuntimeInventory {
-  // 能力发现仍能访问完整授权目录。显式定制的固定入口不折叠，宿主实时分支另在帧尾展示。
+  // 能力发现仍能访问完整授权目录。执行控制与系统管理只按需显示，业务固定入口不折叠，宿主实时分支另在帧尾展示。
   const branches = input.branches ?? []
   const discover = input.capabilities.some(
     (item) =>
@@ -389,13 +389,12 @@ export function boundedInventory(input: RuntimeInventory, maxChars: number): Run
             member &&
             ['store', 'programs', 'environment', 'goal', 'executions'].includes(member)) ||
             (!member && ['velaros:devtools', 'velaros:cdp'].includes(module))) &&
-          !branches.some(
-            (branch) =>
-              !branch.live &&
-              branch.use?.module === module &&
-              branch.use.member === member &&
-              !['platform/store', 'platform/package-environment'].includes(branch.id)
-          )
+          ((module === SystemPackageSpecifier &&
+            ['environment', 'programs', 'store', 'executions'].includes(member ?? '')) ||
+            !branches.some(
+              (branch) =>
+                !branch.live && branch.use?.module === module && branch.use.member === member
+            ))
       )
     : []
   const searchable =

@@ -84,3 +84,7 @@ npm 目录由本次 Node 进程按程序入口查询，工作区版本覆盖后�
 `velaros:npm/<包名>` 只解析本次授权环境的安装根，版本固定在本次租约；裸包名仍遵循工作区 Node 解析。作用域包、别名、ESM/CJS 条件和公开子路径使用该安装的 exports，Node 子进程继承同一解析快照。未知包、路径越界与能力/组合包占用命名空间拒绝；工作区损坏不让裸导入偷换版本。执行目录同时保留入口实际身份和明确宿主导入对应的实际版本、清单与说明。后续租约更新只影响后续执行，回收后正常释放。
 
 验证：`test/subprocess.test.ts` 的 INV-46 原生进程、旧版 CJS、作用域别名、子路径、子进程、拒绝与换版验收；Runtime `test/host-instructions.test.mjs` 的首帧与执行目录身份验收。
+
+## 受管 Python 子进程
+
+Python 3 与 Node 共用受管进程生命周期。禁用解释器、观察模式和 JS 模块不得通过 Python 执行。见 packages/velaros/act/runtime/test/node-runtime.test.mjs。

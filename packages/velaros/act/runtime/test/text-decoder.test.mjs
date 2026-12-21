@@ -77,7 +77,7 @@ test('INV-86 stalled protocol-exterior whitespace is bounded across chunks witho
   )
 })
 const raw = 'const message = `Hello, ${name}`;\n```js\n"quote" \\ backslash\n```\n'
-const text = `Before\n\`\`\`js\nexecute()\n\`\`\`\n${block('blobs("payload")', raw)}${block('observe', source)}${block('execute({async:true, retain:1, input:{x:[1,true,null]}})', source)}After\n${marker} done()\nFinished.`
+const text = `Before\n\`\`\`js\nexecute()\n\`\`\`\n${block('blobs("payload")', raw)}${block('observe', source)}${block('execute({async:true, input:{x:[1,true,null]}})', source)}After\n${marker} done()\nFinished.`
 
 test('post-program commentary stays in the raw response while progress and explicit final answers remain public', () => {
   for (const tag of ['@@s12345678', '@@s02d79a2765954e4aa16f1931a268b184']) {
@@ -241,7 +241,7 @@ test('INV-66 closing marker permits trailing spaces across stream splits without
   )
 })
 
-test('configuration, reference edits, full bundles and immutable host parameters use one decoder', () => {
+test('reference edits and immutable host inputs work while the old full bundle is rejected', () => {
   const inputs = { target: { path: 'original' } }
   const d = chineseDecoder(marker, { names: { execute: 'run', done: 'finish' } }, inputs)
   inputs.target.path = 'changed'
@@ -258,11 +258,9 @@ test('configuration, reference edits, full bundles and immutable host parameters
     input: { a: 1 },
     blobs: { inline: 'text' },
   }
-  assert.deepEqual(
-    decode(block('execute({format:"program"})', JSON.stringify(program))).submission.executions[0]
-      .program,
-    { ...program, retainTurns: 'segment' }
-  )
+  assert.throws(() => decode(block('execute({format:"program"})', JSON.stringify(program))), {
+    code: 'SCRIPT_PROTOCOL',
+  })
 })
 
 test('history headers survive incremental text without creating or replacing a source program', () => {
@@ -444,11 +442,13 @@ test('normal work instructions begin with an allowed control and honor custom na
   assert.doesNotMatch(chineseDecoder(marker, { allowed: ['done'] }).instructions, /继续工作时/)
 })
 
-test('text executions default to segment retention while explicit and host durations take precedence', () => {
+test('host controls retention and model overrides are rejected', () => {
   const program = (header, options) =>
     decode(block(header, source), options).submission.executions[0].program
   assert.equal(program('execute').retainTurns, 'segment')
-  assert.equal(program('execute({retain:1})').retainTurns, 1)
+  assert.throws(() => program('execute({retain:1})'), { code: 'SCRIPT_PROTOCOL' })
   assert.equal(program('execute', { defaultRetain: 4 }).retainTurns, 4)
-  assert.equal(program('execute({retain:1})', { defaultRetain: 4 }).retainTurns, 1)
+  assert.throws(() => program('execute({retain:1})', { defaultRetain: 4 }), {
+    code: 'SCRIPT_PROTOCOL',
+  })
 })

@@ -32,7 +32,10 @@ for (const [name, events] of [
       { type: 'error', code: 'provider', message: 'lost stream' },
     ],
   ],
-  ['wrong program schema', (request) => [turn(request, { execute: { source: 123 } }), finish]],
+  [
+    'wrong program schema',
+    (request) => [turn(request, { execute: { source: 'invalid', modules: 123 } }), finish],
+  ],
   [
     'unclosed later block',
     (request) => [

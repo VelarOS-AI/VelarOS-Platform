@@ -25,7 +25,9 @@
 
 声明名称、参数、载荷格式、数量限制和使用说明来自同一份宿主注册表。外层函数形式只用于解析控制声明，参数限定为可校验的字面量；不执行头部表达式。普通 Markdown 的语言标签不参与调度；控制头遇到未知名称或参数返回协议错误。能力被撤销时，执行前仍需重新检查权限。
 
-`execute()` 默认按批次依赖顺序执行，等待有效事件或执行完成。`async:true` 立即后台，`async:false` 优先等待完整结果。新输入、并行程序收束或子任务进展也可提前返回，原程序继续运行。只有等待工作时交付进度正文，由 Runtime 挂起；需要指定目标的结果时用空段 `control:{kind:"wait",executionId}`，不传 `waitMs` 等到终态，显式窗口 1..60000 毫秒。`execute({ async: true, retain: 2 })` 同时设置结果曝光次数。`retain` 接受 1–32 或 `'task'`；主任务默认 2，搜索默认 task。宿主协议配置通过 allowed 限定入口、defaultRetain 设置默认租期。小参数使用 options.input，宿主参数使用 options.inputRef，二者互斥。程序载荷默认直接是 JavaScript，原样交给现有检查与执行器。
+`execute()` 默认按批次依赖顺序执行，等待有效事件或执行完成。`async:true` 进入后台队列。没有并行工作和计划的单个短程序可在 1300 毫秒内合并回执，`async:false` 优先等待完整结果。新输入、并行程序收束或子任务进展也可提前返回，原程序继续运行。只有等待工作时交付进度正文，由 Runtime 挂起；需要指定目标的结果时用空段 `control:{kind:"wait",executionId}`，不传 `waitMs` 等到终态，显式窗口 1..60000 毫秒。模型直接提交源码，不再提交 format 或 retain。宿主通过 allowed 限定入口，defaultRetain 取 1–32、segment 或 task。普通结果默认随历史封段退役，搜索结果保留至任务结束，执行控制回执仅在成功交付后消耗一轮。
+
+小参数使用 input，宿主参数使用 inputRef，二者互斥。默认语言是 JavaScript。宿主允许 Python 3 时使用 `execute({language:"python"})`，在正文中直接写 Python，参数和原文分别从 velaros_input 和 velaros_blobs 读取。只读观察仅支持 Node。
 
 执行输出通过 `read` 或 `wait` 分页。两种模型传输的说明都取执行观测的分页常量，告知模型 `limit` 默认读取 8000 个 UTF-16 字符，单次最多读取 16000 个。
 

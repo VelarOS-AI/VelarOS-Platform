@@ -1565,18 +1565,18 @@ test('cancelling a native batch during its first process prevents later calls', 
   const runtime = await createRuntime({
     node: {
       ...f.node,
-      execute: (request, output, signal) =>
-        f.node.execute(
+      execute: (request, output, signal) => {
+        // 取消后 execa 可能在 stderr 再印一次命令行，按宿主实际启动次数验收。
+        started++
+        return f.node.execute(
           request,
-          (chunk) => {
-            output(chunk)
-            if (chunk.includes('first-started')) {
-              started++
-              controller.abort()
-            }
+          (chunk, stream) => {
+            output(chunk, stream)
+            if (stream !== 'stderr' && chunk.includes('first-started')) controller.abort()
           },
           signal
-        ),
+        )
+      },
     },
 
     context: { maintenance: false },
@@ -3475,4 +3475,79 @@ test('a revoked later language grant prevents activation of an earlier valid own
   } finally {
     await f.close()
   }
+})
+
+test('Python uses the approved workspace and preserves language, data, receipts and deadlines on replay', async (t) => {
+  const seen = []
+  const f = await fixture(t, {
+    authorize: async (request) =>
+      seen.push([request.language, request.source, Object.keys(request.environment)]),
+  })
+  if (!f.node.python) return t.skip('Python 3 not installed')
+  const runtime = await createRuntime({
+    node: f.node,
+    storage: localContextStorage({ path: join(f.root, 'python.sqlite') }),
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('python')
+  await session.context.append({ kind: 'user', body: 'Verify Python and Node.' })
+  const source = `from pathlib import Path
+import json
+Path("report.json").write_text(json.dumps([sum(velaros_input),velaros_blobs["raw"]]), encoding="utf-8")
+print("总和",sum(velaros_input))`
+  const raw = "原文 ' $() \\ \n 🦊"
+  const first = await session.execute({ language: 'python', source, input: [1, 2], blobs: { raw } })
+  assert.equal(first.result.process?.exitCode, 0, JSON.stringify(first.result))
+  assert.match(first.result.process.stdout, /总和 3/)
+  assert.deepEqual(seen, [['python', source, []]])
+  const next = await session.execute({ sourceRef: first.sourceRef, input: [5, 6] })
+  assert.match(next.result.process.stdout, /总和 11/)
+  assert.deepEqual(JSON.parse(await readFile(join(f.cwd, 'report.json'), 'utf8')), [11, raw])
+  const bad = await session.execute({ language: 'python', source: 'if True print(42)' })
+  assert.match(bad.result.process.stderr, /SyntaxError/)
+  assert.ok(bad.result.failed)
+  const timed = await session.execute({
+    language: 'python',
+    source: 'import time; print("started"); time.sleep(30)',
+    timeoutMs: 1200,
+  })
+  assert.equal(timed.result.failed.code, 'TIMEOUT')
+  assert.match(timed.result.process.stdout, /started/)
+  await assert.rejects(session.observe({ sourceRef: first.sourceRef }), { code: 'VALIDATION' })
+  await assert.rejects(
+    session.execute({ language: 'python', source: 'print(1)', modules: { a: 'bad' } })
+  )
+  const js = await session.execute({ source: 'console.log(42)' })
+  assert.match(js.result.process.stdout, /42/)
+})
+
+test('Python cancellation stops the process, rejects unapproved code and never falls back to JS', async (t) => {
+  const disabled = await fixture(t, { pythonExecutable: false })
+  const program = { ...request("import time; print('ready'); time.sleep(30)"), language: 'python' }
+  const rejected = await createNodeCodeRunner(disabled.node).run(program, noCalls, () => {})
+  assert.equal(rejected.error.code, 'UNAVAILABLE')
+  const f = await fixture(t)
+  if (!f.node.python) return t.skip('Python 3 not installed')
+  const controller = new AbortController()
+  const result = await createNodeCodeRunner(f.node).run(
+    program,
+    noCalls,
+    (text) => {
+      if (text.includes('ready')) controller.abort()
+    },
+    controller.signal
+  )
+  assert.equal(result.ok, false)
+  assert.equal(result.process.cleanupIncomplete, false)
+  assert.match(result.process.stdout, /ready/)
+  const denied = await fixture(t, {
+    authorize: async () => {
+      throw new Error('denied')
+    },
+  })
+  const blocked = await createNodeCodeRunner(denied.node).run(program, noCalls, () =>
+    assert.fail('unexpected output')
+  )
+  assert.match(blocked.error.message, /denied/)
+  assert.equal(blocked.process, undefined)
 })

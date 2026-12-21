@@ -111,6 +111,7 @@ export function protocolConfig(options: ScriptProtocolOptions = {}) {
           'names',
           'markerPrefix',
           'presentation',
+          'python',
           'observationPrograms',
           'observationUnavailableReason',
           ...Object.keys(ScriptProtocolLimits),
@@ -180,7 +181,10 @@ export function protocolConfig(options: ScriptProtocolOptions = {}) {
     observation.observationPrograms = options.observationPrograms
   if (!isUndefined(options.observationUnavailableReason))
     observation.observationUnavailableReason = options.observationUnavailableReason
+  if (!isUndefined(options.python) && !isBoolean(options.python))
+    throw protocolFailure('python 必须是布尔值')
   const configured = {
+    ...(options.python ? { python: true } : {}),
     transport: options.transport ?? DefaultScriptProtocolTransport,
     names,
     markerPrefix,

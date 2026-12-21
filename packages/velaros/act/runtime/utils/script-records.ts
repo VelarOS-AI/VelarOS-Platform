@@ -66,13 +66,11 @@ export function compileScriptRecords(
     const {
       lease,
       async: background,
-      retain,
       timeoutMs,
       control,
       inputRef,
       clear,
       history,
-      format,
       plan: steps,
       ...fields
     } = options as Record<string, unknown>
@@ -156,12 +154,12 @@ export function compileScriptRecords(
     if (
       (record.kind === 'observe' &&
         (Object.hasOwn(options, 'async') ||
-          Object.hasOwn(options, 'retain') ||
+          Object.hasOwn(options, 'language') ||
           Object.hasOwn(options, 'timeoutMs'))) ||
       (!isUndefined(background) && !isBoolean(background))
     )
       throw protocolFailure(
-        '调度选项无效：async 必须是布尔值；observe 不接受 async、retain 或 timeoutMs，请去掉这些执行专用字段',
+        '调度选项无效：async 必须是布尔值；observe 不接受 async、language 或 timeoutMs，请去掉这些执行专用字段',
         record.line
       )
     if (!isUndefined(history)) {
@@ -190,7 +188,6 @@ export function compileScriptRecords(
         isTrue(background) ||
         record.body.trim() ||
         !isEmpty(Object.keys(fields)) ||
-        !isUndefined(format) ||
         !isUndefined(inputRef) ||
         !isUndefined(clear) ||
         !isEmpty(Object.keys(blobs))
@@ -220,7 +217,7 @@ export function compileScriptRecords(
       const candidate = {
         execute: {
           source,
-          retainTurns: retain ?? config.defaultRetain,
+          retainTurns: 1,
           ...(isUndefined(timeoutMs) ? {} : { timeoutMs }),
         },
       }
@@ -263,33 +260,15 @@ export function compileScriptRecords(
         throw protocolFailure('宿主参数引用无效或与 input 冲突', record.line)
       fields.input = inputs[inputRef.slice(5)]
     }
-    let program: Record<string, unknown>
-    if (format === 'program') {
-      if (!isEmpty(Object.keys(fields)))
-        throw protocolFailure('完整程序载荷与外层程序字段互斥', record.line)
-      try {
-        program = JSON.parse(record.body)
-      } catch {
-        throw protocolFailure('完整程序载荷必须是 JSON 对象', record.line)
-      }
-      if (!isPlainObject(program)) throw protocolFailure('完整程序载荷必须是对象', record.line)
-      if (Object.hasOwn(program, 'history'))
-        throw protocolFailure('history 必须使用独立选项与空源码，不能放入完整程序载荷', record.line)
-      if (Object.hasOwn(program, 'timeoutMs'))
-        throw protocolFailure('timeoutMs 属于本次执行选项，不能放入源码载荷', record.line)
-    } else {
-      if (!isUndefined(format)) throw protocolFailure('程序载荷格式无效', record.line)
-      if ('source' in fields || 'retainTurns' in fields)
-        throw protocolFailure(
-          '程序选项不接受 source 或 retainTurns，结果保留使用 retain',
-          record.line
-        )
-      const reference = 'sourceRef' in fields || 'edits' in fields || 'snapshot' in fields
-      if (reference && !isEmpty(record.body))
-        throw protocolFailure('引用或编辑模式必须使用空源码', record.line)
-      program = { ...fields }
-      if (!reference) program.source = record.body
-    }
+    if ('source' in fields || 'retainTurns' in fields || 'retain' in fields || 'format' in fields)
+      throw protocolFailure('源码只通过 code 或正文提交，保留策略由宿主管理', record.line)
+    const reference = 'sourceRef' in fields || 'edits' in fields || 'snapshot' in fields
+    if (reference && !isEmpty(record.body))
+      throw protocolFailure('引用或编辑模式必须使用空源码', record.line)
+    if (!isUndefined(fields.language) && !config.python)
+      throw protocolFailure('当前宿主只有默认语言，不能指定 language', record.line)
+    const program: Record<string, unknown> = { ...fields }
+    if (!reference) program.source = record.body
     if (!isEmpty(Object.keys(blobs))) {
       if (
         program.blobs &&
@@ -303,7 +282,7 @@ export function compileScriptRecords(
     }
     let parsed: ScriptSubmission
     if (record.kind === 'execute') {
-      program.retainTurns = retain ?? program.retainTurns ?? config.defaultRetain
+      program.retainTurns = config.defaultRetain
       if (!isUndefined(timeoutMs)) program.timeoutMs = timeoutMs
     }
     try {

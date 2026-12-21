@@ -113,6 +113,7 @@ export const GovernedModules = [
         'CapabilityModules.ts',
         'ProgramContext.ts',
         'ExecutionProgress.ts',
+        'ExecutionQueue.ts',
         'ActEventProjector.ts',
         'BudgetedModelDriver.ts',
         'ModelToolRuntime.ts',

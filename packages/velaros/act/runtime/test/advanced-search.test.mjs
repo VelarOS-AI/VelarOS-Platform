@@ -1933,53 +1933,57 @@ test('cancelling during durable search reservation waits for undispatched budget
 })
 
 test('INV-33 search keeps runtime evidence after execution output expires and finalizes from real IDs', async (t) => {
-  const f = await fixture(t, async function* (request, f) {
-    if (f.calls === 1) {
+  const f = await fixture(
+    t,
+    async function* (request, f) {
+      if (f.calls === 1) {
+        yield {
+          type: 'text',
+          text: block(
+            request,
+            'execute()',
+            `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(target)}}));`
+          ),
+        }
+        yield finish
+        return
+      }
+      if (f.calls === 2) {
+        yield {
+          type: 'text',
+          text: block(
+            request,
+            'execute()',
+            "import {output} from 'velaros';output('continue after one exposure');"
+          ),
+        }
+        yield finish
+        return
+      }
+      const material = JSON.parse(request.materials[0].text).partitions.runtime.modelTool
+      assert.equal(material.origin, 'search-evidence')
+      assert.equal(material.total, 1)
+      assert.equal(material.omitted, 0)
+      assert.equal(material.items[0].excerpt, 'logout v1')
+      assert.equal(material.items[0].stamp.revision, '1')
+      assert.equal(material.items[0].excerptTruncated, false)
+      // 结果租约已经退出帧尾展示（冻结的历史正文保留到容量不足时退卡）；可引用的证据来自 Runtime 事实目录
+      assert(
+        !JSON.parse(request.materials[0].text).partitions.recent.results.some((item) =>
+          JSON.stringify(item).includes('logout v1')
+        ),
+        '结果租约已经退出帧尾展示'
+      )
+      // 此前的帧留在对话里，未变化的事实目录不在本帧增量里重发
+      assert(modelText(request).includes(material.items[0].id), '原始模型请求包含同一事实目录')
       yield {
         type: 'text',
-        text: block(
-          request,
-          'execute({retain:1})',
-          `import {read} from 'velaros:evidence';import {output} from 'velaros';output(await read({target:${JSON.stringify(target)}}));`
-        ),
+        text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'logout located after output expiry', evidenceIds: [material.items[0].id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
       }
       yield finish
-      return
-    }
-    if (f.calls === 2) {
-      yield {
-        type: 'text',
-        text: block(
-          request,
-          'execute()',
-          "import {output} from 'velaros';output('continue after one exposure');"
-        ),
-      }
-      yield finish
-      return
-    }
-    const material = JSON.parse(request.materials[0].text).partitions.runtime.modelTool
-    assert.equal(material.origin, 'search-evidence')
-    assert.equal(material.total, 1)
-    assert.equal(material.omitted, 0)
-    assert.equal(material.items[0].excerpt, 'logout v1')
-    assert.equal(material.items[0].stamp.revision, '1')
-    assert.equal(material.items[0].excerptTruncated, false)
-    // 结果租约已经退出帧尾展示（冻结的历史正文保留到容量不足时退卡）；可引用的证据来自 Runtime 事实目录
-    assert(
-      !JSON.parse(request.materials[0].text).partitions.recent.results.some((item) =>
-        JSON.stringify(item).includes('logout v1')
-      ),
-      '结果租约已经退出帧尾展示'
-    )
-    // 此前的帧留在对话里，未变化的事实目录不在本帧增量里重发
-    assert(modelText(request).includes(material.items[0].id), '原始模型请求包含同一事实目录')
-    yield {
-      type: 'text',
-      text: `${block(request, 'execute()', `import {output} from 'velaros';import {report} from 'velaros:evidence';await report(${JSON.stringify({ findings: [{ text: 'logout located after output expiry', evidenceIds: [material.items[0].id] }], gaps: [], nextSteps: [] })});`)}${marker(request)} done`,
-    }
-    yield finish
-  })
+    },
+    { protocol: { defaultRetain: 1 } }
+  )
   const result = await search(f)
   assert.equal(result.status, 'completed', JSON.stringify(result))
   assert.equal(f.reads, 1)

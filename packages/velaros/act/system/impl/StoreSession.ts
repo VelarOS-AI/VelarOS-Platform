@@ -449,7 +449,6 @@ export class StoreSession implements StoreSessionApi {
       )
         messages.push({ store: entry.id, ...delivery, events: [] })
     }
-    const page = await this.list({ limit: StoreProjectionLimits.directory })
     const active = await this.active(entries)
     const items: Array<StoreFrame['active']['items'][number]> = []
     let chars = 2
@@ -459,6 +458,7 @@ export class StoreSession implements StoreSessionApi {
         name: entry.name,
         description: entry.description.slice(0, StoreProjectionLimits.descriptionChars),
         descriptionTruncated: entry.description.length > StoreProjectionLimits.descriptionChars,
+        ...(this.grants.has(entry.id) ? { access: entry.access } : {}),
       }
       const size = JSON.stringify(item).length + (!isEmpty(items) ? 1 : 0)
       if (chars + size > activeChars) continue
@@ -466,7 +466,6 @@ export class StoreSession implements StoreSessionApi {
       chars += size
     }
     return {
-      ...page,
       changes,
       messages,
       active: {

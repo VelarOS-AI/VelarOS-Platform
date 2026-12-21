@@ -6,6 +6,17 @@ import { ObservationLimits } from '../contract/constants.js'
 import type { ObservationHistoryRequest } from '../types/observation.js'
 import type { ProgramLeaseState, SnapshotObservationCapture } from '../types/runtime.js'
 
+/** 租期由已接纳帧推进，最后一次失败与实际交付的暂停告知分开计算。 */
+export function observationExpired(state: ProgramLeaseState): boolean {
+  return (
+    !!state.observationLease &&
+    (state.completedTurns >= state.observationLease.expiresAfter ||
+      (state.observationCollection?.status === 'paused' &&
+        state.health?.status === 'paused' &&
+        state.previousObservation === state.health.lastResult))
+  )
+}
+
 /** 释放当前采集与展示基线，保留另行授权的历史目录和待交付回执。 */
 export function retireObservation(state: ProgramLeaseState): ProgramLeaseState {
   return {

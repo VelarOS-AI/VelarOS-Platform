@@ -311,6 +311,8 @@ export interface NodeExecutionEnvironmentOptions {
   readonly host: ShellHostPort
   /** 真实 Node 可执行文件；Electron 宿主提供随产品分发的独立 Node 路径。 */
   readonly executable?: string
+  /** 绝对路径（可指向虚拟环境），false 禁用。省略时只查宿主 PATH。 */
+  readonly pythonExecutable?: string | false
   /** 本次原生进程的宿主环境覆盖。 */
   readonly environment?: Readonly<Record<string, string | undefined>>
   /** 在启动前审批本次源码，拒绝时不派发。 */

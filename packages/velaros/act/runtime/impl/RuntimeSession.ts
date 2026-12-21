@@ -178,6 +178,7 @@ import { workflowSteps } from '../utils/workflow-steps.js'
 import type { ContextMemoryApi } from './ContextMemory.js'
 import type { AutomaticContextApi } from './AutomaticContext.js'
 import { ContextMemory } from './ContextMemory.js'
+import { ExecutionQueue, type ExecutionQueueApi } from './ExecutionQueue.js'
 import { ExecutionProgress, type ExecutionProgressApi } from './ExecutionProgress.js'
 import { NativeTurnDecoder } from './NativeTurnDecoder.js'
 import type { ProgramContextApi } from './ProgramContext.js'
@@ -527,9 +528,7 @@ export class RuntimeSession implements VelarosSession {
 
   public readonly executions: ExecutionsPort
   private readonly executionProgress: ExecutionProgressApi
-  private controlSlots = 0
-  private readonly waitJobs = new Set<string>()
-  private readonly jobControllers = new Map<string, AbortController>()
+  private readonly executionQueue: ExecutionQueueApi
   private readonly progressWaiters = new Set<() => void>()
   public readonly context: ContextRuntime
   public readonly view: ContextViewApi
@@ -540,8 +539,6 @@ export class RuntimeSession implements VelarosSession {
   private readonly jobs = new Map<string, Promise<unknown>>()
   private readonly batchControllers = new Set<AbortController>()
   private readonly hostOperations = new Set<Promise<unknown>>()
-  private readonly waiters = new Set<() => void>()
-  private slots = 0
   private backgroundFailure: unknown
   private readonly config
   private closed = false
@@ -601,6 +598,7 @@ export class RuntimeSession implements VelarosSession {
   private pendingObservationProbe?: Promise<ObservationProbe>
   private pendingObservationScope?: Promise<Optional<string>>
   private acceptedDecision?: ScriptDecisionBasis
+  private acceptedGoalRevision?: number
   private acceptedWork?: ReturnType<typeof historyWork>
   private readonly executionRunner: CodeRunnerApi
   private readonly promptLanguage: 'en' | 'zh'
@@ -636,6 +634,7 @@ export class RuntimeSession implements VelarosSession {
               (!observationSupport
                 ? prompt(this.promptLanguage, 'protocol.program.readonly-unsupported')
                 : undefined),
+            python: this.executionRunner.python === true,
             presentation: 'node',
           }
         : observationSupport
@@ -646,6 +645,7 @@ export class RuntimeSession implements VelarosSession {
             }
           : dependencies.protocol
     )
+    this.executionQueue = new ExecutionQueue(this.config)
     this.context = createContextRuntime({ sessionId: id, storage: dependencies.storage })
     this.view = createContextView({
       sessionId: id,
@@ -708,7 +708,7 @@ export class RuntimeSession implements VelarosSession {
         if (input.executionId === caller)
           throw new AppError('VALIDATION', '程序不能停止当前调用自身')
         await this.readExecution(input, signal)
-        const controller = this.jobControllers.get(input.executionId)
+        const controller = this.executionQueue.controller(input.executionId)
         if (controller && !controller.signal.aborted) {
           await this.programs.requestStop(input.executionId)
           controller.abort(new AppError('CANCELLED', '执行已按请求停止'))
@@ -786,7 +786,10 @@ export class RuntimeSession implements VelarosSession {
         condition: `environment=${this.executionRunner.environment}; modules=${modules.join(',')}`,
         text: `${
           this.executionRunner.environment === 'node'
-            ? nodeRuntimeInstructions(this.promptLanguage)
+            ? nodeRuntimeInstructions(
+                this.promptLanguage,
+                execute && this.executionRunner.python === true
+              )
             : runtimeInstructions({
                 modules,
                 promptLanguage: this.promptLanguage,
@@ -1106,9 +1109,17 @@ export class RuntimeSession implements VelarosSession {
                     : prompt(this.promptLanguage, 'frame.goal.blocked-text'),
                 recovery: 'repair',
               }
-            const frameBasis = JSON.parse(
+            const delivered = JSON.parse(
               request.materials.findLast((item) => item.origin === 'runtime-view')!.text
-            ).partitions.runtime.decision as ScriptDecisionBasis
+            ).partitions.runtime
+            // 完成依据只能核销模型看到的那一版目标。之后的并发变化由完成事务再次核对。
+            if (active && delivered.goal?.revision !== active.revision)
+              return {
+                completed: false,
+                reason: 'GOAL_CHANGED: 目标已变化，请按新目标决定是否收尾',
+                recovery: 'refresh',
+              }
+            const frameBasis = delivered.decision as ScriptDecisionBasis
             const basis =
               this.acceptedDecision?.frameId === frameBasis.frameId
                 ? this.acceptedDecision
@@ -2506,7 +2517,7 @@ export class RuntimeSession implements VelarosSession {
             (d) => (d.code >= 1000 && d.code < 2000) || (d.code >= 8000 && d.code < 8100)
           )
         preflight = { syntaxError, retryOf }
-        if (check.ok && !check.wroteTypeScript) {
+        if (candidate.language !== 'python' && check.ok && !check.wroteTypeScript) {
           const issue = checkModelProgram(candidate)
           if (issue) check = { ok: false, diagnostics: [issue] }
         } else if (!check.ok && syntaxError && !check.omitted && 'source' in program) {
@@ -3263,6 +3274,7 @@ export class RuntimeSession implements VelarosSession {
       this.dependencies.tool?.acknowledge?.(frame.partitions.runtime.modelTool)
       this.expectedObservation = toNullable(frame.partitions.observation.sourceRef)
       if (frame.frameId && request.mode !== 'maintenance') {
+        this.acceptedGoalRevision = frame.partitions.runtime.goal?.revision
         await this.programs.consume(frame.frameId, signal)
         this.conventionTopics = []
         for (const item of frame.partitions.runtime.decisions ?? []) {
@@ -3357,7 +3369,7 @@ export class RuntimeSession implements VelarosSession {
     )
     if (!job) throw new AppError('NOT_FOUND', '当前任务没有这个执行')
     const status =
-      ['queued', 'running'].includes(job.status) && !this.jobControllers.has(job.executionId)
+      ['queued', 'running'].includes(job.status) && !this.executionQueue.controller(job.executionId)
         ? 'unknown'
         : job.status
     const output = this.executionProgress.current(job.executionId) ??
@@ -3404,6 +3416,7 @@ export class RuntimeSession implements VelarosSession {
       try {
         await Promise.race([settled, timers.sleep(waitMs, { signal })])
       } finally {
+        timers.dispose()
       }
     }
     signal.throwIfAborted()
@@ -3439,36 +3452,6 @@ export class RuntimeSession implements VelarosSession {
       ...this.jobs.values(),
       ...[...this.active.values()].map((item) => item.pending),
     ])
-  }
-
-  private async acquireSlot(signal: AbortSignal, control?: NativeExecutionControl): Promise<void> {
-    // waitJobs 在接纳时限制为一个，等待不占用普通执行或检查/停止槽。
-    if (control?.kind === 'wait') {
-      signal.throwIfAborted()
-      return
-    }
-    while (control ? this.controlSlots >= 1 : this.slots >= this.config.concurrency) {
-      signal.throwIfAborted()
-      let wake = (): void => {}
-      await new Promise<void>((resolve, reject) => {
-        wake = () => {
-          this.waiters.delete(wake)
-          signal.removeEventListener('abort', cancel)
-          resolve()
-        }
-        const cancel = (): void => {
-          this.waiters.delete(wake)
-          signal.removeEventListener('abort', cancel)
-          reject(signal.reason ?? new AppError('CANCELLED', '任务已取消'))
-        }
-        this.waiters.add(wake)
-        signal.addEventListener('abort', cancel, { once: true })
-        if (signal.aborted) cancel()
-      })
-    }
-    signal.throwIfAborted()
-    if (control) this.controlSlots++
-    else this.slots++
   }
 
   private async invokeBatch(
@@ -3579,15 +3562,7 @@ export class RuntimeSession implements VelarosSession {
         },
         signal
       )
-      const waits = input.executions.filter((item) => item.control?.kind === 'wait').length
-      if (this.waitJobs.size + waits > 1)
-        throw new AppError('SCRIPT_QUEUE_LIMIT', '当前已有执行等待，请等待其结果或控制原执行')
-      if (
-        this.jobs.size - this.waitJobs.size + input.executions.length - waits >
-        this.config.maxBlocks +
-          (input.executions.length === 1 && input.executions[0].control ? 1 : 0)
-      )
-        throw new AppError('SCRIPT_QUEUE_LIMIT', '后台队列已达到本会话上限，先等待已有任务')
+      this.executionQueue.check(input.executions)
       const task = await this.view.inspect()
       if (!isUndefined(input.plan) && (this.dependencies.tool || !task?.id || !task.lease))
         throw new AppError('PERMISSION', '只有当前主任务或业务子任务能维护计划')
@@ -3664,7 +3639,11 @@ export class RuntimeSession implements VelarosSession {
         !isEmpty(rejected),
         signal,
         !isUndefined(input.plan)
-          ? { leaseId: task!.lease!.id, plan: { taskId: task!.id!, steps: input.plan } }
+          ? {
+              goalRevision: this.acceptedGoalRevision,
+              leaseId: task!.lease!.id,
+              plan: { taskId: task!.id!, steps: input.plan },
+            }
           : undefined,
         true,
         input.observationTurns
@@ -3697,27 +3676,26 @@ export class RuntimeSession implements VelarosSession {
         const executionId = item.receipt.executionId!
         const sourceRef = item.receipt.sourceRef!
         const job = { executionId, sourceRef, batchId: control.id }
-        const jobController = new AbortController()
-        const jobSignal = AbortSignal.any([controller.signal, jobController.signal])
         const executionControl = input.executions[index].control
-        const isWait = executionControl?.kind === 'wait'
-        if (isWait) this.waitJobs.add(executionId)
-        this.jobControllers.set(executionId, jobController)
+        const jobController = this.executionQueue.register(executionId, executionControl)
+        const jobSignal = AbortSignal.any([controller.signal, jobController.signal])
         this.executionProgress.begin(executionId)
+        const gate = predecessor
         const run = async (): Promise<void> => {
-          let acquired = false
           const controlTimers = input.executions[index].control
             ? new TimerScope({ name: 'RuntimeSession.executionControl' })
             : undefined
           try {
+            // 排队中可单独停止，不必等前序退出。
+            await waitWithSignal(gate, jobSignal)
             // 同批前序程序的运行时间不消耗后续控制程序的预算。
             const controlTimeout = input.executions[index].program.timeoutMs
             if (!isUndefined(controlTimeout))
               controlTimers?.after(controlTimeout, () =>
                 jobController.abort(createTimeoutError('执行控制超时'))
               )
-            await this.acquireSlot(jobSignal, input.executions[index].control)
-            acquired = true
+            await this.executionQueue.acquire(executionId, jobSignal)
+            jobSignal.throwIfAborted()
             if (handedOff) {
               jobController.abort(new AppError('CANCELLED', '同批前序已交接，本程序未启动'))
               jobSignal.throwIfAborted()
@@ -3761,12 +3739,13 @@ export class RuntimeSession implements VelarosSession {
           } catch (error) {
             Log.tag('ActRuntime').debug('RuntimeSession 已进入异常处理或降级分支')
             failed = true
-            const cancelled = jobSignal.aborted
+            const timedOut = jobSignal.aborted && jobSignal.reason?.name === 'TimeoutError'
+            const cancelled = jobSignal.aborted && !timedOut
             if (!cancelled) controller.abort(error)
             results[index] = {
               ...item.receipt,
               status: 'rejected',
-              code: cancelled ? 'CANCELLED' : 'SCRIPT_FAILED',
+              code: cancelled ? 'CANCELLED' : timedOut ? 'TIMEOUT' : 'SCRIPT_FAILED',
               message: error instanceof Error ? error.message : String(error),
             }
             const output = await this.context.append({
@@ -3789,24 +3768,19 @@ export class RuntimeSession implements VelarosSession {
           } finally {
             this.transfers.delete(executionId)
             controlTimers?.dispose()
-            this.jobControllers.delete(executionId)
             try {
               await this.executionProgress.finish(executionId)
             } finally {
-              if (acquired) {
-                if (!isWait) {
-                  if (input.executions[index].control) this.controlSlots--
-                  else this.slots--
-                }
-                for (const wake of [...this.waiters]) wake()
-              }
+              this.executionQueue.release(executionId)
             }
           }
         }
         // 先登记全部 Promise 和收尾，再放行；后台项可并行，后续顺序项仍等前序顺序项。
-        const promise = predecessor.then(run)
+        const promise = run()
         if (!isTrue(input.executions[index].async))
-          predecessor = promise.catch(() => {
+          // 取消中间项不能让后继越过仍在执行的前序。
+          predecessor = Promise.allSettled([gate, promise]).then(([, current]) => {
+            if (current.status !== 'rejected') return
             Log.tag('ActRuntime').debug('前序脚本已失败，继续执行同批后续程序')
           })
         pending.push(promise)
@@ -3834,7 +3808,7 @@ export class RuntimeSession implements VelarosSession {
           .finally(() => (--remaining === 0 ? finalized : undefined))
           .finally(() => {
             this.jobs.delete(id)
-            this.waitJobs.delete(id)
+            this.executionQueue.finish(id)
           })
         this.jobs.set(id, job)
         void job.catch((error) => {
@@ -3855,9 +3829,25 @@ export class RuntimeSession implements VelarosSession {
         returnSignal.addEventListener('abort', wake, { once: true })
         if (returnSignal.aborted) wake()
       })
+      const receiptWindow = new TimerScope({ name: 'RuntimeSession.singleJob' })
       try {
         const foreground = jobs.filter((_, index) => !isTrue(input.executions[index].async))
-        const progress = [Promise.all(foreground), interrupted, this.waitDecision(returnSignal)]
+        // 单独提交的短后台程序通常在模型准备下一步时就已结束。只合并首次交付，
+        // 不延迟计划、并发工作、观察变更、控制命令或用户插入的决策。
+        const merge =
+          !foreground.length &&
+          jobs.length === 1 &&
+          !otherWork.length &&
+          !input.executions[0].control &&
+          isUndefined(input.observe) &&
+          !task?.plan &&
+          !input.plan &&
+          !this.dependencies.agents?.pending(this.id)
+        const progress = [
+          merge ? receiptWindow.sleep(ActRuntimeTuning.singleJobGraceMs) : Promise.all(foreground),
+          interrupted,
+          this.waitDecision(returnSignal),
+        ]
         const concurrent = [
           ...otherWork,
           ...jobs.filter((_, index) => isTrue(input.executions[index].async)),
@@ -3880,6 +3870,7 @@ export class RuntimeSession implements VelarosSession {
         await Promise.race([...progress, ...concurrent])
         signal.throwIfAborted()
       } finally {
+        receiptWindow.dispose()
         returnSignal.removeEventListener('abort', wake)
         returnController.abort()
       }

@@ -25,6 +25,7 @@ export interface ScriptProtocolSubmission {
 
 /** 与本次模型接纳的逻辑任务和运行租约绑定的计划变更。 */
 export interface PreparedTaskPlan {
+  readonly goalRevision?: number
   readonly plan: TaskPlan
   readonly leaseId: string
 }
@@ -54,4 +55,12 @@ export interface ScriptProtocolRecord {
   readonly args: readonly unknown[]
   body: string
   readonly line?: number
+}
+
+/** 单个已发布作业的进程内排队状态。可恢复的状态和回执由任务账本持有。 */
+export interface ExecutionTicket {
+  readonly lane: 'program' | 'control' | 'wait'
+  readonly controller: AbortController
+  acquired: boolean
+  settled: boolean
 }

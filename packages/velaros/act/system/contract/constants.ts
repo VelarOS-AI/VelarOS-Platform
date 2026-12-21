@@ -170,8 +170,6 @@ export const StoreProjectionLimits = Object.freeze({
   materialChars: 8000,
   /** 材料单页字符硬上限。 */
   maxMaterialChars: 32000,
-  /** 自动目录页的最大空间数。 */
-  directory: 4,
   /** 稳定引用的默认字符预算；真实请求可分配更小额度。 */
   activeChars: 8000,
   /** 稳定引用中用途说明的字符上限。 */

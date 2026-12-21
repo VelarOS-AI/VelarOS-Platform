@@ -15,6 +15,8 @@ import type { NodeProcessRequest, NodeProcessResult } from '../types/script.js'
 
 /** 标准 Node 环境由宿主提供进程边界；必须沿用该工作区的审批、沙箱和进程树回收。 */
 export interface NodeCodeRunnerOptions {
+  /** 宿主已配置可用的 Python 3 原生执行口。 */
+  readonly python?: boolean
   /** 已授权的绝对工作目录，也是原生 ESM/npm 解析起点。 */
   readonly cwd: string
   /** 宿主持有的归档目录，进程只需读取其中的能力目录。 */
@@ -158,6 +160,8 @@ export interface CodeSurfaceEventSink {
  * 模型程序、检查和能力分发共用这一注入面，宿主仍须验证自己的部署隔离边界。
  */
 export interface CodeRunnerApi {
+  /** 宿主已配置可用的 Python 3 原生执行口。 */
+  readonly python?: boolean
   /** 当前执行器使用的工作目录，供宿主说明环境。 */
   readonly cwd?: string
   /** 标准 Node 语义；自定义测试执行器可省略。 */

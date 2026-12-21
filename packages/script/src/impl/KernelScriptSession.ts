@@ -117,6 +117,13 @@ class KernelScriptSession implements KernelScriptSessionApi {
     const oversized = describeProgramOversize(program.source, program.blobs, program.input)
     if (oversized) throw new AppError(CodeSurfaceErrorCodes.tooLarge, oversized)
     const nativeNode = this.options.runner.environment === 'node'
+    if (program.language === 'python') {
+      if (this.options.mode === 'observe' || program.modules || program.path)
+        throw new AppError('VALIDATION', 'Python 只支持一次性源码执行，不接受 JS 模块或观察登记')
+      if (!nativeNode || !this.options.runner.python)
+        throw new AppError('UNAVAILABLE', '当前宿主未提供 Python 3')
+      return { ok: true }
+    }
     const port = this.invocationPort(nativeNode ? [] : readProgramModuleSpecifiers(program))
     const surface = scriptPackageCompiler.compile(
       this.options.packages ?? [],
@@ -141,6 +148,7 @@ class KernelScriptSession implements KernelScriptSessionApi {
   }
 
   public dependencies(program: CodeProgramRequest): readonly ModuleBinding[] {
+    if (program.language === 'python') return []
     return this.invocationPort(readProgramModuleSpecifiers(program)).dependencies()
   }
 
@@ -150,6 +158,7 @@ class KernelScriptSession implements KernelScriptSessionApi {
         new AppError('CONFLICT', '同一脚本执行身份不能再次运行；继续工作请创建新的执行')
       )
     this.used = true
+    if (program.language === 'python') this.check(program)
     const nativeNode = this.options.runner.environment === 'node'
     // 原生 Node 由授权目录提供挂载并在执行时链接；兼容执行器仍登记所有已交来的源码引用。
     const port = this.invocationPort(
@@ -160,33 +169,35 @@ class KernelScriptSession implements KernelScriptSessionApi {
     if (nativeNode) {
       const mode = this.options.mode ?? 'execute'
       const modules = Object.fromEntries(
-        Object.entries(port.listOperations()).map(([namespace, available]) => {
-          const description = this.options.runtime.describe(namespace)
-          const operations = available.filter((name) => {
-            const operation = description.operations[name]!
-            return (
-              (operation.allowedModes?.includes(mode) ?? true) &&
-              (mode === 'execute' || operation.effects === 'none')
-            )
-          })
-          return [
-            namespace,
-            {
-              summary: description.summary,
-              operations,
-              declarations:
-                operations.length === Object.keys(description.operations).length
-                  ? description.declarations
-                  : operations.length
-                    ? (scriptPackageCompiler.sliceExports(
-                        description.declarations,
-                        namespace,
-                        operations
-                      ).declarations ?? '')
-                    : '',
-            },
-          ]
-        })
+        (program.language === 'python' ? [] : Object.entries(port.listOperations())).map(
+          ([namespace, available]) => {
+            const description = this.options.runtime.describe(namespace)
+            const operations = available.filter((name) => {
+              const operation = description.operations[name]!
+              return (
+                (operation.allowedModes?.includes(mode) ?? true) &&
+                (mode === 'execute' || operation.effects === 'none')
+              )
+            })
+            return [
+              namespace,
+              {
+                summary: description.summary,
+                operations,
+                declarations:
+                  operations.length === Object.keys(description.operations).length
+                    ? description.declarations
+                    : operations.length
+                      ? (scriptPackageCompiler.sliceExports(
+                          description.declarations,
+                          namespace,
+                          operations
+                        ).declarations ?? '')
+                      : '',
+              },
+            ]
+          }
+        )
       )
       return createCodeSurfaceSession({
         checker: nodeProgramChecker,

@@ -131,6 +131,10 @@ export class SessionGoal implements SessionGoalApi {
       signal.throwIfAborted()
       {
         const { records: _records, ...metadata } = state
+        // 计划和工作树共用任务快照。替换或删除目标时一并清理旧步骤，暂停和恢复保留进度。
+        const task = metadata.task
+        if (task?.plan && (goal?.id !== next.id || next.status === 'removed'))
+          metadata.task = { ...task, revision: task.revision + 1, plan: undefined }
         if (
           await this.storage.compareAndSwapMetadata(
             this.id,

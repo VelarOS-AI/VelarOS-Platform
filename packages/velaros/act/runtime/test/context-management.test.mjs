@@ -687,23 +687,20 @@ test('INV-16 forty business rounds keep runtime context bounded while leases exp
           )
         )
       }
-      const durable = frame.results.find((item) => item.remainingTurns === 'task')
-      if (durable) durableRef = durable.ref
+      if (f.calls === 2)
+        durableRef = frame.results.find((item) => item.text.includes('"iteration":1,'))?.ref
       if (f.calls === 41) {
         yield* done(request)
         return
       }
-      const release =
-        f.calls === 16
-          ? `import {memory as memoryApi} from 'velaros:system';const {release}=memoryApi;await release({ref:${JSON.stringify(durableRef)}});`
-          : ''
       yield {
         type: 'text',
-        text: `${marker(request)} execute({retain:${f.calls === 1 ? '"task"' : 2}})\n${release}import {output} from 'velaros';output({iteration:${f.calls},detail:'x'.repeat(12000)});\n${marker(request)}`,
+        text: `${marker(request)} execute()\nimport {output} from 'velaros';output({iteration:${f.calls},detail:'x'.repeat(12000)});\n${marker(request)}`,
       }
       yield { type: 'finish', reason: 'stop' }
     },
     {
+      protocol: { defaultRetain: 2 },
       limits: {
         turns: 42,
         outputTokens: 2048,

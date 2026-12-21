@@ -1917,7 +1917,7 @@ test('Platform prompt language also applies to native tool descriptions and repa
     const zh = promptLanguage === 'zh'
     assert.match(request.protocol, zh ? /本轮执行要求/ : /Current-turn execution requirements/)
     const execute = request.response.tools.find((tool) => tool.name === 'exec')
-    assert.match(execute.description, zh ? /^执行一次程序/ : /^Run a program once/)
+    assert.match(execute.description, zh ? /执行一次程序/ : /Run a program once/)
     assert.match(
       repaired.protocol,
       zh ? /options 必须是 JSON 对象/ : /options must be a JSON object/
@@ -1984,7 +1984,7 @@ test('workflow customization extends and replaces the request without widening c
   }
 })
 
-test('INV-57 按需成员只在帧尾展开授权的动态操作，固定分支和缺少发现入口的会话保留合同', () => {
+test('INV-57 按需成员只在帧尾展开授权的动态操作，固定业务分支和缺少发现入口的会话保留合同', () => {
   const module = 'velaros:system'
   const store = {
     module,
@@ -2059,6 +2059,6 @@ test('INV-57 按需成员只在帧尾展开授权的动态操作，固定分支�
   assert.deepEqual(Object.keys(extra.operations), ['get'])
   assert.equal(extra.operations.get.routes[0].id, live.id)
   assert.equal(project([store], []).onDemand, undefined)
-  assert.equal(project([store, modules], [{ ...live, live: undefined }]).onDemand, undefined)
+  assert.deepEqual(project([store, modules], [{ ...live, live: undefined }]).onDemand, ['store'])
   assert.doesNotMatch(JSON.stringify(project([modules], [live])), /custom\/store/)
 })

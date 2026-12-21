@@ -258,13 +258,12 @@ test('trace connects actual compiled requests, edited observer, write receipts, 
           execute: {
             source:
               "import {write} from 'test:trace';import {output} from 'velaros';output(await write('v2'));",
-            retainTurns: 1,
           },
         })
         yield finish
       } else yield* done(request, 'verified v2')
     },
-    { modules: [module] }
+    { modules: [module], protocol: { defaultRetain: 1 } }
   )
   await f.session.observe({ source })
   const events = []

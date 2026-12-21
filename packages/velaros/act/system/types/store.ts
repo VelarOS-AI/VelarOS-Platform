@@ -143,17 +143,14 @@ export interface StoreFrame {
       readonly name: string
       readonly description: string
       readonly descriptionTruncated: boolean
+      /** 共享授权只随活跃空间交付，其他目录通过 list 按需读取。 */
+      readonly access?: StoreEntry['access']
     }>
     /** 当前授权范围内的活跃空间总数。 */
     readonly total: number
     /** 未放入本帧的引用数，通过 list({active:true}) 分页读取。 */
     readonly omitted: number
   }
-  /** 获配目录的第一页，完整列表通过 store.list 获取。 */
-  readonly items: readonly StoreEntry[]
-  /** 目录后续页游标。 */
-  readonly nextAfter: Nullable<string>
-  /** 实际交付的变化及各自的确认位置。 */
   /** 独立消息元数据和待处理数量；正文由 events 显式读取。 */
   readonly messages: ReadonlyArray<
     Omit<StoreEventPage, 'events'> & {

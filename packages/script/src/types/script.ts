@@ -27,10 +27,11 @@ export interface CodeProgramEdit {
  * 走 `blobs` 只有一层；脚本里按名字引用（`blobs.patch`）。
  */
 export interface CodeProgramRequest {
-  /** 标准 Node.js ESM。 */
-  language?: 'node'
+  /** 默认 Node.js ESM，已授权的宿主也可执行 Python 3。 */
+  language?: 'node' | 'python'
   /**
-   * 正文是 **JavaScript ES 模块**：支持普通 `import`、顶层 `await` 与 `export`。
+   * Python 直接提交源码，由解释器执行并通过 print 输出，使用 velaros_input 和 velaros_blobs 读取参数。
+   * 默认 JavaScript ES 模块支持普通 `import`、顶层 `await` 与 `export`。
    *
    * 写 JavaScript 而不是 TypeScript：执行之前只查语法、核对每个 import 落得到，不查类型；
    * 字段名拼错、入参形状错由运行时当场报（能力的入参按 schema 校验，写错的那次调用不生效）。
@@ -41,7 +42,7 @@ export interface CodeProgramRequest {
   path?: string
   /** 它会 import 到的库里的脚本：路径 → 正文。检查与执行都只用这里给的这一份，版本由调用方定。 */
   modules?: Readonly<Record<string, string>>
-  /** 这一次的参数：脚本里 `import { input } from 'velaros:program'` 取，原样送达（JSON 值）。 */
+  /** JSON 参数，Node 从 velaros:program 导入 input，Python 读取 velaros_input。 */
   input?: unknown
   /** 大字符串旁路：键是脚本里引用的名字，值原样送达，不经任何转义加工。 */
   blobs?: Record<string, string>
@@ -231,17 +232,17 @@ export type CodeProgramEditResult =
       readonly editIndex?: number
     }
 
-/** 标准 Node 子进程的宿主请求。 */
+/** 受管 Node 或 Python 子进程的宿主请求。 */
 export interface NodeProcessRequest {
   /** 宿主固定的依赖命令目录，前置到该进程及后代的 PATH。 */
   readonly binDirectories?: readonly string[]
-  /** 宿主生成的 Node 启动正文；source 保持原文用于审批与归档。 */
+  /** Node 启动正文或 Python 的 JSON 输入。source 保持原文用于审批与归档。 */
   readonly bootstrap?: string
   /** 能力加载器的 file URL；宿主追加到 NODE_OPTIONS 的 --import，供普通 Node 后代继承。 */
   readonly preload?: string
   /** 宿主生成的启动文件；使用文件入口使 fork 可以直接继承普通 Node 参数。 */
   readonly entrypoint?: string
-  readonly language?: 'node'
+  readonly language?: 'node' | 'python'
   /** 宿主选择的权限，不由模型源码决定。 */
   readonly mode?: 'execute' | 'observe'
   readonly source: string

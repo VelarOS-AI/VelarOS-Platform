@@ -109,8 +109,10 @@ function checkProgram(value: unknown, label: 'observe' | 'execute'): void {
   } else if (!isUndefined(value.source)) {
     checkFields(value, ['source', 'language', 'modules', 'input', 'blobs', ...lease], label)
     checkText(value.source, `${label}.source`, 1)
-    if (!isUndefined(value.language) && value.language !== 'node')
-      throw submissionInput('language 必须是 node')
+    if (!isUndefined(value.language) && value.language !== 'node' && value.language !== 'python')
+      throw submissionInput('language 必须是 node 或 python')
+    if (value.language === 'python' && (label !== 'execute' || !isUndefined(value.modules)))
+      throw submissionInput('Python 仅限执行源码，不接受 JS 模块或只读观察')
     if (!isUndefined(value.modules)) checkStrings(value.modules, `${label}.modules`)
   } else if (!isUndefined(value.sourceRef)) {
     checkFields(value, ['sourceRef', 'edits', 'input', 'blobs', ...lease], label)

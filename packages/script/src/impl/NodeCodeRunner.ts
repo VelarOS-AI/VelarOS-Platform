@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, openSync, writeSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import type { NodeProcessRequest } from '../types/script.js'
 import type { Socket } from 'node:net'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -79,7 +80,10 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     }
   >()
 
-  public constructor(private readonly options: NodeCodeRunnerOptions) {}
+  public readonly python: boolean
+  public constructor(private readonly options: NodeCodeRunnerOptions) {
+    this.python = options.python === true
+  }
 
   public get cwd(): string {
     return this.options.cwd
@@ -146,6 +150,13 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       logs: [],
       error: { code, message },
     })
+    const python = request.language === 'python'
+    if (python && !this.python) return failure('UNAVAILABLE', '当前宿主未提供 Python 3')
+    if (
+      python &&
+      (request.mode === 'observe' || Object.keys(request.modules).length || request.path)
+    )
+      return failure('VALIDATION', 'Python 仅支持一次性执行，不支持 JS 模块')
     if (signal?.aborted) {
       const stopped = shapeExecutionStop(signal.reason)
       return failure(stopped.code, stopped.message)
@@ -439,7 +450,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     const listener = pipeServer ?? server
     listener.maxConnections = 64
     try {
-      if (process.platform === 'win32' && process.versions.bun && !pipeServer)
+      if (!python && process.platform === 'win32' && process.versions.bun && !pipeServer)
         throw new AppError(
           'UNAVAILABLE',
           '当前 Bun 不支持通过本地命名管道处理 HTTP 连接；请使用 Node 宿主或支持此连接处理器的 Bun。'
@@ -453,188 +464,205 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           controller.abort(new AppError('TIMEOUT', 'Node 执行环境准备超过时限。'))
         }
       )
-      runtimeLease = await this.options.acquireRuntime?.(controller.signal)
+      if (!python) runtimeLease = await this.options.acquireRuntime?.(controller.signal)
       controller.signal.throwIfAborted()
       await mkdir(this.options.directory, { recursive: true, mode: 0o700 })
       controller.signal.throwIfAborted()
-      directory = await realpath(await mkdtemp(join(this.options.directory, 'node-')))
-      controller.signal.throwIfAborted()
-      const catalog = join(directory, 'host')
-      packageCatalog = join(catalog, 'index.json')
-      await mkdir(catalog, { mode: 0o700 })
-      controller.signal.throwIfAborted()
-      await writeFile(join(catalog, 'bridge.mjs'), nodeCapabilityBridge(), {
-        mode: 0o600,
-        signal: controller.signal,
-      })
-      const index: Array<{
-        module: string
-        member?: string
-        namespace?: string
-        summary: string
-        client: string
-        documentation: string
-        documentationPath: string
-        operationPaths: Readonly<Record<string, string>>
-        operations: readonly string[]
-        operationDirectory?: string
-      }> = []
-      const clients: Record<string, string> = Object.create(null)
-      for (const [namespace, operations] of Object.entries(request.operations)) {
-        controller.signal.throwIfAborted()
-        const name = `host-${encodeURIComponent(namespace)}`
-        const client = `${name}.mjs`
-        const documentation = `${name}.d.ts`
-        const operationDirectory = `${name}-operations`
-        const aliases = (request.packages ?? []).flatMap((pkg) =>
-          Object.entries(pkg.exports)
-            .filter(([, target]) => target === namespace)
-            .map(([member]) => ({ module: pkg.specifier, member, namespace }))
-        )
-        const metadata = request.host?.modules[namespace]
-        const visibleOperations = metadata?.operations ?? operations
-        const { declarations, operationDocs } = this.documentation(
-          metadata?.declarations ?? '',
-          namespace,
-          visibleOperations,
-          aliases[0]
-        )
-        controller.signal.throwIfAborted()
-        if (!isEmpty(Object.keys(operationDocs))) {
-          await mkdir(join(catalog, operationDirectory), { mode: 0o700 })
-          for (const [operation, text] of Object.entries(operationDocs)) {
-            controller.signal.throwIfAborted()
-            await writeFile(
-              join(catalog, operationDirectory, `${encodeURIComponent(operation)}.d.ts`),
-              text,
-              { mode: 0o600, signal: controller.signal }
-            )
-          }
-        }
-        controller.signal.throwIfAborted()
-        clients[namespace] = client
-        await writeFile(join(catalog, client), nodeCapabilityClient(namespace, operations), {
-          mode: 0o600,
-          signal: controller.signal,
-        })
-        controller.signal.throwIfAborted()
-        await writeFile(join(catalog, documentation), declarations, {
-          mode: 0o600,
-          signal: controller.signal,
-        })
-        const entry = {
-          module: namespace,
-          summary: metadata?.summary ?? namespace,
-          client,
-          documentation,
-          documentationPath: join(catalog, documentation),
-          operationPaths: Object.fromEntries(
-            Object.keys(operationDocs).map((operation) => [
-              operation,
-              join(catalog, operationDirectory, `${encodeURIComponent(operation)}.d.ts`),
-            ])
-          ),
-          operations: visibleOperations,
-          operationDirectory: optionalWhen(
-            !isEmpty(Object.keys(operationDocs)),
-            operationDirectory
-          ),
-        }
-        // 组合成员按公开入口发现，实际导入仍共用同一模块绑定。
-        if (!isEmpty(visibleOperations)) {
-          if (isEmpty(aliases)) index.push(entry)
-          else for (const alias of aliases) index.push({ ...entry, ...alias })
-        }
-      }
-      controller.signal.throwIfAborted()
-      // 会话工作区 ./scripts 里的脚本归模型自己管理；内置脚本按清单同步，不覆盖模型改动。
-      const standardScripts = await this.workspaceScripts(controller.signal)
-      await writeFile(
-        join(catalog, 'index.json'),
-        stringifyPretty({
-          environment: runtimeLease?.environment.id ?? this.options.runtime?.id ?? 'base',
-          importer: resolve(this.options.cwd, request.path ?? '__velaros_program__.mjs'),
-          packages: nodeRuntimePackages.references([
-            ...new Map(
-              [
-                ...nodeRuntimePackages.defaults(this.options.packageDirectory),
-                ...(runtimeLease?.environment.packages ?? this.options.runtime?.packages ?? []),
-              ].map((pkg) => [pkg.name, pkg])
-            ).values(),
-          ]),
-          skills: (runtimeLease?.environment.skills ?? this.options.runtime?.skills ?? []).map(
-            (skill) => ({
-              ...skill,
-              capabilities: skill.capabilities.filter((module) =>
-                Object.hasOwn(request.operations, module)
-              ),
-            })
-          ),
-          mode: request.mode ?? 'execute',
-          projectRoots: request.host?.projectRoots ?? [],
-          scriptWorkspace: this.options.scriptWorkspace ?? this.cwd,
-          standard: standardScripts,
-          capabilities: index,
-        }),
-        { mode: 0o600, signal: controller.signal }
+      directory = await realpath(
+        await mkdtemp(join(this.options.directory, python ? 'python-' : 'node-'))
       )
       controller.signal.throwIfAborted()
-      const socket =
-        process.platform === 'win32'
-          ? `\\\\.\\pipe\\velaros-node-${randomUUID()}`
-          : join(
-              (socketDirectory = await realpath(await mkdtemp(join(tmpdir(), 'vn-')))),
-              'rpc.sock'
-            )
-      controller.signal.throwIfAborted()
-      await new Promise<void>((resolve, reject) => {
-        listener.once('error', reject)
-        listener.listen(socket, () => {
-          listener.off('error', reject)
-          resolve()
-        })
-      })
-      controller.signal.throwIfAborted()
-      server.on('error', (error) => controller.abort(error))
-      pipeServer?.on('error', (error) => controller.abort(error))
       const logPath = join(directory, 'output.log')
       log = openSync(logPath, 'wx', 0o600)
       controller.signal.throwIfAborted()
-      outputFile = join(directory, 'output.ndjson')
-      await writeFile(outputFile, '', { mode: 0o600, signal: controller.signal })
-      controller.signal.throwIfAborted()
-      const program = await nodeProgramSource(
-        request,
-        catalog,
-        this.options.cwd,
-        clients,
-        this.options.packageDirectory,
-        runtimeLease?.environment ?? this.options.runtime,
-        this.options.scriptWorkspace ? standardScripts : undefined
-      )
-      controller.signal.throwIfAborted()
+      let processRequest: NodeProcessRequest
+      if (python) {
+        // 只给 stdin 传数据。Python 不创建 Node 能力目录、套接字或凭据。
+        processRequest = {
+          language: 'python',
+          source: request.source,
+          mode: request.mode,
+          cwd: this.options.cwd,
+          sessionId: request.host?.sessionId,
+          executionId: request.host?.executionId,
+          environment: {},
+          bootstrap: JSON.stringify([request.source, request.input ?? null, request.blobs]),
+        }
+      } else {
+        const catalog = join(directory, 'host')
+        packageCatalog = join(catalog, 'index.json')
+        await mkdir(catalog, { mode: 0o700 })
+        controller.signal.throwIfAborted()
+        await writeFile(join(catalog, 'bridge.mjs'), nodeCapabilityBridge(), {
+          mode: 0o600,
+          signal: controller.signal,
+        })
+        const index: Array<{
+          module: string
+          member?: string
+          namespace?: string
+          summary: string
+          client: string
+          documentation: string
+          documentationPath: string
+          operationPaths: Readonly<Record<string, string>>
+          operations: readonly string[]
+          operationDirectory?: string
+        }> = []
+        const clients: Record<string, string> = Object.create(null)
+        for (const [namespace, operations] of Object.entries(request.operations)) {
+          controller.signal.throwIfAborted()
+          const name = `host-${encodeURIComponent(namespace)}`
+          const client = `${name}.mjs`
+          const documentation = `${name}.d.ts`
+          const operationDirectory = `${name}-operations`
+          const aliases = (request.packages ?? []).flatMap((pkg) =>
+            Object.entries(pkg.exports)
+              .filter(([, target]) => target === namespace)
+              .map(([member]) => ({ module: pkg.specifier, member, namespace }))
+          )
+          const metadata = request.host?.modules[namespace]
+          const visibleOperations = metadata?.operations ?? operations
+          const { declarations, operationDocs } = this.documentation(
+            metadata?.declarations ?? '',
+            namespace,
+            visibleOperations,
+            aliases[0]
+          )
+          controller.signal.throwIfAborted()
+          if (!isEmpty(Object.keys(operationDocs))) {
+            await mkdir(join(catalog, operationDirectory), { mode: 0o700 })
+            for (const [operation, text] of Object.entries(operationDocs)) {
+              controller.signal.throwIfAborted()
+              await writeFile(
+                join(catalog, operationDirectory, `${encodeURIComponent(operation)}.d.ts`),
+                text,
+                { mode: 0o600, signal: controller.signal }
+              )
+            }
+          }
+          controller.signal.throwIfAborted()
+          clients[namespace] = client
+          await writeFile(join(catalog, client), nodeCapabilityClient(namespace, operations), {
+            mode: 0o600,
+            signal: controller.signal,
+          })
+          controller.signal.throwIfAborted()
+          await writeFile(join(catalog, documentation), declarations, {
+            mode: 0o600,
+            signal: controller.signal,
+          })
+          const entry = {
+            module: namespace,
+            summary: metadata?.summary ?? namespace,
+            client,
+            documentation,
+            documentationPath: join(catalog, documentation),
+            operationPaths: Object.fromEntries(
+              Object.keys(operationDocs).map((operation) => [
+                operation,
+                join(catalog, operationDirectory, `${encodeURIComponent(operation)}.d.ts`),
+              ])
+            ),
+            operations: visibleOperations,
+            operationDirectory: optionalWhen(
+              !isEmpty(Object.keys(operationDocs)),
+              operationDirectory
+            ),
+          }
+          // 组合成员按公开入口发现，实际导入仍共用同一模块绑定。
+          if (!isEmpty(visibleOperations)) {
+            if (isEmpty(aliases)) index.push(entry)
+            else for (const alias of aliases) index.push({ ...entry, ...alias })
+          }
+        }
+        controller.signal.throwIfAborted()
+        // 会话工作区 ./scripts 里的脚本归模型自己管理；内置脚本按清单同步，不覆盖模型改动。
+        const standardScripts = await this.workspaceScripts(controller.signal)
+        await writeFile(
+          join(catalog, 'index.json'),
+          stringifyPretty({
+            environment: runtimeLease?.environment.id ?? this.options.runtime?.id ?? 'base',
+            importer: resolve(this.options.cwd, request.path ?? '__velaros_program__.mjs'),
+            packages: nodeRuntimePackages.references([
+              ...new Map(
+                [
+                  ...nodeRuntimePackages.defaults(this.options.packageDirectory),
+                  ...(runtimeLease?.environment.packages ?? this.options.runtime?.packages ?? []),
+                ].map((pkg) => [pkg.name, pkg])
+              ).values(),
+            ]),
+            skills: (runtimeLease?.environment.skills ?? this.options.runtime?.skills ?? []).map(
+              (skill) => ({
+                ...skill,
+                capabilities: skill.capabilities.filter((module) =>
+                  Object.hasOwn(request.operations, module)
+                ),
+              })
+            ),
+            mode: request.mode ?? 'execute',
+            projectRoots: request.host?.projectRoots ?? [],
+            scriptWorkspace: this.options.scriptWorkspace ?? this.cwd,
+            standard: standardScripts,
+            capabilities: index,
+          }),
+          { mode: 0o600, signal: controller.signal }
+        )
+        controller.signal.throwIfAborted()
+        const socket =
+          process.platform === 'win32'
+            ? `\\\\.\\pipe\\velaros-node-${randomUUID()}`
+            : join(
+                (socketDirectory = await realpath(await mkdtemp(join(tmpdir(), 'vn-')))),
+                'rpc.sock'
+              )
+        controller.signal.throwIfAborted()
+        await new Promise<void>((resolve, reject) => {
+          listener.once('error', reject)
+          listener.listen(socket, () => {
+            listener.off('error', reject)
+            resolve()
+          })
+        })
+        controller.signal.throwIfAborted()
+        server.on('error', (error) => controller.abort(error))
+        pipeServer?.on('error', (error) => controller.abort(error))
+        outputFile = join(directory, 'output.ndjson')
+        await writeFile(outputFile, '', { mode: 0o600, signal: controller.signal })
+        controller.signal.throwIfAborted()
+        const program = await nodeProgramSource(
+          request,
+          catalog,
+          this.options.cwd,
+          clients,
+          this.options.packageDirectory,
+          runtimeLease?.environment ?? this.options.runtime,
+          this.options.scriptWorkspace ? standardScripts : undefined
+        )
+        controller.signal.throwIfAborted()
+        processRequest = {
+          binDirectories: runtimeLease?.binDirectories,
+          source: request.source,
+          language: request.language,
+          mode: request.mode,
+          bootstrap: program.bootstrap,
+          preload: program.preload,
+          entrypoint: program.entrypoint,
+          cwd: this.options.cwd,
+          scriptWorkspace:
+            this.options.scriptWorkspace && join(this.options.scriptWorkspace, 'scripts'),
+          sessionId: request.host?.sessionId,
+          executionId: request.host?.executionId,
+          environment: {
+            VELAROS_HOST_DIR: catalog,
+            VELAROS_OUTPUT_FILE: outputFile,
+            VELAROS_HOST_SOCKET: socket,
+            VELAROS_HOST_TOKEN: token,
+          },
+        }
+      }
       // 用户审批不消耗准备额度，后续执行仍从完整计时额度开始并保留宿主等待停表。
       preparation.cancel()
-      const processRequest = {
-        binDirectories: runtimeLease?.binDirectories,
-        source: request.source,
-        language: request.language,
-        mode: request.mode,
-        bootstrap: program.bootstrap,
-        preload: program.preload,
-        entrypoint: program.entrypoint,
-        cwd: this.options.cwd,
-        scriptWorkspace:
-          this.options.scriptWorkspace && join(this.options.scriptWorkspace, 'scripts'),
-        sessionId: request.host?.sessionId,
-        executionId: request.host?.executionId,
-        environment: {
-          VELAROS_HOST_DIR: catalog,
-          VELAROS_OUTPUT_FILE: outputFile,
-          VELAROS_HOST_SOCKET: socket,
-          VELAROS_HOST_TOKEN: token,
-        },
-      }
       await this.options.authorize?.(processRequest, controller.signal)
       controller.signal.throwIfAborted()
       arm()
@@ -764,7 +792,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               ? describeChildExit(result.exitCode, result.stderr)
               : {
                   code,
-                  message: `${diagnostic ? `${diagnostic}\n` : ''}Node 执行失败：${code}${timedOut ? `（程序计时时限 ${request.timeoutMs} ms，直接等待子进程也计时）` : ''}；exitCode=${result.exitCode}；signal=${result.signal ?? 'none'}。完整输出见 ${logPath}。`,
+                  message: `${diagnostic ? `${diagnostic}\n` : ''}${python ? 'Python' : 'Node'} 执行失败：${code}${timedOut ? `（程序计时时限 ${request.timeoutMs} ms，直接等待子进程也计时）` : ''}；exitCode=${result.exitCode}；signal=${result.signal ?? 'none'}。完整输出见 ${logPath}。`,
                 })
         ),
       }

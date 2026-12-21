@@ -690,3 +690,37 @@ test('refresh control validates its observation-only boolean contract', () => {
   decoder.push('@@s12345678 execute({sourceRef:"saved",refresh:true})\n@@s12345678\n')
   assert.throws(() => decoder.finish(), { code: 'SCRIPT_PROTOCOL' })
 })
+
+test('one-shot observer refresh keeps the one-shot lifetime', nativeObservation, async (t) => {
+  const f = await fixture(t, async function* (request, f) {
+    if (f.calls === 1) {
+      yield {
+        type: 'text',
+        text: block(request, {
+          sourceRef: f.frames.at(-1).observation.sourceRef,
+          refresh: true,
+          lease: 'once',
+        }),
+      }
+    } else if (f.calls === 2) {
+      yield {
+        type: 'text',
+        text: block(request, { sourceRef: f.frames.at(-1).observation.sourceRef, refresh: true }),
+      }
+    } else if (f.calls === 3) {
+      yield* next(request)
+      return
+    } else {
+      yield* done(request)
+      return
+    }
+    yield finish
+  })
+  const source = `import {read} from 'test:observation';import {output} from 'velaros';output(await read());`
+  f.register({ source })
+  await f.session.observe({ source })
+  completed(await collect(f))
+  assert.equal(f.frames[2].observation.lease.remainingTurns, 1)
+  assert(!f.frames[3].observation.sourceRef)
+  assert.equal(f.reads, 3)
+})

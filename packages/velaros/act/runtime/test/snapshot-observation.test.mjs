@@ -834,7 +834,7 @@ test(
 )
 
 test(
-  'INV-80 failed pure derivations never reuse and paused observation is not revived by refresh',
+  'INV-80 failed pure derivations deliver the paused state once before automatic retirement',
   nativeDerivation,
   async (t) => {
     const f = await fixture(
@@ -855,12 +855,13 @@ test(
     )
     await writeFile(join(f.workspace, 'facts.json'), '{invalid json}')
     await f.session.observe(snapshot())
-    await collect(f)
+    const events = await collect(f)
+    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
     assert.equal(f.reads, 6)
     assert.equal(f.runs.filter((item) => item.derive).length, 3)
     assert.deepEqual(
-      f.frames.map((frame) => frame.observation.freshness.status),
-      ['collected', 'collected', 'collected', 'paused', 'paused', 'paused']
+      f.frames.map((frame) => frame.observation.freshness?.status),
+      ['collected', 'collected', 'collected', 'paused', undefined]
     )
   }
 )

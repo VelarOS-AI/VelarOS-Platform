@@ -11,6 +11,7 @@ export function withPackageEnvironment(
 ): RuntimeNodeOptions {
   return {
     cwd: node.cwd,
+    python: node.python,
     directory: node.directory,
     packageDirectory: node.packageDirectory,
     runtime: node.runtime,

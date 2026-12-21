@@ -363,7 +363,7 @@ test('INV-15 子 Agent 继承父空间与读写范围，但不能再派发子任
   let started = false
   const child = model(async function* (request) {
     const frame = runtimeFrame(request)
-    assert.deepEqual(frame.stores.items[0].access, { read: [''], write: [''] })
+    assert.deepEqual(frame.stores.active.items[0].access, { read: [''], write: [''] })
     if (calls++ === 0) {
       yield turn(request, {
         execute: {
@@ -762,8 +762,8 @@ test('INV-16 多空间变化共享总预算，轮换投递不会饿死后面的�
     const frame = await session.frame(2)
     assert.equal(frame.changes.length, 2)
     assert.equal(frame.changes.flatMap((x) => x.events).length, 2)
-    assert.equal(frame.items.length, 4)
-    assert(frame.nextAfter)
+    assert(!('items' in frame))
+    assert(!('nextAfter' in frame))
     for (const item of frame.changes) delivered.add(item.store)
     await session.acknowledge(frame)
   }
@@ -932,8 +932,8 @@ test('INV-16 子任务每次运行都继承父任务此刻的空间与权限，�
   const child = model(async function* (request) {
     childCalls++
     const frame = runtimeFrame(request)
-    assert.equal(frame.stores.items[0].id, f.storeId)
-    assert.deepEqual(frame.stores.items[0].access, { read: [''], write: [''] })
+    assert.equal(frame.stores.active.items[0].id, f.storeId)
+    assert.deepEqual(frame.stores.active.items[0].access, { read: [''], write: [''] })
     assert(request.instructions.includes('create 只在'))
     yield* done(request)
   })
@@ -1026,7 +1026,7 @@ test('INV-17 六个空间在结果租约到期后持续进入真实请求，重�
   for (let round = 0; round < 4; round++)
     assert.equal((await submit(f.session)).at(-1).status, 'completed')
   const frame = frames(f.requests).at(-1)
-  assert.equal(frame.stores.items.length, 4)
+  assert(!('items' in frame.stores))
   assert.equal(frame.stores.active.total, 6)
   assert.equal(frame.stores.active.omitted, 0)
   assert.deepEqual(new Set(frame.stores.active.items.map((item) => item.id)), new Set(ids))

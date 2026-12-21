@@ -14,11 +14,14 @@ import type { ShellRunCommandHooks } from '../../../execution/contract/requires.
 import { createNpmClient } from '../../../execution/local.js'
 import type { ShellRunCommandOptions } from '../../../execution/types/shell-command.js'
 import type { NodeExecutionEnvironmentOptions } from '../contract/requires.js'
+import { pythonExecutable, PythonEntry } from '../utils/python.js'
 
 /** 标准 Node 执行适配器，统一接入进程权限、环境与回收。 */
 export interface NodeExecutionEnvironmentApi {
   /** npm 安装查询沿用同一宿主执行策略。 */
   readonly npm?: NpmClientApi
+  /** 本宿主发现且允许使用 Python 3。 */
+  readonly python: boolean
   /** 标准进程的工作目录。 */
   readonly cwd: string
   /** 本次执行的归档父目录。 */
@@ -46,6 +49,8 @@ export interface NodeExecutionEnvironmentApi {
 /** 使用统一执行宿主管理沙箱、环境、取消与进程树。 */
 class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
   public readonly npm?: NpmClientApi
+  public readonly python: boolean
+  private readonly interpreter?: string
   public readonly cwd: string
   public readonly directory: string
   public readonly packageDirectory?: string
@@ -56,6 +61,11 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
   public readonly observationSupport: NonNullable<NodeCodeRunnerOptions['observationSupport']>
 
   public constructor(private readonly options: NodeExecutionEnvironmentOptions) {
+    this.interpreter = pythonExecutable(
+      options.pythonExecutable,
+      options.environment?.PATH ?? process.env.PATH
+    )
+    this.python = Boolean(this.interpreter)
     this.cwd = options.cwd
     this.directory = options.directory
     this.packageDirectory = options.packageDirectory
@@ -89,8 +99,17 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
     signal: AbortSignal
   ): Promise<NodeProcessResult> {
     signal.throwIfAborted()
-    const executable = this.options.executable ?? nodeExecutable.resolve()
-    if (!executable) throw new AppError('UNAVAILABLE', '宿主需要提供 Node.js 执行文件')
+    const python = request.language === 'python'
+    if (python && (request.mode === 'observe' || !request.bootstrap))
+      throw new AppError('VALIDATION', 'Python 仅接受已准备的一次性程序')
+    const executable = python
+      ? this.interpreter
+      : (this.options.executable ?? nodeExecutable.resolve())
+    if (!executable)
+      throw new AppError(
+        'UNAVAILABLE',
+        python ? '宿主未配置 Python 3' : '宿主需要提供 Node.js 执行文件'
+      )
     const environment = { ...this.options.environment, ...request.environment }
     environment.PATH = [
       dirname(executable),
@@ -102,7 +121,7 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
     if (request.preload)
       environment.NODE_OPTIONS =
         `${environment.NODE_OPTIONS ?? process.env.NODE_OPTIONS ?? ''} --import ${JSON.stringify(request.preload)}`.trim()
-    const command = 'Node.js'
+    const command = python ? 'Python 3' : 'Node.js'
     const options: ShellRunCommandOptions & ShellRunCommandHooks = {
       cwd: request.cwd,
       sessionId: request.sessionId,
@@ -126,10 +145,12 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
       },
       nativeCommand: {
         file: executable!,
-        args: [
-          '--max-old-space-size=512',
-          ...(request.entrypoint ? [request.entrypoint] : ['--input-type=module']),
-        ],
+        args: python
+          ? ['-X', 'utf8', '-u', '-c', PythonEntry]
+          : [
+              '--max-old-space-size=512',
+              ...(request.entrypoint ? [request.entrypoint] : ['--input-type=module']),
+            ],
       },
     }
     if (request.mode === 'observe' && !this.options.host.runObservationCommand)

@@ -1449,25 +1449,57 @@ if (!OutputOption && IncludeNative) {
           },
         }
       : schema
-    // 根和 options 已展开，只发布仍被引用的定义。先标记再递归，允许共享和循环引用。
-    const { definitions, ...root } = nativeSchema
-    const reachable = new Set()
+    // 原生工具只展开单次引用。多处共用的类型与环入口保留引用，防止指数膨胀。
+    const { definitions = {}, ...body } = nativeSchema
+    const uses = new Map()
+    const reference = (node) =>
+      typeof node?.$ref === 'string' && node.$ref.startsWith('#/definitions/')
+        ? node.$ref.slice('#/definitions/'.length)
+        : undefined
     const visit = (node) => {
       if (!node || typeof node !== 'object') return
-      if (typeof node.$ref === 'string' && node.$ref.startsWith('#/definitions/')) {
-        const key = node.$ref.slice('#/definitions/'.length)
-        if (reachable.has(key)) return
+      const key = reference(node)
+      if (key) {
+        uses.set(key, (uses.get(key) ?? 0) + 1)
+        if (uses.get(key) > 1) return
         if (!Object.hasOwn(definitions, key)) throw new Error(`Missing ${name} definition: ${key}`)
-        reachable.add(key)
         visit(definitions[key])
       }
       for (const child of Object.values(node)) visit(child)
     }
-    visit(root)
-    if (reachable.size)
-      root.definitions = Object.fromEntries(
-        Object.entries(definitions).filter(([key]) => reachable.has(key))
+    visit(body)
+    const compact = (node) => {
+      if (!node || typeof node !== 'object') return node
+      if (Array.isArray(node)) return node.map(compact)
+      const key = reference(node)
+      if (key && uses.get(key) === 1 && Object.keys(node).length === 1)
+        return compact(definitions[key])
+      if (
+        Object.keys(node).length === 1 &&
+        Array.isArray(node.anyOf) &&
+        node.anyOf.length &&
+        node.anyOf.every(
+          (branch) => Object.keys(branch).length === 1 && Object.hasOwn(branch, 'const')
+        )
+      ) {
+        const values = node.anyOf.map((branch) => branch.const)
+        if (values.length === 2 && values.includes(true) && values.includes(false))
+          return { type: 'boolean' }
+        if (values.every((value) => typeof value === 'string'))
+          return { type: 'string', enum: values }
+      }
+      return Object.fromEntries(
+        Object.entries(node)
+          .filter(
+            ([name, value]) => !(name === 'required' && Array.isArray(value) && !value.length)
+          )
+          .map(([name, value]) => [name, compact(value)])
       )
+    }
+    const root = compact(body)
+    const shared = Object.entries(definitions).filter(([key]) => uses.get(key) > 1)
+    if (shared.length)
+      root.definitions = Object.fromEntries(shared.map(([key, value]) => [key, compact(value)]))
     return `/** ${name} 的正式入参合同。 */\nexport const ${name}Schema = ${JSON.stringify(root)} as const\n`
   })
   nativeSurfaceBlocks.set(NativeSurfacePath, [declarations.join('\n').trimEnd()])

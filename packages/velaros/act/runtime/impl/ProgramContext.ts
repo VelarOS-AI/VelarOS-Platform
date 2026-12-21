@@ -48,7 +48,7 @@ import type {
   ProgramQuery,
 } from '../../system/types/programs.js'
 import { ObservationLimits } from '../contract/constants.js'
-import { retireObservation } from '../utils/snapshot-observation.js'
+import { observationExpired, retireObservation } from '../utils/snapshot-observation.js'
 import type { ProgramCatalogValidator, VelarosContextOptions } from '../contract/requires.js'
 import type { ExecutionOutputState } from '../types/execution-output.js'
 import type { MemoryReadDelivery } from '../types/memory.js'
@@ -1002,10 +1002,11 @@ export class ProgramContext implements ProgramContextApi {
   public async expireObservation(signal: AbortSignal): Promise<void> {
     const state = await this.state()
     const lease = state.observationLease
-    if (!lease || lease.expiresAfter > state.completedTurns) return
+    // 暂停采集后交付一次暂停状态，确认收到再退役。宿主登记由宿主管理。
+    if (!lease || !observationExpired(state)) return
     await this.update(
       (current) =>
-        current.observationLease?.id === lease.id && current.completedTurns >= lease.expiresAfter
+        current.observationLease?.id === lease.id && observationExpired(current)
           ? retireObservation(current)
           : current,
       [],
@@ -1029,6 +1030,7 @@ export class ProgramContext implements ProgramContextApi {
       const snapshot = (await this.snapshot([
         { title: 'script:lease-state', kind: 'audit', latest: true },
         { title: 'search:history-reset', latest: true },
+        ...(plan ? [{ title: 'session:goal', latest: true }] : []),
         ...refs.map((refId) => ({ refId })),
       ])) ?? {
         metadata: {
@@ -1083,6 +1085,13 @@ export class ProgramContext implements ProgramContextApi {
       const record = await this.record('script:lease-state', JSON.stringify(state))
       const metadata = { ...snapshot.metadata, version: snapshot.metadata.version + 1 }
       if (plan) {
+        // 与计划写入共用同一次 CAS，旧响应不能在更换目标后重新挂回原计划。
+        const goalRecord = snapshot.records.findLast((item) => item.title === 'session:goal')
+        const body = goalRecord && (await this.storage.get(this.sessionId, goalRecord.objectId))
+        if (goalRecord && !body) throw new AppError('NOT_FOUND', '目标原文缺失')
+        const goal = body ? JSON.parse(body) : undefined
+        if ((goal?.status === 'removed' ? undefined : goal?.revision) !== plan.goalRevision)
+          throw new AppError('STALE_VIEW', '目标已变化，请根据最新工作树重新安排计划')
         const task = snapshot.metadata.task
         if (
           !task ||
@@ -1286,6 +1295,13 @@ export class ProgramContext implements ProgramContextApi {
               batchId: control.id,
               status: 'queued' as const,
             }))
+          // 刷新同一来源延续原采集周期，不把单次观察意外升级为连续采集。
+          const duration =
+            observationTurns ??
+            (receipt.observe?.refresh && receipt.observe.sourceRef === state.observation
+              ? state.observationLease?.turns
+              : undefined) ??
+            ObservationLimits.leaseTurns
           return {
             ...state,
             ...(history?.history && history.receipt.selectionRef
@@ -1307,9 +1323,8 @@ export class ProgramContext implements ProgramContextApi {
                       ? {
                           id: control.id,
                           owner,
-                          expiresAfter:
-                            state.completedTurns +
-                            (observationTurns ?? ObservationLimits.leaseTurns),
+                          turns: duration,
+                          expiresAfter: state.completedTurns + duration,
                         }
                       : prepared.some((item) => item.version?.presentationOnly)
                         ? state.observationLease
@@ -2561,13 +2576,16 @@ export class ProgramContext implements ProgramContextApi {
                 : 1),
           }))
           .filter((item) => item.task || item.segment || item.expiresAfter > completedTurns)
-        const jobs = (state.jobs ?? []).filter(
+        // 只有实际接纳新帧才退役过期作业，任务完成后宿主仍能读取末次执行和原始游标。
+        const visibleJobs = new Set(leases.map((lease) => lease.executionId))
+        const jobs = state.jobs?.filter(
           (job) =>
             ['queued', 'running', 'unknown'].includes(job.status) ||
-            leases.some((lease) => lease.executionId === job.executionId)
+            visibleJobs.has(job.executionId)
         )
         return {
           ...state,
+          jobs,
           pendingObservationHistory:
             state.pendingDynamicDelivery?.id === frameId &&
             state.pendingDynamicDelivery.selectionRef ===
@@ -2596,7 +2614,6 @@ export class ProgramContext implements ProgramContextApi {
           pendingObservation: undefined,
           completedTurns,
           pendingDelivered: undefined,
-          jobs,
           leases,
         }
       },

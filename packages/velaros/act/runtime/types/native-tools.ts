@@ -1,37 +1,35 @@
 import type { TaskPlanStep } from '@velaros-ai/context'
 
 import type { ObservationHistoryRequest } from './observation.js'
-import type { ScriptRetention } from './results.js'
 import type { ScriptObservationEdit, ScriptSnapshotObservation } from './runtime.js'
 
 /** 与文本声明头同源的程序选项；组合约束由共用编译器核对。 */
 export interface NativeProgramOptions {
-  readonly language?: 'node'
   readonly input?: unknown
   readonly inputRef?: string
   readonly modules?: Readonly<Record<string, string>>
   readonly blobs?: Readonly<Record<string, string>>
   readonly sourceRef?: string
   readonly edits?: ScriptObservationEdit['edits']
-  readonly format?: 'program'
 }
 
-/** 一次性执行独有的调度与租约选项。 */
+/** 一次性执行独有的语言与调度选项。 */
 export interface NativeExecutionOptions extends NativeProgramOptions {
+  /** 默认 Node，Python 仅在宿主支持时出现。 */
+  readonly language?: 'node' | 'python'
   /** 替换模型自己的计划，最多 16 步，每个标题 1 到 160 个字符；空数组清除。 */
   readonly plan?: readonly TaskPlanStep[]
-  /** 默认等待完整结果，true 立即后台受理；新输入、并行程序收束或子任务进展可提前返回，原程序继续且同批依赖顺序不变。 */
+  /** 默认等待完整结果，true 后台受理。无并行工作时可合并短程序回执，新输入或其他进展可提前返回。 */
   readonly async?: boolean
   /** 空 code 时检查、等待或停止已有执行；等待通道与检查/停止通道独立，可在普通执行槽满时使用。 */
   readonly control?: NativeExecutionControl
   /** 本次程序计时，整数毫秒 1..86400000；省略为 120000，父任务期限和取消优先。 */
   readonly timeoutMs?: number
-  readonly retain?: ScriptRetention
 }
 
 /** 持续观察的控制选项；history 只选择下一帧的局部历史，不替换当前观察。 */
 export interface NativeObservationOptions extends NativeProgramOptions {
-  /** 默认六轮，可指定一次或更短的业务轮数。 */
+  /** 默认六轮，可指定一次或更短的业务轮数。同源刷新延用原租期。 */
   readonly lease?: 'once' | { readonly turns: number }
   /** 空 code，且只提供 history；结果仅进入下一帧 dynamic，不进入普通结果增量。 */
   readonly history?: ObservationHistoryRequest
@@ -42,7 +40,7 @@ export interface NativeObservationOptions extends NativeProgramOptions {
 
 /** exec 的源码与选项载荷。 */
 export interface NativeExecutionInput {
-  /** 原样执行的 JavaScript ESM 源码。 */
+  /** 直接执行的源码。默认 Node ESM，宿主支持时可选 Python 3。 */
   readonly code: string
   readonly options?: NativeExecutionOptions
 }

@@ -132,8 +132,8 @@ const valid = [
   [
     {
       kind: 'execute',
-      code: JSON.stringify({ source }),
-      options: { format: 'program', timeoutMs: 4800000 },
+      code: source,
+      options: { timeoutMs: 4800000 },
     },
   ],
   [{ kind: 'execute', code: source }],
@@ -148,7 +148,6 @@ const valid = [
       code: source,
       options: {
         async: true,
-        retain: 'task',
         input: { key: raw },
         modules: { './nested.js': 'export default 4' },
       },
@@ -161,7 +160,6 @@ const valid = [
       options: {
         sourceRef: 'saved',
         edits: [{ oldText: 'a', newText: 'b', module: './nested.js' }],
-        retain: 2,
       },
     },
   ],
@@ -178,8 +176,8 @@ const valid = [
   [
     {
       kind: 'execute',
-      options: { format: 'program', retain: 3 },
-      code: JSON.stringify({ source, input: [1, true, null, raw] }),
+      options: { input: [1, true, null, raw] },
+      code: source,
     },
   ],
   [{ kind: 'done', completion: '检查通过', message: '完成\n验证结果' }],
@@ -315,7 +313,7 @@ test('native, text and host accept atomic mixed controls', () => {
     [
       { kind: 'blobs', name: 'literal', text: raw },
       { kind: 'observe', code: source, options: { inputRef: 'host:data', refresh: true } },
-      { kind: 'execute', code: source, options: { async: true, retain: 'task' } },
+      { kind: 'execute', code: source, options: { async: true } },
     ],
     {},
     { data: { value: raw } }
@@ -323,7 +321,7 @@ test('native, text and host accept atomic mixed controls', () => {
   assert.deepEqual(mixed.observe.input, { value: raw })
   assert.equal(mixed.observe.blobs.literal, raw)
   assert.equal(mixed.executions[0].program.blobs.literal, raw)
-  assert.equal(mixed.executions[0].program.retainTurns, 'task')
+  assert.equal(mixed.executions[0].program.retainTurns, 'segment')
 })
 
 test('unavailable program observations keep history and clear controls in both transports', () => {
@@ -605,7 +603,13 @@ test('native observation and execution expose only their own options', () => {
   assert.equal(observation.retain, undefined)
   assert.equal(observation.clear.const, true)
   assert(observation.snapshot && observation.refresh)
-  assert(execution.async && execution.retain)
+  assert(execution.async)
+  for (const key of ['retain', 'format', 'language', 'inputRef'])
+    assert.equal(execution[key], undefined)
+  const py = new NativeTurnDecoder({ python: true })
+  assert(
+    py.response.tools.find((t) => t.name === 'exec').schema.properties.options.properties.language
+  )
   for (const key of ['snapshot', 'refresh', 'clear']) assert.equal(execution[key], undefined)
   assert.equal(NativeObservationControlSchema.properties.options.type, 'object')
 })
@@ -1093,4 +1097,19 @@ test('work tree prioritizes live replies and incomplete deliveries without requi
     projectWork(plan, 't', [failure, success], [], [failure, success], ['a']).blocked,
     { 1: ['review:bad'] }
   )
+})
+
+test('language negotiation gates raw Python source identically in both transports', () => {
+  const record = { kind: 'execute', code: 'print(7)', options: { language: 'python' } }
+  for (const mode of ['text', 'native']) {
+    assert.throws(() => decode(mode, [record]))
+    const enabled = { python: true }
+    const { program } = decode(mode, [record], enabled).submission.executions[0]
+    assert.equal(program.source, 'print(7)')
+    assert.equal(program.language, 'python')
+    assert.throws(() => decode(mode, [{ ...record, kind: 'observe' }], enabled))
+    assert.throws(() =>
+      decode(mode, [{ ...record, options: { language: 'python', modules: { x: 'y' } } }], enabled)
+    )
+  }
 })

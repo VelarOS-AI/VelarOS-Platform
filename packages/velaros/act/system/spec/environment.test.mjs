@@ -153,6 +153,8 @@ async function fixture(t) {
     await shell.dispose()
   })
   const runner = createNodeCodeRunner({
+    // 会话脚本有自己的同步目录，项目目录应当不受依赖安装影响。
+    scriptWorkspace: join(directory, 'session-scripts'),
     cwd,
     directory: node.directory,
     execute: (request, output, signal) => node.execute(request, output, signal),

@@ -1,6 +1,6 @@
 # @velaros-ai/velaros/act/runtime
 
-Act 运行时：把模型、脚本执行、Kernel 与上下文存储装成一条执行链，宿主用 `createRuntime` 开会话、交用户输入、收运行事件。它承载 velaros 包的根入口；模型自管理的 `velaros:system` 在 [act/system](../system/README.md)，搜索与子任务在 [act/search](../search/README.md)、[act/agents](../agents/README.md)。 模型普通 exec 按批次依赖顺序运行，默认等到完成。显式 async:true 立即后台，async:false 优先等待完整结果；新输入、并行程序收束或子任务进展可提前返回稳定执行身份，原程序继续。宿主 execute 等待完整结果。executions 端口核对当前任务的状态、流输出、游标与定向停止。控制通道与普通进程槽、副作用写锁分离，权限与效果回执继续经共享 Kernel。
+Act 运行时：把模型、脚本执行、Kernel 与上下文存储装成一条执行链，宿主用 `createRuntime` 开会话、交用户输入、收运行事件。它承载 velaros 包的根入口；模型自管理的 `velaros:system` 在 [act/system](../system/README.md)，搜索与子任务在 [act/search](../search/README.md)、[act/agents](../agents/README.md)。 模型普通 exec 按批次依赖顺序运行，默认等到完成。显式 async:true 后台受理，单个无计划、无并发工作的短作业最多合并 1300 毫秒的回执，async:false 优先等待完整结果；新输入、并行程序收束或子任务进展可提前返回稳定执行身份，原程序继续。宿主 execute 等待完整结果。executions 端口核对当前任务的状态、流输出、游标与定向停止。控制通道与普通进程槽、副作用写锁分离，权限与效果回执继续经共享 Kernel。
 
 ## 用法
 

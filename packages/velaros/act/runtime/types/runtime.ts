@@ -134,6 +134,8 @@ export interface ScriptProtocolOptions {
   readonly transport?: 'text' | 'tools'
   /** 宿主选择面向标准 Node 的精简执行说明。 */
   readonly presentation?: 'node'
+  /** 由执行器能力决定，不能通过模型输入安装解释器。 */
+  readonly python?: boolean
   /** 宿主核验后的持续程序可用性；false 时 observe 仍可选择已有授权历史。 */
   readonly observationPrograms?: boolean
   readonly observationUnavailableReason?: string
@@ -171,6 +173,7 @@ export interface ProgramLeaseState extends ObservationDynamicState {
   readonly observation?: string
   /** 模型登记时绑定当前任务和授权重置水位，计数跨进程恢复。 */
   readonly observationLease?: {
+    readonly turns: number
     readonly expiresAfter: number
     readonly owner: string
     readonly id: string

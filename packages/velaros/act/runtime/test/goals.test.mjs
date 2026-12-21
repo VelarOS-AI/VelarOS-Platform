@@ -491,3 +491,50 @@ test('INV-48 native done with a claim completes the goal through the same accept
   assert.equal((await session.getGoal()).status, 'complete')
   assert.equal((await session.getGoal()).reason, '已核对交付与实际验证')
 })
+
+test('a reply generated for a replaced goal cannot complete the new objective', async (t) => {
+  let calls = 0
+  const f = await completionFixture(t, async function* (session, request) {
+    if (++calls === 1) {
+      const old = await session.getGoal()
+      const cancelled = await session.controlGoal({ baseRevision: old.revision, action: 'cancel' })
+      await session.updateGoal({ baseRevision: cancelled.revision, objective: '核对新任务' })
+    } else session.cancel()
+    yield* doneWith(request, '这是旧目标的验收')
+  })
+  const events = await Array.fromAsync(f.session.submit('核对原任务'))
+  assert(events.some((e) => e.type === 'completion' && e.reason.startsWith('GOAL_CHANGED')))
+  assert.equal((await f.session.getGoal()).status, 'active')
+})
+
+test('replacing an objective drops its plan and rejects in-flight work from the old frame', async (t) => {
+  let calls = 0
+  const f = await completionFixture(t, async function* (session, request) {
+    calls++
+    const frame = JSON.parse(request.materials.find((m) => m.origin === 'runtime-view').text)
+    if (calls === 2) {
+      assert.equal(frame.partitions.task.plan.steps[0].title, '检查旧产物')
+      const old = await session.getGoal()
+      const cancelled = await session.controlGoal({ baseRevision: old.revision, action: 'cancel' })
+      await session.updateGoal({ baseRevision: cancelled.revision, objective: '确认新产物' })
+    }
+    if (calls > 2) {
+      assert(!frame.partitions.task.plan)
+      yield* doneWith(request, '确认新产物')
+      return
+    }
+    yield {
+      type: 'text',
+      text:
+        marker(request) +
+        ' execute({plan:[{title:"检查旧产物",status:"in_progress"}]})\nconsole.log("check")\n' +
+        marker(request) +
+        '\n',
+    }
+    yield { type: 'finish', reason: 'stop' }
+  })
+  const events = await Array.fromAsync(f.session.submit('核对产物'))
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
+  assert.equal(calls, 3)
+  assert.equal((await f.session.getGoal()).objective, '确认新产物')
+})

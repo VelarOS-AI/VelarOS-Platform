@@ -37,6 +37,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
   public readonly instructions: string
   public readonly response: ModelResponseFormat
   private readonly config
+  private readonly executionSchema
   private readonly observationSchema
   private readonly inputs: Readonly<Record<string, unknown>>
   private text = ''
@@ -57,6 +58,13 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     snapshots = true
   ) {
     this.config = protocolConfig(options)
+    // 会话启动时确定语言集合。验证与发给模型的合同使用同一份投影。
+    const schema = structuredClone(NativeExecutionSchema)
+    if (!this.config.python)
+      Reflect.deleteProperty(schema.properties.options.properties, 'language')
+    if (!Object.keys(inputs).length)
+      Reflect.deleteProperty(schema.properties.options.properties, 'inputRef')
+    this.executionSchema = schema
     this.observationSchema = isFalse(this.config.observationPrograms)
       ? NativeObservationControlSchema
       : snapshots
@@ -67,12 +75,16 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     if (new Set(this.config.allowed.map(name)).size !== this.config.allowed.length)
       throw protocolFailure('原生工具名称必须唯一')
     const descriptions = {
-      execute: prompt(
-        promptLanguage,
-        'protocol.native-tools.execute',
-        ExecutionObservabilityLimits.pageChars,
-        ExecutionObservabilityLimits.maxPageChars
-      ),
+      execute:
+        (this.config.python
+          ? prompt(promptLanguage, 'protocol.native-tools.python-source') + ' '
+          : '') +
+        prompt(
+          promptLanguage,
+          'protocol.native-tools.execute',
+          ExecutionObservabilityLimits.pageChars,
+          ExecutionObservabilityLimits.maxPageChars
+        ),
       observe: isFalse(this.config.observationPrograms)
         ? prompt(
             promptLanguage,
@@ -100,7 +112,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
               ? NativeBlobSchema
               : kind === 'observe'
                 ? this.observationSchema
-                : NativeExecutionSchema,
+                : this.executionSchema,
       })),
     }
     // 文字答复与工具执行是并行的两条路：只写“直接回复文字”会让模型以为本轮不能执行。
@@ -161,7 +173,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
           ? NativeBlobSchema
           : kind === 'observe'
             ? this.observationSchema
-            : NativeExecutionSchema
+            : this.executionSchema
     let input: NativeExecutionInput | NativeObservationInput | NativeBlobInput | NativeDoneInput
     const toolInput =
       kind === 'execute' || kind === 'observe'

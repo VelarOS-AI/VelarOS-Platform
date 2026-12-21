@@ -465,29 +465,33 @@ test('background reads overlap, plain Markdown waits for events, and completion 
 })
 
 test('a retain=1 background result arriving during model generation survives that frame acknowledgement', async (t) => {
-  const f = await fixture(t, async function* (request, f) {
-    if (f.calls === 1) {
-      yield {
-        type: 'text',
-        text: block(
-          request,
-          'execute({async:true,retain:1})',
-          "import {wait} from 'test:ops';import {output} from 'velaros';output(await wait(7));"
-        ),
+  const f = await fixture(
+    t,
+    async function* (request, f) {
+      if (f.calls === 1) {
+        yield {
+          type: 'text',
+          text: block(
+            request,
+            'execute({async:true})',
+            "import {wait} from 'test:ops';import {output} from 'velaros';output(await wait(7));"
+          ),
+        }
+        yield finish
+      } else if (f.calls === 2) {
+        assert.equal(f.frames.at(-1).results.length, 0)
+        await until(() => f.started.length === 1)
+        f.release()
+        await until(async () => (await f.programs.state()).leases.length === 1)
+        yield* done(request)
+      } else {
+        assert.equal(f.frames.at(-1).results.length, 1)
+        assert.equal(f.frames.at(-1).results[0].remainingTurns, 1)
+        yield* done(request)
       }
-      yield finish
-    } else if (f.calls === 2) {
-      assert.equal(f.frames.at(-1).results.length, 0)
-      await until(() => f.started.length === 1)
-      f.release()
-      await until(async () => (await f.programs.state()).leases.length === 1)
-      yield* done(request)
-    } else {
-      assert.equal(f.frames.at(-1).results.length, 1)
-      assert.equal(f.frames.at(-1).results[0].remainingTurns, 1)
-      yield* done(request)
-    }
-  })
+    },
+    { protocol: { defaultRetain: 1 } }
+  )
   assertDone(await collect(f))
   assert.equal(f.calls, 3)
   assert.equal((await f.programs.state()).leases.length, 0)
@@ -1093,34 +1097,38 @@ test('default text executions preserve earlier evidence across investigation and
 
 test('an explicit eight-exposure result retires without replaying its producer', async (t) => {
   let firstRef
-  const f = await fixture(t, async function* (request, f) {
-    const results = historyEntries(request).filter((item) => item.origin === 'runtime-execution')
-    if (f.calls === 2) firstRef = results[0].ref.id
-    if (f.calls > 1) {
-      // 八次曝光后租约结束、帧尾不再列出，已冻结的历史正文逐字保留，请求只往后加
-      const first = results.find((item) => item.ref.id === firstRef)
-      assert.equal(first.bodyIncluded, true)
-      assert.equal(
-        runtimeFrame(request).results.some((item) => item.ref === firstRef),
-        f.calls <= 9
-      )
-    }
-    if (f.calls === 10) {
-      yield* done(request)
-      return
-    }
-    yield {
-      type: 'text',
-      text: block(
-        request,
-        'execute({retain:8})',
-        f.calls === 1
-          ? "import {output} from 'velaros';import {read} from 'test:ops';output({snapshot:await read()});"
-          : `import {output} from 'velaros';output({step:${f.calls}});`
-      ),
-    }
-    yield finish
-  })
+  const f = await fixture(
+    t,
+    async function* (request, f) {
+      const results = historyEntries(request).filter((item) => item.origin === 'runtime-execution')
+      if (f.calls === 2) firstRef = results[0].ref.id
+      if (f.calls > 1) {
+        // 八次曝光后租约结束、帧尾不再列出，已冻结的历史正文逐字保留，请求只往后加
+        const first = results.find((item) => item.ref.id === firstRef)
+        assert.equal(first.bodyIncluded, true)
+        assert.equal(
+          runtimeFrame(request).results.some((item) => item.ref === firstRef),
+          f.calls <= 9
+        )
+      }
+      if (f.calls === 10) {
+        yield* done(request)
+        return
+      }
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          'execute()',
+          f.calls === 1
+            ? "import {output} from 'velaros';import {read} from 'test:ops';output({snapshot:await read()});"
+            : `import {output} from 'velaros';output({step:${f.calls}});`
+        ),
+      }
+      yield finish
+    },
+    { protocol: { defaultRetain: 8 } }
+  )
   assertDone(await collect(f))
   assert.equal(f.reads, 1)
   assert.equal(

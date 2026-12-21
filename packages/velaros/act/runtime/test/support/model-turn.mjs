@@ -20,7 +20,8 @@ export function turn(request, submission = {}, message = '') {
   const blocks = Object.entries(submission)
     .filter(([, value]) => value != null)
     .map(
-      ([kind, program]) => `${tag} ${kind}({format:"program"})\n${JSON.stringify(program)}\n${tag}`
+      ([kind, { source = '', ...options }]) =>
+        `${tag} ${kind}(${JSON.stringify(options)})\n${source}\n${tag}`
     )
   return { type: 'text', text: [message, ...blocks].filter(Boolean).join('\n') }
 }

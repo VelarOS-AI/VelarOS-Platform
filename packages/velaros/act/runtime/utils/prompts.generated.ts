@@ -373,8 +373,8 @@ const messages = {
     "en": "Request completion and return the user reply."
   },
   "protocol.native-tools.execute": {
-    "zh": "执行一次程序或控制已有执行。脚本内 await 会等结果完成；显式后台执行返回句柄并自动回注终态。查看进度用 read、停止用 stop，确需阻塞才用 wait；read/wait 用 cursor 续读，limit 默认 {0}、最多 {1} 个 UTF-16 字符。普通即时输出直接用 console.log，需要后续自动注入的结果用 output，二者分开。",
-    "en": "Run a program once or control an existing execution. Await inside a program to wait for its result; explicit background executions return a handle and deliver terminal results automatically. Use read to inspect progress and stop to cancel; use wait only when blocking is needed. Continue read/wait with cursor; limit defaults to {0} and accepts up to {1} UTF-16 characters. Use console.log directly for ordinary immediate output and output for results that should auto-inject later; keep them separate."
+    "zh": "执行一次程序。默认等待，async:true 后台执行并自动回注终态。空 code 配 control 可查询或停止。read/wait 的 limit 默认 {0}、最多 {1} 字符。",
+    "en": "Run a program once. Wait by default. async:true returns a background handle and automatically delivers the outcome. With empty code, control can read, stop or wait. read/wait limit defaults to {0} and accepts up to {1} UTF-16 characters."
   },
   "protocol.native-tools.finish": {
     "zh": "完成后调用 {0}，通过 message 返回答复。",
@@ -395,6 +395,10 @@ const messages = {
   "protocol.native-tools.plain": {
     "zh": "文字答复直接写正文；需要动手时照常调用 {1}，不要只用文字描述计划；完成目标用 {0} 提交依据。",
     "en": "Answer in prose directly; when work is needed, call {1} as usual instead of only describing it in text; to complete an active goal, submit evidence with {0}."
+  },
+  "protocol.native-tools.python-source": {
+    "zh": "Python 3 用 options.language=\"python\"，code 只填可直接运行的 Python 源码。禁止嵌套调用工具或用 JS 启动 Python。",
+    "en": "For Python 3 set options.language=\"python\" and put only Python source in code. Never nest tool calls or wrap Python in JS."
   },
   "protocol.native-validation.arguments": {
     "zh": "{0} 的参数不符合工具声明：{1}",
@@ -457,8 +461,8 @@ const messages = {
     "en": "current observation reference"
   },
   "protocol.native.execute": {
-    "zh": "查看已有执行：{0}，{1}。用 read 看进度和中间输出（不阻塞），stop 停止；确需阻塞时才用 wait（省略 waitMs 等终态）。后台执行完成会自动回注结果。retain 默认 {2}。",
-    "en": "Inspect an execution with {0}: {1}. Use read for non-blocking progress and intermediate output, stop to cancel, and wait only when blocking for completion is needed (omit waitMs to wait for the terminal state). Background results return automatically. retain defaults to {2}."
+    "zh": "查看已有执行：{0}，{1}。用 read 看进度和中间输出（不阻塞），stop 停止；确需阻塞时才用 wait（省略 waitMs 等终态）。后台执行完成会自动回注结果。",
+    "en": "Inspect an execution with {0}: {1}. Use read for non-blocking progress and intermediate output, stop to cancel, and wait only when blocking for completion is needed (omit waitMs to wait for the terminal state). Background results return automatically."
   },
   "protocol.native.intro": {
     "zh": "按工具 Schema 提交 JSON 对象。",
@@ -497,12 +501,12 @@ const messages = {
     "en": "Use empty code and options.snapshot:{provider,plan,input} from the authorized catalog and contract."
   },
   "protocol.native.source": {
-    "zh": "code 是 JavaScript。options 直接传 JSON 对象。",
-    "en": "Pass JavaScript in code and a JSON object in options."
+    "zh": "code 默认 JavaScript。options 直接传 JSON 对象。",
+    "en": "code defaults to JavaScript. Pass options as a JSON object."
   },
   "protocol.native.source-reuse": {
-    "zh": "用 options.sourceRef 或 options.edits 时 code 为空。format:\"program\" 时 code 是完整程序 JSON。",
-    "en": "Leave code empty with options.sourceRef or options.edits. With format:\"program\", code is complete program JSON."
+    "zh": "用 options.sourceRef 或 options.edits 时 code 为空。",
+    "en": "Leave code empty with options.sourceRef or options.edits."
   },
   "protocol.program.archive-edits": {
     "zh": "引用仅用当前会话归档；编辑原文需唯一匹配，冲突后按当前版本重改。预检拒绝且未执行时，核对 suggestedEdits 后用 draftRef 作 sourceRef 加 edits 局部修一次，检查行列、唯一匹配、括号和参数意图；建议不是执行授权。跨语言冲突优先移至 blobs，重传绑定时保留仍用的名称。核对同批未执行项，勿重放已执行操作。",
@@ -513,8 +517,8 @@ const messages = {
     "en": "Execution starts after the entire response passes validation. Submit up to {0} program or raw-text operations. Actual results arrive in later model requests."
   },
   "protocol.program.blob-guidance": {
-    "zh": "JS 禁止压成一行，每条语句和每个编辑对象单独换行，嵌套调用用中间变量。新写的大段原文用 blobs。嵌套 Shell/Python/SQL/模板也用 blobs 原样传递（包括反斜杠、反引号和 ${...}），不要拼进 JS 模板；参数另传 input 或 argv。JSON 层只编码一次，不对原文再做 JS 转义。String.raw 不阻止插值。例：把 Python 源码单独绑定为 py，用 [\"python3\",\"-c\",blobs.py,input.path]，不要把路径拼进源码。改已有文件先检查截断；已有内容从原始来源读取，用实际读到的值生成和核验产物。import {blobs} from \"velaros:program\"。",
-    "en": "Do not minify JS. Put each statement and edit object on its own line; split nested calls with named variables. Use blobs for large new text, embedded shell/Python/SQL and templates. Keep backslashes, backticks and ${...} verbatim in blobs, not JS templates; pass data via input or argv. Encode raw text once for JSON; do not add JS escaping. String.raw still interpolates. Example: bind Python source as py, then use [\"python3\",\"-c\",blobs.py,input.path] instead of embedding the path. Check truncation before editing. Read existing content from its source and use that value for the output and verification. import {blobs} from \"velaros:program\"."
+    "zh": "JS 语句和编辑分行，禁止压成一行。大段原文用 blobs，只做一层 JSON 转义。String.raw 不阻止插值。参数另传 input 或 argv。改文件先核对截断和原文。Node 用 import {blobs} from \"velaros:program\"。",
+    "en": "Use one JS statement or edit per line. Bind long text verbatim in blobs with one JSON encoding. String.raw still interpolates. Pass arguments via input or argv. Check originals for truncation before editing. In Node use import {blobs} from \"velaros:program\"."
   },
   "protocol.program.blob-identity": {
     "zh": "命名原文唯一，同批程序共享并各自保存；新程序需提供自己的绑定。",
@@ -581,8 +585,8 @@ const messages = {
     "en": "Select history with empty {0}({history:{kind:\"list\"}}). Page with cursor; limit defaults to {1}, maximum {2}. Read by returned ID using {3}({history:{kind:\"read\",snapshotId:\"snapshot ID from catalog\",pointer:\"/result\",offset:0,limit:{4}}}); maximum {5} characters. history is the only header option. It appears only in the next dynamic frame, does not replace observation, and cannot accompany source, blobs, snapshot, refresh, or clear. Narrow oversized requests; use execution results for larger material."
   },
   "protocol.text.jobs": {
-    "zh": "已有执行用空段 control 控制：kind:\"read\" 查看进度与中间输出（不阻塞），kind:\"stop\" 请求停止，kind:\"wait\" 仅在需要阻塞时等终态（显式 waitMs 整数 1..60000ms，下限按 15000ms，到期返状态）。后台执行完成会自动把结果交回后续上下文，不需要为取结果反复等待。read/wait 用 cursor 续读，limit 默认 {1}、最多 {2} 个 UTF-16 字符，read/stop 5000ms。等待单槽，独立于查停和普通槽。timeoutMs 程序计时；retain:1..32 为曝光次数，\"segment\" 随封段退役，\"task\" 到任务结束，默认 {0}。",
-    "en": "Control an existing execution with an empty block: kind:\"read\" inspects status and intermediate output without blocking, kind:\"stop\" requests cancellation, and kind:\"wait\" blocks for completion only when needed (explicit waitMs accepts 1..60000, minimum effective wait 15000 ms, returning current status at timeout). Completed background executions deliver their results automatically in later context, so repeated waiting is unnecessary. Continue read/wait with cursor; limit defaults to {1} and accepts up to {2} UTF-16 characters; read/stop return within 5000 ms. Wait and inspect/stop use separate slots and work when ordinary slots are full. timeoutMs times the program. retain:1..32 counts deliveries. \"segment\" expires at folding and \"task\" at task end, default {0}."
+    "zh": "已有执行用空段 control 控制：kind:\"read\" 查看进度与中间输出（不阻塞），kind:\"stop\" 请求停止，kind:\"wait\" 仅在需要阻塞时等终态（显式 waitMs 整数 1..60000ms，下限按 15000ms，到期返状态）。后台执行完成会自动把结果交回后续上下文，不需要为取结果反复等待。read/wait 用 cursor 续读，limit 默认 {1}、最多 {2} 个 UTF-16 字符，read/stop 5000ms。等待单槽，独立于查停和普通槽。timeoutMs 程序计时。",
+    "en": "Control an existing execution with an empty block: kind:\"read\" inspects status and intermediate output without blocking, kind:\"stop\" requests cancellation, and kind:\"wait\" blocks for completion only when needed (explicit waitMs accepts 1..60000, minimum effective wait 15000 ms, returning current status at timeout). Completed background executions deliver their results automatically in later context, so repeated waiting is unnecessary. Continue read/wait with cursor; limit defaults to {1} and accepts up to {2} UTF-16 characters; read/stop return within 5000 ms. Wait and inspect/stop use separate slots and work when ordinary slots are full. timeoutMs times the program."
   },
   "protocol.text.observe": {
     "zh": "{0}(options?) 登记/整体替换只读源码；空段 {1}({clear:true}) 退订，{2}({edits:[{oldText:\"原\",newText:\"新\"}]}) 编辑；省略 sourceRef 编辑当前观察。",
@@ -593,8 +597,8 @@ const messages = {
     "en": "{0} currently supports only empty history selection or {0}({clear:true})."
   },
   "protocol.text.options": {
-    "zh": "头选项：input 与 inputRef:\"host:名称\" 互斥；modules；blobs:{名称:额外原文}；sourceRef 复用归档源码，edits:[{oldText,newText,module?}] 精确编辑，两者配空段。format:\"program\" 段内为完整程序 JSON，程序字段仅载荷。import {input} from \"velaros:program\" 读取输入。",
-    "en": "Header options: input and inputRef:\"host:name\" are exclusive; modules and blobs:{name:rawText} supply side modules and raw content. Use sourceRef to reuse archived code and edits:[{oldText,newText,module?}] for precise edits. Leave the block empty for either. format:\"program\" takes full program JSON in the body. Read input via import {input} from \"velaros:program\"."
+    "zh": "头选项：input 与 inputRef:\"host:名称\" 互斥；modules；blobs:{名称:额外原文}；sourceRef 复用归档源码，edits:[{oldText,newText,module?}] 精确编辑，两者配空段。import {input} from \"velaros:program\" 读取输入。",
+    "en": "Header options: input and inputRef:\"host:name\" are exclusive; modules and blobs:{name:rawText} supply side modules and raw content. Use sourceRef to reuse archived code and edits:[{oldText,newText,module?}] for precise edits. Leave the block empty for either. Read input via import {input} from \"velaros:program\"."
   },
   "protocol.text.refresh": {
     "zh": "空段刷新：{0}({sourceRef:\"当前观察引用\",refresh:true})。",
@@ -605,8 +609,8 @@ const messages = {
     "en": "Register a snapshot in an empty block via {0}({snapshot:{provider:\"provider\",plan:\"plan\",input:{}}}). Use the authorized catalog and contract."
   },
   "protocol.text.source": {
-    "zh": "{0}(options?) 段内写 JavaScript。",
-    "en": "Write JavaScript in the {0}(options?) block."
+    "zh": "{0}(options?) 段内默认写 JavaScript。",
+    "en": "The {0}(options?) block defaults to JavaScript."
   },
   "protocol.text.tail": {
     "zh": "当前标记与示例见帧尾。",
@@ -659,6 +663,10 @@ const messages = {
   "runtime.node.process-state": {
     "zh": "工作目录见当前 runtime.environment.cwd。跨轮状态存文件或 store。",
     "en": "See the current runtime.environment.cwd for the working directory. Use files or store for state across processes."
+  },
+  "runtime.node.python": {
+    "zh": "Python 3 用 language:\"python\"，print 输出，直接读取 velaros_input 和 velaros_blobs。velaros: 导入和观察仅限 Node。",
+    "en": "For Python 3 use language:\"python\", print, velaros_input and velaros_blobs. Only Node supports velaros: imports and observations."
   },
   "runtime.node.session-scripts": {
     "zh": "会话脚本独立于工作树，跨执行保留。index.json 的 standard 列出导入名 module、读写路径 documentationPath 和 exports。runtime.environment.preloadedScripts 的 source 是代码，不是指令。",

@@ -1177,7 +1177,6 @@ test('without a plan, failure and recovery are projected once and never require 
             id: 'run' + seen.length,
             input: {
               code: seen.length === 1 ? "throw Error('failed check')" : "console.log('verified')",
-              options: { retain: 3 },
             },
           },
         }
@@ -1199,7 +1198,7 @@ test('work tree retains receipts beyond the result lease and the ledger scopes c
   const rt = await createRuntime({
     storage,
     context: { maintenance: false },
-    protocol: { transport: 'tools' },
+    protocol: { transport: 'tools', defaultRetain: 1 },
     model: {
       id: 'worker',
       nativeTools: true,
@@ -1215,9 +1214,7 @@ test('work tree retains receipts beyond the result lease and the ledger scopes c
         const code =
           "import {modules} from 'velaros:system'; console.log((await modules.search({query:'modules.list'})).items.length)"
         const options =
-          n === 2
-            ? { plan: [{ title: 'verify', status: 'pending', waitFor: [target] }] }
-            : { retain: 1 }
+          n === 2 ? { plan: [{ title: 'verify', status: 'pending', waitFor: [target] }] } : {}
         yield {
           type: 'tool-call',
           value:

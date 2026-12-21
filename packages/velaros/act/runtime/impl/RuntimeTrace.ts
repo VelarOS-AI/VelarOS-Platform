@@ -699,14 +699,17 @@ export class RuntimeTrace implements RuntimeTraceApi {
     }
     // 程序记录里的源码，按本页剩下的正文预算截取；记录读不出源码时记一处缺口，不让整页读取失败
     const programSource = async (
-      ref: Optional<string>
-    ): Promise<Pick<ActExecutionSummary, 'source' | 'sourceTruncated'>> => {
+      ref: Optional<string>,
+      execution = false
+    ): Promise<Pick<ActExecutionSummary, 'source' | 'sourceTruncated' | 'language'>> => {
       const program = ref && recordById.get(ref) ? await raw(recordById.get(ref)!) : null
       let text: unknown = ''
+      let language: ActExecutionSummary['language']
       if (!isNull(program))
         try {
-          const data = JSON.parse(program) as { source?: unknown }
+          const data = JSON.parse(program) as { source?: unknown; language?: unknown }
           text = data.source
+          if (isString(text)) language = data.language === 'python' ? 'python' : 'node'
         } catch (error) {
           this.log.debug('程序记录读不出源码', { ref, error: AppError.getMessage(error) })
           gaps.push(`程序记录读不出源码：${ref}`)
@@ -717,6 +720,7 @@ export class RuntimeTrace implements RuntimeTraceApi {
       return {
         source,
         sourceTruncated: source.length < full.length,
+        ...(execution && language ? { language } : {}),
       }
     }
     // 执行摘要跟踪异步任务的最新事实；历史请求帧仍只关联当时的租约记录。
@@ -761,7 +765,7 @@ export class RuntimeTrace implements RuntimeTraceApi {
         ...(isUndefined(processText)
           ? {}
           : { processOutput, processOutputTruncated: processOutput!.length < processText.length }),
-        ...(await programSource(ref)),
+        ...(await programSource(ref, true)),
       })
     }
     let registration: Nullable<ActObservationRegistration> = null
