@@ -34,18 +34,21 @@ export const DefaultPeers: SessionPeer[] = [
     id: 'project-1',
     title: '商城前端',
     running: true,
+    recentTasks: [],
     self: true,
   },
   {
     id: 'browser-1',
     title: '京东',
     running: true,
+    recentTasks: [],
     self: false,
   },
   {
     id: 'system-1',
     title: null,
     running: false,
+    recentTasks: [],
     self: false,
   },
 ]
@@ -101,11 +104,13 @@ export function sessionsSpace(
   const context: SessionsOperationContext = {
     abortSignal: options.abortSignal ?? new AbortController().signal,
     sessions: port,
+    approveTask: async () => true,
   }
   /** 代码面宿主给每次调用装的上下文：同一个端口，取消信号用这次调用的。 */
   const hostContext = (call: CapabilityOperationContext): SessionsOperationContext => ({
     abortSignal: call.signal ?? new AbortController().signal,
     sessions: port,
+    approveTask: async () => true,
   })
   return { port, context, hostContext, record }
 }

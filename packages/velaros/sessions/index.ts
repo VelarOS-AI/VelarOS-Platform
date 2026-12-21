@@ -7,7 +7,8 @@
 export * from './contracts.js'
 
 // ── 产品面：velaros:sessions ──────────────────────────────────────
-export type { SessionsOperationsApi } from './contract/provides.js'
+export { createSessionTaskHistory } from './impl/SessionTaskHistory.js'
+export type { SessionTaskHistoryApi, SessionsOperationsApi } from './contract/provides.js'
 export { sessionsOperations } from './impl/SessionsOperations.js'
 
 // ── 注入面：宿主要给的东西 ──────────────────────────────────────

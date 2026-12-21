@@ -14,7 +14,8 @@ import {
 import { VelarSessionsModule } from '@velaros-ai/velaros/sessions/contracts'
 
 declare const sessions: SessionsSpacePort
-const context: SessionsOperationContext = { abortSignal: new AbortController().signal, sessions }
+declare const approveTask: SessionsOperationContext['approveTask']
+const context: SessionsOperationContext = { abortSignal: new AbortController().signal, sessions, approveTask }
 const peers = await sessionsOperations.list(context)
 const target = peers.find((peer) => !peer.self)
 if (target) {
@@ -29,7 +30,7 @@ export const sessionsModule = createCapabilityModule({
   surface: VelarSessionsModule,
   implementation: sessionsOperations,
   instanceId: 'sessions',
-  context: (call) => ({ abortSignal: call.signal, sessions }),
+  context: (call) => ({ abortSignal: call.signal, sessions, approveTask }),
 })
 ```
 
@@ -42,6 +43,8 @@ export const sessionsModule = createCapabilityModule({
 
 ## 约定
 
+- createSessionTaskHistory() 按会话目录保留最近三次已接纳任务的短摘要、开始时间和状态。宿主在准入时调用 begin，在释放运行前等待返回的收尾函数。异常退出的运行下次读取标为 interrupted。宿主按目录可见范围填充 recentTasks，不能共享时返回空数组。
+- approveTask 绑定来源会话的用户确认。每次 ask 核对目标后单独展示目标和任务全文，必须明确同意才能投递，不能沿用免询问或授权缓存。tell 仅向活动运行传递信息，无需确认。
 - list 原样返回宿主目录，self 标识发起会话。目标可用性、账号归属、互相等待和排队由宿主判断，宿主错误原样返回。
 - ask 必填 to 与 task，to 取自现有会话目录；对方正在运行时等待该轮结束再投递，并等待对应任务的结果。tell 必填 to 与 message，只向活动运行追加引导，不另开一轮。查询状态不能替代实际投递准入。
 - 只接收操作声明的字段；to 去除首尾空白，task 与 message 保持原样。未知字段、缺失身份与空白正文在到达宿主之前失败。

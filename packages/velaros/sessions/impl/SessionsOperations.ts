@@ -5,6 +5,7 @@
  */
 
 import { waitWithSignal } from '@velaros-ai/core'
+import { AppError } from '@velaros-ai/core/error'
 
 import type { SessionsOperationContext } from '../contract/requires.js'
 import type {
@@ -18,19 +19,19 @@ import { askRequest, tellRequest } from '../utils/input.js'
 
 /**
  * @AgentView
- * 现有会话之间交活、传话。list 查看宿主目录中可寻址的会话；ask 启动一件事并等它这一轮的结果；
- * tell 只向正在跑的会话追加引导，不另开一轮、不等回答。本模块不创建会话，也不根据工作区分类限制能力。
+ * 现有会话之间交活、传话。list 查看宿主目录中可寻址的会话；ask 每次先由用户确认目标和任务，再启动一件事并等它这一轮的结果；
+ * tell 免确认，仅向正在跑的会话同步信息，不用于派发新任务，不另开一轮、不等回答。本模块不创建会话，也不根据工作区分类限制能力。
  * 对方看不到你们的对话：task、message 里把要做什么、做到哪一步、交回什么写清楚。
  * 互不相干的几件事可以同时 ask（Promise.all）；不要让两个会话互相等对方的回答，宿主会拒绝。
  * 入参不对抛 SESSIONS_ 开头的码（message 写明哪里不对、怎么改）；目标不存在、互相等待这类情况宿主会拒绝，错误原样抛给你。
  */
 export interface SessionsOperationsApi {
-  /** @AgentView 列出现有会话（self 为真的是你自己）：交活之前先查看标题与运行状态。
+  /** @AgentView 列出现有会话（self 为真的是你自己）：交活之前先查看标题、近期任务与运行状态。
    * @OperationEffect none
    */
   list(ctx: SessionsOperationContext): Promise<SessionPeer[]>
   /** @AgentView 用 to 交一件事给现有会话，等它这一轮跑完，交回它说的话。
-   * 对方正在跑时，等它这一轮跑完再交给它。不创建新会话。
+   * 系统逐条请求用户授权，拒绝后不要重发或改用 tell 派发。对方正在跑时，等它这一轮跑完再交给它。不创建新会话。
    * 未确认送达时先核对原回执，不要重复发送。
    * @OperationEffect write
    * @OperationModes execute
@@ -55,6 +56,26 @@ export class SessionsOperations implements SessionsOperationsApi {
   public async ask(input: SessionAskInput, ctx: SessionsOperationContext): Promise<SessionAnswer> {
     ctx.abortSignal.throwIfAborted()
     const request = askRequest(input)
+    const peers = await this.list(ctx)
+    ctx.abortSignal.throwIfAborted()
+    const targets = peers.filter((entry) => entry.id === request.to)
+    if (targets.length !== 1 || targets[0]!.self)
+      throw AppError.withFields('VALIDATION', '请选择目录中另一个可用会话。', { effect: 'none' })
+    const title = targets[0]!.title
+    const message = [
+      '允许向以下会话派发任务并等待结果吗？',
+      `会话 ID：${JSON.stringify(request.to)}`,
+      ...(title ? [`标题：${JSON.stringify(title)}`] : []),
+      '任务全文',
+      request.task,
+    ].join('\n')
+    const approved = await waitWithSignal(
+      ctx.approveTask(message, ctx.abortSignal),
+      ctx.abortSignal
+    )
+    ctx.abortSignal.throwIfAborted()
+    if (approved !== true)
+      throw AppError.withFields('PERMISSION', '用户未授权此次跨会话任务。', { effect: 'none' })
     return waitWithSignal(ctx.sessions.ask(request, ctx.abortSignal), ctx.abortSignal)
   }
 

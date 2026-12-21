@@ -50,6 +50,10 @@ export const ActRuntimeTuning = Object.freeze({
   divisionMaxChars: 1200,
   /** 每个分工范围的原文长度上限。 */
   divisionScopeChars: 48,
+  /** 目录读取不应阻塞业务主线。 */
+  peerReadMs: 150,
+  /** 只为少数活跃过的会话提供一条简报。 */
+  peerCandidates: 6,
   /** 同会话最多保留的选路身份数。 */
   routingCacheSize: 16,
   /** 当前模型与工作树能力组用于评估的最近付费样本。 */

@@ -62,7 +62,7 @@ void [searched, readPage]
 
 // 会话之间交活、传话在 velaros 的 sessions 单元里：宿主给绑在发问会话上的端口，三个操作交回宿主的结果。
 declare const sessionsPort: SessionsSpacePort
-const sessionsContext: SessionsOperationContext = { abortSignal: new AbortController().signal, sessions: sessionsPort }
+const sessionsContext: SessionsOperationContext = { abortSignal: new AbortController().signal, sessions: sessionsPort, approveTask: async () => false }
 const peersListed: Promise<SessionPeer[]> = sessionsOperations.list(sessionsContext)
 const answered: Promise<SessionAnswer> = sessionsOperations.ask({ to: 'browser-1', task: '读取当前页面标题' }, sessionsContext)
 const toldPeer: Promise<SessionTold> = sessionsOperations.tell({ to: 'browser-1', message: '换地址' }, sessionsContext)

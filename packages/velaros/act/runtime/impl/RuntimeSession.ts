@@ -202,6 +202,7 @@ import {
   routingCatalog,
   classifyRouting,
   parseDivision,
+  reviewPeers,
   reviewCandidate,
 } from '../utils/tool-advisor.js'
 import {
@@ -1609,9 +1610,29 @@ export class RuntimeSession implements VelarosSession {
     )
       return
     const binding = kernel.bind(this.id, AgentsModuleId)
+    const read = async (scoped: AbortSignal) => {
+      const executionId = 'peers:' + crypto.randomUUID()
+      const result = await kernel.invoke(
+        {
+          mode: 'observe',
+          id: executionId + ':1',
+          sessionId: this.id,
+          executionId,
+          binding: kernel.bind(this.id, 'velaros:sessions'),
+          operation: 'list',
+          input: null,
+        },
+        scoped
+      )
+      return result.outcome === 'succeeded' ? result.value : undefined
+    }
+    const canList = () =>
+      !workflowCustomization?.omitBranches?.includes('platform/sessions') &&
+      this.dependencies.allowedModules().includes('velaros:sessions')
+    const peers = canList() ? await reviewPeers(read, signal) : []
     const instructions = prompt(
       this.promptLanguage,
-      'maintenance.routing.split',
+      peers.length ? 'maintenance.routing.peers' : 'maintenance.routing.split',
       ActRuntimeTuning.divisionScopeChars
     )
     const reusable = !!policy?.routeKey || typeof policy?.model !== 'function'
@@ -1619,6 +1640,7 @@ export class RuntimeSession implements VelarosSession {
       text,
       instructions,
       binding,
+      peers,
       model.id,
       policy?.routeKey ?? (typeof policy?.model !== 'function' ? policy?.model?.id : undefined),
     ])
@@ -1631,10 +1653,15 @@ export class RuntimeSession implements VelarosSession {
       const start = performance.now()
       if (start < this.routingCache.resumeAt) return
       const result = await classifyRouting({
-        text: JSON.stringify({ task: text }),
+        text: JSON.stringify({
+          task: text,
+          peers: peers.length
+            ? peers.map(({ title, summary, status }) => ({ title, summary, status }))
+            : undefined,
+        }),
         instructions,
         language: this.promptLanguage,
-        cacheKey: 'task-division-v1-',
+        cacheKey: peers.length ? 'task-peers-v1-' : 'task-division-v1-',
         resolve: routingModel,
         view: this.view,
         signal,
@@ -1645,7 +1672,7 @@ export class RuntimeSession implements VelarosSession {
         reserveForMain,
         outputTokens: ActRuntimeTuning.divisionOutputTokens,
         maxChars: ActRuntimeTuning.divisionAnswerChars,
-        parse: (answer) => parseDivision(answer, text),
+        parse: (answer) => parseDivision(answer, text, peers.length),
         save: async (receipt) => {
           await this.context.append({
             kind: 'audit',
@@ -1678,6 +1705,30 @@ export class RuntimeSession implements VelarosSession {
       current.goals[0]?.id !== task.goals[0]?.id
     )
       return
+    if (picks.length === 1) {
+      const candidate = peers[Number(picks[0]) - 1]
+      if (!candidate || !canList()) return
+      const currentPeers = await reviewPeers(read, signal)
+      signal.throwIfAborted()
+      if (
+        currentPeers.some(
+          (peer) =>
+            peer.id === candidate.id &&
+            peer.startedAt === candidate.startedAt &&
+            peer.title === candidate.title &&
+            peer.status === candidate.status &&
+            peer.summary === candidate.summary
+        )
+      )
+        this.routing.peer = {
+          to: candidate.id,
+          title: candidate.title,
+          summary: candidate.summary,
+          status: candidate.status,
+          requestId,
+        }
+      return
+    }
     const [workerScope, mainScope] = picks
     // 通过正常 Kernel 入口重新鉴权。分类输出永远不能选择 profile、模块、写入声明或可执行程序。
     const executionId = 'division:' + crypto.randomUUID()
@@ -1993,10 +2044,12 @@ export class RuntimeSession implements VelarosSession {
             stable.seenOperations,
             (id) => this.dependencies.kernel.describe(id),
             budget,
-            advice?.operations,
+            advice?.operations ??
+              (this.routing.peer ? [{ module: 'velaros:sessions', operation: 'ask' }] : undefined),
             !this.routing.division &&
               !runtime.children?.length &&
-              isUndefined(this.dependencies.workflowCustomization?.stages?.execute)
+              isUndefined(this.dependencies.workflowCustomization?.stages?.execute),
+            this.routing.peer
           )
         runtime.toolRoutes = choose()
         const resolve = this.dependencies.routingModel
@@ -2280,6 +2333,7 @@ export class RuntimeSession implements VelarosSession {
                 : event.inputTokens - event.cacheReadTokens + event.outputTokens
           if (event.type === 'input') {
             this.runInputs.add(event.ref.id)
+            if (event.source === 'steer') this.routing.peer = undefined
             if (event.source === 'steer' && observation) {
               observation.redirected = true
               this.routing.advice = undefined
@@ -3566,10 +3620,17 @@ export class RuntimeSession implements VelarosSession {
             )
           )
             ? this.routing.advice?.requestId
-            : undefined
+            : this.routing.peer &&
+                routes?.some(
+                  ({ module, operation }: { module: string; operation: string }) =>
+                    module === 'velaros:sessions' && operation === 'ask'
+                )
+              ? this.routing.peer.requestId
+              : undefined
         )
         if (routes?.length) {
           deliveredAdvice(this.routing, routes)
+          this.routing.peer = undefined
           rememberToolRoutes(this.seenOperations, routes)
         }
         if (frame.partitions.runtime.stores)

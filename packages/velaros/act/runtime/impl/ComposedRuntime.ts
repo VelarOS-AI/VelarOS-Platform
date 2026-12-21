@@ -367,7 +367,9 @@ class ComposedRuntime implements VelarosRuntime {
             Object.entries(options.agents?.profiles ?? {}).map(([name, profile]) => ({
               name,
               description: profile.description ?? '在指定能力范围内完成父任务派发的工作',
-              modules: profile.modules.filter((module) => module !== 'velaros:agents'),
+              modules: profile.modules.filter(
+                (module) => module !== 'velaros:agents' && module !== 'velaros:sessions'
+              ),
               turns: profile.limits?.turns ?? VelarosAgentRunLimits.turns,
               timeoutMs: profile.limits?.timeoutMs ?? VelarosAgentRunLimits.timeoutMs,
               modelCalls:
@@ -523,6 +525,7 @@ class ComposedRuntime implements VelarosRuntime {
                 : StoreReadModuleId)
       )
     }
+    if (module === 'velaros:sessions') return scope.kind === 'main'
     if (scope.kind === 'search') return !!this.search?.allows(id, module)
     if (scope.kind !== 'main' && module === 'velaros:agents') return false
     if (
@@ -576,6 +579,7 @@ class ComposedRuntime implements VelarosRuntime {
     const modules = profile.modules.filter(
       (module) =>
         module !== 'velaros:agents' &&
+        module !== 'velaros:sessions' &&
         this.options.moduleAccess?.(job.parentSessionId, module) !== false
     )
     for (const module of modules)

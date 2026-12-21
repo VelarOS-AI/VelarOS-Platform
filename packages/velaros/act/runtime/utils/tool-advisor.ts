@@ -1,5 +1,5 @@
 import type { ContextViewApi } from '@velaros-ai/context'
-import { waitWithSignal, Log, isArray, isString } from '@velaros-ai/core'
+import { waitWithSignal, Log, isArray, isPlainObject, isString } from '@velaros-ai/core'
 import type { ModelTurnDelta } from '@velaros-ai/kernel'
 import {
   createProviderRequestCompiler,
@@ -134,8 +134,57 @@ export function reviewCandidate(text: string) {
   )
 }
 
+/** 可选目录读取有独立时限。只选非自身、空闲且有近期任务的会话，不复制整个目录或历史。 */
+export async function reviewPeers(
+  read: (signal: AbortSignal) => Promise<unknown>,
+  signal: AbortSignal
+) {
+  const scoped = AbortSignal.any([signal, AbortSignal.timeout(ActRuntimeTuning.peerReadMs)])
+  try {
+    const rows = await waitWithSignal(read(scoped), scoped)
+    if (!isArray(rows)) return []
+    const candidates = []
+    for (const row of rows) {
+      if (
+        !isPlainObject(row) ||
+        row.self !== false ||
+        row.running !== false ||
+        !isString(row.id) ||
+        !row.id ||
+        !isArray(row.recentTasks)
+      )
+        continue
+      const task = row.recentTasks[0]
+      if (
+        !isPlainObject(task) ||
+        typeof task.startedAt !== 'number' ||
+        !isString(task.summary) ||
+        task.summary === '…' ||
+        !isString(task.status) ||
+        task.status === 'running'
+      )
+        continue
+      candidates.push({
+        id: row.id,
+        title: isString(row.title) ? row.title.slice(0, ActRuntimeTuning.divisionScopeChars) : '',
+        summary: task.summary.slice(0, ActRuntimeTuning.divisionScopeChars),
+        status: task.status,
+        startedAt: task.startedAt,
+      })
+    }
+    return candidates
+      .sort((a, b) => b.startedAt - a.startedAt || a.id.localeCompare(b.id))
+      .slice(0, ActRuntimeTuning.peerCandidates)
+  } catch {
+    signal.throwIfAborted()
+    Log.tag('ActRuntime').debug('会话目录不可用，跳过会话推荐')
+    return []
+  }
+}
+
 /** 只校验输出协议和两个不重叠的原文范围，不判断其语义。 */
-export function parseDivision(answer: string, text: string): string[] | undefined {
+export function parseDivision(answer: string, text: string, peerCount = 0): string[] | undefined {
+  if (/^[1-9]$/u.test(answer.trim()) && Number(answer) <= peerCount) return [answer.trim()]
   if (answer.trim() === '0') return []
   let value: unknown
   try {

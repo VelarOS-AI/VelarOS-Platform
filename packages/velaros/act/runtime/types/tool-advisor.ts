@@ -13,6 +13,8 @@ export interface ToolAdvisorRun {
   attempted: boolean
   /** 本次短分类用于分工，不再推送同一任务的派发建议。 */
   division?: boolean
+  /** 仅供主线考虑的目标，实际 ask 必须由用户批准。 */
+  peer?: { to: string; title: string; summary: string; status: string; requestId?: string }
   advice?: ToolAdvice
   observation?: RoutingObservation
 }

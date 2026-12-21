@@ -145,9 +145,13 @@ describe('输入及取消', () => {
 
     for (const honor of [true, false]) {
       const controller = new AbortController()
+      const delivered = Promise.withResolvers<void>()
       const host = sessionsSpace({
         abortSignal: controller.signal,
-        answer: (_, signal) => pendingUntilAborted(signal, honor),
+        answer: (_, signal) => {
+          delivered.resolve()
+          return pendingUntilAborted(signal, honor)
+        },
         told: (_, signal) => pendingUntilAborted(signal, honor),
       })
       const asked = failureOf(
@@ -156,6 +160,7 @@ describe('输入及取消', () => {
       const told = failureOf(
         sessionsOperations.tell({ to: 'browser-1', message: '引导' }, host.context)
       )
+      await delivered.promise
       expect(host.record.asks[0]!.signal).toBe(controller.signal)
       expect(host.record.tells[0]!.signal).toBe(controller.signal)
       controller.abort(new AppError('CANCELLED', '停止等待'))
@@ -219,4 +224,44 @@ export default {sessions:results.map(result=>result.session),told,refused};`
       expect(SessionsDeclarations.includes(name)).toBe(false)
     expect(SessionsDeclarations).toContain('to: string')
   })
+})
+
+test('INV-12 ask 逐次核对目标和正文，拒绝不投递，tell 免授权', async () => {
+  const host = sessionsSpace()
+  const messages: string[] = []
+  host.context.approveTask = async (message) => {
+    messages.push(message)
+    return messages.length === 1
+  }
+  const input = { to: ' browser-1 ', task: '核查订单\n只读' }
+  await sessionsOperations.ask(input, host.context)
+  expect((await failureOf(sessionsOperations.ask(input, host.context))).code).toBe('PERMISSION')
+  await sessionsOperations.tell({ to: input.to, message: '更新' }, host.context)
+  expect(messages.length).toBe(2)
+  expect(messages[0]).toContain('browser-1')
+  expect(messages[0]).toContain('京东')
+  expect(messages[0]).toContain(input.task)
+  expect(host.record.asks.length).toBe(1)
+  expect(host.record.tells.length).toBe(1)
+})
+
+test('INV-12 无效目标不询问，等待授权时取消不能因迟到同意而派发', async () => {
+  const controller = new AbortController()
+  const host = sessionsSpace({ abortSignal: controller.signal })
+  const started = Promise.withResolvers<void>()
+  const approval = Promise.withResolvers<boolean>()
+  host.context.approveTask = () => {
+    started.resolve()
+    return approval.promise
+  }
+  expect(
+    (await failureOf(sessionsOperations.ask({ to: 'missing', task: '核查' }, host.context))).code
+  ).toBe('VALIDATION')
+  const pending = failureOf(sessionsOperations.ask({ to: 'browser-1', task: '核查' }, host.context))
+  await started.promise
+  controller.abort()
+  await pending
+  approval.resolve(true)
+  await Promise.resolve()
+  expect(host.record.asks).toEqual([])
 })

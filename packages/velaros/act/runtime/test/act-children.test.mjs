@@ -6,7 +6,8 @@ import { test } from 'node:test'
 
 import { localContextStorage } from '@velaros-ai/context/node'
 
-import { createMcpModule } from '../../../dist/act/runtime/index.js'
+import { sessionsOperations, VelarSessionsModule } from '../../../dist/sessions/index.js'
+import { createCapabilityModule, createMcpModule } from '../../../dist/act/runtime/index.js'
 import { createActEventProjector } from '../../../dist/act/runtime/renderer.js'
 
 import { done, marker, modelText, runtimeFrame, turn } from './support/model-turn.mjs'
@@ -1421,7 +1422,8 @@ async function reviewFixture(t, options = {}) {
     stats.calls++
     options.entered?.resolve()
     assert.equal(req.background, 'routing')
-    assert.deepEqual(JSON.parse(req.compiledPrompt), { task: options.text ?? reviewText })
+    stats.input = JSON.parse(req.compiledPrompt)
+    if (!options.peers) assert.deepEqual(stats.input, { task: options.text ?? reviewText })
     if (options.slow || options.entered)
       await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
     yield { type: 'text', text: options.answer ?? '["payment","auth"]' }
@@ -1463,6 +1465,24 @@ async function reviewFixture(t, options = {}) {
   }
   const f = await setup(t, {
     model: parent,
+    modules: options.peers
+      ? [
+          createCapabilityModule({
+            surface: VelarSessionsModule,
+            implementation: sessionsOperations,
+            instanceId: 'peers',
+            context: (call) => ({
+              abortSignal: call.signal,
+              approveTask: async () => assert.fail('recommendation is not delivery'),
+              sessions: {
+                list: options.peers,
+                ask: () => assert.fail('no delivery'),
+                tell: () => assert.fail('no guidance'),
+              },
+            }),
+          }),
+        ]
+      : [],
     context: {
       maintenance: options.off
         ? false
@@ -1476,7 +1496,7 @@ async function reviewFixture(t, options = {}) {
       automatic: options.automatic,
       concurrency: 1,
       maxChildren: 1,
-      profiles: { worker: { model: worker, modules: [] } },
+      profiles: { worker: { model: worker, modules: options.peers ? ['velaros:sessions'] : [] } },
     },
     authorize: async (call) => {
       if (call.binding.moduleId === 'velaros:agents' && call.operation === 'start') {
@@ -1579,4 +1599,57 @@ test('INV-31 split delivers bounded evidence in the encoded request', async (t) 
   assert.equal(child.answerPreview.text.length, 1024)
   assert(child.answerPreview.omittedChars > 0)
   assert.match(f.stats.rendered, /answerPreview/)
+})
+
+const peerRow = {
+  id: 'private-target-id',
+  self: false,
+  running: false,
+  title: '支付',
+  recentTasks: [{ summary: 'payment 核查', status: 'completed', startedAt: 3 }],
+}
+test('INV-31 only short eligible summaries reach routing, peer selection suggests ask without dispatch', async (t) => {
+  const rows = [
+    peerRow,
+    { ...peerRow, self: true, id: 'root', title: 'hidden self' },
+    { ...peerRow, running: true, id: 'busy', title: 'hidden busy' },
+  ]
+  const f = await reviewFixture(t, { peers: async () => rows, answer: '1' })
+  await f.run()
+  assert.deepEqual(f.stats.input, {
+    task: reviewText,
+    peers: [{ title: '支付', summary: 'payment 核查', status: 'completed' }],
+  })
+  const route = f.stats.frames[0].toolRoutes?.[0]
+  assert.equal(route?.operation, 'ask')
+  assert.deepEqual(route.suggestedPeer, {
+    to: peerRow.id,
+    title: peerRow.title,
+    recentTask: { summary: 'payment 核查', status: 'completed' },
+    requiresUserApproval: true,
+  })
+  assert.equal(f.stats.starts, 0)
+  await f.run()
+  assert.equal(f.stats.calls, 1)
+  rows[0] = { ...peerRow, id: 'changed-id' }
+  await f.run()
+  assert.equal(f.stats.calls, 2)
+  assert.equal(f.stats.frames.at(-1).toolRoutes[0].suggestedPeer.to, 'changed-id')
+})
+test('INV-31 a stale peer never becomes a worker dispatch or cross-session suggestion', async (t) => {
+  let reads = 0
+  const f = await reviewFixture(t, {
+    peers: async () => [{ ...peerRow, running: ++reads > 1 }],
+    answer: '1',
+  })
+  await f.run()
+  assert.equal(reads, 2)
+  assert.equal(f.stats.frames[0].toolRoutes?.[0]?.suggestedPeer, undefined)
+  assert.equal(f.stats.starts, 0)
+})
+test('INV-31 child cannot act through parent session directory', async (t) => {
+  const f = await reviewFixture(t, { peers: async () => [] })
+  await f.run()
+  assert.equal(f.stats.workers.length, 1)
+  assert.doesNotMatch(modelText(f.stats.workers[0]), /velaros:sessions/u)
 })

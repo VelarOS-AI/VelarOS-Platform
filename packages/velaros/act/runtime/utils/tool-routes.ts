@@ -5,6 +5,7 @@ import { AgentsModuleId } from '../../agents/contract/constants.js'
 import { SystemPackageSpecifier } from '../../system/contract/constants.js'
 import { moduleInputGuide } from '../../system/utils/module-declaration.js'
 import type { RuntimeInventory } from '../types/inventory.js'
+import type { ToolAdvisorRun } from '../types/tool-advisor.js'
 import type { ToolOperationUsage } from '../types/tool-usage.js'
 import { ActRuntimeTuning } from './tuning.js'
 import type { projectWork } from './work-tree.js'
@@ -83,7 +84,8 @@ export function toolRoutes(
   describe: (id: string) => ModuleDescription,
   budget: number,
   advice?: readonly { module: string; operation: string }[],
-  allowDelegation = false
+  allowDelegation = false,
+  peer?: ToolAdvisorRun['peer']
 ) {
   const active = activeText(plan, work, goals)
   if (
@@ -250,7 +252,22 @@ export function toolRoutes(
     const inputGuide = moduleInputGuide(description, candidate.operation, 'parameters')
     if (!inputGuide) continue
     const { effects, allowedModes } = description.operations[candidate.operation]!
-    const route = { ...candidate, effects, allowedModes, inputGuide }
+    const route = {
+      ...candidate,
+      effects,
+      allowedModes,
+      inputGuide,
+      ...(peer && candidate.module === 'velaros:sessions' && candidate.operation === 'ask'
+        ? {
+            suggestedPeer: {
+              to: peer.to,
+              title: peer.title,
+              recentTask: { summary: peer.summary, status: peer.status },
+              requiresUserApproval: true,
+            },
+          }
+        : {}),
+    }
     if (encoder.encode(JSON.stringify([...selected, route])).byteLength <= limit)
       selected.push(route)
   }

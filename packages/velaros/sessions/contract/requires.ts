@@ -41,4 +41,6 @@ export interface SessionsOperationContext {
   abortSignal: AbortSignal
   /** 已经绑在发问会话上的宿主端口。 */
   sessions: SessionsSpacePort
+  /** 每条 ask 均向来源用户单独确认，只有用户明确同意才返回 true。禁止自动放行或复用上次决定。 */
+  approveTask(message: string, signal: AbortSignal): Promise<boolean>
 }
