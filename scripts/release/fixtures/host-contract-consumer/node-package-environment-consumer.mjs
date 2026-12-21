@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createNodeExecutionEnvironment, createNodeRuntime } from '@velaros-ai/velaros/node'
 import { createEnvironmentRegistry } from '@velaros-ai/velaros/act/system'
+import { createProjectCapabilityModule, createProjectKernel, createProjectObservationProvider } from '@velaros-ai/velaros/project'
 
 const root = await mkdtemp(join(tmpdir(), 'velaros-installed-package-query-'))
 let runtime
@@ -22,7 +23,22 @@ try {
   await mkdir(cwd)
   const node = createNodeExecutionEnvironment({ cwd, directory: join(root, 'runs'), host })
   const packageEnvironment = createEnvironmentRegistry({ directory: join(root, 'packages'), npm: node.npm })
-  runtime = await createNodeRuntime({ cwd, stateDirectory: join(root, 'state'), host, packageEnvironment, protocol: { transport: 'text' }, binding: { executionIdentity: 'installed-query', authorizationScope: 'installed-query-scope' } })
+  const kernel = await createProjectKernel({ root: cwd })
+  const project = {
+    getRootPath: () => cwd,
+    kernel: async () => kernel,
+    queryCode: async () => ({}),
+  }
+  runtime = await createNodeRuntime({
+    cwd,
+    stateDirectory: join(root, 'state'),
+    host,
+    packageEnvironment,
+    protocol: { transport: 'text' },
+    binding: { executionIdentity: 'installed-query', authorizationScope: 'installed-query-scope' },
+    modules: [createProjectCapabilityModule({ instanceId: cwd, project })],
+    context: { snapshots: [createProjectObservationProvider()] },
+  })
   let index = 0
   for (const support of [{ available: false, reason: 'installed host denied policy' }, { available: true }, { available: false, reason: 'installed host changed policy' }]) {
     host.setSupport(support)
