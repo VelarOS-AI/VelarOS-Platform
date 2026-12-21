@@ -1,6 +1,6 @@
 import type { ModelTurnDelta } from '@velaros-ai/kernel'
 import type { TaskModelReceipt } from '../types/trace.js'
-import { saveMemoryReceipt } from '../utils/task-ledger.js'
+import { saveMaintenanceReceipt } from '../utils/task-ledger.js'
 import { modelAccounting } from '../utils/trace-accounting.js'
 import { Log, sha256Hex, waitWithSignal } from '@velaros-ai/core'
 import { MemoryConsolidationLimits } from '../contract/constants.js'
@@ -233,7 +233,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
                   durationMs: performance.now() - start,
                 }
                 if (directory)
-                  await saveMemoryReceipt(
+                  await saveMaintenanceReceipt(
                     directory,
                     evidence.ref.sessionId,
                     evidence.taskId,

@@ -209,3 +209,35 @@ export const HistoryTuning = Object.freeze({
   /** 连续失败时的最大冷却倍数。 */
   maxBackoff: 4,
 })
+
+/** 工作简报的目录、上下文、调度和生成上限。 */
+export const BriefLimits = Object.freeze({
+  /** 一个宿主并发整理会话数上限。 */
+  concurrency: 2,
+  /** 每个会话保留的最近任务数。 */
+  history: 3,
+  /** 连续进度更新的最小间隔，毫秒。 */
+  intervalMs: 30_000,
+  /** 单次模型调用超时，毫秒。 */
+  timeoutMs: 15_000,
+  /** 全局排队上限，任务数。 */
+  pending: 24,
+  /** 单次处理事实或计划步骤的数量上限。 */
+  facts: 24,
+  /** 单项执行证据的字符上限。 */
+  factChars: 320,
+  /** 请求和最终回答各自的字符上限。 */
+  textChars: 800,
+  /** 短摘要字符上限。 */
+  summary: 120,
+  /** 每个简报列表的条目数上限。 */
+  items: 5,
+  /** 生成预算，令牌数。 */
+  outputTokens: 800,
+  /** 维护输入预算，令牌数。 */
+  inputTokens: 5200,
+  /** 单次模型响应的字符上限。 */
+  answerChars: 4200,
+  /** 单次可返回的后续建议条数。 */
+  suggestions: 3,
+})

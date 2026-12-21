@@ -178,3 +178,14 @@ export type {
   ProjectCommitReceipt,
   MergedFileChange,
 } from './types/trace.js'
+
+export { createSessionTaskHistory } from './impl/SessionTaskHistory.js'
+export type { SessionTaskHistoryApi } from './contract/provides.js'
+export type { SessionBriefOptions } from './contract/requires.js'
+export type {
+  SessionBriefRunApi,
+  WorkBrief,
+  BriefSuggestion,
+  BriefOverview,
+  BriefCheckpoint,
+} from './types/session-brief.js'

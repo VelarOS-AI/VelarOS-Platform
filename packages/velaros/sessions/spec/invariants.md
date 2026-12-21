@@ -16,4 +16,4 @@
 | INV-10 | list 无入参且效果为 none，ask/tell 是 write 效果，只允许 execute；私有端口和旧工作区字段不出现在模型面 | 测试 | `spec/acceptance.test.ts` |
 | INV-11 | 合同、类型、实现及工具函数遵守所有权；contracts 入口不加载 Node 内置模块 | 门禁 | `check:module-ownership` |
 | INV-12 | ask 每次核对目标并等待来源用户批准，取消或拒绝不投递。tell 只向活动运行传递信息，不要求批准 | 测试 | `spec/acceptance.test.ts` |
-| INV-13 | 近期任务最多三条，终态落盘，重启后未收尾任务标为中断，不记录含明显凭证的内容 | 测试 | `test/sessions.test.ts` |
+| INV-13 | brief 只接受目录身份，读取不到工作简报时不返回原始任务 | 测试 | `test/sessions.test.ts` |

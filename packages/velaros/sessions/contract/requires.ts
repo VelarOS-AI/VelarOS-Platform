@@ -9,6 +9,7 @@
  */
 
 import type {
+  SessionBrief,
   SessionAnswer,
   SessionAskInput,
   SessionPeer,
@@ -23,6 +24,8 @@ import type {
 export interface SessionsSpacePort {
   /** 宿主目录里的现有会话，发问的这一个也在里面（self 为真）。 */
   list(): Promise<SessionPeer[]>
+  /** 复核目录共享范围后读取工作简报，不能跨范围交付。 */
+  brief(to: string): Promise<Nullable<SessionBrief>>
   /**
    * 交一件事给现有会话，等它这一轮跑完再交回它说的话。to 已去除首尾空白，task 保持原样；不创建新会话。
    * signal 触发时尽快放弃（本单元同时不再等）。

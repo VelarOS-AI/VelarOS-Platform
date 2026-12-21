@@ -185,6 +185,7 @@ import type { ProgramContextApi } from './ProgramContext.js'
 import { ProgramContext } from './ProgramContext.js'
 import type { RecentContextApi } from './RecentContext.js'
 import { RecentContext } from './RecentContext.js'
+import type { BriefCheckpoint } from '../types/session-brief.js'
 import type { TaskLedgerOptions } from '../contract/requires.js'
 import type { TaskLedger } from '../types/trace.js'
 import { bindWorkPlan, historyWork, projectWork, workWake } from '../utils/work-tree.js'
@@ -383,6 +384,8 @@ export interface VelarosSession {
   /** 用户侧目标控制，包括保留历史的删除。 */
   controlGoal(input: GoalControl): Promise<GoalState>
   /** 读取当前任务中模型已接纳的计划，用于宿主展示或恢复。 */
+  workCheckpoint(): Promise<BriefCheckpoint>
+  /** 返回当前计划，不触发新的模型调用。 */
   getPlan(): Promise<Nullable<TaskPlan>>
   /** 任务检查点与证据视图；计划经模型控制协议提交。 */
   readonly view: Omit<ContextViewApi, 'updateCapsule'>
@@ -2437,6 +2440,25 @@ export class RuntimeSession implements VelarosSession {
     if (!this.agent) throw new AppError('UNAVAILABLE', '会话没有模型运行服务')
     const agent = this.agent
     return this.dependencies.readHistory(() => agent.inspect())
+  }
+
+  /** 读取真实任务身份和最新计划，工作树仅与同版本计划组合。 */
+  public async workCheckpoint(): Promise<BriefCheckpoint> {
+    const task = await this.view.inspect()
+    const work = this.acceptedWork
+    const matching =
+      work &&
+      work.taskId === task?.id &&
+      work.planKey === (task.plan ? scriptOutputs.hash(task.plan) : undefined)
+        ? work
+        : undefined
+    return {
+      taskId: task?.id,
+      plan: task?.plan,
+      blocked: matching?.blocked,
+      ready: matching?.ready,
+      collaboration: matching?.collaboration,
+    }
   }
 
   public getPlan(): Promise<Nullable<TaskPlan>> {

@@ -575,3 +575,29 @@ export interface TaskLedgerOptions {
   /** 长任务离线审计可主动取消。 */
   readonly signal?: AbortSignal
 }
+
+/** 每次接纳的工作简报绑定。驱动由宿主按辅助模型设置解析，不继承主模型会话或工具。 */
+export interface SessionBriefOptions {
+  /** 宿主已经校验的会话目录。 */
+  directory: string
+  /** 当前执行上下文的用量账本目录。 */
+  ledgerDirectory: string
+  /** 来源会话身份。 */
+  sessionId: string
+  /** 当前任务检查点身份。 */
+  taskId: string
+  /** 发起本次运行的消息身份。 */
+  inputId: string
+  /** 已接纳请求，仅供识别意图。 */
+  text: string
+  /** 其他会话交接时的来源身份。 */
+  origin?: string
+  /** 从宿主解析辅助驱动，禁用时只记录状态。 */
+  model?: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>) | false
+  /** 输出语言。 */
+  language: 'zh' | 'en'
+  /** 是否在收尾时同时生成用户侧建议。 */
+  suggestions: boolean
+  /** 调用模型和提交结果前再次核对授权。 */
+  authorized(): boolean
+}

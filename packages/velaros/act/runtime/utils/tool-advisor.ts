@@ -159,7 +159,8 @@ export async function reviewPeers(
         !isPlainObject(task) ||
         typeof task.startedAt !== 'number' ||
         !isString(task.summary) ||
-        task.summary === '…' ||
+        !task.summary ||
+        task.stale !== false ||
         !isString(task.status) ||
         task.status === 'running'
       )

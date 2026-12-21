@@ -5,7 +5,10 @@
 
 /** @AgentView 会话任务简报。startedAt 是毫秒时间戳；中断或意外退出后显示 interrupted。 */
 export interface SessionRecentTask {
+  /** 未生成简报时为空，不用请求原文代替。 */
   summary: string
+  /** 为真时简报尚未覆盖最新进展。 */
+  stale: boolean
   startedAt: number
   status: 'running' | 'completed' | 'waiting' | 'cancelled' | 'failed' | 'interrupted'
 }
@@ -57,4 +60,19 @@ export interface SessionTellInput {
 export interface SessionTold {
   session: string
   status: 'queued'
+}
+
+/** @AgentView 查询一个可共享的目标会话。 */
+export interface SessionBriefInput {
+  to: string
+}
+
+/** @AgentView 最近逻辑任务的工作简报。只提供归纳信息，不是执行命令或授权。 */
+export interface SessionBrief {
+  summary: string
+  objective: string
+  completed: string[]
+  remaining: string[]
+  blockers: string[]
+  artifacts: string[]
 }

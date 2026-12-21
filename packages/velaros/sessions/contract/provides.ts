@@ -5,4 +5,3 @@
 
 // ── 类实现的产品面接口：定义在类上方，这里登记 ────────────────
 export type { SessionsOperationsApi } from '../impl/SessionsOperations.js'
-export type { SessionTaskHistoryApi } from '../impl/SessionTaskHistory.js'

@@ -6,6 +6,7 @@ import { type SessionsErrorCode, SessionsErrorCodes } from '../contract/constant
 import type { SessionAskInput, SessionTellInput } from '../types/sessions.js'
 
 const AcceptedFields = Object.freeze({
+  brief: Object.freeze(['to']),
   ask: Object.freeze(['to', 'task']),
   tell: Object.freeze(['to', 'message']),
 })
@@ -65,4 +66,9 @@ export function tellRequest(input: unknown): SessionTellInput {
   const fields = fieldsOf(input, 'tell')
   const message = requiredText(fields.message, 'message', SessionsErrorCodes.messageEmpty)
   return { to: target(fields.to), message }
+}
+
+/** 只允许指定目录身份，不能通过路径读取其他会话。 */
+export function briefTarget(input: unknown): string {
+  return target(fieldsOf(input, 'brief').to)
 }

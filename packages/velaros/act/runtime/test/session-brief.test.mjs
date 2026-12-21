@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { createSessionTaskHistory } from '../../../dist/act/runtime/index.js'
+
+const suggestion = { title: '重试', reason: '回归失败', prompt: '修复后再测试', confidence: 0.9 }
+const brief = (summary, continues = false) => ({
+  summary,
+  objective: '核验',
+  completed: [],
+  remaining: [],
+  blockers: [],
+  artifacts: [],
+  continues,
+  suggestions: [suggestion],
+})
+
+async function fixture(t, respond = () => brief('订单测试失败')) {
+  const directory = await mkdtemp(join(tmpdir(), 'work-brief-'))
+  const history = createSessionTaskHistory()
+  t.after(async () => {
+    await history.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const calls = []
+  const model = {
+    id: 'assistant',
+    limits: { contextTokens: 32768, inputTokens: 24000, outputTokens: 1024 },
+    estimate: async () => ({ tokens: 500, precision: 'exact', basis: 'test' }),
+    async *stream(request, signal) {
+      const input = JSON.parse(request.compiledPrompt)
+      calls.push({ input, request, signal })
+      yield { type: 'text', text: JSON.stringify(await respond(input, calls.length)) }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  }
+  const begin = (inputId, options = {}) =>
+    history.begin({
+      directory,
+      ledgerDirectory: directory,
+      taskId: 'shared',
+      sessionId: 'session',
+      inputId,
+      language: 'zh',
+      text: '请检查订单',
+      suggestions: true,
+      authorized: () => true,
+      model,
+      ...options,
+    })
+  const suggestions = (id, lang = 'zh') => history.suggestions(directory, id, lang)
+  return { directory, history, calls, begin, suggestions, model }
+}
+
+test('INV-97 同一维护请求消费真实工作树和去重回执，私有建议只交付原输入', async (t) => {
+  const { begin, directory, history, calls, suggestions } = await fixture(t)
+  const run = begin('one')
+  run.checkpoint({
+    taskId: 'shared',
+    plan: { steps: [{ title: '检查回归', status: 'blocked' }] },
+    blocked: { 1: ['err'] },
+    collaboration: { running: 1, delivered: 1, awaitingReply: 0 },
+  })
+  run.checkpoint({ taskId: 'other', plan: { steps: [{ title: '其他任务' }] } })
+  const trace = {
+    sessionId: 'session',
+    executions: [{ executionId: 'one', status: 'failed', processOutput: 'FAIL duplicate' }],
+    invocations: [
+      {
+        id: 'edit',
+        summary: {
+          moduleId: 'project',
+          operation: 'edit',
+          effect: 'write',
+          status: 'ok',
+          projectChange: {
+            lifecycle: 'applied',
+            changedFiles: ['src/payment.ts', '/Users/local/private'],
+          },
+        },
+      },
+    ],
+    agents: [{ id: 'child', status: 'completed', title: '核验', answer: '发现重复' }],
+  }
+  run.trace(trace)
+  run.trace(trace)
+  run.trace({ ...trace, sessionId: 'foreign', agents: [{ id: 'other', answer: '其他会话' }] })
+  run.steer('secret=hidden')
+  await run.finish('completed', '已通过')
+  assert.deepEqual(await suggestions('one'), [suggestion])
+  assert.deepEqual(await suggestions('one', 'en'), [])
+  assert.deepEqual(await suggestions('other'), [])
+  assert.equal(calls.length, 1)
+  const { request, input } = calls[0]
+  assert.equal(request.mode, 'maintenance')
+  assert.equal(input.suggest, true)
+  assert.equal(input.work.steps[0].status, 'blocked')
+  assert.equal(input.changes.length, 4)
+  assert.equal(input.changes[0].output, 'FAIL duplicate')
+  assert.deepEqual(input.changes[1].files, ['src/payment.ts'])
+  assert.equal(input.changes[2].answer, '发现重复')
+  assert.doesNotMatch(request.compiledPrompt, /hidden|其他会话|private/)
+  assert.equal((await history.recent(directory))[0].summary, '订单测试失败')
+  const detail = await history.detail(directory)
+  assert.equal(detail.suggestions, undefined)
+  const reopened = createSessionTaskHistory()
+  assert.deepEqual(await reopened.detail(directory), detail)
+  assert.deepEqual(await reopened.suggestions(directory, 'one', 'zh'), [suggestion])
+  await reopened.close()
+  const receipt = (await readdir(directory)).find((f) => f.startsWith('memory-usage-'))
+  const cost = JSON.parse(await readFile(join(directory, receipt), 'utf8'))
+  assert.equal(cost.role, 'brief')
+  assert.equal(cost.adopted, true)
+})
+
+test('INV-97 同一上下文可以换题，明确延续才合并且不挤掉第三项', async (t) => {
+  const { begin, directory, history, calls, suggestions } = await fixture(t, (_, n) =>
+    brief('成果' + n, n === 4)
+  )
+  for (const id of ['a', 'b', 'c', 'd']) {
+    await begin(id).finish('completed', '已完成')
+    await suggestions(id)
+  }
+  assert.equal(calls[3].input.priorTask.summary, '成果3')
+  assert.deepEqual(
+    (await history.recent(directory)).map((r) => r.summary),
+    ['成果4', '成果2', '成果1']
+  )
+  assert.deepEqual(await suggestions('c'), [])
+})
+
+test('INV-97 禁用、拒绝、坏响应均不截用户输入，委派、取消不产生可用建议', async (t) => {
+  const { begin, directory, history, calls, suggestions } = await fixture(t, (_, n) =>
+    n === 1 ? {} : brief('已记录')
+  )
+  for (const [id, opts] of [
+    ['off', { model: false }],
+    ['deny', { authorized: () => false }],
+    ['bad', {}],
+  ]) {
+    await begin(id, opts).finish('completed', '已完成')
+    assert.deepEqual(await suggestions(id), [])
+    assert.equal(await history.detail(directory), null)
+    const [row] = await history.recent(directory)
+    assert.equal(row.stale, true)
+    assert.equal(row.summary, '')
+  }
+  assert.equal(calls.length, 1)
+  for (const [id, opts] of [
+    ['cancel', {}],
+    ['peer', { origin: 'sender' }],
+    ['disabled', { suggestions: false }],
+  ]) {
+    await begin(id, opts).finish(id === 'cancel' ? 'cancelled' : 'completed', '')
+    assert.deepEqual(await suggestions(id), [])
+    assert.equal(calls.at(-1).input.suggest, false)
+  }
+})
+
+test('INV-97 新输入撤销未完成的收尾，迟到结果不能覆盖新简报', async (t) => {
+  const pending = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const { begin, directory, history, suggestions } = await fixture(t, (_, n) => {
+    if (n !== 1) return brief('新任务')
+    started.resolve()
+    return pending.promise
+  })
+  await begin('a').finish('completed', '')
+  await started.promise
+  const old = suggestions('a')
+  await begin('b').finish('completed', '')
+  assert.deepEqual(await old, [])
+  pending.resolve(brief('迟到'))
+  await suggestions('b')
+  assert.equal((await history.detail(directory)).summary, '新任务')
+  await history.invalidate(directory)
+  assert.deepEqual(await suggestions('a'), [])
+})
+
+test('INV-97 大量证据只在本地缩减预算，保留最近回执且只派发一次', async (t) => {
+  const { begin, model, calls, suggestions } = await fixture(t)
+  let estimates = 0
+  model.estimate = async () => ({
+    tokens: ++estimates === 1 ? 5800 : 600,
+    precision: 'exact',
+    basis: 'test',
+  })
+  const run = begin('many')
+  run.trace({
+    sessionId: 'session',
+    executions: Array.from({ length: 30 }, (_, i) => ({
+      executionId: String(i),
+      status: 'failed',
+      processOutput: '错误' + i,
+    })),
+  })
+  await run.finish('completed', '')
+  await suggestions('many')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].input.changes.length, 4)
+  assert.equal(calls[0].input.changes.at(-1).output, '错误29')
+})
+
+test('INV-97 进度节流，收尾抢占在途更新，不等待模型完成', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const pending = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const { begin, directory, history, calls, suggestions } = await fixture(t, (_, n) => {
+    if (n !== 1) return brief('最终进展')
+    started.resolve()
+    return pending.promise
+  })
+  const run = begin('one')
+  run.steer('准备')
+  run.steer('开始')
+  t.mock.timers.tick(29999)
+  assert.equal(calls.length, 0)
+  t.mock.timers.tick(1)
+  await started.promise
+  assert.equal(calls[0].input.suggest, false)
+  assert.deepEqual(calls[0].input.changes, [{ direction: '开始' }])
+  await run.finish('completed', '收尾')
+  assert.equal(calls[0].signal.aborted, true)
+  pending.resolve(brief('旧进度'))
+  assert.deepEqual(await suggestions('one'), [suggestion])
+  assert.equal(calls.length, 2)
+  assert.equal((await history.detail(directory)).summary, '最终进展')
+})
+
+test('INV-97 删除取消在途维护，异步回执不能重建目录', async (t) => {
+  const pending = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const { begin, history, directory, suggestions, calls } = await fixture(t, () => {
+    started.resolve()
+    return pending.promise
+  })
+  await begin('one').finish('completed', '收尾')
+  await started.promise
+  const result = suggestions('one')
+  await history.invalidate(directory)
+  assert.equal(calls[0].signal.aborted, true)
+  await rm(directory, { recursive: true })
+  pending.resolve(brief('撤销'))
+  assert.deepEqual(await result, [])
+  await assert.rejects(readdir(directory), { code: 'ENOENT' })
+})

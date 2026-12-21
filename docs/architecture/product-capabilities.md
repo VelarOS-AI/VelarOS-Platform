@@ -18,7 +18,7 @@ Skills 从安装目录登记包及其依赖，按会话激活，按程序租约�
 
 list 仍为只读。ask 和 tell 改为 execute 模式的 write 操作，沿用 Kernel 的调用身份、权限、输入目标和持久回执。输入校验拒绝显式标记无效果，已接纳的 queued 只证明接收。中断时效果未知，不能按纯读自动重发。助手没有投递端口。
 
-Sessions 通过宿主目录寻址已有会话。目录中的 recentTasks 按宿主可见范围提供最近三项任务摘要、开始时间和状态。ask 逐次向来源用户展示目标和任务全文，明确授权后由宿主复核身份、排队并等待结果。tell 免授权，只同步信息，queued 表示活动运行已接纳消息。空闲会话的笔记、目标和只读追踪则通过带身份核对的控制 lease 处理。[Sessions 不变量](../../packages/velaros/sessions/spec/invariants.md) · [存储控制 lease](../decisions/0029-session-control-lease.md)
+Sessions 通过宿主目录寻址已有会话。list 的 recentTasks 在宿主可见范围内提供最近三项任务的辅助模型摘要、开始时间、状态和过期标志。相关时用 brief({ to }) 读取最新有效的目标、已完成、剩余、阻塞与产物。没有可共享的有效简报时返回 null。输入框的下一步建议只在原会话读取。ask 逐次向来源用户展示目标和任务全文，明确授权后由宿主复核身份、排队并等待结果。tell 免授权，只同步信息，queued 表示活动运行已接纳消息。空闲会话的笔记、目标和只读追踪则通过带身份核对的控制 lease 处理。[Sessions 不变量](../../packages/velaros/sessions/spec/invariants.md) · [存储控制 lease](../decisions/0029-session-control-lease.md)
 
 跨产品目标发现和排队均依赖宿主。新增接入应验证自身与其他会话的边界、空闲目标和取消后的迟到响应。
 

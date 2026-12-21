@@ -24,7 +24,7 @@ async function receiptPrefix(session: string, task: string) {
 }
 
 /** 任务交付后可独立结算；不再新建已删除的会话目录。 */
-export async function saveMemoryReceipt(
+export async function saveMaintenanceReceipt(
   directory: string,
   session: string,
   task: string,
@@ -259,7 +259,10 @@ export async function readTaskLedger(
       const receipt: TaskModelReceipt = JSON.parse(
         await readFile(join(directory, name), { encoding: 'utf8', signal: options.signal })
       )
-      if (receipt.role !== 'memory' || name !== prefix + receipt.requestId + '.json')
+      if (
+        (receipt.role !== 'memory' && receipt.role !== 'brief') ||
+        name !== prefix + receipt.requestId + '.json'
+      )
         throw new AppError('VALIDATION', '记忆用量身份不一致')
       requests.set(receipt.requestId, receipt)
     }
@@ -274,6 +277,7 @@ export async function readTaskLedger(
     'history',
     'recovery',
     'memory',
+    'brief',
     'routing',
   ] as const)
     totals[role] = {

@@ -9,13 +9,15 @@ import { AppError } from '@velaros-ai/core/error'
 
 import type { SessionsOperationContext } from '../contract/requires.js'
 import type {
+  SessionBrief,
+  SessionBriefInput,
   SessionAnswer,
   SessionAskInput,
   SessionPeer,
   SessionTellInput,
   SessionTold,
 } from '../types/sessions.js'
-import { askRequest, tellRequest } from '../utils/input.js'
+import { askRequest, tellRequest, briefTarget } from '../utils/input.js'
 
 /**
  * @AgentView
@@ -30,6 +32,10 @@ export interface SessionsOperationsApi {
    * @OperationEffect none
    */
   list(ctx: SessionsOperationContext): Promise<SessionPeer[]>
+  /** @AgentView 仅在 list 的近期工作相关时按 to 读取最新工作简报，未生成、过期或不在共享范围时返回 null。
+   * @OperationEffect none
+   */
+  brief(input: SessionBriefInput, ctx: SessionsOperationContext): Promise<Nullable<SessionBrief>>
   /** @AgentView 用 to 交一件事给现有会话，等它这一轮跑完，交回它说的话。
    * 系统逐条请求用户授权，拒绝后不要重发或改用 tell 派发。对方正在跑时，等它这一轮跑完再交给它。不创建新会话。
    * 未确认送达时先核对原回执，不要重复发送。
@@ -51,6 +57,14 @@ export class SessionsOperations implements SessionsOperationsApi {
   public async list(ctx: SessionsOperationContext): Promise<SessionPeer[]> {
     ctx.abortSignal.throwIfAborted()
     return waitWithSignal(ctx.sessions.list(), ctx.abortSignal)
+  }
+
+  public async brief(
+    input: SessionBriefInput,
+    ctx: SessionsOperationContext
+  ): Promise<Nullable<SessionBrief>> {
+    ctx.abortSignal.throwIfAborted()
+    return waitWithSignal(ctx.sessions.brief(briefTarget(input)), ctx.abortSignal)
   }
 
   public async ask(input: SessionAskInput, ctx: SessionsOperationContext): Promise<SessionAnswer> {

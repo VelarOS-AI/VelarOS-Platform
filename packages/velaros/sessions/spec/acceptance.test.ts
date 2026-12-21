@@ -175,18 +175,19 @@ describe('模型面', () => {
     const host = sessionsSpace()
     const result = await runModelProgram(
       host,
-      `import {ask,list,tell} from 'velaros:sessions';
+      `import {ask,brief,list,tell} from 'velaros:sessions';
 const peers=await list();
 const results=await Promise.all(peers.filter(peer=>!peer.self).map(peer=>ask({to:peer.id,task:'核验'})));
 const told=await tell({to:'browser-1',message:'继续'});
 let refused;
 const invalid=JSON.parse('{"to":"browser-1","task":"核验","workspace":"browser"}');
 try { await ask(invalid); } catch(error) {refused=error.code;}
-export default {sessions:results.map(result=>result.session),told,refused};`
+export default {sessions:results.map(result=>result.session),detail:await brief({to:'browser-1'}),told,refused};`
     )
     expect(result.failed).toBeUndefined()
     expect(result.value).toEqual({
       sessions: ['browser-1', 'system-1'],
+      detail: null,
       told: { session: 'browser-1', status: 'queued' },
       refused: SessionsErrorCodes.inputInvalid,
     })
@@ -201,13 +202,14 @@ export default {sessions:results.map(result=>result.session),told,refused};`
 
   test('INV-10 模型面只有现有会话协作，私有端口及工作区合同不外泄', () => {
     expect(VelarSessionsModule.specifier).toBe('velaros:sessions')
-    expect(VelarSessionsModule.methods).toEqual(['list', 'ask', 'tell'])
+    expect(VelarSessionsModule.methods).toEqual(['list', 'brief', 'ask', 'tell'])
     const operations = VelarSessionsModule.operations
     expect([operations.list.effects, operations.ask.effects, operations.tell.effects]).toEqual([
       'none',
       'write',
       'write',
     ])
+    expect(operations.brief.effects).toBe('none')
     expect(operations.list.hasInput).toBe(false)
     expect('allowedModes' in operations.list).toBe(false)
     expect(operations.ask.allowedModes).toEqual(['execute'])

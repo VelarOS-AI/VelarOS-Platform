@@ -88,6 +88,7 @@ export function sessionsSpace(
       record.lists += 1
       return options.peers ?? DefaultPeers
     },
+    brief: async () => null,
     ask: async (input, signal) => {
       record.asks.push({ input, signal })
       if ((options.peers ?? DefaultPeers).some((peer) => peer.self && peer.id === input.to))
@@ -153,7 +154,7 @@ export function typecheckTemplate(source: string) {
 }
 
 /**
- * 让一段真程序过语法检查，再在隔离里跑完。能力端口由一张只有 `sessions.list`、`sessions.ask`、`sessions.tell` 的操作表接出来，
+ * 让一段真程序过语法检查，再在隔离里跑完。能力端口由一张只有 `sessions.list`、`sessions.brief`、`sessions.ask`、`sessions.tell` 的操作表接出来，
  * 每次调用经 `hostContext` 装一份 `SessionsOperationContext`；交出程序的结果。
  */
 export async function runModelProgram(
@@ -164,6 +165,7 @@ export async function runModelProgram(
   const capabilities = createCapabilityPort({
     sessions: {
       list: async (_input, context) => sessionsOperations.list(space.hostContext(context)),
+      brief: async (input, context) => sessionsOperations.brief(input, space.hostContext(context)),
       ask: async (input, context) => sessionsOperations.ask(input, space.hostContext(context)),
       tell: async (input, context) => sessionsOperations.tell(input, space.hostContext(context)),
     },

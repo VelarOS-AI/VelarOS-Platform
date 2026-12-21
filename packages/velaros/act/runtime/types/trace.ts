@@ -428,6 +428,7 @@ export type TaskModelRole =
   | 'history'
   | 'recovery'
   | 'memory'
+  | 'brief'
   | 'routing'
 
 /** 按调用身份去重后的模型计量，不含材料正文。 */

@@ -1476,6 +1476,7 @@ async function reviewFixture(t, options = {}) {
               approveTask: async () => assert.fail('recommendation is not delivery'),
               sessions: {
                 list: options.peers,
+                brief: assert.fail,
                 ask: () => assert.fail('no delivery'),
                 tell: () => assert.fail('no guidance'),
               },
@@ -1606,12 +1607,18 @@ const peerRow = {
   self: false,
   running: false,
   title: '支付',
-  recentTasks: [{ summary: 'payment 核查', status: 'completed', startedAt: 3 }],
+  recentTasks: [{ summary: 'payment 核查', status: 'completed', startedAt: 3, stale: false }],
 }
 test('INV-31 only short eligible summaries reach routing, peer selection suggests ask without dispatch', async (t) => {
   const rows = [
     peerRow,
     { ...peerRow, self: true, id: 'root', title: 'hidden self' },
+    {
+      ...peerRow,
+      id: 'expired',
+      title: 'hidden stale',
+      recentTasks: [{ ...peerRow.recentTasks[0], stale: true }],
+    },
     { ...peerRow, running: true, id: 'busy', title: 'hidden busy' },
   ]
   const f = await reviewFixture(t, { peers: async () => rows, answer: '1' })

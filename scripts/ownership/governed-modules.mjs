@@ -119,6 +119,7 @@ export const GovernedModules = [
         'ModelToolRuntime.ts',
         'ModelToolActivation.ts',
         'MemoryConsolidation.ts',
+        'SessionTaskHistory.ts',
         'ContextMaintenance.ts',
         'AutomaticContext.ts',
         'ModelPool.ts',
@@ -766,7 +767,6 @@ export const GovernedModules = [
     portable: 'sessions.ts',
     impl: 'sessions/impl',
     utils: 'sessions/utils',
-    tuning: 'tuning.ts',
     // 可移植数据渲染进程也能加载；操作只给宿主
     browserSafeEntries: ['contracts.ts'],
     // 空间端口：三个操作经 ctx.sessions 调它（已经绑在发问的会话上）；每个方法都必须有操作在调
@@ -775,7 +775,7 @@ export const GovernedModules = [
     surfaceFile: 'sessions/impl/SessionsOperations.ts',
     layers: [
       // 代码面 sessions 命名空间的三个操作：查取消、核对入参，交给宿主
-      ['SessionsOperations.ts', 'SessionTaskHistory.ts'],
+      ['SessionsOperations.ts'],
     ],
     invariants: 'sessions/spec/invariants.md',
     acceptance: 'sessions/spec/acceptance.test.ts',
