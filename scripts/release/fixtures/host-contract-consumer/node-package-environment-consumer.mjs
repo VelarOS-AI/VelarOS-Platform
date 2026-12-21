@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createNodeExecutionEnvironment, createNodeRuntime } from '@velaros-ai/velaros/node'
 import { createEnvironmentRegistry } from '@velaros-ai/velaros/act/system'
-import { createProjectCapabilityModule, createProjectKernel, createProjectObservationProvider } from '@velaros-ai/velaros/project'
 
 const root = await mkdtemp(join(tmpdir(), 'velaros-installed-package-query-'))
 let runtime
@@ -23,11 +22,19 @@ try {
   await mkdir(cwd)
   const node = createNodeExecutionEnvironment({ cwd, directory: join(root, 'runs'), host })
   const packageEnvironment = createEnvironmentRegistry({ directory: join(root, 'packages'), npm: node.npm })
-  const kernel = await createProjectKernel({ root: cwd })
-  const project = {
-    getRootPath: () => cwd,
-    kernel: async () => kernel,
-    queryCode: async () => ({}),
+  const moduleId = 'consumer:installed-observation'
+  const observation = {
+    binding: { moduleId, instanceId: 'installed-fixture', generation: 1, schemaRevision: '1' },
+    summary: 'Local installed observation fixture',
+    operations: {
+      capture: {
+        summary: 'Capture fixture evidence',
+        effects: 'read',
+        input: { type: 'string' },
+        output: { type: 'string' },
+        run: async () => assert.fail('Manifest discovery must not capture evidence'),
+      },
+    },
   }
   runtime = await createNodeRuntime({
     cwd,
@@ -36,8 +43,18 @@ try {
     packageEnvironment,
     protocol: { transport: 'text' },
     binding: { executionIdentity: 'installed-query', authorizationScope: 'installed-query-scope' },
-    modules: [createProjectCapabilityModule({ instanceId: cwd, project })],
-    context: { snapshots: [createProjectObservationProvider()] },
+    modules: [observation],
+    context: {
+      snapshots: [{
+        id: 'installed-fixture',
+        moduleId,
+        operation: 'capture',
+        revision: '1',
+        plans: ['fixture'],
+        source: '({ capture }) => capture',
+        prepare: (_plan, input) => input,
+      }],
+    },
   })
   let index = 0
   for (const support of [{ available: false, reason: 'installed host denied policy' }, { available: true }, { available: false, reason: 'installed host changed policy' }]) {
