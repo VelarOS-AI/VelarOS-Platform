@@ -15,7 +15,6 @@ import {
   historyLead,
   reviewSteps,
   supportedChecks,
-  workFocus,
   historyWork,
   projectWork,
 } from '../../../dist/act/runtime/utils/work-tree.js'
@@ -1206,8 +1205,8 @@ test('automatic history: work suggestions bind to visible step receipts and coll
     { id: 'stranger', parentTaskId: 'other', status: 'running' },
   ]
   const work = projectWork(plan, 't', jobs, children)
-  assert.deepEqual(workFocus(plan, work), { step: 2, action: 'reply' })
-  assert.deepEqual(workFocus(plan, projectWork(plan, 't', jobs, [])), { step: 1, action: 'review' })
+  assert.deepEqual(work.focus, { step: 2, action: 'reply' })
+  assert.deepEqual(projectWork(plan, 't', jobs, []).focus, { step: 1, action: 'review' })
   const snapshot = historyWork({ taskId: 't', work, children, jobs }, plan)
   assert.deepEqual(snapshot.collaboration, { running: 0, awaitingReply: 1, delivered: 0 })
   assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE_MESSAGE/)

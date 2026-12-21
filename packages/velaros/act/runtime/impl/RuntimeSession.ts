@@ -186,7 +186,7 @@ import type { RecentContextApi } from './RecentContext.js'
 import { RecentContext } from './RecentContext.js'
 import type { TaskLedgerOptions } from '../contract/requires.js'
 import type { TaskLedger } from '../types/trace.js'
-import { historyWork, projectWork, workFocus } from '../utils/work-tree.js'
+import { historyWork, projectWork } from '../utils/work-tree.js'
 import { readTaskLedger } from '../utils/task-ledger.js'
 import { RuntimeTrace } from './RuntimeTrace.js'
 import { ScriptTurnDecoder } from './ScriptTurnDecoder.js'
@@ -1544,6 +1544,7 @@ export class RuntimeSession implements VelarosSession {
       inventory,
       plan: this.dependencies.tool ? undefined : (await this.view.inspect())?.plan,
       receipts: dynamicState.receipts,
+      previousVisible: dynamicState.previousVisible,
       environmentVersion,
       incremental:
         nativeTools && this.dependencies.model?.id.startsWith('openai-compatible-gateway/'),
@@ -1712,17 +1713,18 @@ export class RuntimeSession implements VelarosSession {
       (goal: { record: { ref: { id: string } } }) =>
         this.runInputs.has(goal.record.ref.id) ? goal : { ...goal, earlier: true }
     )
-    if (stable.plan) {
-      frame.partitions.task.plan = stable.plan
+    if (stable.plan) frame.partitions.task.plan = stable.plan
+    if (!this.dependencies.tool) {
       const runtime = frame.partitions.runtime
       const work = projectWork(
         stable.plan,
         runtime.taskId,
         runtime.jobs,
         runtime.children,
-        stable.receipts
+        stable.receipts,
+        stable.previousVisible
       )
-      if (work) runtime.work = { ...work, focus: workFocus(stable.plan, work) }
+      if (work) runtime.work = work
     }
     if (goal) frame.partitions.runtime.goal = goal
     if (goalControl) frame.partitions.runtime.goalControl = goalControl

@@ -793,8 +793,8 @@ const messages = {
     "en": "Identify the deliverable and its direct impact. Break the work into steps when needed."
   },
   "runtime.workflow.plan": {
-    "zh": "边界明确、步骤短的任务直接执行并按回执交付，无需建计划。复杂任务才维护一份 task.plan，随实际操作更新有变化的步骤，无需为了报进度或收尾单独开一轮。用执行选项 plan 替换整份 {title,status} 数组，最多 {0} 步，每项标题最多 {1} 字符。状态为 pending、in_progress、done、blocked。可选 after 列前置步骤号（从 1 开始），waitFor 列已有执行或子任务 ID。work.ready 表示依赖已满足。focus 是待回复、复查或验收的提示，历史 suggestedChecks 仅供参考，核对结果后再标记完成。空源码可单改计划，空数组清除。",
-    "en": "For short, well-scoped tasks, act directly and report the receipt without a plan. Maintain one task.plan for complex work. Attach changed statuses to actual actions and avoid turns dedicated only to progress or administrative closeout. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Optional after lists earlier step numbers (1-based). waitFor lists existing execution or child IDs. Use work.focus for pending replies, review or verification. Historical suggestedChecks are advisory. Verify results before marking work.ready steps done. Empty code updates only the plan. [] clears it."
+    "zh": "边界明确、步骤短的任务直接执行并按回执交付，无需建计划。复杂任务才维护一份 task.plan，随实际操作更新有变化的步骤，无需为了报进度或收尾单独开一轮。用执行选项 plan 替换整份 {title,status} 数组，最多 {0} 步，每项标题最多 {1} 字符。状态为 pending、in_progress、done、blocked。可选 after 列前置步骤号（从 1 开始），waitFor 列已有执行或子任务 ID。work.ready 表示依赖已满足。无需建计划也能看 work.focus，按 step 或 id 回复、复查或验收。waiting 时先做独立工作，避免轮询。历史建议仅供参考，核实后再标完成。空源码可单改计划，空数组清除。",
+    "en": "For short, well-scoped tasks, act directly and report the receipt without a plan. Maintain one task.plan for complex work. Attach changed statuses to actual actions and avoid turns dedicated only to progress or administrative closeout. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Optional after lists earlier step numbers (1-based). waitFor lists existing execution or child IDs. Even without a plan, work.focus points to a step or ID for reply, review or verification. When waiting, do independent work without polling. Verify results before marking work.ready steps done. Empty code updates only the plan. [] clears it."
   },
   "runtime.workflow.tools.advanced-search.guidance": {
     "zh": "import {search} from \"velaros:search\"。从 search({query}) 直接开始，默认档位由宿主选。保留结果的 ref、status 和 gaps，缺口影响交付且 continuation 为 available 时用 search({resume:ref})。",
@@ -937,8 +937,8 @@ const messages = {
     "en": "Choose from runtime.inventory.workflow. Use matching frame-tail resource input directly. onDemand lists system members and specialist modules. Import {modules} from velaros:system. For usage and parameters first read items from modules.search({module,query:methodName}), including inputGuide for constraints. Omit module for cross-package search. Use modules.list() for the index. For full types print relevant slices of declarations from modules.describe({module,exports}) (member.method for system operations, template:true for examples)."
   },
   "runtime.workflow.verify": {
-    "zh": "verify：用实际产物和回执判断结果。效果未知时先核对再重试。相关输入未变时复用可信检查。",
-    "en": "verify: Use actual artifacts and receipts to judge the result. Check unknown effects before retrying. Reuse trusted results while their inputs remain unchanged."
+    "zh": "verify：按原始要求逐项核对产物，尤其是失败后的修复。用独立依据验证计算，回读只证明写入一致。效果未知先核对再重试。相关输入未变时复用可信检查。",
+    "en": "verify: Check artifacts against each original requirement, especially after failure. Verify calculations independently. Reading back confirms only the write. Check unknown effects before retrying. Reuse trusted checks for unchanged inputs."
   },
   "runtime.workflow.verify.depth.high": {
     "zh": "复杂改动补查相关边界输入与失败路径。",

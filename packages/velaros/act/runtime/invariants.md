@@ -269,5 +269,5 @@ INV-78、INV-83 随无生产注入方的领域验收器和报告框架退役；�
 - 任务结束后只交接已核验的用户原句，不带会话读取口、工作树或写入工具。助手只可提案，宿主按授权及来源水位条件新增、纠正或撤回自动约定。未采用时按原尝试结算，跳过、取消与可重试失败分别记录，过期预留不允许迟到提交。同项目后续提交、纠正、撤权、删除、显式写入或关闭使旧结果失效。验证见 `test/task-lifecycle.test.mjs`。
 - 一次性项目约定投影以当前主题和绑定为界，首个接纳帧后清除，不改变段内历史前缀。
 
-- 计划依赖只引用更早步骤和当前任务回执。追问、缺失或失败不能解锁后继。结果租约结束后仍能恢复回执引用。验证见 `test/protocol-parity.test.mjs` 与 `test/task-lifecycle.test.mjs`。
+- 未声明计划也能从当前任务可见的交付、待答和异常提取有限提示，正常成功不常驻，已展示的失败不会按归档反复提醒。计划依赖只引用更早步骤和当前任务回执。追问、缺失或失败不能解锁后继。结果租约结束后仍能恢复回执引用。验证见 `test/protocol-parity.test.mjs` 与 `test/task-lifecycle.test.mjs`。
 - 账本按当前任务、分支和实际请求归集，未知费用与未采用分列，跨页不重复。验证见 `test/act-children.test.mjs`、`test/context-management.test.mjs`、`test/task-lifecycle.test.mjs` 与 `test/session-control.test.mjs`。

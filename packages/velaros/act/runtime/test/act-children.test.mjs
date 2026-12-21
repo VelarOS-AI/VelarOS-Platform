@@ -975,6 +975,9 @@ test('child questions interrupt parent wait and replies resume the original scri
         const job = runtimeFrame(request).children[0]
         assert.equal(job.status, 'waiting')
         assert.equal(job.pending[0].message, 'Which environment?')
+        const { work } = runtimeFrame(request)
+        assert.deepEqual(work.focus, { id: job.id, action: 'reply' })
+        assert.doesNotMatch(JSON.stringify(work), /Which environment/)
         yield task(
           request,
           `import {reply,wait} from 'velaros:agents';import {output} from 'velaros';await reply({id:${JSON.stringify(job.id)},requestId:${JSON.stringify(job.pending[0].id)},value:'staging'});output(await wait({id:${JSON.stringify(job.id)}}));`

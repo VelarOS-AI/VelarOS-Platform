@@ -1143,6 +1143,55 @@ test('automatic memory settles skips, retries only failed attempts and rejects s
   }
 })
 
+test('without a plan, failure and recovery are projected once and never require a maintenance turn', async (t) => {
+  const seen = []
+  const rt = await createRuntime({
+    storage: localContextStorage({ path: ':memory:' }),
+    protocol: { transport: 'tools' },
+    model: {
+      id: 'test',
+      nativeTools: true,
+      estimate,
+      limits,
+      async *stream(request) {
+        assert.equal(request.mode, 'work')
+        const frame = JSON.parse(
+          request.materials.find((m) => m.origin === 'runtime-view').text
+        ).partitions
+        assert.equal(frame.task.plan, undefined)
+        const focus = frame.runtime.work?.focus
+        if (focus) assert(frame.runtime.jobs.some((j) => j.executionId === focus.id))
+        seen.push(focus?.action)
+        if (seen.length === 4) {
+          yield {
+            type: 'tool-call',
+            value: { name: 'done', id: 'done', input: { message: 'Checked' } },
+          }
+          yield { type: 'finish', reason: 'stop' }
+          return
+        }
+        yield {
+          type: 'tool-call',
+          value: {
+            name: 'exec',
+            id: 'run' + seen.length,
+            input: {
+              code: seen.length === 1 ? "throw Error('failed check')" : "console.log('verified')",
+              options: { retain: 3 },
+            },
+          },
+        }
+        yield { type: 'finish', reason: 'stop' }
+      },
+    },
+  })
+  t.after(() => rt.close())
+  const session = await rt.openSession('root')
+  assert.equal((await submit(session, 'Check output')).at(-1).status, 'completed')
+  assert.deepEqual(seen, [undefined, 'review', 'verify', undefined])
+  assert.equal((await session.taskLedger()).totals.history.calls, 0)
+})
+
 test('work tree retains receipts beyond the result lease and the ledger scopes calls to the logical task', async (t) => {
   const storage = localContextStorage({ path: ':memory:' })
   const frames = []

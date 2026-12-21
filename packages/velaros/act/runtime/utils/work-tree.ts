@@ -7,25 +7,41 @@ import { HistoryTuning } from './tuning.js'
 
 /** 只以当前任务的真实交付解除等待。步骤声明、执行成功和业务验收是三件事。 */
 export function projectWork(
-  plan: TaskPlan,
+  plan: Optional<TaskPlan>,
   taskId: string,
   jobs: unknown,
   children: unknown,
-  archived?: readonly { executionId: string; status: string; resultRef?: string }[]
+  archived?: readonly { executionId: string; status: string; resultRef?: string }[],
+  previousVisible?: readonly string[]
 ) {
-  if (
-    plan.taskId !== taskId ||
-    !plan.steps.some((step) => step.after?.length || step.waitFor?.length)
-  )
-    return
+  if (!taskId || (plan && plan.taskId !== taskId)) return
+  const graph = plan?.steps.some((step) => step.after?.length || step.waitFor?.length)
+    ? plan
+    : undefined
   const receipts = new Map<string, string>()
+  const seenFailures = new Set<string>()
+  const latest = archived?.at(-1)
+  let latestDelivered = false
   const add = (id: unknown, state: string) => {
-    if (isString(id)) receipts.set(id, receipts.has(id) ? 'ambiguous' : state)
+    if (isString(id) && id) receipts.set(id, receipts.has(id) ? 'ambiguous' : state)
   }
   if (isArray(jobs))
     for (const item of jobs) {
-      if (!isPlainObject(item)) continue
-      const succeeded = item.status === 'succeeded' && item.resultRef
+      if (!isPlainObject(item) || (item.taskId && item.taskId !== taskId)) continue
+      const succeeded = item.status === 'succeeded' && isString(item.resultRef) && item.resultRef
+      if (
+        succeeded &&
+        item.executionId === latest?.executionId &&
+        item.resultRef === latest?.resultRef
+      )
+        latestDelivered = true
+      if (
+        item.status === 'failed' &&
+        isString(item.executionId) &&
+        isString(item.resultRef) &&
+        previousVisible?.includes(item.resultRef)
+      )
+        seenFailures.add(item.executionId)
       add(
         item.executionId,
         succeeded
@@ -42,6 +58,7 @@ export function projectWork(
         child.status === 'completed' &&
         !child.error &&
         isPlainObject(child.result) &&
+        isString(child.result.id) &&
         child.result.id &&
         isPlainObject(child.delivery) &&
         child.delivery.status === 'completed'
@@ -51,22 +68,50 @@ export function projectWork(
           ? 'reply'
           : delivered
             ? 'delivered'
-            : child.status === 'running'
+            : !child.error && (child.status === 'running' || child.status === 'queued')
               ? 'waiting'
               : 'review'
       )
     }
   const evidence: Record<string, string> = Object.create(null)
-  const wanted = new Set(plan.steps.flatMap((step) => step.waitFor ?? []))
-  for (const item of archived ?? []) {
-    if (!wanted.has(item.executionId) || receipts.has(item.executionId) || !item.resultRef) continue
-    add(item.executionId, item.status === 'succeeded' ? 'delivered' : 'review')
-    evidence[item.executionId] = item.resultRef
+  const wanted = new Set(graph?.steps.flatMap((step) => step.waitFor ?? []))
+  // 未编入计划的事项只在当前可见期间提示。归档回执不能把已处理的失败重新推到前台。
+  const first = new Map<string, string>()
+  const counts: Record<string, number> = {}
+  let open = 0
+  for (const [id, state] of receipts) {
+    if (wanted.has(id) || state === 'delivered' || (state === 'review' && seenFailures.has(id)))
+      continue
+    const kind = state === 'ambiguous' ? 'review' : state
+    if (!first.has(kind)) first.set(kind, id)
+    counts[kind] = (counts[kind] ?? 0) + 1
+    open++
   }
+  // 仅提示上轮可见的失败之后首次送达的成功，不能凭相邻关系宣告已经修复。
+  const prior = archived?.at(-2)
+  const verify =
+    latestDelivered &&
+    latest?.resultRef &&
+    latest.status === 'succeeded' &&
+    receipts.get(latest.executionId) === 'delivered' &&
+    prior?.status === 'failed' &&
+    prior.resultRef &&
+    previousVisible?.includes(prior.resultRef) &&
+    !previousVisible.includes(latest.resultRef)
+      ? latest.executionId
+      : undefined
+  if (!graph && !open && !verify) return
+  if (wanted.size)
+    for (const item of archived ?? []) {
+      if (!wanted.has(item.executionId) || receipts.has(item.executionId) || !item.resultRef)
+        continue
+      add(item.executionId, item.status === 'succeeded' ? 'delivered' : 'review')
+      evidence[item.executionId] = item.resultRef
+    }
   const ready: number[] = []
   const blocked: Record<number, (string | number)[]> = {}
   const verified = new Set<number>()
-  for (const [index, step] of plan.steps.entries()) {
+  for (const [index, step] of graph?.steps.entries() ?? []) {
     const n = index + 1
     const missing: Array<string | number> = (step.after ?? []).filter((i) => !verified.has(i))
     for (const id of step.waitFor ?? []) {
@@ -78,7 +123,15 @@ export function projectWork(
     else if (step.status === 'blocked') blocked[n] = ['blocked']
     else ready.push(n)
   }
-  return { ready, blocked, ...(Object.keys(evidence).length ? { evidence: { ...evidence } } : {}) }
+  const focus =
+    workFocus(graph, ready, blocked, first) ??
+    (verify ? { id: verify, action: 'verify', afterFailure: true } : undefined)
+  return {
+    ...(graph ? { ready, blocked } : {}),
+    ...(focus ? { focus } : {}),
+    ...(open > 1 ? { unplanned: counts } : {}),
+    ...(Object.keys(evidence).length ? { evidence: { ...evidence } } : {}),
+  }
 }
 
 /** 保存本轮实际送达的工作树结论。只在依赖图已确认、无等待或失败交付时允许判断收尾。 */
@@ -110,7 +163,7 @@ export function historyWork(
       !!plan &&
       plan.taskId === taskId &&
       Boolean(
-        work?.ready.some(
+        work?.ready?.some(
           (n) =>
             plan.steps[n - 1]?.status === 'in_progress' &&
             plan.steps.some((step) => step.status === 'pending' && step.after?.includes(n))
@@ -133,7 +186,7 @@ export function historyWork(
         }
       : undefined,
     ready:
-      work && !Object.keys(work.blocked).length && work.ready.length === 1
+      work?.ready?.length === 1 && work.blocked && !Object.keys(work.blocked).length
         ? work.ready[0]
         : undefined,
     busy:
@@ -263,18 +316,24 @@ export function historyLead(
 }
 
 /** 仅推荐下一项需要人或主模型判断的工作，不修改声明状态，也不对未交付的结果作成功推断。 */
-export function workFocus(plan: TaskPlan, work: NonNullable<ReturnType<typeof projectWork>>) {
-  for (const kind of ['reply', 'review']) {
-    const step = Object.keys(work.blocked)
+function workFocus(
+  plan: Optional<TaskPlan>,
+  ready: number[],
+  blocked: Record<number, (number | string)[]>,
+  first: Map<string, string>
+) {
+  for (const action of ['reply', 'review']) {
+    const step = Object.keys(blocked)
       .map(Number)
-      .find((n) =>
-        work.blocked[n]?.some((value) => typeof value === 'string' && value.startsWith(kind + ':'))
-      )
-    if (step) return { step, action: kind }
+      .find((n) => blocked[n]?.some((value) => isString(value) && value.startsWith(action + ':')))
+    if (step) return { step, action }
+    const id = first.get(action)
+    if (id) return { id, action }
   }
-  const step = work.ready.find((n) => plan.steps[n - 1]?.waitFor?.length)
+  const step = ready.find((n) => plan?.steps[n - 1]?.waitFor?.length)
   if (step) return { step, action: 'verify' }
-  return
+  const id = first.get('waiting')
+  if (id) return { id, action: 'waiting' }
 }
 
 /** 交给后台的工作树只含有限步骤和协作计数。排除已完成、等待中或未展示的直接依赖。 */

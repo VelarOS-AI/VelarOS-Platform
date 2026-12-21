@@ -1023,7 +1023,11 @@ test('work tree recomputes readiness after recovery and keeps incomplete deliver
   }
   const jobs = [{ executionId: 'b', status: 'succeeded', resultRef: 'r' }]
   const read = (job, child) => projectWork(structuredClone(plan), taskId, [job], [child])
-  assert.deepEqual(read(jobs[0], delivered), { ready: [2], blocked: {} })
+  assert.deepEqual(read(jobs[0], delivered), {
+    ready: [2],
+    blocked: {},
+    focus: { step: 2, action: 'verify' },
+  })
   assert.deepEqual(read({ ...jobs[0], status: 'unknown' }, delivered).blocked, {
     1: ['review:b'],
     2: [1],
@@ -1039,6 +1043,54 @@ test('work tree recomputes readiness after recovery and keeps incomplete deliver
   assert.deepEqual(projectWork(plan, taskId, [], [delivered], jobs), {
     ready: [2],
     blocked: {},
+    focus: { step: 2, action: 'verify' },
     evidence: { b: 'r' },
   })
+})
+
+test('work tree prioritizes live replies and incomplete deliveries without requiring plan maintenance', async () => {
+  const { projectWork } = await import('../../../dist/act/runtime/utils/work-tree.js')
+  const child = {
+    id: 'worker',
+    parentTaskId: 't',
+    status: 'completed',
+    result: { id: 'result' },
+    delivery: { status: 'partial' },
+  }
+  const waiting = { executionId: 'running', status: 'running' }
+  const failure = { executionId: 'bad', status: 'failed', resultRef: 'a' }
+  const success = { executionId: 'fix', status: 'succeeded', resultRef: 'b' }
+  const foreign = { ...child, parentTaskId: 'other' }
+  const live = (jobs, children, plan) => projectWork(plan, 't', jobs, children)
+  assert.equal(live([success], [foreign]), undefined)
+  assert.equal(live([{ ...failure, taskId: 'old' }], []), undefined)
+  assert.equal(projectWork(undefined, 't', [], [], [failure]), undefined)
+  assert.deepEqual(live([waiting], []), { focus: { id: 'running', action: 'waiting' } })
+  assert.deepEqual(live([], [child]), { focus: { id: 'worker', action: 'review' } })
+  assert.equal(live([], [{ ...child, delivery: { status: 'completed' } }]), undefined)
+  const reply = { ...child, pending: [{ message: 'private' }] }
+  const view = live([waiting, failure], [reply, foreign])
+  assert.deepEqual(view, {
+    focus: { id: 'worker', action: 'reply' },
+    unplanned: { waiting: 1, review: 1, reply: 1 },
+  })
+  const plan = { taskId: 't', steps: [{ title: 'check', status: 'pending', waitFor: ['bad'] }] }
+  assert.deepEqual(live([failure], [reply], plan).focus, { id: 'worker', action: 'reply' })
+  assert.deepEqual(live([failure], [], plan).focus, { step: 1, action: 'review' })
+  assert.deepEqual(
+    live([failure], [], { taskId: 't', steps: [{ title: 'test', status: 'in_progress' }] }),
+    { focus: { id: 'bad', action: 'review' } }
+  )
+  assert.deepEqual(projectWork(undefined, 't', [failure, success], [], [failure, success], ['a']), {
+    focus: { id: 'fix', action: 'verify', afterFailure: true },
+  })
+  assert.equal(
+    projectWork(undefined, 't', [failure, success], [], [failure, success], ['a', 'b']),
+    undefined
+  )
+  assert.equal(projectWork(undefined, 't', [success], [], [failure, success], []), undefined)
+  assert.deepEqual(
+    projectWork(plan, 't', [failure, success], [], [failure, success], ['a']).blocked,
+    { 1: ['review:bad'] }
+  )
 })
