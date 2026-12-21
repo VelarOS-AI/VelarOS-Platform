@@ -194,6 +194,25 @@ test.each([
   }
 )
 
+test('work, history, memory and emergency calibration remain independent on one driver', async () => {
+  const f = fixture()
+  const work = request('abcdef '.repeat(1000))
+  const maintenance = { ...work, mode: 'maintenance' as const }
+  const history = { ...maintenance, background: 'history' as const }
+  const memory = { ...maintenance, background: 'memory' as const }
+  const cold = await f.driver.estimate(work)
+  await f.send(work, f.textTokens(work) + 500)
+  const warm = await f.driver.estimate(work)
+  expect(warm.tokens).toBeLessThan(cold.tokens)
+  expect(await f.driver.estimate(history)).toEqual(cold)
+  await f.send(history, f.textTokens(history) + 500)
+  expect(await f.driver.estimate(memory)).toEqual(cold)
+  expect(await f.driver.estimate(maintenance)).toEqual(cold)
+  await f.send(history, 0, 'maximum context length is 1234 tokens')
+  expect(await f.driver.estimate(history)).toEqual(cold)
+  expect(await f.driver.estimate(work)).toEqual(warm)
+})
+
 test('image requests and separate driver instances do not contaminate text calibration', async () => {
   const f = fixture()
   const value = request('abcdef '.repeat(1000))

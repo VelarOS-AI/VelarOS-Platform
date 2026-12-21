@@ -94,6 +94,7 @@ export async function proposeMemory(
         instructions: prompt(language, 'maintenance.knowledge.worker'),
         cacheKey: 'project-memory-v1-' + (language ?? 'en'),
         mode: 'maintenance',
+        background: 'memory',
         history: [],
         materials: [
           { ref: 'statement', origin: 'project-convention', text, totalChars: text.length },
@@ -112,7 +113,7 @@ export async function proposeMemory(
   let done = false
   for await (const delta of modelRequestDispatcher.stream(
     model,
-    { ...compiled.request, background: 'memory', budgetRequestId: requestId },
+    { ...compiled.request, budgetRequestId: requestId },
     signal,
     async () => {
       signal.throwIfAborted()

@@ -1864,6 +1864,9 @@ export class RuntimeSession implements VelarosSession {
       combined.throwIfAborted()
       await this.trackHostOperation(this.recoverInterrupted(combined))
       combined.throwIfAborted()
+      if (this.dependencies.automatic)
+        await this.trackHostOperation(this.dependencies.automatic.restoreTiming(combined))
+      combined.throwIfAborted()
       this.runDeadline = Date.now() + this.dependencies.limits.timeoutMs
       this.runInputs.clear()
       this.explicitMemory = false

@@ -1530,6 +1530,7 @@ for (const mode of [
               : mode === 'disabled'
                 ? false
                 : {
+                    routeKey: mode === 'warm' ? 'primary' : undefined,
                     model:
                       mode === 'missing'
                         ? undefined
@@ -1638,6 +1639,19 @@ for (const mode of [
       )
     }
     const records = (await f.storage.load('s')).records
+    const timings = records.filter((r) => r.title === 'context-maintenance:timing')
+    if (['serial', 'budget', 'disabled', 'missing', 'unavailable', 'overflow'].includes(mode))
+      assert.equal(timings.length, 0)
+    if (['apply', 'read', 'warm', 'shadow'].includes(mode)) {
+      assert.equal(timings.length, 1)
+      const saved = JSON.parse(await f.storage.get('s', timings[0].objectId))
+      assert.deepEqual(Object.keys(saved).sort(), ['key', 'samples'])
+      assert.match(saved.key, /^[a-f0-9]{64}$/)
+      assert.equal(saved.samples.length, 1)
+      assert.deepEqual(Object.keys(saved.samples[0]).sort(), ['ms', 'sealed'])
+      assert.equal(saved.samples[0].sealed, false)
+      assert(saved.samples[0].ms > 0)
+    }
     assert(
       !records.some(
         (r) => r.title === 'context-maintenance:request' || r.title === 'context:projection-policy'
@@ -1669,9 +1683,32 @@ for (const mode of [
           {},
           { mode: 'apply' },
           maintenance,
-          undefined,
+          { maintenance: { routeKey: 'primary' } },
           language
         )
+      const follow = (id, route) =>
+        new AutomaticContext(
+          's',
+          f.storage,
+          {},
+          { mode: 'apply' },
+          async () => assert.fail('sealing must not resolve a driver'),
+          { maintenance: { routeKey: route } },
+          'zh',
+          id
+        )
+      assert.deepEqual(
+        await follow(maintenance.id, 'primary').candidate(state, from, digest.through, reset),
+        digest
+      )
+      assert.equal(
+        await follow('other', 'primary').candidate(state, from, digest.through, reset),
+        undefined
+      )
+      assert.equal(
+        await follow(maintenance.id, 'other').candidate(state, from, digest.through, reset),
+        undefined
+      )
       const reopened = restore('zh')
       assert.equal(await restore('en').candidate(state, from, digest.through, reset), undefined)
       assert.deepEqual(await reopened.candidate(state, from, digest.through, reset), digest)

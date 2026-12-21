@@ -1,7 +1,7 @@
 import type { ActFrameSegment } from '@velaros-ai/agent'
 import type { ContextRef, ContextRuntime, ContextState, ContextStorage } from '@velaros-ai/context'
 import { createContextRuntime } from '@velaros-ai/context'
-import { isEmpty, isUndefined, Log, sha256Hex, waitWithSignal } from '@velaros-ai/core'
+import { isBoolean, isEmpty, isUndefined, Log, sha256Hex, waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type {
   ModelContextStatus,
@@ -53,6 +53,8 @@ import type { RecentContextApi } from './RecentContext.js'
 export interface AutomaticContextApi {
   /** 只有应用模式能更换封段展示。 */
   readonly apply: boolean
+  /** 提交前仅恢复同一路由在授权重置之后的耗时样本。 */
+  restoreTiming(signal: AbortSignal): Promise<void>
   /** 业务轮接纳后按压力异步整理，通知不会等待模型。 */
   schedule(
     history: RecentContextApi,
@@ -90,8 +92,11 @@ export class AutomaticContext implements AutomaticContextApi {
   private last = -Infinity
   private cadence?: { segment: string; revision: number; at: number; intervals: number[] }
   private durations: { ms: number; sealed: boolean }[] = []
+  private readonly route?: string
+  private timingKey?: string
+  private timingChanged = false
   private dispatchAt?: number
-  private running?: { controller: AbortController; result: Promise<void> }
+  private running?: { controller: AbortController; signal: AbortSignal; result: Promise<void> }
   private queued?: () => void
 
   public constructor(
@@ -101,7 +106,8 @@ export class AutomaticContext implements AutomaticContextApi {
     options: NonNullable<ContextMaintenanceOptions['automatic']>,
     private readonly selection: ContextMaintenanceOptions['model'],
     private readonly config: Optional<VelarosContextOptions>,
-    private readonly language?: 'en' | 'zh'
+    private readonly language?: 'en' | 'zh',
+    private readonly workModel?: string
   ) {
     const { mode, deferFinalStep, ...limits } = options
     this.defer = deferFinalStep === true
@@ -127,6 +133,52 @@ export class AutomaticContext implements AutomaticContextApi {
     this.keep = memoryPolicy(config?.memory).recentRecords
     this.context = createContextRuntime({ sessionId: id, storage })
     this.instructions = prompt(language, 'maintenance.automatic')
+    if (config?.maintenance) this.route = config.maintenance.routeKey
+  }
+
+  public async restoreTiming(signal: AbortSignal) {
+    if (!this.keep || (!this.model && typeof this.selection !== 'function')) return
+    // 不为读取调度样本而唤醒按需解析器。没有稳定路由的实例仅保留进程内观测。
+    if (typeof this.selection === 'function' && !this.route) return
+    this.durations = []
+    this.timingKey = undefined
+    this.timingChanged = false
+    try {
+      const snapshot = await this.storage.selectSnapshot(this.id, [
+        { title: 'search:history-reset', latest: true },
+        { title: 'context-maintenance:timing', latest: true },
+      ])
+      signal.throwIfAborted()
+      const reset = snapshot?.records.find((r) => r.title === 'search:history-reset')?.sequence ?? 0
+      this.timingKey = await sha256Hex(
+        JSON.stringify([
+          this.id,
+          reset,
+          this.workModel,
+          this.route,
+          typeof this.selection === 'function' ? null : this.selection?.id,
+          this.apply,
+          this.policy,
+          this.instructions,
+          prompt(this.language, 'maintenance.history-review'),
+          prompt(this.language, 'maintenance.history-submit'),
+        ])
+      )
+      const stored = snapshot?.records.find((r) => r.title === 'context-maintenance:timing')
+      if (!stored || stored.sequence <= reset) return
+      const raw = await this.storage.get(this.id, stored.objectId)
+      signal.throwIfAborted()
+      if (!raw) return
+      const data = JSON.parse(raw)
+      if (data?.key !== this.timingKey || !Array.isArray(data.samples)) return
+      for (const sample of data.samples.slice(-HistoryTuning.timingSamples)) {
+        if (Number.isFinite(sample?.ms) && sample.ms >= 0 && isBoolean(sample.sealed))
+          this.durations.push({ ms: sample.ms, sealed: sample.sealed })
+      }
+    } catch (error) {
+      signal.throwIfAborted()
+      Log.tag('ActRuntime').debug('未恢复历史整理耗时，沿用默认调度', error)
+    }
   }
 
   public schedule(
@@ -214,7 +266,7 @@ export class AutomaticContext implements AutomaticContextApi {
           this.queued = undefined
           queued?.()
         })
-      this.running = { controller, result }
+      this.running = { controller, signal: combined, result }
     }
     if (this.running) this.queued = start
     else start()
@@ -222,6 +274,7 @@ export class AutomaticContext implements AutomaticContextApi {
 
   private recordDuration(sealed: boolean) {
     if (this.dispatchAt === undefined) return
+    this.timingChanged = true
     this.durations = [...this.durations, { ms: performance.now() - this.dispatchAt, sealed }].slice(
       -HistoryTuning.timingSamples
     )
@@ -229,7 +282,7 @@ export class AutomaticContext implements AutomaticContextApi {
   }
 
   public cancel(reason?: 'seal') {
-    if (reason === 'seal' && !this.running?.controller.signal.aborted) this.recordDuration(true)
+    if (reason === 'seal' && this.running && !this.running.signal.aborted) this.recordDuration(true)
     this.cadence = undefined
     this.queued = undefined
     this.running?.controller.abort()
@@ -238,10 +291,31 @@ export class AutomaticContext implements AutomaticContextApi {
   public async stop() {
     this.cancel()
     await this.running?.result
+    if (!this.timingKey || !this.timingChanged) return
+    this.timingChanged = false
+    try {
+      await this.context.append({
+        kind: 'audit',
+        title: 'context-maintenance:timing',
+        body: JSON.stringify({ key: this.timingKey, samples: this.durations }),
+        sources: [],
+      })
+    } catch (error) {
+      Log.tag('ActRuntime').debug('未保存历史整理耗时，保留本次任务结果', error)
+    }
   }
 
   private async key(candidate: Omit<PreparedHistory, 'key' | 'digest'>) {
-    return sha256Hex(JSON.stringify([this.id, this.model?.id, this.instructions, candidate]))
+    // 重开时跟随主模型的工厂可能尚未调用。必须同时匹配原驱动身份和宿主路由，不能为封段阻塞解析。
+    return sha256Hex(
+      JSON.stringify([
+        this.id,
+        this.model?.id ?? this.workModel,
+        this.route,
+        this.instructions,
+        candidate,
+      ])
+    )
   }
 
   /** 只从已接纳的冻结条目取正文。切点外、授权前和纯引用材料均不可读。 */
@@ -544,7 +618,11 @@ export class AutomaticContext implements AutomaticContextApi {
     reset: number,
     reject?: HistoryDeclined
   ) {
-    if (!this.apply || !this.model) return
+    if (
+      !this.apply ||
+      (!this.model && !(this.route && this.workModel && typeof this.selection === 'function'))
+    )
+      return
     const stored = state.records.findLast(
       (r) => r.title === 'context-maintenance:prepared' && r.sequence > reset
     )
@@ -652,6 +730,7 @@ export class AutomaticContext implements AutomaticContextApi {
             promptLanguage: this.language,
             cacheKey,
             mode: 'maintenance',
+            background: 'history',
             history,
             materials: [{ ref: id, origin: 'context-maintenance', text, totalChars: text.length }],
             compiledPrompt: text,
@@ -726,7 +805,7 @@ export class AutomaticContext implements AutomaticContextApi {
       let overflow = false
       try {
         for await (const part of model.stream(
-          { ...compiled.request, background: 'history', budgetRequestId: requestId },
+          { ...compiled.request, budgetRequestId: requestId },
           signal,
           async () => {
             await validate()

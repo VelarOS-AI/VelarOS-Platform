@@ -1,6 +1,6 @@
-// 同一合成任务在空会话与有两次封段抢占的会话分别运行。工作与整理时延固定，
+// 实际读写并验证解析器，模型回执与整理时延固定。比较冷启动、复用、重开与路由失效。
 // 实际完成时间和采用结果仅作计量，避免把机器速度写成验收条件。不调用供应商。
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -10,9 +10,25 @@ import {
 } from '../../packages/velaros/act/runtime/test/support/runtime-fixture.mjs'
 import { done, marker } from '../../packages/velaros/act/runtime/test/support/model-turn.mjs'
 import assert from 'node:assert/strict'
-async function probe(warmup) {
+const broken = "export const lines = text => text.split('\\n')\n"
+const fixed = 'export const lines = text => text.split(/\\r?\\n/)\n'
+const steps = {
+  1: "import {readFileSync} from 'node:fs';output(readFileSync('parser.mjs','utf8'))",
+  7:
+    "import {writeFileSync} from 'node:fs';writeFileSync('parser.mjs'," +
+    JSON.stringify(fixed) +
+    ')',
+  9: String.raw`import {readFileSync,writeFileSync} from 'node:fs'
+const {lines} = await import('data:text/javascript,'+encodeURIComponent(readFileSync('parser.mjs','utf8')))
+const result = lines('a\r\n  b\nc')
+if (JSON.stringify(result) !== '["a","  b","c"]') throw Error('Invalid lines')
+writeFileSync('verified.json',JSON.stringify(result))`,
+}
+async function probe(scenario) {
+  const warmup = scenario === 'cold' ? 0 : 2
+  const learned = scenario === 'reuse' || scenario === 'reopen'
+
   const root = await mkdtemp(join(tmpdir(), 'timing-check-'))
-  const storage = await createTestStorage(root)
   let work = 0,
     sample = false,
     dispatchedAt
@@ -77,6 +93,7 @@ async function probe(warmup) {
           opts +
           ')\n' +
           "import {output} from 'velaros';output('x'.repeat(1000));\n" +
+          (sample && steps[work] ? steps[work] + '\n' : '') +
           tag,
       }
       yield { type: 'finish', reason: 'stop' }
@@ -121,28 +138,45 @@ async function probe(warmup) {
       yield { type: 'finish', reason: 'stop' }
     },
   }
-  const runtime = await createTestRuntime(
-    {
-      storage,
-      model,
-      modules: [],
-      modelTools: { concurrency: 2 },
-      protocol: { transport: 'text' },
-      context: {
-        sources: [],
-        memory: { recentRecords: 2 },
-        maintenance: { model: assistant, automatic: { mode: 'apply', minIntervalTurns: 8 } },
+  const open = async () =>
+    createTestRuntime(
+      {
+        storage: await createTestStorage(root),
+        model,
+        modules: [],
+        modelTools: { concurrency: 2 },
+        protocol: { transport: 'text' },
+        context: {
+          sources: [],
+          memory: { recentRecords: 2 },
+          maintenance: {
+            model: async () => assistant,
+            routeKey: sample && scenario === 'changed' ? 'other-route' : 'original-route',
+            automatic: { mode: 'apply', minIntervalTurns: 8 },
+          },
+        },
       },
-    },
-    { cwd: root }
-  )
+      { cwd: root }
+    )
+  let runtime = await open()
   try {
-    const session = await runtime.openSession('probe')
+    let session = await runtime.openSession('probe')
     for (let ix = 0; ix <= warmup; ix++) {
       work = 0
       sample = ix === warmup
+      if (ix && scenario !== 'reuse') {
+        if (sample && scenario === 'reset')
+          await session.context.append({ kind: 'audit', title: 'search:history-reset', body: '{}' })
+        await runtime.close()
+        runtime = await open()
+        session = await runtime.openSession('probe')
+      }
+      if (sample) await writeFile(join(root, 'parser.mjs'), broken)
       let status
-      for await (const ev of session.submit({ task: 'new', text: 'Verify parser' }))
+      for await (const ev of session.submit({
+        task: 'new',
+        text: 'Fix parser.mjs for CRLF and LF, preserve indentation and write verified.json',
+      }))
         if (ev.type === 'state') status = ev.status
       assert.equal(status, 'completed')
       const ledger = await session.taskLedger()
@@ -150,10 +184,17 @@ async function probe(warmup) {
         assert.equal(ledger.historyJobs[0].outcome, 'cancelled')
         continue
       }
+      assert.equal(await readFile(join(root, 'parser.mjs'), 'utf8'), fixed)
+      assert.deepEqual(JSON.parse(await readFile(join(root, 'verified.json'), 'utf8')), [
+        'a',
+        '  b',
+        'c',
+      ])
       assert.equal(work, 11)
       assert.equal(ledger.totals.history.calls, 1)
-      assert.equal(ledger.historyJobs[0].schedule.trigger, warmup ? 'latency' : 'occupancy')
-      assert.equal(dispatchedAt, warmup ? 8 : 10)
+      assert.equal(ledger.historyJobs[0].schedule.trigger, learned ? 'latency' : 'occupancy')
+      assert.equal(dispatchedAt, learned ? 8 : 10)
+      if (learned) assert.equal(ledger.historyJobs[0].schedule.timing.sealMisses, 2)
       return {
         warmup,
         work,
@@ -173,6 +214,6 @@ async function probe(warmup) {
     await rm(root, { recursive: true, force: true })
   }
 }
-const baseline = await probe(0)
-const sampled = await probe(2)
-console.log(JSON.stringify({ fixture: 'offline', responseMs: 1809, baseline, sampled }, null, 2))
+for (const scenario of ['cold', 'reuse', 'reopen', 'changed', 'reset']) {
+  console.log(JSON.stringify({ scenario, responseMs: 1809, ...(await probe(scenario)) }))
+}

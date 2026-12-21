@@ -262,7 +262,7 @@ INV-78、INV-83 随无生产注入方的领域验收器和报告框架退役；�
 
 ## 运行时助手的验收边界
 
-- 提前准备受同段节奏、同会话整理耗时、热缓存、窗口余量和已接纳依赖图共同限制。封段抢占只记耗时下界，取消不等于成功。工作树复核建议只能用已展示的结果，计划指纹变化后不得带入新计划。验证见 `test/context-management.test.mjs` 和 `test/task-lifecycle.test.mjs`。
+- 提前准备受同段节奏、同会话整理耗时、热缓存、窗口余量和已接纳依赖图共同限制。按会话、授权代次、主辅路由、策略和提示身份只恢复最近六次耗时，重新采集工作节奏和缓存。封段抢占只记耗时下界，用户取消与超时不取样。工作树复核建议只能用已展示的结果，计划指纹变化后不得带入新计划。验证见 `test/context-management.test.mjs` 和 `test/task-lifecycle.test.mjs`。
 - 自动历史调度建议只基于接纳时已知的工作依赖、窗口与缓存。实验开关默认关闭，每个任务至多延后一次，不能推迟硬容量恢复或要求主模型额外确认。验证见 `test/context-management.test.mjs` 和 `scripts/agent/benchmark-task-ledger.mjs`。
 - 后台历史只从冻结长度与指纹一致的输出取执行证据。节选与补读使用同一展示文本，禁止执行超限调用，真实用量独立结算。验证见 `test/context-management.test.mjs`。
 - 单并发保留给前台，真实流未退出时不能复用供应商位置。后台历史派发原子预留下一次主调用余量。验证见 `test/task-lifecycle.test.mjs` 和 Context 的 `test/model-budget.test.mjs`。

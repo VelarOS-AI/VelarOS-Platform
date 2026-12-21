@@ -929,7 +929,8 @@ class ComposedRuntime implements VelarosRuntime {
                 maintenance?.automatic ?? { mode: 'apply' },
                 maintenance?.model ?? this.options.model,
                 this.options.context,
-                this.options.promptLanguage
+                this.options.promptLanguage,
+                this.options.model?.id
               )
         const projectMemory = prepared?.memory?.scopes.project
         session = new RuntimeSession(id, {

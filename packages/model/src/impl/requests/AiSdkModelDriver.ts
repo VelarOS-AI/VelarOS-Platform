@@ -39,16 +39,26 @@ class AiSdkModelDriver implements ModelDriver {
   public readonly nativeTools = true
   public readonly id: string
   public readonly limits: ModelDriverLimits
-  private readonly inputEstimator: ModelInputEstimator
+  private readonly estimators = new Map<string, ModelInputEstimator>()
+
+  /** 同一模型的业务、紧急恢复、历史和记忆使用不同的校准样本。 */
+  private estimator(request: ModelTurnRequest) {
+    const role = request.background ?? request.mode
+    let estimator = this.estimators.get(role)
+    if (!estimator) {
+      estimator = new ModelInputEstimator(this.options.model)
+      this.estimators.set(role, estimator)
+    }
+    return estimator
+  }
 
   public constructor(private readonly options: AiSdkDriverOptions) {
     this.id = options.id
     this.limits = Object.freeze({ ...options.limits })
-    this.inputEstimator = new ModelInputEstimator(options.model)
   }
 
   public async estimate(request: ModelTurnRequest): Promise<ModelInputEstimate> {
-    return (await this.inputEstimator.prepare(request, this.inputMessages(request))).estimate
+    return (await this.estimator(request).prepare(request, this.inputMessages(request))).estimate
   }
 
   private inputMessages(request: ModelTurnRequest): ReturnType<
@@ -100,10 +110,11 @@ class AiSdkModelDriver implements ModelDriver {
     let responseFailure: Optional<AppError>
     let iterator: Optional<AsyncIterator<unknown>>
     let sample: Optional<ModelInputSample>
+    const estimator = this.estimator(request)
     let dispatchFailed = false
     try {
       const input = this.inputMessages(request)
-      sample = await this.inputEstimator.prepare(request, input)
+      sample = await estimator.prepare(request, input)
       signal.throwIfAborted()
       const format = modelRequestEncoder.response(request)
       const openaiOptions: Record<string, boolean | string> = {}
@@ -223,7 +234,7 @@ class AiSdkModelDriver implements ModelDriver {
                 }
         if (reportedUsage && !usagePublished) {
           usagePublished = true
-          this.inputEstimator.record(sample, reportedUsage.inputTokens)
+          estimator.record(sample, reportedUsage.inputTokens)
           yield reportedUsage
         }
         signal.throwIfAborted()
@@ -353,7 +364,7 @@ class AiSdkModelDriver implements ModelDriver {
       Log.tag('ActRuntime').debug('AiSdkModelDriver 已进入异常处理或降级分支')
       if (reportedUsage && !usagePublished) {
         usagePublished = true
-        if (sample) this.inputEstimator.record(sample, reportedUsage.inputTokens)
+        if (sample) estimator.record(sample, reportedUsage.inputTokens)
         yield reportedUsage
       }
       signal.throwIfAborted()
@@ -369,7 +380,7 @@ class AiSdkModelDriver implements ModelDriver {
             )
           ? 'context-limit'
           : 'provider'
-      if (code === 'context-limit') this.inputEstimator.reset()
+      if (code === 'context-limit') estimator.reset()
       // completed 后 SDK 仍可能因传输失败而缺失完整延续状态：拒绝执行，也不再生成一份已完成响应。
       const retry =
         code === 'provider' && responseTerminal !== 'response.completed'

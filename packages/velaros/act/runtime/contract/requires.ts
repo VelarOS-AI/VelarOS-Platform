@@ -181,6 +181,8 @@ export interface ContextMaintenanceOptions {
     /** 后台作业的总毫秒上限，默认 20000。 */
     readonly timeoutMs?: number
   }
+  /** 主辅模型配置的稳定摘要，用来区分候选和耗时样本。按需解析时省略将不跨实例恢复。 */
+  readonly routeKey?: string
   /** 整理模型默认跟随本轮主模型。宿主可指定驱动，或在需要整理时按需解析。 */
   readonly model?: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>)
   /** 宿主显式操作使用的协议。原生工具模型默认用 data，只接收 list/read/submit 数据，不启动脚本进程；script 保留已有受限 ScriptAct 路径。 */
