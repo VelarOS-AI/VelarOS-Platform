@@ -27,7 +27,7 @@
     },
     "packages/agent": {
       "name": "@velaros-ai/agent",
-      "version": "13.0.0",
+      "version": "14.0.0",
       "dependencies": {
         "@velaros-ai/context": "workspace:*",
         "@velaros-ai/core": "workspace:*",

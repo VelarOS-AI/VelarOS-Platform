@@ -754,7 +754,8 @@ export class RuntimeSession implements VelarosSession {
       dependencies.memory ?? dependencies.contextOptions?.memory,
       dependencies.journal,
       this.promptLanguage,
-      dependencies.automatic?.apply
+      dependencies.automatic?.apply,
+      () => this.agent?.beginCompaction()
     )
     const modules = dependencies.allowedModules()
     if (
@@ -1000,7 +1001,14 @@ export class RuntimeSession implements VelarosSession {
       // 主请求无法准入时撤回后台工作，紧急整理在同一父预算内独占运行。
       await dependencies.automatic?.stop()
       if (input.reason === 'boundary') await this.memory.fold('organize', input.targetChars, signal)
-      return dependencies.maintain(input, signal)
+      const finish = this.agent?.beginCompaction()
+      let published = false
+      try {
+        published = await dependencies.maintain(input, signal)
+        return published
+      } finally {
+        finish?.(published)
+      }
     }
     if (dependencies.model)
       this.agent = createActRunService({

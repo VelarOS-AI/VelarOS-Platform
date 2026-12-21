@@ -180,7 +180,18 @@ test('long user text is archived, summarized after intent extraction, and recove
       },
     }
   )
-  await run(f, original)
+  const events = await run(f, original)
+  const phases = events.filter((event) => event.type === 'context-compaction')
+  assert.equal(phases[0]?.phase, 'started')
+  assert.equal(phases.at(-1)?.phase, 'applied')
+  assert(
+    phases.every(
+      (event, index) =>
+        event.runId === events[0].runId &&
+        (index % 2 === 0 ? event.phase === 'started' : event.phase === 'applied')
+    )
+  )
+  assert(events.indexOf(phases.at(-1)) < events.findLastIndex((event) => event.type === 'turn'))
   const ref = (await f.session.view.inspect()).goals[0]
   let restored = ''
   for (let offset = 0; offset < original.length; offset += 60000)

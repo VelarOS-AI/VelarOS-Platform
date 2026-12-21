@@ -24,6 +24,8 @@ import { userImageUploads } from './UserImageUploads.js'
 export interface ActRunServiceApi {
   /** 领运行权并推进输入；input 表示持久接纳，input-applied 绑定实际请求，input-retained 表示结束时仍未消费。消费方关闭迭代时收束执行。 */
   submit(input: string | ActInput, signal?: AbortSignal): AsyncIterable<ActRunEvent>
+  /** 标记主线压缩区间。结束回调只作用于本次运行，参数表示是否写入新上下文。 */
+  beginCompaction(): (applied: boolean) => void
   /** 以活动运行的容量策略验收候选上下文，不推进回合或调用模型。 */
   validateContext(request: ModelTurnRequest, signal: AbortSignal): Promise<void>
   /** 归档并在下一轮递交运行中补充，保留当前模型响应与工具派发。 */
@@ -67,6 +69,22 @@ class ActRunService implements ActRunServiceApi {
   private inputWrites: Promise<void> = Promise.resolve()
   private steering = 0
   public constructor(private readonly options: ActRunServiceOptions) {}
+
+  public beginCompaction(): (applied: boolean) => void {
+    const runId = this.runId
+    let finished = false
+    const publish = (phase: 'started' | 'applied' | 'skipped') => {
+      if (finished || !this.active || this.runId !== runId || this.controller?.signal.aborted)
+        return
+      this.outbox.push({ type: 'context-compaction', runId, phase, timestamp: Date.now() })
+      this.notify()
+    }
+    publish('started')
+    return (applied) => {
+      publish(applied ? 'applied' : 'skipped')
+      finished = true
+    }
+  }
 
   public async validateContext(request: ModelTurnRequest, signal: AbortSignal): Promise<void> {
     if (!this.loop || !this.active || this.closed)

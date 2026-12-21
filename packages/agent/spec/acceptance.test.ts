@@ -2544,6 +2544,29 @@ test('INV-46 continuation is linked only to an accepted complete response and ne
   }
 })
 
+test('compaction reports a skipped attempt once without changing durable run state', async () => {
+  const f = runFixture()
+  const service = createActRunService(f.options)
+  f.options.frames.maintain = async () => {
+    const finish = service.beginCompaction()
+    finish(false)
+    finish(true)
+    return false
+  }
+  const events = []
+  try {
+    for await (const event of service.submit('work')) events.push(event)
+    const phases = events.filter((event) => event.type === 'context-compaction')
+    expect(phases.map((event) => event.phase)).toEqual(['started', 'skipped'])
+    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'completed' })
+    expect((await service.events()).some((item) => item.event.type === 'context-compaction')).toBe(
+      false
+    )
+  } finally {
+    await service.close()
+  }
+})
+
 test('INV-43 reasoning reaches the host after its turn and never enters the context or the event journal', async () => {
   const f = runFixture()
   const written: string[] = []
@@ -4372,6 +4395,7 @@ test('INV-47 retrying an interrupted unaccepted frame resets decoding and never 
   const retryEventIndex = events.findIndex((event) => event.type === 'model-retry')
   expect(retryEventIndex).toBeGreaterThan(events.findIndex((event) => event.type === 'rejected'))
   expect(events[retryEventIndex]).toMatchObject({
+    reason: 'transport',
     attempt: 1,
     message: 'fixture transport ended before terminal',
   })
@@ -4983,6 +5007,7 @@ test('output length truncation retries with split instruction and never executes
     expect(executed).toEqual([])
     const retry = events.find((event) => event.type === 'model-retry')
     expect(retry).toMatchObject({ attempt: 1, maxAttempts: 3 })
+    expect(retry!.reason).toBe('output-limit')
     expect(retry!.message).toContain('长度上限')
     expect(retry!.message).toContain('提高到 200 token')
     expect(requests[1]).toContain('输出达到长度上限')
@@ -5230,7 +5255,10 @@ test('provider rejecting a larger output cap falls back to the previous tier', a
     expect(requests[2]!.protocol).toContain('单次回复输出上限约 100 token')
     expect(
       events.some(
-        (event) => event.type === 'model-retry' && event.message.includes('退回 100 token')
+        (event) =>
+          event.type === 'model-retry' &&
+          event.reason === 'output-limit' &&
+          event.message.includes('退回 100 token')
       )
     ).toBe(true)
     expect(events.at(-1)).toMatchObject({ type: 'state', status: 'completed' })

@@ -81,8 +81,16 @@ export type ActRunEvent =
       readonly turnId: string
       readonly message: string
     }
+  /** 仅实时通知主线等待的上下文压缩，不进入事件账或改变运行状态。 */
+  | {
+      readonly type: 'context-compaction'
+      readonly runId: string
+      readonly phase: 'started' | 'applied' | 'skipped'
+      readonly timestamp: number
+    }
   | {
       readonly type: 'model-retry'
+      readonly reason: 'transport' | 'output-limit'
       readonly runId: string
       readonly turnId: string
       readonly message: string

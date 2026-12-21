@@ -753,6 +753,7 @@ export class ActLoop implements ActLoopApi {
                 )
                 yield {
                   type: 'model-retry',
+                  reason: 'output-limit',
                   runId,
                   turnId: audit.ref.id,
                   message: `服务商拒绝过大的输出上限（${rejectedOutput} token），已退回 ${fallbackOutput} token 重试`,
@@ -835,6 +836,7 @@ export class ActLoop implements ActLoopApi {
                 )
                 yield {
                   type: 'model-retry',
+                  reason: 'output-limit',
                   runId,
                   turnId: audit.ref.id,
                   message:
@@ -882,6 +884,7 @@ export class ActLoop implements ActLoopApi {
                 if (!attemptSignal.aborted)
                   yield {
                     type: 'model-retry',
+                    reason: 'transport',
                     runId,
                     turnId: audit.ref.id,
                     message: error instanceof Error ? error.message : String(error),

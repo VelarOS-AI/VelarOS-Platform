@@ -200,7 +200,8 @@ export class ContextMemory implements ContextMemoryApi {
     policy?: ContextMemoryPolicy,
     private readonly journal?: ContextInvocationJournalApi,
     private readonly promptLanguage?: 'en' | 'zh',
-    private readonly managed = false
+    private readonly managed = false,
+    private readonly beginCompaction?: () => ((applied: boolean) => void) | undefined
   ) {
     this.policy = memoryPolicy(policy)
     this.sessionNotes = new SessionNotes(id, storage)
@@ -1638,7 +1639,14 @@ export class ContextMemory implements ContextMemoryApi {
     if (!segment) return false
     const cut = await this.recent.cut(segment, this.policy.recentRecords, signal)
     if (isUndefined(cut)) return false
-    await this.recent.seal(segment.from, cut, signal)
+    const finish = this.beginCompaction?.()
+    let sealed = false
+    try {
+      await this.recent.seal(segment.from, cut, signal)
+      sealed = true
+    } finally {
+      finish?.(sealed)
+    }
     // 封段释放 segment 期限的旧结果；显式轮数和 task 期限继续跨段交付。
     const leases = await this.programs.state()
     const visible = leases.leases
