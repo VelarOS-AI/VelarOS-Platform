@@ -127,6 +127,8 @@ export const ComputerInputLimits = Object.freeze({
   coordinateBound: 20_000,
   /** 一次 typeText 最多输入多少字符。 */
   typeTextChars: 10_000,
+  /** 慢速逐字符输入的间隔上限（毫秒）。 */
+  typeIntervalMs: 1_000,
   /** 一次 key 的按键串最多多少字符。 */
   keyChordChars: 100,
   /** 一次 click 最多连击几次（双击 2、三击 3）；再多是误用。 */

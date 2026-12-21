@@ -79,15 +79,15 @@ export function permissionMissingDetail(permissions: ComputerPermissionStatus): 
 export function describeHelperError(code: string, message: string): string {
   switch (code) {
     case ComputerHelperErrorCodes.snapshotRequired:
-      return `点击主屏坐标必须带上同一次截图返回的 snapshotId，请先 screenshot 再点。（${code}）`
+      return `按主屏截图坐标移动或点击必须带上同一次 screenshot 返回的 snapshotId，请先 screenshot 再操作。（${code}）`
     case ComputerHelperErrorCodes.snapshotStale:
       return `这张截图已经过期：主屏、分辨率、缩放或原点变过了，旧坐标作废。请重新 screenshot 再按新图上的坐标点。（${code}）`
     case ComputerHelperErrorCodes.snapshotUnexpected:
-      return `显式全局坐标不要带 snapshotId；要按截图坐标点就把 coordinateSpace 去掉。（${code}）`
+      return `显式全局坐标不要带 snapshotId；要按截图坐标点就写 coordinateSpace: 'primary-display'（或同义别名 'screen'）并带上同一次截图的 snapshotId。（${code}）`
     case ComputerHelperErrorCodes.coordinateOutOfBounds:
       return `坐标落在屏幕或截图之外，请重新截图确认位置。（${code}：${message}）`
     case ComputerHelperErrorCodes.coordinateSpaceInvalid:
-      return `坐标空间只能是 primary-display 或 global。（${code}）`
+      return `坐标空间只能是 primary-display（或同义别名 screen）、window 或 global。（${code}）`
     case ComputerHelperErrorCodes.screenStateInvalid:
       return `取不到当前屏幕状态，无法校验坐标，请重新截图后再试。（${code}：${message}）`
     default:

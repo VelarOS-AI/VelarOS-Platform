@@ -157,3 +157,77 @@ test.each(['typeText', 'key'])(
     expect(dispatched).toBe(false)
   }
 )
+
+test('slow typeText stops between characters when cancelled', async () => {
+  const abort = new AbortController()
+  const pressed: string[] = []
+  const ctx = {
+    abortSignal: abort.signal,
+    computer: {
+      ensureAvailable: async () => ({ available: true }),
+      key: async (keys: string) => {
+        pressed.push(keys)
+        abort.abort()
+        return { pressed: [keys] }
+      },
+      typeText: async () => {
+        throw new Error('slow path must not use bulk typeText')
+      },
+    },
+  } as unknown as ComputerOperationContext
+  await expect(
+    computerOperations.typeText({ text: 'abc', intervalMs: 50 }, ctx)
+  ).rejects.toBeDefined()
+  expect(pressed).toEqual(['a'])
+})
+
+test('slow typeText cancellation interrupts the interval before the next character', async () => {
+  const abort = new AbortController()
+  const pressed: string[] = []
+  const ctx = {
+    abortSignal: abort.signal,
+    computer: {
+      ensureAvailable: async () => ({ available: true }),
+      key: async (keys: string) => {
+        pressed.push(keys)
+        return { pressed: [keys] }
+      },
+    },
+  } as unknown as ComputerOperationContext
+  const started = Date.now()
+  const typing = computerOperations.typeText({ text: 'abc', intervalMs: 1_000 }, ctx)
+  setTimeout(() => abort.abort(), 20)
+  await expect(typing).rejects.toBeDefined()
+  expect(pressed).toEqual(['a'])
+  expect(Date.now() - started).toBeLessThan(500)
+})
+
+test.each(['click', 'move'])(
+  'cancelled %s result cannot be reported as a completed action',
+  async (operation) => {
+    const abort = new AbortController()
+    let dispatched = false
+    const ctx = {
+      abortSignal: abort.signal,
+      computer: {
+        ensureAvailable: async () => ({ available: true }),
+        click: async () => {
+          dispatched = true
+          abort.abort()
+          return { x: 1, y: 2, button: 'left', count: 1 }
+        },
+        mouseMove: async () => {
+          dispatched = true
+          abort.abort()
+          return { x: 1, y: 2 }
+        },
+      },
+    } as unknown as ComputerOperationContext
+    const call =
+      operation === 'click'
+        ? computerOperations.click({ x: 1, y: 2, snapshotId: 'screen_spec_snapshot_01' }, ctx)
+        : computerOperations.move({ x: 1, y: 2, snapshotId: 'screen_spec_snapshot_01' }, ctx)
+    await expect(call).rejects.toBeDefined()
+    expect(dispatched).toBe(true)
+  }
+)

@@ -24,6 +24,7 @@ describe('代码模版', () => {
       `${Template}
 export const looked = await look()
 export const filled = await fillField(looked.snapshotId, 640, 400, 'hello')
+export const slow = await fillSlowly('abc')
 export const opened = await openThenMenu(looked.snapshotId, 200, 300)
 export const hovered = await hover(looked.snapshotId, 10, 20)
 export const copied = await selectAllAndCopy('cmd')
@@ -38,6 +39,7 @@ export const status = await whyUnavailable()
       size: `${Display.width}×${Display.height}`,
     })
     expect(values.filled).toEqual({ pressed: ['enter'] })
+    expect(values.slow).toEqual({ typed: 3 })
     expect(values.opened.opened).toMatchObject({ x: 200, y: 300, button: 'left', count: 2 })
     expect(values.opened.menu).toMatchObject({ x: 200, y: 300, button: 'right', count: 1 })
     expect(values.hovered).toMatchObject({
@@ -63,7 +65,7 @@ export const status = await whyUnavailable()
       { x: 10, y: 20, options: { coordinateSpace: 'primary-display', snapshotId: SnapshotId } },
     ])
     expect(desk.typed).toEqual(['hello'])
-    expect(desk.pressed).toEqual(['enter', 'cmd+a', 'cmd+c'])
+    expect(desk.pressed).toEqual(['enter', 'a', 'b', 'c', 'cmd+a', 'cmd+c'])
     // look、重截、whyUnavailable 各截一次：三张图跟在结果后面交给模型。
     expect(attachments).toHaveLength(3)
   }, 60_000)

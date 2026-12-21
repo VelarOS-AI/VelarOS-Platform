@@ -3,17 +3,19 @@
 import { isPresent, optionalWhen } from '@velaros-ai/core'
 
 import type {
-  ComputerClickInput,
   ComputerClickOptions,
   ComputerClickResult,
   ComputerMoveOptions,
   ComputerMoveResult,
-  ComputerPoint,
 } from '../types/computer.js'
-import type { ResolvedComputerPoint } from '../types/coordinates.js'
+import type {
+  CanonicalComputerClickInput,
+  CanonicalComputerPoint,
+  ResolvedComputerPoint,
+} from '../types/coordinates.js'
 
 /** 把移动的坐标翻成运行时的移动选项：按截图的坐标连同截图绑定原样交下去。 */
-export function moveOptionsFromInput(point: ComputerPoint): ComputerMoveOptions {
+export function moveOptionsFromInput(point: CanonicalComputerPoint): ComputerMoveOptions {
   if (point.coordinateSpace === 'global') return { coordinateSpace: 'global' }
   return {
     coordinateSpace: point.coordinateSpace ?? 'primary-display',
@@ -22,7 +24,7 @@ export function moveOptionsFromInput(point: ComputerPoint): ComputerMoveOptions 
 }
 
 /** 把点击翻成运行时的点击选项：按截图的坐标连同截图绑定原样交下去，按键与连击次数照带。 */
-export function clickOptionsFromInput(input: ComputerClickInput): ComputerClickOptions {
+export function clickOptionsFromInput(input: CanonicalComputerClickInput): ComputerClickOptions {
   if (input.coordinateSpace === 'global')
     return { button: input.button, count: input.count, coordinateSpace: 'global' }
   return {
@@ -35,7 +37,7 @@ export function clickOptionsFromInput(input: ComputerClickInput): ComputerClickO
 
 /** 动作回执里的坐标：局部坐标取模型传进来的那组，全局坐标取运行时真正落下去的那组。 */
 export function actionPointFromResult(
-  point: ComputerPoint,
+  point: CanonicalComputerPoint,
   result: ComputerClickResult | ComputerMoveResult
 ): ResolvedComputerPoint {
   if (point.coordinateSpace === 'global')

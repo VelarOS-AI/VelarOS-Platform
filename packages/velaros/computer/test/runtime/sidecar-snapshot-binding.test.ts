@@ -180,6 +180,58 @@ describe('computer sidecar screenshot binding', () => {
     }
   })
 
+  test('normalizes the screen compatibility alias before writing click and move payloads', async () => {
+    const harness = createManager((request) => ({
+      id: request.id,
+      ok: true,
+      result: {
+        x: 10,
+        y: 20,
+        button: 'left',
+        count: 1,
+        coordinateSpace: 'primary-display',
+        displayId: 7,
+        snapshotId: 'screen_test_snapshot_01',
+      },
+    }))
+
+    try {
+      await harness.manager.click(10, 20, {
+        coordinateSpace: 'screen',
+        snapshotId: 'screen_test_snapshot_01',
+      } as unknown as ComputerClickOptions)
+      await harness.manager.mouseMove(10, 20, {
+        coordinateSpace: 'screen',
+        snapshotId: 'screen_test_snapshot_01',
+      } as unknown as Parameters<typeof harness.manager.mouseMove>[2])
+
+      expect(harness.readProcess()?.requests).toEqual([
+        {
+          id: 1,
+          command: 'left_click',
+          payload: {
+            x: 10,
+            y: 20,
+            coordinateSpace: 'primary-display',
+            snapshotId: 'screen_test_snapshot_01',
+          },
+        },
+        {
+          id: 2,
+          command: 'mouse_move',
+          payload: {
+            x: 10,
+            y: 20,
+            coordinateSpace: 'primary-display',
+            snapshotId: 'screen_test_snapshot_01',
+          },
+        },
+      ])
+    } finally {
+      harness.manager.dispose()
+    }
+  })
+
   test('maps helper stale-snapshot failures to non-retryable validation errors', async () => {
     const harness = createManager((request) => ({
       id: request.id,

@@ -1,3 +1,4 @@
+import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
 /**
  * 桌面控制能力（`velaros:computer`）的操作：`ComputerOperations` 与整个进程唯一的 `computerOperations`。接口 `ComputerOperationsApi` 在本文件的类上方。
  * 一份实现挂在哪个空间都一样，空间之间的差别全在调用上下文里的端口 `ComputerSpacePort` 与交图通道上。
@@ -54,7 +55,13 @@ import {
   treeInput,
   windowInput,
 } from '../utils/extended-input.js'
-import { clickInput, keyInput, pointInput, typeInput } from '../utils/input.js'
+import {
+  clickInput,
+  keyInput,
+  physicalKeyForCharacter,
+  pointInput,
+  typeInput,
+} from '../utils/input.js'
 
 /**
  * @AgentView
@@ -381,12 +388,14 @@ export class ComputerOperations implements ComputerOperationsApi {
     ctx.abortSignal.throwIfAborted()
     const point = pointInput(input, '移动')
     await requireComputerAvailable(ctx)
+    ctx.abortSignal.throwIfAborted()
     const result = await ctx.computer.mouseMove(
       point.x,
       point.y,
       moveOptionsFromInput(point),
       ctx.abortSignal
     )
+    ctx.abortSignal.throwIfAborted()
     return projectComputerPointResult(result, actionPointFromResult(point, result))
   }
 
@@ -397,12 +406,14 @@ export class ComputerOperations implements ComputerOperationsApi {
     ctx.abortSignal.throwIfAborted()
     const click = clickInput(input)
     await requireComputerAvailable(ctx)
+    ctx.abortSignal.throwIfAborted()
     const result = await ctx.computer.click(
       click.x,
       click.y,
       clickOptionsFromInput(click),
       ctx.abortSignal
     )
+    ctx.abortSignal.throwIfAborted()
     return projectComputerPointResult(result, actionPointFromResult(click, result))
   }
 
@@ -411,9 +422,29 @@ export class ComputerOperations implements ComputerOperationsApi {
     ctx: ComputerOperationContext
   ): Promise<ComputerTypeResult> {
     ctx.abortSignal.throwIfAborted()
-    const { text } = typeInput(input)
+    const { text, intervalMs } = typeInput(input)
     await requireComputerAvailable(ctx)
-    return ctx.computer.typeText(text, ctx.abortSignal)
+    ctx.abortSignal.throwIfAborted()
+    if (intervalMs !== undefined && intervalMs > 0) {
+      let typed = 0
+      for (const character of text) {
+        const key = physicalKeyForCharacter(character)
+        if (!key)
+          throw new AppError(
+            'VALIDATION',
+            `慢速输入只支持可打印 ASCII 字符（空格到 ~），这里包含不支持的字符 ${JSON.stringify(character)}`
+          )
+        ctx.abortSignal.throwIfAborted()
+        await ctx.computer.key(key, ctx.abortSignal)
+        typed += 1
+        ctx.abortSignal.throwIfAborted()
+        if (typed < text.length) await TimerScope.sleep(intervalMs, { signal: ctx.abortSignal })
+      }
+      return { typed }
+    }
+    const result = await ctx.computer.typeText(text, ctx.abortSignal)
+    ctx.abortSignal.throwIfAborted()
+    return result
   }
 
   public async key(
@@ -423,7 +454,10 @@ export class ComputerOperations implements ComputerOperationsApi {
     ctx.abortSignal.throwIfAborted()
     const { keys } = keyInput(input)
     await requireComputerAvailable(ctx)
-    return ctx.computer.key(keys, ctx.abortSignal)
+    ctx.abortSignal.throwIfAborted()
+    const result = await ctx.computer.key(keys, ctx.abortSignal)
+    ctx.abortSignal.throwIfAborted()
+    return result
   }
 }
 

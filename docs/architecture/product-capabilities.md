@@ -36,7 +36,7 @@ Office 在空间根内读写、预览和转换文档。转换器通过宿主的�
 
 ## Computer
 
-Computer 把输入、窗口、语义控件、截图和有界录像统一委托给用户实际桌面的 helper。坐标绑定图像和窗口空间，按住操作有释放租约。Linux X11 的语义操作使用独立的 AT-SPI 总线；仅接受进程、标题和几何唯一匹配的窗口，发送前复核控件归属。不支持的动作不回退到物理输入。helper 代次隔离旧请求，sidecar 响应按帧装配；取消信号在动作派发与结果发布的边界传递。[Computer 不变量](../../packages/velaros/computer/spec/invariants.md)
+Computer 把输入、窗口、语义控件、截图和有界录像统一委托给用户实际桌面的 helper。坐标绑定图像和窗口空间（`screen` 只是 `primary-display` 的安全别名，全局坐标必须显式声明，不隐式回落），窗口截图返回所属进程 `processId`，慢速 UEFI/虚拟机输入可在操作层按有界间隔经现有按键端口逐字符发送并响应取消，按住操作有释放租约。Linux X11 的语义操作使用独立的 AT-SPI 总线；仅接受进程、标题和几何唯一匹配的窗口，发送前复核控件归属。不支持的动作不回退到物理输入。helper 代次隔离旧请求，sidecar 响应按帧装配；取消信号在动作派发与结果发布的边界传递。[Computer 不变量](../../packages/velaros/computer/spec/invariants.md)
 
 能力依平台和实际后端报告。系统强杀后输入释放、受遮挡窗口捕获及 Linux 会话类型都有局限。原生功能按 Windows、macOS 或实际 X11 环境分别验证。
 

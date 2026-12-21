@@ -8,21 +8,26 @@ async function look() {
   return { snapshotId: shot.snapshotId, size: `${shot.width}×${shot.height}` }
 }
 
-// 点一下再输入：先点输入框拿到焦点，再输入文字、按回车。坐标按 snapshotId 那张截图量。
+// 点一下再输入：只用这张截图量出的坐标，先点输入框拿到焦点，再输入文字、按回车；不要在截图之外盲点。
 async function fillField(snapshotId, x, y, text) {
   await click({ x, y, snapshotId })
   await typeText({ text })
   return key({ keys: 'enter' })
 }
 
-// 双击打开、右键出菜单：count、button 按需给。
+// UEFI、安装器、虚拟机一次收不全文字时：intervalMs 大于 0 会逐字符走物理按键；只收可打印 ASCII，取消会在字符间停下。
+async function fillSlowly(text) {
+  return typeText({ text, intervalMs: 120 })
+}
+
+// 双击打开、右键出菜单：count、button 按需给；右键和双击前确认坐标仍来自最新截图。
 async function openThenMenu(snapshotId, x, y) {
   const opened = await click({ x, y, snapshotId, count: 2 })
   const menu = await click({ x, y, snapshotId, button: 'right' })
   return { opened, menu }
 }
 
-// 悬停看提示：只移过去，不点击。
+// 悬停看提示：只用 move 移过去，不用 click 代替悬停；坐标仍绑定那张截图的 snapshotId。
 async function hover(snapshotId, x, y) {
   return move({ x, y, snapshotId })
 }

@@ -96,6 +96,20 @@ assert parse_pointer_coordinate_binding({
     "coordinateSpace": "primary-display",
     "snapshotId": snapshot_id,
 }) == ("primary-display", snapshot_id)
+assert parse_pointer_coordinate_binding({
+    "coordinateSpace": "screen",
+    "snapshotId": snapshot_id,
+}) == ("primary-display", snapshot_id)
+screen_space, screen_snapshot = parse_pointer_coordinate_binding({
+    "coordinateSpace": "screen",
+})
+assert (screen_space, screen_snapshot) == ("primary-display", None)
+try:
+    registry.resolve_primary_point(screen_snapshot, 100, 50, dict(display))
+except ComputerHelperError as error:
+    assert error.code == "screen_snapshot_required"
+else:
+    raise AssertionError("screen alias bypassed the screenshot binding")
 try:
     parse_pointer_coordinate_binding({
         "coordinateSpace": "global",
@@ -106,7 +120,7 @@ except ComputerHelperError as error:
 else:
     raise AssertionError("global click accepted a screenshot binding")
 
-for invalid_coordinate_space in (None, "", 0, False):
+for invalid_coordinate_space in (None, "", 0, False, "desktop"):
     try:
         parse_pointer_coordinate_binding({
             "coordinateSpace": invalid_coordinate_space,

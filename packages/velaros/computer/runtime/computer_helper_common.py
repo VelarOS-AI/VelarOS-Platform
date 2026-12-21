@@ -53,7 +53,7 @@ def parse_pointer_coordinate_binding(
     if not isinstance(coordinate_space, str):
         raise ComputerHelperError(
             "screen_coordinate_space_invalid",
-            "coordinateSpace must be primary-display, window or global",
+            "coordinateSpace must be primary-display, screen, window or global",
         )
     if coordinate_space == "global":
         if "snapshotId" in payload:
@@ -62,6 +62,10 @@ def parse_pointer_coordinate_binding(
                 "global coordinates must not carry snapshotId",
             )
         return coordinate_space, None
+    if coordinate_space == "screen":
+        # Safe compatibility alias: screen still means the primary screenshot and
+        # must pass the same snapshot binding checks as primary-display.
+        coordinate_space = "primary-display"
     if coordinate_space in ("primary-display", "window"):
         return coordinate_space, payload.get("snapshotId")
     raise ComputerHelperError(

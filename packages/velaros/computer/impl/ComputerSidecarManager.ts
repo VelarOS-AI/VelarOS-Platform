@@ -1,3 +1,4 @@
+import { canonicalPointerOptions } from '../utils/input.js'
 import { isFalse, isNull, takeTail, textLineSpans } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { createKeyedSerialQueue } from '@velaros-ai/core/utils/KeyedSerialQueue'
@@ -366,7 +367,11 @@ export class ComputerSidecarManager implements ComputerRuntimeApi {
     options: ComputerMoveOptions = {},
     signal?: AbortSignal
   ): Promise<ComputerMoveResult> {
-    return this.request<ComputerMoveResult>('mouse_move', { x, y, ...options }, signal)
+    return this.request<ComputerMoveResult>(
+      'mouse_move',
+      { x, y, ...canonicalPointerOptions(options) },
+      signal
+    )
   }
 
   public async click(
@@ -375,7 +380,11 @@ export class ComputerSidecarManager implements ComputerRuntimeApi {
     options: ComputerClickOptions = {},
     signal?: AbortSignal
   ): Promise<ComputerClickResult> {
-    return this.request<ComputerClickResult>('left_click', { x, y, ...options }, signal)
+    return this.request<ComputerClickResult>(
+      'left_click',
+      { x, y, ...canonicalPointerOptions(options) },
+      signal
+    )
   }
 
   public async typeText(text: string, signal?: AbortSignal): Promise<ComputerTypeResult> {

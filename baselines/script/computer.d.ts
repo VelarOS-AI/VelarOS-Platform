@@ -120,6 +120,8 @@ declare module 'velaros:computer' {
   interface ComputerSnapshot {
     /** 窗口截图时提供；该图上的坐标必须显式写 coordinateSpace: 'window'。 */
     windowId?: string
+    /** 窗口截图时提供：被截窗口所属进程的 pid。 */
+    processId?: number
     snapshotId: string
     width: number
     height: number
@@ -232,11 +234,17 @@ declare module 'velaros:computer' {
   }
 
   /**
-   * 按主屏截图量的坐标携带 screenshot 的 snapshotId；按窗口截图量的坐标携带 screenshotWindow 的 snapshotId，coordinateSpace 必须写 'window'。
-   * 虚拟桌面的全局坐标写 coordinateSpace: 'global'，不带 snapshotId，可以为负。坐标都是整数，绝对值不超过 20000。
+   * 按主屏截图量的坐标携带 screenshot 的 snapshotId；coordinateSpace 写 'primary-display'（缺省）或同义别名 'screen'，两者都归一为主屏截图坐标。
+   * 按窗口截图量的坐标携带 screenshotWindow 的 snapshotId，coordinateSpace 必须写 'window'。
+   * 虚拟桌面的全局坐标必须显式写 coordinateSpace: 'global'，可为负，且不带 snapshotId；不写 coordinateSpace 且不带 snapshotId 会被拒绝，不会隐式变成全局坐标。坐标都是整数，绝对值不超过 20000。
    */
   type ComputerPoint =
-    | { x: number; y: number; snapshotId: string; coordinateSpace?: 'primary-display' }
+    | {
+        x: number
+        y: number
+        snapshotId: string
+        coordinateSpace?: 'primary-display' | 'screen'
+      }
     | { x: number; y: number; snapshotId: string; coordinateSpace: 'window' }
     | { x: number; y: number; coordinateSpace: 'global' }
 
@@ -265,9 +273,13 @@ declare module 'velaros:computer' {
     count: number
   }
 
-  /** 要输入的文字：原样输入到当前焦点处，一次最多 10000 个字符。 */
+  /**
+   * 要输入的文字：原样输入到当前焦点处，一次最多 10000 个字符。
+   * intervalMs 可选，逐字符发送的间隔毫秒（0–1000，缺省 0）；大于 0 时改走现有按键端口逐字符发送慢速物理按键，只接受可打印 ASCII（空格到 ~），适合虚拟机、UEFI 这类收不全批量输入的目标，可按取消信号在字符间停下；无间隔时仍走普通文字输入。
+   */
   interface ComputerTypeInput {
     text: string
+    intervalMs?: number
   }
 
   /** 输入文字的结果：实际输入了多少个字符。 */
