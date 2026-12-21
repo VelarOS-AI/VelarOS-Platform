@@ -1840,6 +1840,11 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     const repairText = zh ? /本帧上次响应未通过校验/ : /The previous response failed validation/
     assert.match(initial.instructions, zh ? /工作目录见当前/ : /for the working directory/)
     assert.match(initial.instructions, /宿主原文 \/ host source/)
+    assert.match(initial.instructions, zh ? /固定流程不要单独预读/ : /skip separate probes/)
+    assert.match(
+      initial.instructions,
+      zh ? /连续任务简报本次结果/ : /For recurring tasks briefly report/
+    )
     assert.match(initial.compiledPrompt, zh ? /当前运行状态/ : /Current runtime state/)
     assert.match(initial.protocol, zh ? /当前帧标记/ : /Current frame marker/)
     const { messages, retainablePrefixLength } = modelRequestEncoder.layout(initial)
@@ -1918,6 +1923,17 @@ test('Platform prompt language also applies to native tool descriptions and repa
     const [request, repaired] = requests
     const zh = promptLanguage === 'zh'
     assert.match(request.protocol, zh ? /本轮执行要求/ : /Current-turn execution requirements/)
+    for (const frame of [request, repaired]) {
+      assert.match(
+        frame.instructions,
+        zh ? /校验失败在写入前停止/ : /Stop before writing on invalid input/
+      )
+      assert.match(frame.instructions, zh ? /按要求回读/ : /required read-back/)
+      assert.equal(
+        frame.instructions.split(zh ? '固定流程不要单独预读' : 'skip separate probes').length,
+        2
+      )
+    }
     const execute = request.response.tools.find((tool) => tool.name === 'exec')
     assert.match(execute.description, zh ? /执行一次程序/ : /Run a program once/)
     assert.match(

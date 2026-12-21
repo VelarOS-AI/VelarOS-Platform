@@ -549,8 +549,8 @@ const messages = {
     "en": "Read-only program observation is unavailable: {0}. The observation entry still supports a local history selection or clear:true. Do not submit source, refresh, or other sustained observation options, or substitute ordinary execution."
   },
   "protocol.program.ordering": {
-    "zh": "Node 使用 ESM import，禁止直接 require。同批普通程序顺序执行。提交前自检变量定义、拼写和作用域，exec 间不共享局部变量。续做时先核对持续约束，尤其跨批次规则。复用刚读的原文，修改与回读校验尽量同段完成。证据不足就说明缺口，不猜原因。独立读取可在同一程序中用 Promise.all，直接 await 所需结果。下一步依赖本次完整结果时明确设 async:false。有限任务用 async:true 并行，系统等回执齐备或计划有就绪步骤再唤醒。需立即取得句柄的常驻服务用 async:\"service\"。省略默认等完成。从 velaros 导入 observe,handoff。observe(()=>状态)在结束或交接时取值。handoff(数据)终止执行并跳过同批待执行程序，先存检查点。新输入、并行程序收束或子任务进展可提前返回身份及状态，原程序继续。结果未知不重跑。后台工作仍属于当前任务；临时服务器验收后用 stop 停止并确认退出。跨任务保留须使用目录明确提供的持久后台能力。",
-    "en": "Use ESM import in Node. No bare require. Ordinary programs run in order. Check variable definitions, spelling and scope before execution. Locals do not cross exec calls. Recheck continuing constraints across batches. Reuse recent reads and combine edits with read-back checks. Report evidence gaps without guessing causes. Combine independent reads with Promise.all and await the results in one program. Import {observe,handoff} from \"velaros\": observe(()=>state) samples at exit or handoff. Checkpoint before handoff(data): it ends exec and skips queued batch steps. Omit async or use async:false to await completion. Use async:true for finite parallel jobs. Results arrive together unless a step becomes ready. For a service needing a handle immediately use async:\"service\". New input, parallel completion or subtask progress may return the ID and status early while the program continues. Do not replay unknown results. Background work belongs to the task. Stop temporary servers after verification and confirm exit. Retain work across tasks only through an explicitly advertised persistent background capability."
+    "zh": "Node 使用 ESM import，禁止直接 require。同批普通程序顺序执行。提交前自检变量定义、拼写和作用域，exec 间不共享局部变量。续做时沿用已确认的格式和跨批次规则。固定流程不要单独预读。用同一程序读取指定输入、校验并复用数据、写入和按要求回读。校验失败在写入前停止并报告差异。只有结果需要重新决策时才拆轮。证据不足就说明缺口，不猜原因。独立读取可在同一程序中用 Promise.all，直接 await 所需结果。下一步依赖本次完整结果时明确设 async:false。有限任务用 async:true 并行，系统等回执齐备或计划有就绪步骤再唤醒。需立即取得句柄的常驻服务用 async:\"service\"。省略默认等完成。从 velaros 导入 observe,handoff。observe(()=>状态)在结束或交接时取值。handoff(数据)终止执行并跳过同批待执行程序，先存检查点。新输入、并行程序收束或子任务进展可提前返回身份及状态，原程序继续。结果未知不重跑。后台工作仍属于当前任务；临时服务器验收后用 stop 停止并确认退出。跨任务保留须使用目录明确提供的持久后台能力。",
+    "en": "Use ESM import in Node. No bare require. Ordinary programs run in order. Check variable definitions, spelling and scope before execution. Locals do not cross exec calls. Carry forward confirmed formats and cross-batch rules. For routine work skip separate probes. Read the specified inputs, validate and reuse them, write and perform required read-back in one program. Stop before writing on invalid input and report the discrepancy. Split turns only for a new decision. Report evidence gaps without guessing causes. Combine independent reads with Promise.all and await the results in one program. Import {observe,handoff} from \"velaros\": observe(()=>state) samples at exit or handoff. Checkpoint before handoff(data): it ends exec and skips queued batch steps. Omit async or use async:false to await completion. Use async:true for finite parallel jobs. Results arrive together unless a step becomes ready. For a service needing a handle immediately use async:\"service\". New input, parallel completion or subtask progress may return the ID and status early while the program continues. Do not replay unknown results. Background work belongs to the task. Stop temporary servers after verification and confirm exit. Retain work across tasks only through an explicitly advertised persistent background capability."
   },
   "protocol.program.plain": {
     "zh": "只剩后台工作时，返回普通进度文本即可等待。结果自动送达，不要反复轮询。专项工具按各自合同交付。",
@@ -761,8 +761,8 @@ const messages = {
     "en": "Stage cross-module changes by dependency and coordinate overlapping writes first."
   },
   "runtime.workflow.finish": {
-    "zh": "finish：验收通过且依赖结算后交付；遇阻交代结果和缺项。",
-    "en": "finish: Deliver after acceptance and settlement, or report blockers and gaps."
+    "zh": "finish：验收通过且依赖结算后交付。连续任务简报本次结果、用户要求的核验值和异常，遇阻说明缺项。",
+    "en": "finish: Deliver after acceptance and settlement. For recurring tasks briefly report current results, requested checks and exceptions. State blockers and gaps."
   },
   "runtime.workflow.finish.depth.max": {
     "zh": "汇总主线证据和子任务交付，交代未核实的影响与恢复条件。",
@@ -833,8 +833,8 @@ const messages = {
     "en": "Pass newly written long text to a program."
   },
   "runtime.workflow.tools.capabilities.guidance": {
-    "zh": "按已授权模块的参数说明调用。使用 import {操作} from \"velaros:xxx\" 或 import * as 模块，执行 await 操作(input)，无参可省略。可从 index.json 的 documentationPath 核对声明。复用刚读的原文，尽量在同一程序读取、修改并核验提交回执或回读结果。只有内容可能变化或证据不足才重读。",
-    "en": "Use authorized operations with documented arguments. Use import {operation} from \"velaros:xxx\" or import * as module and await operation(input), omitting input for no arguments. Check documentationPath in index.json for declarations. Reuse the original read. Combine read, edit and verification by receipt or read-back in one program. Reread only for possible changes or missing evidence."
+    "zh": "按已授权模块的参数说明调用。使用 import {操作} from \"velaros:xxx\" 或 import * as 模块，执行 await 操作(input)，无参可省略。可从 index.json 的 documentationPath 核对声明。复用有效原文和回执，内容可能变化或证据不足时补读。",
+    "en": "Use authorized operations with documented arguments. Use import {operation} from \"velaros:xxx\" or import * as module and await operation(input), omitting input for no arguments. Check documentationPath in index.json for declarations. Reuse valid reads and receipts. Reread for possible changes or missing evidence."
   },
   "runtime.workflow.tools.capabilities.when": {
     "zh": "不确定系统有哪些能力，或首次使用某个模块/操作时。",
@@ -957,8 +957,8 @@ const messages = {
     "en": "Select from runtime.inventory.workflow. Use the given inputGuide or declaration. Never guess methods or arguments. Look up unknowns, onDemand and operationCount entries via modules.search, then describe exact exports together. Omit exports for the full module. Never use [\"*\"]. No package-level describe/help. Use member.method for system calls.\nimport {modules} from \"velaros:system\"; export default (await modules.search({query:\"methodName\"})).items\nUse modules.list() for the index and (await modules.describe({module,exports})).declarations for full types. Add template:true for examples."
   },
   "runtime.workflow.verify": {
-    "zh": "verify：按原始要求逐项核对产物，尤其是失败后的修复。用独立依据验证计算，回读只证明写入一致。效果未知先核对再重试。相关输入未变时复用可信检查。",
-    "en": "verify: Check artifacts against each original requirement, especially after failure. Verify calculations independently. Reading back confirms only the write. Check unknown effects before retrying. Reuse trusted checks for unchanged inputs."
+    "zh": "verify：按原始要求逐项核对产物，尤其是失败后的修复。用独立依据验证计算，可用同段数据核对关键等式。回读只证明写入一致。效果未知先核对再重试。相关输入未变时复用可信检查。",
+    "en": "verify: Check artifacts against each original requirement, especially after failure. Verify calculations independently, e.g. check an invariant on the same data. Reading back confirms only the write. Check unknown effects before retrying. Reuse trusted checks for unchanged inputs."
   },
   "runtime.workflow.verify.depth.high": {
     "zh": "复杂改动补查相关边界输入与失败路径。",
