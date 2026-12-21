@@ -2,7 +2,7 @@
 /**
  * 代码模版是给模型看的日常用法示例：只过类型检查不够，结果取错一个键、写法跑不通，模型照着写就跟着错。
  * 这里把模版的每个函数接在真的临时工作区上，经真的代码面会话调一遍——和模型交程序是同一条路。
- * 外部转换器由空间端口替身扮演（像 LibreOffice、tectonic 那样在输出目录里产出 PDF），MarkItDown 当作没装，走模版里的退路。
+ * 外部转换器由空间端口替身扮演（像 LibreOffice、tectonic 那样在输出目录里产出 PDF），未挂载可选转换器时直接通过 readPdf 读取 PDF 文字和原页。
  */
 import { join } from 'node:path'
 
@@ -27,7 +27,7 @@ afterEach(async () => {
 })
 
 describe('代码模版', () => {
-  it('每个函数照写法跑通：写 Word、追加、做演示文稿与表格、读 PDF、PDF 变 Word、导出 PDF、编 LaTeX、剪 PDF、预览、转 Markdown', async () => {
+  it('每个函数照写法跑通：写 Word、追加、做演示文稿与表格、读 PDF、PDF 变 Word、导出 PDF、编 LaTeX、剪 PDF、预览、查看 PDF 原页', async () => {
     const harness = await createHarness({
       availableCommands: ['soffice', 'tectonic'],
       converters: 'working',
@@ -40,6 +40,9 @@ describe('代码模版', () => {
     )
     await putFile(harness.root, 'docs/manual.pdf', await pdfWithPages(['manual text']))
 
+    const shown: string[] = []
+    harness.context.attachImage = (image) => shown.push(image.label)
+    expect(VelarOfficeModule.template).not.toContain('toMarkdown')
     const outcome = await runModelProgram(
       officeSpace(harness.context),
       `${VelarOfficeModule.template}
@@ -54,7 +57,7 @@ export const exported = await exportPdf()
 export const compiled = await compileLatex()
 export const excerpt = await excerptPdf()
 export const checked = await check()
-export const markdown = await asMarkdown()
+export const manual = await readPdf({inputPath:'docs/manual.pdf', pages:[1], render:true})
 `,
       180_000
     )
@@ -104,12 +107,12 @@ export const markdown = await asMarkdown()
       summary: { slides: 2 },
       slides: [{ title: '季度回顾' }, { title: '下季度计划' }],
     })
-    expect(values.markdown).toEqual({
-      path: 'docs/manual.pdf',
+    expect(values.manual).toEqual({
+      path: join(harness.root, 'docs/manual.pdf'),
       pageCount: 1,
-      selectedPages: [1],
-      truncated: false,
-      head: 'manual text',
+      pages: [{ page: 1, text: 'manual text' }],
+      hasMore: false,
     })
+    expect(shown).toEqual(['manual.pdf 第 1/1 页'])
   }, 240_000)
 })

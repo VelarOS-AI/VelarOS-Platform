@@ -71,10 +71,11 @@ export interface OfficeSpreadsheetInput {
 /**
  * @AgentView
  * 读 PDF 的可选择文本：inputPath 是 .pdf。pages 指定页码（从 1 起），maxPages 从第一页起读几页，都不给就读前 20 页；一次读的页数超过上限时只读上限内的页，不报错，剩下的按 hasMore 用 pages 接着读；
- * 两样只能给一样，都不给就读前 20 页。扫描件或图片型 PDF 读不出文字（这里不做 OCR）。
+ * pages 与 maxPages 只能给一样。文字缺失、乱码、图表或扫描件用 render: true 并指定 pages，最多 3 页。原页图片随结果交付，按下一帧 attached 确认，不做 OCR。
  */
 export interface OfficeReadPdfInput {
   inputPath: string
+  render?: boolean
   pages?: number[]
   maxPages?: number
 }
@@ -526,6 +527,8 @@ export interface OfficePdfText {
   path: string
   pageCount: number
   pages: OfficePdfPage[]
+  /** 文字层可能不完整时，提示哪些页需要查看原图。 */
+  visualCheck?: string
   hasMore: boolean
 }
 

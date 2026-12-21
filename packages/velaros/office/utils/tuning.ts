@@ -53,6 +53,12 @@ export const OfficeTuning = Object.freeze({
   }),
   /** PDF 处理与渲染。 */
   pdf: Object.freeze({
+    /** 模型查看原页时的长边上限，单位为像素。 */
+    viewEdge: 1800,
+    /** 查看原页时限制 JPEG 体积，避免挤占其余页面的预算。 */
+    viewQuality: 85,
+    /** 低于该数量的可见字母或汉字时提示核对原页，页码不计入正文。 */
+    sparseLetters: 12,
     /** 没传 scale 时按多少倍渲染页面。 */
     renderScale: 1.5,
     /** 单页渲染结果最多多少像素，超了拒绝渲染而不是吃满内存。 */

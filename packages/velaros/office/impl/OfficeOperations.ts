@@ -77,7 +77,7 @@ export interface OfficeOperationsDocumentsApi {
     input: OfficeSpreadsheetInput,
     ctx: OfficeOperationContext
   ): Promise<OfficeWritten>
-  /** @AgentView 按页读文本型 PDF 的可选择文字。
+  /** @AgentView 按页读 PDF 文字。文字异常或需核对版面时用 pages 和 render: true 看原页。
    * @OperationEffect none
    */
   readPdf(input: OfficeReadPdfInput, ctx: OfficeOperationContext): Promise<OfficePdfText>

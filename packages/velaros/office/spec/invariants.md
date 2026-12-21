@@ -39,3 +39,4 @@ INV-12（工具 schema 由源码生成）随工具面一起作废，模型面的
 | INV-18 | 写之前就停下的失败（入参不对、路径越界、目标已在、输入不在、缺转换器或 MarkItDown、Word 追加目标不完整）都标成没有写入（`executionOutcome: 'not-applied'`），运行时据此记成没有效果；转换后的失败保留已知事实：LaTeX 的 .tex 已写时标 applied 并列出源码路径，原转换错误码与原因保留；无法确认的外部副作用不冒称没有效果 | 测试 | `spec/acceptance.test.ts` |
 | INV-19 | preview 与 toMarkdown 声明为写，但不给 outputPath 时只是读：调用上下文给了 `recordEffect` 就登记成没有效果（入参核对之后、做事之前），运行时不把它们算成写入；给了 outputPath 照声明记成写入 | 测试 | `spec/acceptance.test.ts` |
 | INV-20 | 报告与表格模板把原始数据直接交给生成 API，再按真实产物路径解析；输出分别保留写入回执、实际结构计数、条目范围和正文截断，不将结构可解析声明成布局或全部内容验收通过 | 测试 | `spec/acceptance.test.ts` |
+| INV-21 | PDF 文字抽取与原页渲染共用随包 CMap。保留英文词界与换行，合并中文断字。默认不交图，文字稀少或可疑时提示核对。显式 render 只接受指定页码，最多 3 项，沿用工作区授权、页码检查与取消信号，去重后按序交付图片，回执不含像素 | 测试 | `spec/acceptance.test.ts` |

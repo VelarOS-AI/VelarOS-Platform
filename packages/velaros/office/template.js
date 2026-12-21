@@ -67,6 +67,7 @@ async function spreadsheetFromRows(rows = [['华北', 1200], ['华南', 980]], o
 
 // 读 PDF 的某几页；hasMore 为真说明还有没读的页。
 async function readPages(inputPath = 'papers/paper.pdf') {
+  // 遇到 visualCheck、乱码或图表，用 await readPdf({inputPath, pages: [1], render: true}) 核对原页。
   const pdf = await readPdf({ inputPath, pages: [1, 2] })
   return { pageCount: pdf.pageCount, firstPage: pdf.pages[0]?.text.slice(0, 500), hasMore: pdf.hasMore }
 }

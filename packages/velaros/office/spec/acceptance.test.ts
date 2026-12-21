@@ -8,6 +8,17 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { loadImage } from '@napi-rs/canvas'
+import {
+  beginText,
+  endText,
+  moveText,
+  PDFDocument,
+  PDFHexString,
+  PDFName,
+  setFontAndSize,
+  showText,
+} from 'pdf-lib'
 
 import {
   OfficeErrorCodes,
@@ -19,6 +30,7 @@ import {
   VelarOfficeModule,
   VelarMarkitdownModule,
 } from '../index.js'
+import { pdfPageText, pdfNeedsVisualCheck } from '../utils/pdf/text.js'
 import { sanitizePreviewHtml } from '../utils/preview/sanitize.js'
 import { OfficeTuning } from '../utils/tuning.js'
 
@@ -51,6 +63,92 @@ async function workspace(options: Parameters<typeof createHarness>[0] = {}) {
 }
 
 describe('办公文档不变量验收', () => {
+  test('INV-21 未内嵌 ToUnicode 的 GB-EUC-H 字体用随包 CMap 还原中文', async () => {
+    const { harness, office } = await workspace()
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([400, 200])
+    const context = doc.context
+    const font = context.register(
+      context.obj({
+        Type: 'Font',
+        Subtype: 'Type0',
+        BaseFont: 'STSong-Light',
+        Encoding: 'GB-EUC-H',
+        DescendantFonts: [
+          context.register(
+            context.obj({
+              Type: 'Font',
+              Subtype: 'CIDFontType0',
+              BaseFont: 'STSong-Light',
+              CIDSystemInfo: {
+                Registry: PDFHexString.of('41646f6265'),
+                Ordering: PDFHexString.of('474231'),
+                Supplement: 2,
+              },
+            })
+          ),
+        ],
+      })
+    )
+    page.node.setFontDictionary(PDFName.of('CJK'), font)
+    page.pushOperators(
+      beginText(),
+      setFontAndSize('CJK', 18),
+      moveText(10, 80),
+      showText(PDFHexString.of('D6D0CEC4B2E2CAD4')),
+      endText()
+    )
+    await putFile(harness.root, 'gb.pdf', await doc.save())
+    expect((await office.call('readPdf', { inputPath: 'gb.pdf' })).pages[0].text).toBe('中文测试')
+    expect(
+      pdfPageText([
+        { str: '当 更 改' },
+        { str: '工 程 的' },
+        { str: 'Preprocessor Definitions', hasEOL: true },
+        { str: '选 项 ， 添 加 宏' },
+      ])
+    ).toBe('当更改工程的 Preprocessor Definitions\n选项，添加宏')
+    expect(pdfNeedsVisualCheck('valid looking string \uFFFD')).toBe(true)
+    expect(pdfNeedsVisualCheck('a normal English paragraph')).toBe(false)
+  })
+
+  test('INV-21 仅有页码的 PDF 提醒核对，明确选页后按顺序交图，不输出 base64、不重复展示', async () => {
+    const { harness, office } = await workspace()
+    const inputPath = 'sparse.pdf'
+    await putFile(harness.root, inputPath, await pdfWithPages(['1', '2', '3']))
+    const images: Array<{ data: string; label: string; mediaType: string }> = []
+    harness.context.attachImage = (image) => images.push(image)
+    const result = await office.call('readPdf', { inputPath })
+    expect(result.visualCheck).toContain('render:true')
+    expect(images).toHaveLength(0)
+    const shown = await office.call('readPdf', { inputPath, pages: [3, 1, 3], render: true })
+    expect(shown.pages.map((item: { page: number }) => item.page)).toEqual([3, 1])
+    expect(images.map((image) => image.label)).toEqual([
+      'sparse.pdf 第 3/3 页',
+      'sparse.pdf 第 1/3 页',
+    ])
+    expect(images[0]!.mediaType).toBe('image/jpeg')
+    const image = await loadImage(Buffer.from(images[0]!.data, 'base64'))
+    expect(Math.max(image.width, image.height)).toBe(OfficeTuning.pdf.viewEdge)
+    expect(JSON.stringify(shown)).not.toContain(images[0]!.data.slice(0, 80))
+    for (const pages of [
+      undefined,
+      Array.from({ length: OfficePdfLimits.renderPages + 1 }, (_, index) => index + 1),
+    ]) {
+      expect(
+        await failureOf(office.call('readPdf', { inputPath, render: true, pages }))
+      ).toMatchObject({ code: 'VALIDATION' })
+    }
+    expect(
+      await failureOf(office.call('readPdf', { inputPath, pages: [1, 4], render: true }))
+    ).toMatchObject({ code: OfficeErrorCodes.pdfPageOutOfRange })
+    expect(images).toHaveLength(2)
+    delete harness.context.attachImage
+    expect(
+      await failureOf(office.call('readPdf', { inputPath, pages: [1], render: true }))
+    ).toMatchObject({ code: 'UNAVAILABLE' })
+  })
+
   it('INV-20 生成模板直接流转原始行，解析实际落盘产物并保留检查范围', async () => {
     const { harness, office } = await workspace()
     const template = await readFile(new URL('../template.js', import.meta.url), 'utf8')
@@ -531,6 +629,7 @@ export const bytes = written.bytes
       `name 最多 ${OfficeInputLimits.spreadsheet.sheetNameChars} 个字符`,
       `最多 ${OfficeInputLimits.spreadsheet.rows} 行、每行最多 ${OfficeInputLimits.spreadsheet.columns} 格`,
       `都不给就读前 ${OfficePdfLimits.defaultReadPages} 页`,
+      `并指定 pages，最多 ${OfficePdfLimits.renderPages} 页`,
       `缺省 ${OfficeTuning.pdf.latexRuns}，最多 ${OfficePdfLimits.compileRuns}`,
       `三个列表各最多 ${OfficePdfLimits.pageList} 项`,
       `最多 ${OfficePdfLimits.textStamps} 条`,

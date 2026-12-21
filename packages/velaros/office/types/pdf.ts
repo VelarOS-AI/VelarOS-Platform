@@ -8,7 +8,7 @@ export interface PdfjsModule {
     promise: Promise<{
       numPages: number
       getPage(pageNumber: number): Promise<{
-        getTextContent(): Promise<{ items: Array<{ str?: string }> }>
+        getTextContent(): Promise<{ items: Array<{ str?: string; hasEOL?: boolean }> }>
         getViewport(input: { scale: number }): { width: number; height: number }
         render(input: Record<string, unknown>): { promise: Promise<void> }
       }>
@@ -28,4 +28,5 @@ export type PdfjsNodeGlobals = {
 export type ExtractedPdfText = {
   pageCount: number
   pages: OfficePdfPage[]
+  images?: Array<{ page: number; data: string }>
 }

@@ -282,12 +282,20 @@ const readPdfInputSchema = z
   .strictObject({
     inputPath: pathSchema,
     pages: z.array(pageNumberSchema).min(1).optional(),
+    render: z.boolean().optional(),
     maxPages: z.number().int().min(1).optional(),
   })
   .refine((input) => !(isPresent(input.pages) && isPresent(input.maxPages)), {
     path: ['pages'],
     message: 'pages 与 maxPages 只能给一样',
   })
+  .refine(
+    (input) => !input.render || (input.pages && input.pages.length <= OfficePdfLimits.renderPages),
+    {
+      path: ['pages'],
+      message: `render 看原页须指定 pages，每次最多 ${OfficePdfLimits.renderPages} 页`,
+    }
+  )
 
 const wordToPdfInputSchema = z.strictObject({
   inputPath: pathSchema,

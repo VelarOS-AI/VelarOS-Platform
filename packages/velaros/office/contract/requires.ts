@@ -52,6 +52,8 @@ export interface OfficeOperationContext {
   abortSignal: AbortSignal
   /** 空间端口：操作经它向空间要工作区根与系统能力，写作 `ctx.office`。 */
   office: OfficeSpacePort
+  /** 按页查看 PDF 时把渲染结果交给模型，与普通图片共享交付预算。 */
+  attachImage?: (image: { mediaType: 'image/jpeg'; data: string; label: string }) => void
   /**
    * 可选：登记这次调用对外界的实际效果。preview 与 toMarkdown 声明为写，但只有给了 outputPath 才写文件；
    * 没给时本单元在这里登记 'none'。宿主不给这一项，运行时就按声明记成写入。

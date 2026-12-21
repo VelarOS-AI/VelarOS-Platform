@@ -19,7 +19,7 @@ import type {
   RenderedPdfPagePng,
   RenderPdfPagePngInput,
 } from '../../types/preview.js'
-import { getPdfjsStandardFontDataUrl } from '../../utils/pdf/pdfjs-globals.js'
+import { pdfjsResources } from '../../utils/pdf/pdfjs-globals.js'
 import { buildOfficePreviewHtml } from '../../utils/preview/html.js'
 import { parseOfficePreview } from '../../utils/preview/parse.js'
 import { renderOfficePreviewPng } from '../../utils/preview/png.js'
@@ -88,9 +88,7 @@ export class OfficeDocumentRenderer implements OfficeDocumentRendererApi {
     const pdfjs = await pdfjsRuntime.load()
     const task = pdfjs.getDocument({
       data: new Uint8Array(await readFile(input.inputPath)),
-      isEvalSupported: false,
-      standardFontDataUrl: input.standardFontDataUrl ?? getPdfjsStandardFontDataUrl(),
-      useWorkerFetch: false,
+      ...pdfjsResources(input.standardFontDataUrl),
     })
     try {
       const document = await task.promise

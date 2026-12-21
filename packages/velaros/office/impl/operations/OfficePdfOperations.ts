@@ -36,6 +36,7 @@ import {
   assertTextStampsEncodable,
   resolvePdfPageNumbers,
 } from '../../utils/pdf/pages.js'
+import { pdfNeedsVisualCheck } from '../../utils/pdf/text.js'
 import { OfficeTuning } from '../../utils/tuning.js'
 import { pdfjsRuntime, type PdfjsRuntimeApi } from '../runtime/PdfjsRuntime.js'
 
@@ -83,13 +84,34 @@ export class OfficePdfOperations implements OfficePdfOperationsApi {
     const maxPages = input.pages
       ? undefined
       : Math.min(input.maxPages ?? OfficePdfLimits.defaultReadPages, OfficePdfLimits.readPages)
+    if (input.render && !ctx.attachImage)
+      throw new AppError('UNAVAILABLE', '宿主未提供 PDF 原页图片交付通道')
     const extracted = await this.pdfjs.extractTextPages(path, {
+      render: input.render,
       signal: ctx.abortSignal,
       pages,
       maxPages,
     })
+    ctx.abortSignal.throwIfAborted()
+    for (const image of extracted.images ?? [])
+      ctx.attachImage?.({
+        mediaType: 'image/jpeg',
+        label: `${basename(path)} 第 ${image.page}/${extracted.pageCount} 页`,
+        data: image.data,
+      })
+    const check = input.render
+      ? []
+      : extracted.pages.filter((page) => pdfNeedsVisualCheck(page.text)).map((page) => page.page)
+    const scope =
+      check.length === extracted.pages.length && check.length > 1
+        ? '本次各页'
+        : `第 ${check.join('、')} 页`
+    const visualCheck = check.length
+      ? `${scope}文字很少或编码异常，可能缺少正文。${ctx.attachImage ? '用 readPdf 指定 pages 和 render:true 查看原页。' : '请核对原页。'}`
+      : undefined
     return {
       path,
+      ...(visualCheck ? { visualCheck } : {}),
       pageCount: extracted.pageCount,
       pages: extracted.pages,
       hasMore: extracted.pages.length < extracted.pageCount,

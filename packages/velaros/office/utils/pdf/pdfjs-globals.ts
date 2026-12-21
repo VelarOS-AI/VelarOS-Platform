@@ -56,15 +56,27 @@ export async function loadPdfjs(): Promise<PdfjsModule> {
   return pdfjsModule
 }
 
-/** pdfjs 的标准字体目录；从环境变量（登记在 OfficeEnvironmentVariables）或包安装位置推导，失败时交给 pdfjs 用它的默认策略。 */
-export function getPdfjsStandardFontDataUrl(): string | undefined {
-  const packagedRoot = process.env.VELAROS_PDFJS_STANDARD_FONTS_ROOT?.trim()
-  if (packagedRoot) return `${resolve(packagedRoot).replaceAll('\\', '/')}/`
+/** 从同一份 pdfjs-dist 解析内置字符映射与字体，避免依赖调用方的工作目录。 */
+function pdfjsResourceRoot(directory: 'cmaps' | 'standard_fonts'): string | undefined {
   try {
     const packageJsonPath = requireFromOfficeModule.resolve('pdfjs-dist/package.json')
-    return `${dirname(packageJsonPath).replaceAll('\\', '/')}/standard_fonts/`
+    return `${dirname(packageJsonPath).replaceAll('\\', '/')}/${directory}/`
   } catch (error) {
-    log.debug('解析 pdfjs 标准字体数据路径失败', { error })
+    log.debug('解析 pdfjs 资源路径失败', { directory, error })
     return undefined
+  }
+}
+
+/** 文本提取和原页渲染共用内置 CMap。只从本地读取，标准字体允许宿主覆盖。 */
+export function pdfjsResources(standardFontDataUrl?: string) {
+  const root = process.env.VELAROS_PDFJS_STANDARD_FONTS_ROOT?.trim()
+  return {
+    useWorkerFetch: false,
+    isEvalSupported: false,
+    cMapUrl: pdfjsResourceRoot('cmaps'),
+    cMapPacked: true,
+    standardFontDataUrl:
+      standardFontDataUrl ??
+      (root ? `${resolve(root).replaceAll('\\', '/')}/` : pdfjsResourceRoot('standard_fonts')),
   }
 }

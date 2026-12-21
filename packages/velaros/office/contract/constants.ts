@@ -130,6 +130,8 @@ export const OfficeInputLimits = Object.freeze({
 export const OfficePdfLimits = Object.freeze({
   /** 一次按页提取最多读多少页。 */
   readPages: 100,
+  /** 显式查看原页时最多同时交付的图片数。 */
+  renderPages: 3,
   /** 既没给 pages 也没给 maxPages 时读前多少页（说明文字里的那个数字就是它）。 */
   defaultReadPages: 20,
   /** 页码列表（选页、删页、旋转）最多多少项。 */
