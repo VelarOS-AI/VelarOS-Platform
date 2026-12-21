@@ -7,6 +7,7 @@ import { AppError } from '@velaros-ai/core/error'
 import { TaskCapsuleLimits } from '../dist/contract/constants.js'
 import { createContextRuntime, createContextView, createEvidenceAccess } from '../dist/index.js'
 import { localContextStorage } from '../dist/node.js'
+import { contextTextChange } from '../dist/utils/progress.js'
 import { checkTaskCapsule } from '../dist/utils/view-input.js'
 
 const hash = (text) => createHash('sha256').update(text).digest('hex')
@@ -719,5 +720,37 @@ test('INV-13 历史工作摘要在 TaskCapsuleLimits 的边界上放行，越界
       { [key]: ['i'.repeat(TaskCapsuleLimits.itemChars)] },
       { [key]: ['i'.repeat(TaskCapsuleLimits.itemChars + 1)] }
     )
+  }
+})
+
+test('progress ignores only this Node run’s bootstrap directory and preserves real differences', () => {
+  const result = (run, override = {}) => {
+    const process = {
+      logPath: '/runs/' + run + '/output.log',
+      stdout: 'data',
+      exitCode: 1,
+      stderr: 'RangeError: offset\n    at async file:///runs/' + run + '/host/bootstrap.mjs:9:21',
+      ...override,
+    }
+    const text = JSON.stringify({ checked: true, result: { process } })
+    return { record: { ref: { id: run } }, text, totalChars: text.length }
+  }
+  const before = result('node-TnXZrW')
+  const next = result('node-TvMg9K')
+  assert.equal(contextTextChange(before, next).changed, false)
+  assert.match(before.text, /node-TnXZrW/)
+  for (const patch of [
+    { stdout: 'new' },
+    { exitCode: 2 },
+    { stderr: 'different' },
+    {
+      stderr: 'RangeError: offset\n    at async file:///runs/node-TvMg9K/host/bootstrap.mjs:10:21',
+    },
+    {
+      stderr: 'RangeError: offset\n    at async file:///runs/node-TvMg9K/host/bootstrap.mjs:9:21',
+      logPath: '/runs/node-AbCdEf/output.log',
+    },
+  ]) {
+    assert.equal(contextTextChange(before, result('node-TvMg9K', patch)).changed, true)
   }
 })

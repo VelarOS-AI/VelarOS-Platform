@@ -151,7 +151,11 @@ test('Kernel 调用意图先落盘，失败保留已提交效果，跨重启不�
     await assert.rejects(runtime.invoke({ ...call, input: { value: 7 } }), {
       code: 'IDEMPOTENCY_CONFLICT',
     })
-    await assert.rejects(runtime.invoke({ ...call, id: 'bad', input: { value: '2' } }), /schema/)
+    // 纯数字字符串会由 Kernel 归一化为整数。这里验证真正无法通过 schema 的输入不会写入。
+    await assert.rejects(
+      runtime.invoke({ ...call, id: 'bad', input: { value: 'invalid' } }),
+      /schema/
+    )
     await assert.rejects(
       runtime.invoke({ ...call, id: 'proto', operation: 'toString' }),
       /未知操作/

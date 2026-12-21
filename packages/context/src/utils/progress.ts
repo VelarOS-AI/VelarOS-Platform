@@ -31,7 +31,17 @@ export function contextTextChange(
         let result = parsed.result
         if (isPlainObject(result) && isPlainObject(result.process)) {
           // 日志归档地址标识本次执行；比较进展时保留实际输出与退出事实。
-          const { logPath: _logPath, ...process } = result.process
+          const { logPath, ...process } = result.process
+          // Node 宿主引导栈带本次运行的随机目录。只规整与日志同目录的引导帧，不改错误正文、业务栈或持久回执。
+          if (isString(logPath) && isString(process.stderr)) {
+            const run = /[/\\](node-[a-zA-Z0-9]{6})[/\\]output\.log$/u.exec(logPath)?.[1]
+            if (run)
+              process.stderr = process.stderr.replace(
+                /^(\s*at (?:async )?file:\/\/[^\r\n]*\/)(node-[a-zA-Z0-9]{6})(\/host\/bootstrap\.mjs:\d+:\d+\r?)$/gmu,
+                (line: string, prefix: string, id: string, suffix: string) =>
+                  id === run ? prefix + '<run>' + suffix : line
+              )
+          }
           result = { ...result, process }
         }
         return JSON.stringify({ checked: parsed.checked, result })
