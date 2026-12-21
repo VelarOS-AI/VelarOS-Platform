@@ -40,6 +40,14 @@ export const ActRuntimeTuning = Object.freeze({
   routingOutputTokens: 16,
   /** 同会话最多保留的选路身份数。 */
   routingCacheSize: 16,
+  /** 当前模型与工作树能力组用于评估的最近付费样本。 */
+  routingSamples: 6,
+  /** 达到最小样本量后才允许因低收益暂停调用。 */
+  routingWarmup: 3,
+  /** 连续跳过这些符合条件的新任务后给一次恢复机会。 */
+  routingSkips: 3,
+  /** 即使任务很少，五分钟后也重新尝试。 */
+  routingProbeMs: 300_000,
   /** 当前运行状态的目标字符上限；不可裁剪的事实超过它时明确报告。 */
   stateChars: 8192,
   /** 当前状态细节的软预算份额，必要事实仍由最终请求核对。 */

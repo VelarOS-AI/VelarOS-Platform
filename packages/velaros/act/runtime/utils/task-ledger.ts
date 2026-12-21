@@ -93,8 +93,19 @@ export async function readTaskLedger(
   const used = new Set<string>()
   const requests = new Map<string, TaskModelReceipt>()
   const pendingRoutes = new Set<string>()
+  const routing: TaskLedger['routing'][number][] = []
   let gaps = 0
   for (const record of records) {
+    if (record.kind === 'audit' && record.title.startsWith('routing:evaluation:')) {
+      const raw = await storage.get(session, record.objectId)
+      if (!raw) {
+        gaps++
+        continue
+      }
+      const entry = JSON.parse(raw)
+      if (entry.taskId === task.id) routing.push(entry.evaluation)
+      continue
+    }
     if (record.kind === 'audit' && record.title === 'routing:receipt') {
       const raw = await storage.get(session, record.objectId)
       if (!raw) {
@@ -369,6 +380,7 @@ export async function readTaskLedger(
     historyJobs,
     totals,
     requests: [...requests.values()],
+    routing,
     tools,
     gaps,
     estimatedCost,

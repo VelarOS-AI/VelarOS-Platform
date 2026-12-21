@@ -1,3 +1,4 @@
+import type { TaskModelReceipt, TaskRoutingEvaluation } from './trace.js'
 import type { WorkflowOperation } from './inventory.js'
 
 /** 会话只缓存短目录的选择结果，不保留用户正文、参数或模型原文。 */
@@ -11,10 +12,35 @@ export interface ToolAdvice {
 export interface ToolAdvisorRun {
   attempted: boolean
   advice?: ToolAdvice
+  observation?: RoutingObservation
 }
 
 /** 失败冷却只影响本会话新请求，已有选择仍可命中。 */
 export interface ToolAdvisorCache {
   readonly entries: Map<string, ToolAdvice>
   resumeAt: number
+}
+
+/** 每个会话、模型组合和工作树能力组的短窗口。只保存分级与恢复条件。 */
+export interface RoutingHistory {
+  samples: Array<Exclude<TaskRoutingEvaluation['result'], 'inconclusive'>>
+  skips: number
+  retryAt: number
+  cooldownUntil: number
+}
+
+/** 本提交的临时归因，只在指南被接纳后开始统计对应操作。 */
+export interface RoutingObservation {
+  taskId: string
+  title: string
+  history: RoutingHistory
+  decision: TaskRoutingEvaluation['decision']
+  receipt?: TaskModelReceipt
+  firstWorkTokens?: Nullable<number>
+  waitMs: number
+  timeoutMs: number
+  redirected?: boolean
+  discoveryCalls: number
+  operations: Map<string, { first?: string; order?: number; succeeded: boolean }>
+  executions: number
 }

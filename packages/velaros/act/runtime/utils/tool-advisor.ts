@@ -10,27 +10,35 @@ import { scriptOutputs } from '@velaros-ai/script'
 import { VelarosRunLimits } from '../contract/constants.js'
 import type { RuntimeInventory } from '../types/inventory.js'
 import type { TaskModelReceipt } from '../types/trace.js'
-import type { ToolAdvice, ToolAdvisorRun, ToolAdvisorCache } from '../types/tool-advisor.js'
+import type {
+  ToolAdvice,
+  ToolAdvisorRun,
+  ToolAdvisorCache,
+  RoutingHistory,
+  RoutingObservation,
+} from '../types/tool-advisor.js'
 import { prompt } from './prompts.generated.js'
+import { routingDecision } from './routing-evaluation.js'
 import { namedToolBranches } from './tool-routes.js'
 import { modelAccounting } from './trace-accounting.js'
 import { ActRuntimeTuning } from './tuning.js'
 
 /** 只接收短任务，不复制历史、材料或工作流资源内容。精确选路由调用方先处理。 */
 export function routingCatalog(inventory: RuntimeInventory, text: string) {
+  if (text.length < 12 || text.length > 480) return
+  const intent = text.replace(/“[^”]*”|「[^」]*」|"[^"]*"/gu, ' ')
   if (
-    text.length < 12 ||
-    text.length > 480 ||
+    !intent.trim() ||
     namedToolBranches(inventory, text)?.length ||
     /[a-zA-Z]+\(|\b(?:node:|API\b)/u.test(text) ||
-    /[\r\n{}<>]|https?:|[\\/]|@|密码|密钥|令牌|凭据|口令|验证码|私钥|secret|password|passwd|token|bearer|api[-_ ]?key|[a-z0-9_-]{24}|velaros:|只解释|不要执行|禁止操作/iu.test(
+    /[\r\n{}<>]|https?:|[\\/]|@|密码|密钥|令牌|凭据|口令|验证码|私钥|secret|password|passwd|token|bearer|api[-_ ]?key|[a-z0-9_-]{24}|velaros:|只解释|不要执行|禁止操作|(?:勿|不要|禁止|无需)(?:实际)?(?:操作|读写|创建|生成)文件|do not (?:create|write|modify|access) files/iu.test(
       text
     ) ||
     !/生成|制作|创建|新建|写入|修改|转换|导出|编辑|整理|打开|搜索|查询|下载|提取|绘制|填入|填写|\b(?:create|make|write|edit|update|convert|export|build|open|search|find|download|extract|draw|fill)\b/iu.test(
-      text
+      intent
     ) ||
     !/核对|验证|校验|回读|检查|然后|并将|再把|接着|预览|\b(?:then|verify|validate|check|preview|confirm)\b/iu.test(
-      text
+      intent
     )
   )
     return
@@ -133,6 +141,9 @@ export async function adviseTools(input: {
   step?: number
   taskId: string
   scope: string
+  profileScope: string
+  adaptive: boolean
+  history: (title: string) => Promise<RoutingHistory>
   routeKey?: string
   reusable: boolean
   language: 'zh' | 'en'
@@ -167,9 +178,35 @@ export async function adviseTools(input: {
   if (run.attempted) return run.advice?.key === key ? run.advice : undefined
   run.attempted = true
   const cached = input.reusable ? cache.get(key) : undefined
-  if (cached) return (run.advice = cached)
   const start = performance.now()
-  if (start < input.cache.resumeAt) return
+  const profile = scriptOutputs.hash([
+    input.profileScope,
+    input.routeKey,
+    language,
+    instructions,
+    !!input.step,
+    input.timeoutMs,
+    // 明确产物的请求与泛流程讨论分开学习，键内不保留文件名。
+    /\.[a-z0-9]{2,8}\b/iu.test(input.text),
+  ])
+  const adaptive = input.adaptive && input.reusable
+  const title = 'routing:evaluation:' + (cached ? 'cache' : adaptive ? profile : 'fixed')
+  const observation: RoutingObservation = {
+    title: adaptive && !cached ? 'routing:evaluation:unavailable' : title,
+    taskId,
+    history: { samples: [], skips: 0, retryAt: 0, cooldownUntil: 0 },
+    timeoutMs: input.timeoutMs,
+    waitMs: 0,
+    decision: 'unavailable',
+    operations: new Map(),
+    discoveryCalls: 0,
+    executions: 0,
+  }
+  run.observation = observation
+  if (cached) {
+    observation.decision = 'cache'
+    return (run.advice = cached)
+  }
   const timeout = input.timeoutMs
   if (!Number.isSafeInteger(timeout) || timeout <= 0) return
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(timeout)])
@@ -182,6 +219,15 @@ export async function adviseTools(input: {
   let usage: Extract<ModelTurnDelta, { type: 'usage' }> | undefined
   let model: ModelDriver | undefined
   try {
+    if (adaptive) {
+      observation.history = await waitWithSignal(input.history(title), signal)
+      // 读取失败或超时时不以空窗口覆盖已有样本。
+      observation.title = title
+    }
+    const decision =
+      start < input.cache.resumeAt ? 'cooldown' : routingDecision(observation.history, Date.now())
+    observation.decision = decision
+    if (decision === 'cooldown' || decision === 'backoff') return
     model = await waitWithSignal(input.resolve(signal), signal)
     if (!model) return
     const compiled = await waitWithSignal(
@@ -269,7 +315,7 @@ export async function adviseTools(input: {
       const receipt = modelAccounting({ usage }, false).usage
       if (receipt.inputTokens !== null && receipt.outputTokens !== null)
         await view.recordUsage(receipt.inputTokens, receipt.outputTokens, identity)
-      await input.save({
+      observation.receipt = {
         requestId,
         model: model!.id,
         role: 'routing',
@@ -277,7 +323,10 @@ export async function adviseTools(input: {
         usage: receipt,
         adopted: false,
         routing: outcome,
-      })
-    }
+      }
+      await input.save(observation.receipt)
+    } else if (observation.decision === 'classify' || observation.decision === 'probe')
+      observation.decision = 'unavailable'
+    observation.waitMs = Math.round(performance.now() - start)
   }
 }

@@ -450,12 +450,34 @@ export interface TaskModelPrice {
   readonly cacheWrite: number
 }
 
+/** 单次有候选的工具选路。只统计送达后本次执行的事实，不能推断节省金额。 */
+export interface TaskRoutingEvaluation {
+  readonly decision: 'classify' | 'probe' | 'cache' | 'backoff' | 'cooldown' | 'unavailable'
+  readonly requestId: Nullable<string>
+  readonly priorSamples: number
+  readonly priorDirect: number
+  readonly delivered: number
+  readonly used: number
+  readonly succeeded: number
+  readonly firstSucceeded: number
+  readonly discoveryCalls: number
+  readonly completed: boolean
+  /** 输入扣除缓存读取后加输出，只比较数量。缺失读缓存或用量时未知。 */
+  readonly firstWorkTokens: Nullable<number>
+  readonly routingTokens: Nullable<number>
+  readonly waitMs: number
+  readonly result: 'direct' | 'costly' | 'miss' | 'inconclusive'
+  /** 后续符合条件的新分类最多再跳过几次。 */
+  readonly remainingSkips: number
+}
+
 /** 当前任务或其继续运行的累计实测账本。 */
 export interface TaskLedger {
   readonly taskId: string
   readonly status: string
   readonly elapsedMs: Nullable<number>
   readonly requests: readonly TaskModelReceipt[]
+  readonly routing: readonly TaskRoutingEvaluation[]
   readonly historyJobs: readonly HistoryJob[]
   readonly totals: Record<
     TaskModelRole,

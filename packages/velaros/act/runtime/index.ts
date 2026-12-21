@@ -152,6 +152,7 @@ export type {
   TaskLedger,
   TaskModelPrice,
   TaskModelReceipt,
+  TaskRoutingEvaluation,
   TaskModelRole,
 } from './types/trace.js'
 export type { RuntimeMetric } from './types/trace.js'

@@ -188,6 +188,12 @@ import type { TaskLedgerOptions } from '../contract/requires.js'
 import type { TaskLedger } from '../types/trace.js'
 import { historyWork, projectWork } from '../utils/work-tree.js'
 import { readTaskLedger } from '../utils/task-ledger.js'
+import {
+  deliveredAdvice,
+  evaluateRouting,
+  routingExecution,
+  routingHistory,
+} from '../utils/routing-evaluation.js'
 import { executionUsage } from '../utils/tool-usage.js'
 import type { ToolAdvice, ToolAdvisorRun } from '../types/tool-advisor.js'
 import { adviseTools, routingCatalog } from '../utils/tool-advisor.js'
@@ -1806,6 +1812,22 @@ export class RuntimeSession implements VelarosSession {
               taskId: runtime.taskId,
               language: this.promptLanguage,
               timeoutMs,
+              profileScope: scriptOutputs.hash([
+                model.id,
+                // 完整帧含临时环境身份。跨重开只复用同一业务授权和操作集合的收益样本。
+                [...new Set(catalog.map((c) => c.module))]
+                  .sort()
+                  .map((id) => [
+                    this.dependencies.kernel.describe(id).binding,
+                    Object.keys(
+                      stable.inventory.capabilities.find((c) => !c.member && c.module === id)!
+                        .operations
+                    ).sort(),
+                  ]),
+                typeof policy?.model === 'function' ? undefined : policy?.model?.id,
+              ]),
+              adaptive: policy?.routing?.adaptive !== false,
+              history: (title) => routingHistory(this.dependencies.storage, this.id, title),
               scope: scriptOutputs.hash([
                 version,
                 stable.inventory.branches,
@@ -1984,14 +2006,45 @@ export class RuntimeSession implements VelarosSession {
         ? projectTopics(typeof input === 'string' ? input : (input.text ?? ''))
         : []
       this.goalSeed = options.goal?.trim() || undefined
+      let completed = false
       try {
         for await (const event of this.agent.submit(input, combined)) {
-          if (event.type === 'input') this.runInputs.add(event.ref.id)
+          const observation = this.routing.observation
+          if (event.type === 'state') completed = event.status === 'completed'
+          if (event.type === 'usage' && observation && observation.firstWorkTokens === undefined)
+            observation.firstWorkTokens =
+              event.cacheReadTokens === undefined
+                ? null
+                : event.inputTokens - event.cacheReadTokens + event.outputTokens
+          if (event.type === 'input') {
+            this.runInputs.add(event.ref.id)
+            if (event.source === 'steer' && observation) {
+              observation.redirected = true
+              this.routing.advice = undefined
+            }
+          }
           yield event
         }
         // Agent 已完整交付失败事件并完成真实收尾；基础故障仍向宿主传播原对象。
         if (this.backgroundFailure) throw this.backgroundFailure
       } finally {
+        const obs = this.routing.observation
+        if (obs) {
+          try {
+            const feedback = evaluateRouting(
+              obs,
+              completed && !combined.aborted && !this.backgroundFailure,
+              Date.now()
+            )
+            await this.context.append({
+              kind: 'audit',
+              title: obs.title,
+              body: JSON.stringify(feedback),
+            })
+          } catch (error) {
+            Log.tag('ActRuntime').debug('未保存选路评估，保留本次任务结果', error)
+          }
+        }
         controller.abort()
         await this.dependencies.automatic?.stop()
         await this.dependencies.agents?.cancelParent(this.id)
@@ -3238,7 +3291,10 @@ export class RuntimeSession implements VelarosSession {
             ? this.routing.advice?.requestId
             : undefined
         )
-        if (routes?.length) rememberToolRoutes(this.seenOperations, routes)
+        if (routes?.length) {
+          deliveredAdvice(this.routing, routes)
+          rememberToolRoutes(this.seenOperations, routes)
+        }
         if (frame.partitions.runtime.stores)
           await this.dependencies.stores?.acknowledge(frame.partitions.runtime.stores)
       }
@@ -3945,6 +4001,11 @@ export class RuntimeSession implements VelarosSession {
     let result: Optional<CodeSurfaceOutcome>
     let failure: unknown
     let resultRef: Optional<string>
+    const evaluation = this.routing.observation
+    const delivered = evaluation && {
+      order: ++evaluation.executions,
+      keys: new Set(evaluation.operations.keys()),
+    }
     const scriptStarted = performance.now()
     const deadline = this.executionDeadline()
     const maximum =
@@ -4044,8 +4105,11 @@ export class RuntimeSession implements VelarosSession {
           )
       const persisted = result?.checked ? { ...result, attachments: undefined } : result
       const dependencies = await this.dependencies.journal.list(this.id, executionId)
-      if (!this.dependencies.tool && mode === 'execute' && dependencies.length)
-        rememberToolUsage(this.seenOperations, executionUsage(dependencies))
+      if (!this.dependencies.tool && mode === 'execute' && dependencies.length) {
+        const usage = executionUsage(dependencies)
+        rememberToolUsage(this.seenOperations, usage)
+        if (evaluation && delivered) routingExecution(evaluation, delivered, usage)
+      }
       const recoverable =
         failure ||
         !result?.checked ||
