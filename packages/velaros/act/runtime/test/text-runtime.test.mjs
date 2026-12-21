@@ -437,7 +437,7 @@ test('background reads overlap, plain Markdown waits for events, and completion 
           .map((n) =>
             block(
               request,
-              'execute({async:true})',
+              'execute({async:"service"})',
               `import {wait} from 'test:ops';import {output} from 'velaros';output(await wait(${n}));`
             )
           )
@@ -473,7 +473,7 @@ test('a retain=1 background result arriving during model generation survives tha
           type: 'text',
           text: block(
             request,
-            'execute({async:true})',
+            'execute({async:"service"})',
             "import {wait} from 'test:ops';import {output} from 'velaros';output(await wait(7));"
           ),
         }
@@ -777,7 +777,7 @@ test('a short ownership lease is renewed while a background task runs', async (t
           type: 'text',
           text: block(
             request,
-            'execute({async:true})',
+            'execute({async:"service"})',
             "import {wait} from 'test:ops';await wait(1);"
           ),
         }
@@ -820,7 +820,7 @@ test('cancelling an async job stops later dispatch and releases the task lease',
         type: 'text',
         text: block(
           request,
-          'execute({async:true})',
+          'execute({async:"service"})',
           "import {wait,write} from 'test:ops';await wait(1);await write('late');"
         ),
       }

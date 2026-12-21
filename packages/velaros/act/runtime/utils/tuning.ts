@@ -2,8 +2,6 @@
 export const ActRuntimeTuning = Object.freeze({
   /** 子任务通知到达后，给正在等待它的前台程序留出合并回执的毫秒数。 */
   childReceiptGraceMs: 150,
-  /** 无其他可并行工作时，合并短后台程序的受理与终态，最多等一次。 */
-  singleJobGraceMs: 1300,
   /** 额外保留供下一份计划引用的程序终态，不含输出。 */
   recentJobReceipts: 16,
   /** 按需对账的分页大小。 */

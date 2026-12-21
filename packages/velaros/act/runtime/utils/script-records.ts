@@ -156,10 +156,10 @@ export function compileScriptRecords(
         (Object.hasOwn(options, 'async') ||
           Object.hasOwn(options, 'language') ||
           Object.hasOwn(options, 'timeoutMs'))) ||
-      (!isUndefined(background) && !isBoolean(background))
+      (!isUndefined(background) && !isBoolean(background) && background !== 'service')
     )
       throw protocolFailure(
-        '调度选项无效：async 必须是布尔值；observe 不接受 async、language 或 timeoutMs，请去掉这些执行专用字段',
+        '调度选项无效：async 必须是布尔值或 service；observe 不接受 async、language 或 timeoutMs，请去掉这些执行专用字段',
         record.line
       )
     if (!isUndefined(history)) {
@@ -185,7 +185,7 @@ export function compileScriptRecords(
     if (!isUndefined(control)) {
       if (
         record.kind !== 'execute' ||
-        isTrue(background) ||
+        background ||
         record.body.trim() ||
         !isEmpty(Object.keys(fields)) ||
         !isUndefined(inputRef) ||
@@ -297,6 +297,14 @@ export function compileScriptRecords(
   }
   if (planOnly && (!isEmpty(executions) || !isUndefined(observe)))
     throw protocolFailure('独立更新计划时只提交一个空源码声明')
+  // @N 仅在本次提交内引用第 N 个执行。整批验证后才会生成真实执行身份。
+  for (const step of plan ?? [])
+    for (const id of step.waitFor ?? []) {
+      if (!id.startsWith('@')) continue
+      const item = executions[Number(id.slice(1)) - 1]
+      if (!/^@[1-9]\d*$/.test(id) || !item || item.control || item.async === 'service')
+        throw protocolFailure('waitFor 中 @N 只能引用本批第 N 个有限程序，从 1 计数')
+    }
   return {
     observe,
     executions,

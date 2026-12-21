@@ -187,7 +187,7 @@ import type { RecentContextApi } from './RecentContext.js'
 import { RecentContext } from './RecentContext.js'
 import type { TaskLedgerOptions } from '../contract/requires.js'
 import type { TaskLedger } from '../types/trace.js'
-import { historyWork, projectWork } from '../utils/work-tree.js'
+import { bindWorkPlan, historyWork, projectWork, workWake } from '../utils/work-tree.js'
 import { readTaskLedger } from '../utils/task-ledger.js'
 import {
   deliveredAdvice,
@@ -529,14 +529,16 @@ export class RuntimeSession implements VelarosSession {
   public readonly executions: ExecutionsPort
   private readonly executionProgress: ExecutionProgressApi
   private readonly executionQueue: ExecutionQueueApi
-  private readonly progressWaiters = new Set<() => void>()
+  private readonly progressWaiters = new Set<(id?: string, resultRef?: string) => void>()
+  private acceptedChildren: unknown
+  private dispatchedStep?: number
   public readonly context: ContextRuntime
   public readonly view: ContextViewApi
   private readonly active = new Map<
     string,
     { pending: Promise<CodeSurfaceOutcome>; controller: AbortController }
   >()
-  private readonly jobs = new Map<string, Promise<unknown>>()
+  private readonly jobs = new Map<string, { pending: Promise<void>; parallel: boolean }>()
   private readonly batchControllers = new Set<AbortController>()
   private readonly hostOperations = new Set<Promise<unknown>>()
   private backgroundFailure: unknown
@@ -1943,23 +1945,49 @@ export class RuntimeSession implements VelarosSession {
     }
   }
 
-  private async waitExecution(signal: AbortSignal): Promise<void> {
+  /** 主动执行和纯文本等待共用事件订阅。先安装监听，再让出当前调用栈。 */
+  private async waitExecution(
+    signal: AbortSignal,
+    options?: {
+      accept: (id: string, resultRef?: string) => boolean
+      foreground: boolean
+      steering?: AbortSignal
+    }
+  ): Promise<void> {
     const controller = new AbortController()
-    const combined = AbortSignal.any([signal, controller.signal])
+    const combined = AbortSignal.any([
+      signal,
+      controller.signal,
+      ...(options?.steering ? [options.steering] : []),
+    ])
     try {
       combined.throwIfAborted()
-      // 本地程序与子任务并存时，任一进展都唤醒父任务；结束等待不取消其他工作。
       const progress: Array<Promise<unknown>> = []
-      if (this.jobs.size) progress.push(this.waitProgress(combined))
-      if (this.dependencies.agents?.pending(this.id))
-        progress.push(this.dependencies.agents.waitAny(this.id, combined))
+      if (this.jobs.size) progress.push(this.waitProgress(combined, options?.accept))
+      const agents = this.dependencies.agents
+      if (agents && (options || agents.pending(this.id))) {
+        const child = agents.waitAny(this.id, combined, !!options)
+        // 仅在前台执行已收到子任务事件时，合并同源的 agents.wait 回执。
+        progress.push(
+          options?.foreground
+            ? child.then(() =>
+                TimerScope.sleep(ActRuntimeTuning.childReceiptGraceMs, { signal: combined })
+              )
+            : child
+        )
+      }
       if (isEmpty(progress)) return
       progress.push(this.waitDecision(combined))
-      if (this.dependencies.stores) progress.push(this.dependencies.stores.wait(combined))
+      if (this.dependencies.stores && !options?.foreground)
+        progress.push(this.dependencies.stores.wait(combined))
       await Promise.race(progress)
+    } catch (error) {
+      if (!options?.steering?.aborted || error !== combined.reason) throw error
     } finally {
       controller.abort()
     }
+    signal.throwIfAborted()
+    if (this.backgroundFailure) throw this.backgroundFailure
   }
 
   public async *submit(
@@ -3275,6 +3303,19 @@ export class RuntimeSession implements VelarosSession {
       this.expectedObservation = toNullable(frame.partitions.observation.sourceRef)
       if (frame.frameId && request.mode !== 'maintenance') {
         this.acceptedGoalRevision = frame.partitions.runtime.goal?.revision
+        this.acceptedChildren = frame.partitions.runtime.children
+        const work = frame.partitions.runtime.work
+        const steps: TaskPlan['steps'] = frame.partitions.task.plan?.steps ?? []
+        // 仅在上一帧明确给出唯一独立步骤时合并它的缺省执行，绝不代替模型改计划。
+        const pending = steps.flatMap((step, index) =>
+          step.status === 'pending' && work?.ready?.includes(index + 1) ? [index + 1] : []
+        )
+        const focus = work?.focus
+        this.dispatchedStep =
+          pending.length === 1 &&
+          (!focus || (focus.action === 'verify' && 'step' in focus && focus.step === pending[0]))
+            ? pending[0]
+            : undefined
         await this.programs.consume(frame.frameId, signal)
         this.conventionTopics = []
         for (const item of frame.partitions.runtime.decisions ?? []) {
@@ -3402,7 +3443,7 @@ export class RuntimeSession implements VelarosSession {
     if (input.executionId === caller) throw new AppError('VALIDATION', '程序不能等待当前调用自身')
     const snapshot = await this.readExecution(input, signal)
     signal.throwIfAborted()
-    const pending = this.jobs.get(input.executionId)
+    const pending = this.jobs.get(input.executionId)?.pending
     if (snapshot.complete || snapshot.status === 'unknown' || !pending) return snapshot
     // 只订阅已有作业；只有明确指定等待窗口才启动计时器。取消订阅不取消目标。
     const settled = pending.then(
@@ -3423,25 +3464,24 @@ export class RuntimeSession implements VelarosSession {
     return this.readExecution(input, signal)
   }
 
-  private async waitProgress(signal: AbortSignal): Promise<void> {
+  /** 只订阅当前决策窗口。用户插话只解除订阅，不向未结束进程附加永久 Promise 回调。 */
+  private async waitProgress(
+    signal: AbortSignal,
+    accept: (id: string, resultRef?: string) => boolean = () => true
+  ): Promise<void> {
     signal.throwIfAborted()
-    const pending = [...this.jobs.values()]
-    if (isEmpty(pending)) return
-    let cancel = (): void => {}
-    const aborted = new Promise<never>((_resolve, reject) => {
-      cancel = () => reject(signal.reason ?? new AppError('CANCELLED', '任务已取消'))
-      signal.addEventListener('abort', cancel, { once: true })
-    })
-    let wake!: () => void
-    const progress = new Promise<void>((resolve) => {
-      wake = resolve
+    if (!this.jobs.size || this.backgroundFailure) return
+    let wake!: (id?: string, resultRef?: string) => void
+    const event = new Promise<void>((resolve) => {
+      wake = (id, resultRef) => {
+        if (!id || accept(id, resultRef)) resolve()
+      }
       this.progressWaiters.add(wake)
     })
     try {
-      await Promise.race([...pending, aborted, progress])
+      await waitWithSignal(event, signal)
     } finally {
       this.progressWaiters.delete(wake)
-      signal.removeEventListener('abort', cancel)
     }
   }
 
@@ -3449,7 +3489,7 @@ export class RuntimeSession implements VelarosSession {
     for (const controller of this.batchControllers) controller.abort()
     for (const item of this.active.values()) item.controller.abort()
     await Promise.allSettled([
-      ...this.jobs.values(),
+      ...[...this.jobs.values()].map((job) => job.pending),
       ...[...this.active.values()].map((item) => item.pending),
     ])
   }
@@ -3538,9 +3578,7 @@ export class RuntimeSession implements VelarosSession {
     // 在异步准备之前记录并行工作；准备期间完成的事件也必须唤醒本次等待。
     // wait 自己会交付目标结果，不能让目标或其批次收尾抢先触发另一次模型请求。
     const waiting = input.executions.find((item) => item.control?.kind === 'wait')?.control
-    const otherWork: Array<Promise<unknown>> = waiting
-      ? [...this.jobs].filter(([id]) => id !== waiting.executionId).map(([, job]) => job)
-      : [...this.jobs.values()]
+    const earlier = new Set(this.jobs.keys())
     const control = scriptControlIdentity(
       this.id,
       acceptedTurnId,
@@ -3631,6 +3669,34 @@ export class RuntimeSession implements VelarosSession {
               }
         ),
       }
+      const ids = executions.map((item) => item.receipt.executionId!)
+      const plan = input.plan ? bindWorkPlan(task!.id!, input.plan, ids) : task?.plan
+      const hasParallel = [...this.jobs.values()].some((job) => job.parallel)
+      const independent =
+        hasParallel &&
+        !!plan?.steps.length &&
+        input.executions.length === 1 &&
+        !input.executions[0].control &&
+        isUndefined(input.executions[0].async) &&
+        !!this.dispatchedStep
+      const planOnly =
+        hasParallel && !ids.length && !!input.plan?.some((step) => step.waitFor?.length)
+      const parallel = ids.length > 0 && input.executions.every((item) => item.async === true)
+      const join =
+        (parallel || independent || planOnly) &&
+        isUndefined(input.observe) &&
+        !this.dependencies.tool
+      const wakeForWork = join
+        ? workWake(
+            plan,
+            [...earlier, ...ids],
+            this.acceptedChildren,
+            plan?.steps.some((step) => step.waitFor?.length)
+              ? (await this.programs.state()).receipts
+              : undefined,
+            independent && !input.plan ? this.dispatchedStep : undefined
+          )
+        : undefined
       const published = await this.programs.publish(
         all,
         control,
@@ -3642,7 +3708,7 @@ export class RuntimeSession implements VelarosSession {
           ? {
               goalRevision: this.acceptedGoalRevision,
               leaseId: task!.lease!.id,
-              plan: { taskId: task!.id!, steps: input.plan },
+              plan: plan!,
             }
           : undefined,
         true,
@@ -3655,7 +3721,33 @@ export class RuntimeSession implements VelarosSession {
       if (!isEmpty(rejected)) return false
       if (observe && !('history' in observe && observe.history))
         this.expectedObservation = toNullable(observe.receipt.sourceRef)
-      if (isEmpty(executions)) return true
+      const awaitBatch = async () => {
+        // 安装订阅前完成的旧工作必须交付，不能被本批仍在运行的任务掩盖。
+        const foreground = new Set(ids.filter((_, index) => !input.executions[index].async))
+        const ready = wakeForWork?.() ?? !foreground.size
+        if (
+          !ready &&
+          ![...earlier].some((id) => id !== waiting?.executionId && !this.jobs.has(id))
+        ) {
+          const finite = new Set([...this.jobs].filter(([, job]) => job.parallel).map(([id]) => id))
+          if (independent) finite.add(ids[0])
+          await this.waitExecution(signal, {
+            foreground: !join,
+            steering: waitSignal,
+            accept: (id, resultRef) => {
+              if (id === waiting?.executionId) return false
+              if (!wakeForWork) return !foreground.delete(id) || !foreground.size
+              if (!resultRef || !finite.delete(id) || !finite.size) return true
+              return wakeForWork(id, resultRef)
+            },
+          })
+        }
+        signal.throwIfAborted()
+      }
+      if (isEmpty(executions)) {
+        if (planOnly) await awaitBatch()
+        return true
+      }
       const controller = new AbortController()
       const cancel = (): void => controller.abort(signal.reason)
       signal.addEventListener('abort', cancel, { once: true })
@@ -3667,6 +3759,7 @@ export class RuntimeSession implements VelarosSession {
         (item) => item.receipt
       )
       const pending: Array<Promise<void>> = []
+      const successes = new Map<string, string>()
       let start!: () => void
       let predecessor = new Promise<void>((resolve) => {
         start = resolve
@@ -3720,6 +3813,8 @@ export class RuntimeSession implements VelarosSession {
               )
             )
             await this.programs.job({ ...job, status, resultRef: outcome.resultRef })
+            if (!failure && status === 'succeeded' && outcome.resultRef)
+              successes.set(executionId, outcome.resultRef)
             const transfer = this.transfers.get(executionId)
             if (transfer && outcome.checked && outcome.result.process?.handoff) {
               handedOff = true
@@ -3777,7 +3872,7 @@ export class RuntimeSession implements VelarosSession {
         }
         // 先登记全部 Promise 和收尾，再放行；后台项可并行，后续顺序项仍等前序顺序项。
         const promise = run()
-        if (!isTrue(input.executions[index].async))
+        if (!input.executions[index].async)
           // 取消中间项不能让后继越过仍在执行的前序。
           predecessor = Promise.allSettled([gate, promise]).then(([, current]) => {
             if (current.status !== 'rejected') return
@@ -3802,78 +3897,23 @@ export class RuntimeSession implements VelarosSession {
           signal.removeEventListener('abort', cancel)
           this.batchControllers.delete(controller)
         })
-      const jobs = pending.map((promise, index) => {
+      pending.forEach((promise, index) => {
         const id = executions[index].receipt.executionId!
         const job = promise
           .finally(() => (--remaining === 0 ? finalized : undefined))
+          .catch((error) => {
+            this.backgroundFailure ??= error
+          })
           .finally(() => {
             this.jobs.delete(id)
             this.executionQueue.finish(id)
+            for (const notify of this.progressWaiters)
+              notify(this.backgroundFailure ? undefined : id, successes.get(id))
           })
-        this.jobs.set(id, job)
-        void job.catch((error) => {
-          this.backgroundFailure ??= error
-        })
-        return job
+        this.jobs.set(id, { pending: job, parallel: input.executions[index].async === true })
       })
       start()
-      const returnController = new AbortController()
-      const returnSignal = AbortSignal.any([
-        signal,
-        returnController.signal,
-        ...(waitSignal ? [waitSignal] : []),
-      ])
-      let wake!: () => void
-      const interrupted = new Promise<void>((resolve) => {
-        wake = resolve
-        returnSignal.addEventListener('abort', wake, { once: true })
-        if (returnSignal.aborted) wake()
-      })
-      const receiptWindow = new TimerScope({ name: 'RuntimeSession.singleJob' })
-      try {
-        const foreground = jobs.filter((_, index) => !isTrue(input.executions[index].async))
-        // 单独提交的短后台程序通常在模型准备下一步时就已结束。只合并首次交付，
-        // 不延迟计划、并发工作、观察变更、控制命令或用户插入的决策。
-        const merge =
-          !foreground.length &&
-          jobs.length === 1 &&
-          !otherWork.length &&
-          !input.executions[0].control &&
-          isUndefined(input.observe) &&
-          !task?.plan &&
-          !input.plan &&
-          !this.dependencies.agents?.pending(this.id)
-        const progress = [
-          merge ? receiptWindow.sleep(ActRuntimeTuning.singleJobGraceMs) : Promise.all(foreground),
-          interrupted,
-          this.waitDecision(returnSignal),
-        ]
-        const concurrent = [
-          ...otherWork,
-          ...jobs.filter((_, index) => isTrue(input.executions[index].async)),
-        ]
-        if (this.dependencies.agents && foreground.length) {
-          const child = this.dependencies.agents.waitAny(this.id, returnSignal, true)
-          concurrent.push(
-            child.then(async () => {
-              // 子任务通知常与当前程序的 agents.wait 回执同时到达。短程序只交付一次，
-              // 长程序仍可被子任务唤醒。新输入、取消和人工决策不经过这个合并窗口。
-              const timers = new TimerScope({ name: 'RuntimeSession.childReceipt' })
-              try {
-                await timers.sleep(ActRuntimeTuning.childReceiptGraceMs, { signal: returnSignal })
-              } finally {
-                timers.dispose()
-              }
-            })
-          )
-        }
-        await Promise.race([...progress, ...concurrent])
-        signal.throwIfAborted()
-      } finally {
-        receiptWindow.dispose()
-        returnSignal.removeEventListener('abort', wake)
-        returnController.abort()
-      }
+      await awaitBatch()
       return !failed
     } catch (error) {
       if (signal.aborted) throw error

@@ -19,8 +19,8 @@ export interface NativeExecutionOptions extends NativeProgramOptions {
   readonly language?: 'node' | 'python'
   /** 替换模型自己的计划，最多 16 步，每个标题 1 到 160 个字符；空数组清除。 */
   readonly plan?: readonly TaskPlanStep[]
-  /** 默认等待完整结果，true 后台受理。无并行工作时可合并短程序回执，新输入或其他进展可提前返回。 */
-  readonly async?: boolean
+  /** 默认顺序执行。true 为可收束的并行任务，service 用于需立即取得句柄的常驻服务。 */
+  readonly async?: boolean | 'service'
   /** 空 code 时检查、等待或停止已有执行；等待通道与检查/停止通道独立，可在普通执行槽满时使用。 */
   readonly control?: NativeExecutionControl
   /** 本次程序计时，整数毫秒 1..86400000；省略为 120000，父任务期限和取消优先。 */

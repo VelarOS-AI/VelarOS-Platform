@@ -373,8 +373,8 @@ const messages = {
     "en": "Request completion and return the user reply."
   },
   "protocol.native-tools.execute": {
-    "zh": "执行一次程序。默认等待，async:true 后台执行并自动回注终态。空 code 配 control 可查询或停止。read/wait 的 limit 默认 {0}、最多 {1} 字符。",
-    "en": "Run a program once. Wait by default. async:true returns a background handle and automatically delivers the outcome. With empty code, control can read, stop or wait. read/wait limit defaults to {0} and accepts up to {1} UTF-16 characters."
+    "zh": "执行一次程序。默认等待，async:true 并行并自动交付结果，常驻服务用 async:\"service\" 立即返回句柄。空 code 配 control 可查询或停止。read/wait 的 limit 默认 {0}、最多 {1} 字符。",
+    "en": "Run a program once. Wait by default. async:true runs in parallel with automatic delivery. Use async:\"service\" for an immediate service handle. With empty code, control can read, stop or wait. read/wait limit defaults to {0} and accepts up to {1} UTF-16 characters."
   },
   "protocol.native-tools.finish": {
     "zh": "完成后调用 {0}，通过 message 返回答复。",
@@ -537,8 +537,8 @@ const messages = {
     "en": "Read-only program observation is unavailable: {0}. The observation entry still supports a local history selection or clear:true. Do not submit source, refresh, or other sustained observation options, or substitute ordinary execution."
   },
   "protocol.program.ordering": {
-    "zh": "同批普通程序顺序执行。独立读取可在同一程序中用 Promise.all，直接 await 所需结果。下一步依赖本次完整结果时明确设 async:false。仅有独立工作时用 async:true；省略默认等完成。从 velaros 导入 observe,handoff。observe(()=>状态)在结束或交接时取值。handoff(数据)终止执行并跳过同批待执行程序，先存检查点。新输入、并行程序收束或子任务进展可提前返回身份及状态，原程序继续。结果未知不重跑。后台工作仍属于当前任务；临时服务器验收后用 stop 停止并确认退出。跨任务保留须使用目录明确提供的持久后台能力。",
-    "en": "Ordinary programs run in order. Combine independent reads with Promise.all and await the results in one program. Import {observe,handoff} from \"velaros\": observe(()=>state) samples at exit or handoff. Checkpoint before handoff(data): it ends exec and skips queued batch steps. Omit async or use async:false to await completion. Use async:true only for independent work. New input, parallel completion or subtask progress may return the ID and status early while the program continues. Do not replay unknown results. Background work belongs to the task. Stop temporary servers after verification and confirm exit. Retain work across tasks only through an explicitly advertised persistent background capability."
+    "zh": "同批普通程序顺序执行。独立读取可在同一程序中用 Promise.all，直接 await 所需结果。下一步依赖本次完整结果时明确设 async:false。有限任务用 async:true 并行，系统等回执齐备或计划有就绪步骤再唤醒。需立即取得句柄的常驻服务用 async:\"service\"。省略默认等完成。从 velaros 导入 observe,handoff。observe(()=>状态)在结束或交接时取值。handoff(数据)终止执行并跳过同批待执行程序，先存检查点。新输入、并行程序收束或子任务进展可提前返回身份及状态，原程序继续。结果未知不重跑。后台工作仍属于当前任务；临时服务器验收后用 stop 停止并确认退出。跨任务保留须使用目录明确提供的持久后台能力。",
+    "en": "Ordinary programs run in order. Combine independent reads with Promise.all and await the results in one program. Import {observe,handoff} from \"velaros\": observe(()=>state) samples at exit or handoff. Checkpoint before handoff(data): it ends exec and skips queued batch steps. Omit async or use async:false to await completion. Use async:true for finite parallel jobs. Results arrive together unless a step becomes ready. For a service needing a handle immediately use async:\"service\". New input, parallel completion or subtask progress may return the ID and status early while the program continues. Do not replay unknown results. Background work belongs to the task. Stop temporary servers after verification and confirm exit. Retain work across tasks only through an explicitly advertised persistent background capability."
   },
   "protocol.program.plain": {
     "zh": "只剩后台工作时，返回普通进度文本即可等待。结果自动送达，不要反复轮询。专项工具按各自合同交付。",
@@ -805,8 +805,8 @@ const messages = {
     "en": "Identify the deliverable and its direct impact. Break the work into steps when needed."
   },
   "runtime.workflow.plan": {
-    "zh": "边界明确、步骤短的任务直接执行并按回执交付，无需建计划。复杂任务才维护一份 task.plan，随实际操作更新有变化的步骤，无需为了报进度或收尾单独开一轮。用执行选项 plan 替换整份 {title,status} 数组，最多 {0} 步，每项标题最多 {1} 字符。状态为 pending、in_progress、done、blocked。可选 after 列前置步骤号（从 1 开始），waitFor 列已有执行或子任务 ID。work.ready 表示依赖已满足。无需建计划也能看 work.focus，按 step 或 id 回复、复查或验收。waiting 时先做独立工作，避免轮询。历史建议仅供参考，核实后再标完成。空源码可单改计划，空数组清除。",
-    "en": "For short, well-scoped tasks, act directly and report the receipt without a plan. Maintain one task.plan for complex work. Attach changed statuses to actual actions and avoid turns dedicated only to progress or administrative closeout. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Optional after lists earlier step numbers (1-based). waitFor lists existing execution or child IDs. Even without a plan, work.focus points to a step or ID for reply, review or verification. When waiting, do independent work without polling. Verify results before marking work.ready steps done. Empty code updates only the plan. [] clears it."
+    "zh": "边界明确、步骤短的任务直接执行并按回执交付，无需建计划。复杂任务才维护一份 task.plan，随实际操作更新有变化的步骤，无需为了报进度或收尾单独开一轮。用执行选项 plan 替换整份 {title,status} 数组，最多 {0} 步，每项标题最多 {1} 字符。状态为 pending、in_progress、done、blocked。可选 after 列前置步骤号（从 1 开始），waitFor 列已有执行或子任务 ID，@1 表示同批第一个执行，依此类推。work.ready 表示依赖已满足。无需建计划也能看 work.focus，按 step 或 id 回复、复查或验收。waiting 时先做独立工作，避免轮询。历史建议仅供参考，核实后再标完成。空源码可单改计划，空数组清除。",
+    "en": "For short, well-scoped tasks, act directly and report the receipt without a plan. Maintain one task.plan for complex work. Attach changed statuses to actual actions and avoid turns dedicated only to progress or administrative closeout. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Optional after lists earlier step numbers (1-based). waitFor takes execution or child IDs, or @1, @2 etc. for this batch’s executions. Even without a plan, work.focus points to a step or ID for reply, review or verification. When waiting, do independent work without polling. Verify results before marking work.ready steps done. Empty code updates only the plan. [] clears it."
   },
   "runtime.workflow.tools.advanced-search.guidance": {
     "zh": "import {search} from \"velaros:search\"。从 search({query}) 直接开始，默认档位由宿主选。保留结果的 ref、status 和 gaps，缺口影响交付且 continuation 为 available 时用 search({resume:ref})。",

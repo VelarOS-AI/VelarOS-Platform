@@ -892,7 +892,7 @@ test('real Node requests keep an append-only prefix during automatic caching', a
   assert(system.includes('Node.js ESM'))
   assert(system.includes(`默认 ${CodeSurfaceLimits.timeoutMs}ms`))
   assert(system.includes('options.timeoutMs'))
-  assert.match(system, /仅有独立工作时用 async:true；省略默认等完成/)
+  assert.match(system, /有限任务用 async:true.*async:\\"service\\".*省略默认等完成/)
   assert(system.includes('后台工作仍属于当前任务'))
   assert(system.includes('完成声明不会停止或分离仍在运行的程序'))
   assert(system.includes('execution'))

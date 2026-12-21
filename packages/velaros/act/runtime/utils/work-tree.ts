@@ -1,9 +1,76 @@
 import type { ContextTaskState, TaskPlan } from '@velaros-ai/context'
 import { isArray, isPlainObject, isString } from '@velaros-ai/core'
 import { scriptOutputs } from '@velaros-ai/script'
+import type { ProgramLeaseState } from '../types/runtime.js'
 import type { ReviewStep, WorkSuggestion } from '../types/segment.js'
 import type { HistorySchedule } from '../types/trace.js'
 import { HistoryTuning } from './tuning.js'
+
+/** 同批位置只在接纳时有效。持久化和后续审批始终引用真实的作业身份。 */
+export function bindWorkPlan(
+  taskId: string,
+  steps: TaskPlan['steps'],
+  ids: readonly string[]
+): TaskPlan {
+  return {
+    taskId,
+    steps: steps.map((step) =>
+      step.waitFor
+        ? {
+            ...step,
+            waitFor: step.waitFor.map((id) =>
+              id.startsWith('@') ? ids[Number(id.slice(1)) - 1] : id
+            ),
+          }
+        : step
+    ),
+  }
+}
+
+/**
+ * 一次等待只跟踪当前计划引用的回执。交付时复用完整工作树投影，
+ * 让 after 的间接依赖和 waitFor 的多项依赖与模型下一帧始终一致。
+ */
+export function workWake(
+  plan: Optional<TaskPlan>,
+  active: readonly string[],
+  children: unknown,
+  archive: ProgramLeaseState['receipts'],
+  dispatched?: number
+) {
+  if (!plan?.steps.length) return () => false
+  const wanted = new Set(plan.steps.flatMap((step) => step.waitFor ?? []))
+  const delivered = new Map<string, string>()
+  return (id?: string, resultRef?: string) => {
+    if (id) {
+      if (!wanted.has(id) || !resultRef) return false
+      delivered.set(id, resultRef)
+    }
+    const work = projectWork(
+      plan,
+      plan.taskId,
+      active.map((executionId) => ({
+        executionId,
+        status: delivered.has(executionId) ? 'succeeded' : 'running',
+        resultRef: delivered.get(executionId),
+      })),
+      children,
+      archive
+    )
+    if (work?.focus?.action === 'reply' || work?.focus?.action === 'review') return true
+    // 失效或歧义引用无法靠等待修复。
+    if (
+      Object.values(work?.blocked ?? {}).some((items) =>
+        items.some((item) => isString(item) && /^(missing|ambiguous):/.test(item))
+      )
+    )
+      return true
+    return !!work?.ready?.some((n) => {
+      const step = plan.steps[n - 1]
+      return n !== dispatched && (step.status === 'pending' || step.waitFor?.length)
+    })
+  }
+}
 
 /** 只以当前任务的真实交付解除等待。步骤声明、执行成功和业务验收是三件事。 */
 export function projectWork(
@@ -15,7 +82,17 @@ export function projectWork(
   previousVisible?: readonly string[]
 ) {
   if (!taskId || (plan && plan.taskId !== taskId)) return
-  const graph = plan?.steps.some((step) => step.after?.length || step.waitFor?.length)
+  const active =
+    isArray(jobs) &&
+    jobs.some(
+      (item) =>
+        isPlainObject(item) &&
+        (!item.taskId || item.taskId === taskId) &&
+        (item.status === 'running' || item.status === 'queued')
+    )
+  const graph = plan?.steps.some(
+    (step) => step.after?.length || step.waitFor?.length || (step.status === 'pending' && active)
+  )
     ? plan
     : undefined
   const receipts = new Map<string, string>()
@@ -332,6 +409,8 @@ function workFocus(
   }
   const step = ready.find((n) => plan?.steps[n - 1]?.waitFor?.length)
   if (step) return { step, action: 'verify' }
+  // 就绪的独立步骤优先于未编入计划的后台等待，避免一边唤醒一边又建议等待。
+  if (ready.some((n) => plan?.steps[n - 1]?.status === 'pending')) return
   const id = first.get('waiting')
   if (id) return { id, action: 'waiting' }
 }

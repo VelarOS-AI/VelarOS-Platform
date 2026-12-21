@@ -1210,12 +1210,12 @@ for (const transport of ['text', 'tools']) {
                 value: {
                   id: 'start-work',
                   name: 'exec',
-                  input: { code: source, options: { async: true } },
+                  input: { code: source, options: { async: 'service' } },
                 },
               }
             else {
               const tag = marker(request)
-              yield { type: 'text', text: `${tag} execute({async:true})\n${source}\n${tag}` }
+              yield { type: 'text', text: `${tag} execute({async:"service"})\n${source}\n${tag}` }
             }
             yield { type: 'finish', reason: 'stop' }
           } else if (main === 2) {

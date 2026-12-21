@@ -1113,3 +1113,55 @@ test('language negotiation gates raw Python source identically in both transport
     )
   }
 })
+
+for (const mode of ['native', 'text']) {
+  test(`${mode}: only finite programs in the same response can bind waitFor ordinals`, () => {
+    const batch = (ref, async) => [
+      {
+        kind: 'execute',
+        code: 'console.log(1)',
+        options: {
+          async,
+          plan: [{ title: 'check receipt', status: 'pending', waitFor: [ref] }],
+        },
+      },
+    ]
+    assert.deepEqual(decode(mode, batch('@1', true)).submission.plan[0].waitFor, ['@1'])
+    for (const ref of ['@0', '@02', '@2', '@-1', '@abc'])
+      assert.throws(() => decode(mode, batch(ref, true)))
+    for (const value of ['service', 'later']) assert.throws(() => decode(mode, batch('@1', value)))
+    assert.throws(() =>
+      decode(mode, [
+        {
+          kind: 'execute',
+          options: { async: 'service', control: { kind: 'wait', executionId: 'target' } },
+        },
+      ])
+    )
+  })
+}
+
+test('work wake uses actual receipts across multiple dependencies and transitive after edges', async () => {
+  const { workWake } = await import('../../../dist/act/runtime/utils/work-tree.js')
+  const plan = {
+    taskId: 'task',
+    steps: [
+      { title: 'submit', status: 'done', waitFor: ['a', 'b', 'archived'] },
+      { title: 'check', status: 'done', after: [1] },
+      { title: 'summarize', status: 'pending', after: [2] },
+    ],
+  }
+  const wake = workWake(
+    plan,
+    ['a', 'b', 'other'],
+    [],
+    [{ executionId: 'archived', status: 'succeeded', resultRef: 'result' }]
+  )
+  assert.equal(wake(), false)
+  assert.equal(wake('other', 'result-other'), false)
+  assert.equal(wake('a', 'result-a'), false)
+  assert.equal(wake('b'), false)
+  assert.equal(wake('b', 'result-b'), true)
+  assert.equal(plan.steps[2].status, 'pending')
+  assert.equal(workWake(plan, ['a', 'b'], [], [])(), true, 'invalid dependencies need review')
+})

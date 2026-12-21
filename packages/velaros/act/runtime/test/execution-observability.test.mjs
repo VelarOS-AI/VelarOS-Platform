@@ -119,7 +119,7 @@ for (const transport of ['tools', 'text']) {
     const f = await fixture(t, transport, async (f) => {
       if (f.requests.length === 1)
         return [
-          { code: held, options: { async: true } },
+          { code: held, options: { async: 'service' } },
           {
             code: `import {existsSync} from 'node:fs';import {writeFile} from 'node:fs/promises';import {setTimeout} from 'node:timers/promises';await writeFile('short-started','yes');while(!existsSync('short-release'))await setTimeout(10);console.log('UNSEEN_UI_RESULT_296');`,
             options: { async: true },
@@ -188,7 +188,7 @@ for (const transport of ['tools', 'text']) {
       assert.match(request.instructions, /跨任务保留须使用目录明确提供的持久后台能力/)
       assert.match(request.instructions, /下一步依赖本次完整结果时.*明确设 async:false/)
       assert.doesNotMatch(request.instructions, /长负载用受管后台|立即后台/)
-      if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+      if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
     })
     let finished = false
     const running = f.collect().then(() => {
@@ -502,7 +502,9 @@ for (const transport of ['tools', 'text']) {
     let executionId
     const f = await fixture(t, transport, async (f) => {
       if (f.requests.length === 1)
-        return [{ code: held.replace("console.log('started');", ''), options: { async: true } }]
+        return [
+          { code: held.replace("console.log('started');", ''), options: { async: 'service' } },
+        ]
       if (f.requests.length === 2) {
         const [job] = f.frames.at(-1).jobs
         executionId = job.executionId
@@ -550,7 +552,7 @@ for (const transport of ['tools', 'text']) {
   test(`${transport}: one retryable model failure preserves the already-running execution`, async (t) => {
     let executionId
     const f = await fixture(t, transport, async (f) => {
-      if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+      if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
       if (f.requests.length === 2) {
         const [job] = f.frames.at(-1).jobs
         assert(['queued', 'running'].includes(job.status))
@@ -596,7 +598,7 @@ for (const transport of ['tools', 'text']) {
               launches++
               return run(...args)
             }
-            return [background ? { code: held, options: { async: true } } : { code: held }]
+            return [background ? { code: held, options: { async: 'service' } } : { code: held }]
           }
           if (background && f.requests.length === 2) {
             const executionId = f.frames.at(-1).jobs[0].executionId
@@ -665,7 +667,7 @@ for (const transport of ['tools', 'text']) {
     assert(settled.executions.every((item) => item.status === 'succeeded'))
   })
 
-  for (const async of [true, false])
+  for (const async of ['service', false])
     test(`${transport}: explicit async=${async} keeps its scheduling contract`, async (t) => {
       const f = await fixture(t, transport, async (f) => {
         if (f.requests.length === 1)
@@ -780,7 +782,7 @@ test('running stdout/stderr has stable bounded cursors and survives terminal set
     if (f.requests.length === 1)
       return [
         {
-          options: { async: true },
+          options: { async: 'service' },
           code: held.replace(
             "console.log('started');",
             "process.stdout.write('x'.repeat(40000)); console.error('diagnostic-only');"
@@ -842,12 +844,12 @@ test('model execution controls stop one background process and keep the other ru
   const f = await fixture(t, 'tools', async (f) => {
     if (f.requests.length === 1)
       return [
-        { code: held, options: { async: true } },
+        { code: held, options: { async: 'service' } },
         {
           code: held
             .replaceAll("'first'", "'other-finished'")
             .replaceAll("'started'", "'other-started'"),
-          options: { async: true },
+          options: { async: 'service' },
         },
       ]
     if (f.requests.length === 2) {
@@ -922,7 +924,7 @@ for (const transport of ['text', 'tools'])
       t,
       transport,
       async (f) => {
-        if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+        if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
         if (f.requests.length === 2) {
           target = f.frames.at(-1).jobs[0].executionId
           await until(async () => {
@@ -981,7 +983,7 @@ test('an inline control stops one of four occupied slots and advances a queued p
           code: held
             .replaceAll("'started'", `'started-${index}'`)
             .replaceAll("'first'", `'first-${index}'`),
-          options: { async: true },
+          options: { async: 'service' },
         }))
       if (f.requests.length === 2) {
         await until(async () => {
@@ -1000,7 +1002,7 @@ test('an inline control stops one of four occupied slots and advances a queued p
         return [
           {
             code: "import {writeFile} from 'node:fs/promises'; await writeFile('queue-advanced','yes');",
-            options: { async: true },
+            options: { async: 'service' },
           },
         ]
       }
@@ -1081,7 +1083,7 @@ test('stopping an execution does not wait behind the write lock held by its in-f
         return [
           {
             code: "import {hold} from 'test:slow-write'; await hold(null);",
-            options: { async: true },
+            options: { async: 'service' },
           },
         ]
       if (f.requests.length === 2) {
@@ -1110,7 +1112,7 @@ test('a stalled control call has a wall deadline even while the Node capability 
     t,
     'tools',
     async (f) => {
-      if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+      if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
       if (f.requests.length === 2) {
         const target = f.frames.at(-1).jobs[0].executionId
         originalRead = f.session.executions.read
@@ -1194,7 +1196,7 @@ for (const transport of ['tools', 'text']) {
       t,
       transport,
       async (f) => {
-        if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+        if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
         if (f.requests.length === 2) {
           await waitFile(f.root, 'started')
           target = f.frames.at(-1).jobs[0].executionId
@@ -1242,7 +1244,7 @@ for (const transport of ['tools', 'text']) {
         t,
         transport,
         async (f) => {
-          if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+          if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
           if (f.requests.length === 2) {
             await waitFile(f.root, 'started')
             target = f.frames.at(-1).jobs[0].executionId
@@ -1322,7 +1324,7 @@ for (const transport of ['tools', 'text']) {
 
 test('completion wait validates scope and duration, times out normally, and cancellation preserves the target', async (t) => {
   const f = await fixture(t, 'tools', async (f) => {
-    if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+    if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
     await waitFile(f.root, 'started')
     const target = f.frames.at(-1).jobs[0].executionId
     const wait = (input, signal = f.controller.signal) =>
@@ -1397,7 +1399,7 @@ test('a second wait is bounded and stopping the wait program leaves its target a
     t,
     'tools',
     async (f) => {
-      if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+      if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
       if (f.requests.length === 2) {
         await waitFile(f.root, 'started')
         target = f.frames.at(-1).jobs[0].executionId
@@ -1476,7 +1478,7 @@ for (const transport of ['tools', 'text'])
         if (f.requests.length === 1)
           return [
             {
-              options: { async: true },
+              options: { async: 'service' },
               code: held
                 .replace("console.log('started');", '')
                 .replace(
@@ -1602,7 +1604,7 @@ for (const transport of ['tools', 'text']) {
       return finish.apply(this, args)
     })
     const f = await fixture(t, transport, async (f) => {
-      if (f.requests.length === 1) return [{ code: held, options: { async: true } }]
+      if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
       if (f.requests.length === 2) return { type: 'text', text: 'Waiting for this job.' }
       assert.equal(f.requests.length, 3)
       assert.equal(f.frames.at(-1).jobs[0].status, 'succeeded')
@@ -1706,4 +1708,161 @@ test('stopping the middle dependency settles immediately without releasing the f
     await running
   }
   assert.equal(await readFile(join(f.root, 'second'), 'utf8'), 'yes')
+})
+
+for (const transport of ['tools', 'text']) {
+  test(`${transport}: finite batch sleeps past the former deadline and coalesces success`, async (t) => {
+    const f = await fixture(t, transport, async (f) => {
+      if (f.requests.length === 1)
+        return [
+          { code: 'console.log(123)', options: { async: true } },
+          { code: held, options: { async: true } },
+        ]
+    })
+    const running = f.collect()
+    try {
+      await waitFile(f.root, 'started')
+      await until(async () =>
+        (await f.programs.state()).jobs.some((job) => job.status === 'succeeded')
+      )
+      await pause(1450)
+      assert.equal(f.requests.length, 1)
+      assert.equal(f.session.progressWaiters.size, 1)
+    } finally {
+      await writeFile(join(f.root, 'release'), 'go')
+      await running
+    }
+    assert.equal(f.requests.length, 2)
+    assert.deepEqual(
+      f.frames[1].jobs.map((job) => job.status),
+      ['succeeded', 'succeeded']
+    )
+    assert.equal(f.session.progressWaiters.size, 0)
+  })
+
+  for (const linked of [true, false]) {
+    test(`${transport}: dispatches a ${linked ? 'receipt-dependent' : 'flat independent'} step and joins remaining work`, async (t) => {
+      const plan = linked
+        ? [{ title: 'verify first', status: 'pending', waitFor: ['@1'] }]
+        : [
+            { title: 'start first', status: 'in_progress' },
+            { title: 'verify independently', status: 'pending' },
+          ]
+      const f = await fixture(t, transport, async (f) => {
+        if (f.requests.length === 1)
+          return linked
+            ? [
+                { code: 'console.log(123)', options: { async: true, plan } },
+                { code: held, options: { async: true } },
+              ]
+            : [{ code: held, options: { async: true, plan } }]
+        if (f.requests.length === 2)
+          return [
+            {
+              code: "import {writeFile} from 'node:fs/promises'; await writeFile('verified','yes')",
+            },
+          ]
+      })
+      const running = f.collect()
+      try {
+        await waitFile(f.root, 'started')
+        await waitFile(f.root, 'verified')
+        const { work, jobs } = f.frames[1]
+        assert(work.ready.includes(linked ? 1 : 2))
+        assert(jobs.some((job) => !terminal.includes(job.status)))
+        if (linked) {
+          const frame = JSON.parse(
+            f.requests[1].materials.find((m) => m.origin === 'runtime-view').text
+          )
+          const step = frame.partitions.task.plan.steps[0]
+          assert.equal(step.status, 'pending')
+          assert.deepEqual(step.waitFor, [
+            jobs.find((job) => job.status === 'succeeded').executionId,
+          ])
+        }
+        await until(
+          async () =>
+            (await f.programs.state()).jobs.filter((job) => job.status === 'succeeded').length ===
+            (linked ? 2 : 1)
+        )
+        await pause(100)
+        assert.equal(f.requests.length, 2)
+      } finally {
+        await writeFile(join(f.root, 'release'), 'go')
+        await running
+      }
+      assert.equal(f.requests.length, 3)
+    })
+  }
+
+  for (const event of ['failure', 'steering']) {
+    test(`${transport}: ${event} interrupts a finite batch without cancelling the other job`, async (t) => {
+      const f = await fixture(t, transport, async (f) => {
+        if (f.requests.length === 1)
+          return [
+            { code: held, options: { async: true } },
+            ...(event === 'failure' ? [{ code: 'process.exit(7)', options: { async: true } }] : []),
+          ]
+        if (f.requests.length === 2) {
+          await writeFile(join(f.root, 'release'), 'go')
+          await waitFile(f.root, 'first')
+        }
+      })
+      const running = f.collect()
+      try {
+        await waitFile(f.root, 'started')
+        if (event === 'steering') await f.session.steer('Check the live program now.')
+        await until(async () => f.requests.length >= 2)
+        assert(f.frames[1].jobs.some((job) => !terminal.includes(job.status)))
+        if (event === 'failure') assert(f.frames[1].jobs.some((job) => job.status === 'failed'))
+        else assert(JSON.stringify(f.requests[1]).includes('Check the live program now.'))
+      } finally {
+        await writeFile(join(f.root, 'release'), 'go')
+        await running
+      }
+      assert.equal(await readFile(join(f.root, 'first'), 'utf8'), 'yes')
+    })
+  }
+}
+
+test('a plan-only update can suspend on the existing job without publishing another execution', async (t) => {
+  const f = await fixture(t, 'tools', async (f) => {
+    if (f.requests.length === 1)
+      return [
+        {
+          code: held,
+          options: {
+            async: true,
+            plan: [
+              { title: 'prepare', status: 'in_progress' },
+              { title: 'review', status: 'pending' },
+            ],
+          },
+        },
+      ]
+    if (f.requests.length === 2)
+      return [
+        {
+          code: '',
+          options: {
+            plan: [
+              { title: 'review', status: 'pending', waitFor: [f.frames[1].jobs[0].executionId] },
+            ],
+          },
+        },
+      ]
+  })
+  const running = f.collect()
+  try {
+    await waitFile(f.root, 'started')
+    await until(async () => f.requests.length >= 2 && f.session.progressWaiters.size === 1)
+    assert.equal(f.requests.length, 2)
+    assert.equal((await f.programs.state()).jobs.length, 1)
+  } finally {
+    await writeFile(join(f.root, 'release'), 'go')
+    await running
+  }
+  assert.equal(f.requests.length, 3)
+  assert.deepEqual(f.frames[2].work.ready, [1])
+  assert.equal(f.frames[2].jobs.length, 1)
 })
