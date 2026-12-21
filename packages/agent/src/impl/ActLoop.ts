@@ -301,6 +301,10 @@ export class ActLoop implements ActLoopApi {
         const outputTiers = [initialOutputTokens]
         let outputTier = 0
         const baseProtocol = initialRequest.protocol || decoder.instructions
+        const retryPrompt = () =>
+          truncations > 1
+            ? ('frame.truncated.minimal' as const)
+            : ('frame.truncated.retry' as const)
         const protocolForOutput = (tokens: number, truncated: boolean) => {
           const base =
             initialOutputTokens === tokens
@@ -309,9 +313,7 @@ export class ActLoop implements ActLoopApi {
                   prompt(this.options.promptLanguage, 'frame.output.limit', initialOutputTokens),
                   prompt(this.options.promptLanguage, 'frame.output.limit', tokens)
                 )
-          return truncated
-            ? prompt(this.options.promptLanguage, 'frame.truncated.retry', base, tokens)
-            : base
+          return truncated ? prompt(this.options.promptLanguage, retryPrompt(), base, tokens) : base
         }
         const compileOutput = (tokens: number, truncated: boolean) =>
           waitWithSignal(
@@ -357,9 +359,9 @@ export class ActLoop implements ActLoopApi {
           }
           let dispatched = false
           try {
-            const promptIds = protocolRepair
-              ? [...frame.promptIds, 'frame.repair.retry']
-              : frame.promptIds
+            const promptIds = [...frame.promptIds]
+            if (protocolRepair) promptIds.push('frame.repair.retry')
+            else if (truncations) promptIds.push(retryPrompt())
             // 只记录同源文本字节，不能把准入估算（可能已缩小）当作下一轮的原始计量。
             const textBytes =
               compiled.estimate.precision === 'estimate' &&
@@ -419,7 +421,8 @@ export class ActLoop implements ActLoopApi {
             yield { type: 'turn', runId, turnId: audit.ref.id }
             yield { type: 'state', runId, status: 'thinking' }
             let finish: Optional<Extract<ModelTurnDelta, { type: 'finish' }>>
-            let measured = false
+            let rejectedTool: Optional<{ error: unknown; timer: ReturnType<TimerScope['after']> }>
+            let trailing = 0
             let received = ''
             const calls: ModelToolCall[] = []
             const rawResponse = (): string =>
@@ -466,6 +469,12 @@ export class ActLoop implements ActLoopApi {
               )) {
                 if (delta.type !== 'usage') controller.signal.throwIfAborted()
                 if (finish) throw new AppError('PROTOCOL', '模型在结束响应后继续发送内容')
+                // 校验失败立即停止解码和预览。只收尾部计量及终态，绝不接纳后续操作。
+                if (rejectedTool && delta.type !== 'usage' && delta.type !== 'finish') {
+                  if (delta.type === 'error' || ++trailing >= AgentTuning.rejectionDrainEvents)
+                    throw rejectedTool.error
+                  continue
+                }
                 if (delta.type === 'error')
                   throw AppError.withFields(
                     delta.code === 'context-limit'
@@ -477,8 +486,6 @@ export class ActLoop implements ActLoopApi {
                     { retryAfterMs: delta.retryAfterMs, maxRetries: delta.maxRetries }
                   )
                 if (delta.type === 'usage') {
-                  if (measured) throw new AppError('PROTOCOL', '模型重复返回用量')
-                  measured = true
                   // 字节计量使用整笔用量作为文本上界，不从实测值猜减图片或密文成本。
                   // 后续准入仍独立预留两者；已由驱动校准的估算不回灌为字节样本。
                   if (textBytes) this.restoreMeasurement(textBytes, delta.inputTokens)
@@ -532,11 +539,27 @@ export class ActLoop implements ActLoopApi {
                   if (!decoder.acceptTool)
                     throw new AppError('PROTOCOL', '当前协议没有声明原生工具')
                   if (isNull(firstTextMs)) firstTextMs = performance.now() - modelStarted
-                  for (const preview of decoder.acceptTool(delta.value)) yield { ...preview, runId }
+                  let previews
+                  try {
+                    previews = decoder.acceptTool(delta.value)
+                  } catch (error) {
+                    rejectedTool = {
+                      error,
+                      timer: timers.after(AgentTuning.rejectionDrainMs, () =>
+                        attemptController.abort(error)
+                      ),
+                    }
+                    continue
+                  }
+                  for (const preview of previews) yield { ...preview, runId }
                 }
-                if (delta.type === 'finish') finish = delta
+                if (delta.type === 'finish') {
+                  finish = delta
+                  if (rejectedTool) break
+                }
               }
               modelMs = performance.now() - modelStarted
+              if (rejectedTool && finish?.reason !== 'length') throw rejectedTool.error
               if (!finish)
                 throw AppError.withFields(
                   'MODEL_PROVIDER',
@@ -723,6 +746,7 @@ export class ActLoop implements ActLoopApi {
                       fallbackOutput,
                       attempt: outputFallbacks,
                       executed: false,
+                      strategy: retryPrompt(),
                     }),
                   },
                   controller.signal
@@ -745,11 +769,31 @@ export class ActLoop implements ActLoopApi {
                 (error as { code?: string }).code === 'MODEL_TRUNCATED'
               ) {
                 truncations++
-                if (truncations >= AgentTuning.truncationRetries)
-                  throw new AppError(
-                    'MODEL_TRUNCATED',
-                    `模型输出达到长度上限，程序没有执行：连续 ${truncations} 次被截断。请把任务拆小后重试。`
+                if (truncations >= AgentTuning.truncationRetries) {
+                  await this.options.context.append(
+                    {
+                      kind: 'event',
+                      title: 'model-truncated',
+                      body: JSON.stringify({
+                        turnId: audit.ref.id,
+                        attempt: truncations,
+                        outputTokens: compiled.request.outputTokens,
+                        executed: false,
+                        paused: true,
+                      }),
+                    },
+                    controller.signal
                   )
+                  yielded = true
+                  yield {
+                    type: 'error',
+                    runId,
+                    message: `模型输出达到长度上限，连续 ${truncations} 次被截断。本轮程序未执行，已暂停。回复“继续”可从上次已确认的结果继续。`,
+                  }
+                  yield { type: 'state', runId, status: 'waiting' }
+                  return
+                }
+                protocolRepair = false
                 const currentOutput = compiled.request.outputTokens
                 const maxOutput = Math.min(
                   this.options.model.limits.outputTokens,
@@ -784,6 +828,7 @@ export class ActLoop implements ActLoopApi {
                       attempt: truncations,
                       outputTokens: compiled.request.outputTokens,
                       executed: false,
+                      strategy: retryPrompt(),
                     }),
                   },
                   controller.signal
@@ -902,6 +947,7 @@ export class ActLoop implements ActLoopApi {
               if (!compiled.okToSend || compiled.estimate.tokens > this.capacity().window)
                 throw new AppError('CONTEXT_BUDGET', '协议修复请求超过上下文预算')
             } finally {
+              rejectedTool?.timer.cancel()
               attemptController.abort()
             }
           } finally {

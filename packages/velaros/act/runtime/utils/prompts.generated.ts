@@ -549,8 +549,8 @@ const messages = {
     "en": "Read-only program observation is unavailable: {0}. The observation entry still supports a local history selection or clear:true. Do not submit source, refresh, or other sustained observation options, or substitute ordinary execution."
   },
   "protocol.program.ordering": {
-    "zh": "同批普通程序顺序执行。独立读取可在同一程序中用 Promise.all，直接 await 所需结果。下一步依赖本次完整结果时明确设 async:false。有限任务用 async:true 并行，系统等回执齐备或计划有就绪步骤再唤醒。需立即取得句柄的常驻服务用 async:\"service\"。省略默认等完成。从 velaros 导入 observe,handoff。observe(()=>状态)在结束或交接时取值。handoff(数据)终止执行并跳过同批待执行程序，先存检查点。新输入、并行程序收束或子任务进展可提前返回身份及状态，原程序继续。结果未知不重跑。后台工作仍属于当前任务；临时服务器验收后用 stop 停止并确认退出。跨任务保留须使用目录明确提供的持久后台能力。",
-    "en": "Ordinary programs run in order. Combine independent reads with Promise.all and await the results in one program. Import {observe,handoff} from \"velaros\": observe(()=>state) samples at exit or handoff. Checkpoint before handoff(data): it ends exec and skips queued batch steps. Omit async or use async:false to await completion. Use async:true for finite parallel jobs. Results arrive together unless a step becomes ready. For a service needing a handle immediately use async:\"service\". New input, parallel completion or subtask progress may return the ID and status early while the program continues. Do not replay unknown results. Background work belongs to the task. Stop temporary servers after verification and confirm exit. Retain work across tasks only through an explicitly advertised persistent background capability."
+    "zh": "Node 使用 ESM import，禁止直接 require。同批普通程序顺序执行。提交前自检变量定义、拼写和作用域，exec 间不共享局部变量。续做时先核对持续约束，尤其跨批次规则。复用刚读的原文，修改与回读校验尽量同段完成。证据不足就说明缺口，不猜原因。独立读取可在同一程序中用 Promise.all，直接 await 所需结果。下一步依赖本次完整结果时明确设 async:false。有限任务用 async:true 并行，系统等回执齐备或计划有就绪步骤再唤醒。需立即取得句柄的常驻服务用 async:\"service\"。省略默认等完成。从 velaros 导入 observe,handoff。observe(()=>状态)在结束或交接时取值。handoff(数据)终止执行并跳过同批待执行程序，先存检查点。新输入、并行程序收束或子任务进展可提前返回身份及状态，原程序继续。结果未知不重跑。后台工作仍属于当前任务；临时服务器验收后用 stop 停止并确认退出。跨任务保留须使用目录明确提供的持久后台能力。",
+    "en": "Use ESM import in Node. No bare require. Ordinary programs run in order. Check variable definitions, spelling and scope before execution. Locals do not cross exec calls. Recheck continuing constraints across batches. Reuse recent reads and combine edits with read-back checks. Report evidence gaps without guessing causes. Combine independent reads with Promise.all and await the results in one program. Import {observe,handoff} from \"velaros\": observe(()=>state) samples at exit or handoff. Checkpoint before handoff(data): it ends exec and skips queued batch steps. Omit async or use async:false to await completion. Use async:true for finite parallel jobs. Results arrive together unless a step becomes ready. For a service needing a handle immediately use async:\"service\". New input, parallel completion or subtask progress may return the ID and status early while the program continues. Do not replay unknown results. Background work belongs to the task. Stop temporary servers after verification and confirm exit. Retain work across tasks only through an explicitly advertised persistent background capability."
   },
   "protocol.program.plain": {
     "zh": "只剩后台工作时，返回普通进度文本即可等待。结果自动送达，不要反复轮询。专项工具按各自合同交付。",
@@ -833,8 +833,8 @@ const messages = {
     "en": "Pass newly written long text to a program."
   },
   "runtime.workflow.tools.capabilities.guidance": {
-    "zh": "按已授权模块的参数说明调用。使用 import {操作} from \"velaros:xxx\" 或 import * as 模块，执行 await 操作(input)，无参可省略。可从 index.json 的 documentationPath 核对声明。能在同一程序完成的操作和回读验证一起执行，按真实结果和错误判断。",
-    "en": "Use authorized operations with documented arguments. Use import {operation} from \"velaros:xxx\" or import * as module and await operation(input), omitting input for no arguments. Check documentationPath in index.json for declarations. Combine actions and read-back checks in one program when possible. Verify actual results and errors."
+    "zh": "按已授权模块的参数说明调用。使用 import {操作} from \"velaros:xxx\" 或 import * as 模块，执行 await 操作(input)，无参可省略。可从 index.json 的 documentationPath 核对声明。复用刚读的原文，尽量在同一程序读取、修改并核验提交回执或回读结果。只有内容可能变化或证据不足才重读。",
+    "en": "Use authorized operations with documented arguments. Use import {operation} from \"velaros:xxx\" or import * as module and await operation(input), omitting input for no arguments. Check documentationPath in index.json for declarations. Reuse the original read. Combine read, edit and verification by receipt or read-back in one program. Reread only for possible changes or missing evidence."
   },
   "runtime.workflow.tools.capabilities.when": {
     "zh": "不确定系统有哪些能力，或首次使用某个模块/操作时。",
@@ -849,8 +849,8 @@ const messages = {
     "en": "A separate review, implementation or verification can run alongside main work."
   },
   "runtime.workflow.tools.dev-edit.guidance": {
-    "zh": "用 velaros:project 的 commit 提交项目事务；常用编辑参数可封装进自己的会话脚本再调用。文本替换传完整的 oldText/newText 且原文唯一，多项变更传数组；多行文本用 blobs 绑定并在 JS 中逐项组装。全文编辑用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 用完整提交参数。权限拒绝时停止。",
-    "en": "Submit project transactions with velaros:project commit; wrap recurring edit arguments in your own session script when useful. For text replacements pass complete oldText/newText with unique source text, and pass an array for batches; bind multiline values with blobs and assemble them in JS. Use complete before/after for full files, never truncated text. Use full commit arguments for bytes, moves, or custom requestId. Stop on permission denial."
+    "zh": "用 node:fs 读原文。velaros:project 的 inspect 仅查提交后的差量。用 commit({changes:[{path,before,after}]}) 提交项目事务。文本替换传完整的 oldText/newText 且原文唯一，多项变更传数组；多行文本用 blobs 绑定并在 JS 中逐项组装。全文编辑用完整的 before 和 after，禁止用截断文本。字节基线、移动或自定 requestId 用完整提交参数。权限拒绝时停止。",
+    "en": "Read via node:fs. velaros:project inspect only shows transaction diffs. Submit with commit({changes:[{path,before,after}]}). For text replacements pass complete oldText/newText with unique source text, and pass an array for batches; bind multiline values with blobs and assemble them in JS. Use complete before/after for full files, never truncated text. Use full commit arguments for bytes, moves, or custom requestId. Stop on permission denial."
   },
   "runtime.workflow.tools.dev-edit.when": {
     "zh": "通过项目事务修改文件。",
@@ -905,8 +905,8 @@ const messages = {
     "en": "Install missing task dependencies into the agent’s npm environment."
   },
   "runtime.workflow.tools.project.guidance": {
-    "zh": "commit({changes})。唯一片段给 path/oldText/newText；全文给 path/before/after。before 用实际读取的内容，null 表示新建；after:null 表示删除。",
-    "en": "commit({changes}). Use path/oldText/newText for a unique fragment or path/before/after for a full file. Use actual source for before. before:null creates; after:null deletes."
+    "zh": "先用 node:fs 读原文，inspect 只查已提交的事务。commit({changes})。唯一片段给 path/oldText/newText；全文给 path/before/after。before 用实际读取的内容，null 表示新建；after:null 表示删除。",
+    "en": "Read files via node:fs. inspect only shows committed transactions. commit({changes}). Use path/oldText/newText for a unique fragment or path/before/after for a full file. Use actual source for before. before:null creates; after:null deletes."
   },
   "runtime.workflow.tools.project.when": {
     "zh": "通过事务修改项目文件。",
@@ -953,8 +953,8 @@ const messages = {
     "en": "Share state, materials, or messages across sessions."
   },
   "runtime.workflow.tree": {
-    "zh": "从 runtime.inventory.workflow 按用途选包，直接用帧尾资源 input。onDemand 和标有 operationCount 的包按需查。查用途、必填项或入参只需一次搜索，所有同名操作及组合约束见 items 的 inputGuide。写法如下（系统操作用「成员.方法」）：\nimport {modules} from \"velaros:system\"; export default (await modules.search({query:\"方法名\"})).items\n目录用 list()。仅当需要完整类型时用 describe({module,exports}) 的 declarations，示例加 template:true。",
-    "en": "Choose by purpose in runtime.inventory.workflow. Use frame-tail resource input directly. Discover onDemand and operationCount packages as needed. One search gives usage and inputGuide constraints for all matching methods. Use member.method for system calls.\nimport {modules} from \"velaros:system\"; export default (await modules.search({query:\"methodName\"})).items\nUse list() for the index. Only use declarations from describe({module,exports}) for full types. Set template:true for examples."
+    "zh": "从 runtime.inventory.workflow 选包，已有 inputGuide 或声明就直接用。方法或参数不明先查，禁止猜测。onDemand 和带 operationCount 的包按需查。通过 modules.search 核实操作名，再用 exports 指定真实名称。查整包省略 exports，禁止传 [\"*\"]。业务包无通用 describe/help。系统操作用成员.方法。\nimport {modules} from \"velaros:system\"; export default (await modules.search({query:\"方法名\"})).items\nmodules.list() 查目录，(await modules.describe({module,exports})).declarations 查完整类型，示例加 template:true。",
+    "en": "Select from runtime.inventory.workflow. Use the given inputGuide or declaration. Never guess methods or arguments. Look up unknowns, onDemand and operationCount entries via modules.search, then describe exact exports together. Omit exports for the full module. Never use [\"*\"]. No package-level describe/help. Use member.method for system calls.\nimport {modules} from \"velaros:system\"; export default (await modules.search({query:\"methodName\"})).items\nUse modules.list() for the index and (await modules.describe({module,exports})).declarations for full types. Add template:true for examples."
   },
   "runtime.workflow.verify": {
     "zh": "verify：按原始要求逐项核对产物，尤其是失败后的修复。用独立依据验证计算，回读只证明写入一致。效果未知先核对再重试。相关输入未变时复用可信检查。",

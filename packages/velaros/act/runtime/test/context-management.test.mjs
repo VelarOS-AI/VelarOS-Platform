@@ -13,6 +13,7 @@ import {
   historyTiming,
   historyTimingEstimate,
   historyLead,
+  historyWindow,
   reviewSteps,
   supportedChecks,
   historyWork,
@@ -1621,7 +1622,8 @@ for (const mode of [
         ledger.totals.history.calls
       )
       if (mode === 'warm') {
-        assert.equal(ledger.historyJobs[0].schedule.reason, 'urgent')
+        assert.equal(ledger.historyJobs[0].schedule.reason, 'latency')
+        assert.ok(ledger.historyJobs[0].schedule.safeTurns >= 1)
         assert(ledger.historyJobs[0].readyAt)
         assert.equal(ledger.historyJobs[0].sealedAt, null)
       }
@@ -1664,8 +1666,8 @@ for (const mode of [
     }
     if (mode === 'warm') {
       assert.ok(
-        dispatches[0] >= 8,
-        'hot caches defer optional work until pressure increases: ' + dispatches
+        dispatches[0] >= 3 && dispatches[0] < 8,
+        'warm preparation must keep a full turn before urgent pressure: ' + dispatches
       )
       assert.equal(f.frames.at(-1).contextStatus.segment.index, 1)
       // 用新实例只读持久快照，既不依赖进程内候选也不再发模型请求。
@@ -1758,3 +1760,43 @@ for (const mode of [
     assert.equal(records.filter((r) => /^script:.*:result$/.test(r.title)).length, 8)
   })
 }
+
+test('warm history plans one turn earlier and skips dispatch when the seal is imminent', () => {
+  const status = {
+    inputTokens: 16216,
+    inputLimit: 26000,
+    runway: { turns: 6, growthPerTurn: 1601 },
+  }
+  const forecast = { safeTurns: 2, cacheRatio: 0.83, cacheSamples: 6 }
+  assert.equal(historyWindow(status, forecast, undefined, false), 'advance')
+  assert.equal(
+    historyWindow(
+      { ...status, inputTokens: 20572, runway: { turns: 5, growthPerTurn: 1040 } },
+      { ...forecast, safeTurns: 1 },
+      undefined,
+      false
+    ),
+    'late'
+  )
+  assert.equal(
+    historyWindow(
+      { ...status, inputTokens: 19720, runway: { turns: 6, growthPerTurn: 1040 } },
+      forecast,
+      undefined,
+      false
+    ),
+    'late'
+  )
+  assert.equal(
+    historyWindow(
+      { ...status, inputTokens: 19928, runway: { turns: 5, growthPerTurn: 1040 } },
+      { ...forecast, safeTurns: 1 },
+      undefined,
+      false
+    ),
+    'late'
+  )
+  assert.equal(historyWindow(status, forecast, undefined, true), 'normal')
+  assert.equal(historyWindow(status, { ...forecast, cacheSamples: 1 }, undefined, false), 'normal')
+  assert.equal(historyWindow(status, { ...forecast, cacheRatio: 0.1 }, undefined, false), 'normal')
+})

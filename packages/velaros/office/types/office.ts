@@ -55,7 +55,8 @@ export interface OfficePresentationInput {
 /**
  * @AgentView
  * 生成 Excel（.xlsx）：outputPath 必填（没写扩展名补 .xlsx）；给 content（CSV、TSV、Markdown 表格或 JSON 行数组，自动成一张表）
- * 或 sheets（结构化工作表，最多 100 张），只给一样。title 最多 200 个字符，author 最多 120 个字符，不给就留空。
+ * 或 sheets（结构化工作表，最多 100 张），只给一样。非空 columns 自动写入表头，rows 只放数据。
+ * title 最多 200 个字符，author 最多 120 个字符，不给就留空。
  * 文件已在时要 overwrite: true 才覆盖。
  */
 export interface OfficeSpreadsheetInput {
@@ -449,7 +450,8 @@ export type ExcelColumnDef =
 
 /**
  * @AgentView
- * 一张工作表：name 最多 31 个字符；rows 是各行的格（最多 100000 行、每行最多 1000 格），columns 给了第一行就是表头。
+ * 一张工作表。name 最多 31 个字符，rows 最多 100000 行、每行最多 1000 格。
+ * 非空 columns 自动写入首行表头，rows 只放数据，不要重复表头。省略 columns 时按 rows 原样写入。
  * freezeRows、freezeCols 冻结前几行、前几列；tabColor 是标签颜色；headerStyle 是表头样式；
  * numberFormats 按区域定数字格式，比如 { 'B2:B100': '#,##0.00' }（一个区域最多 100000 格）。
  */

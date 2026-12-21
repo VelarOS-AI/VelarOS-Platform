@@ -41,6 +41,7 @@ import {
   supportedChecks,
   historyLead,
   historyTimingEstimate,
+  historyWindow,
   historyTiming,
   type historyWork,
 } from '../utils/work-tree.js'
@@ -214,6 +215,8 @@ export class AutomaticContext implements AutomaticContextApi {
     )
       return
     const timing = historyTimingEstimate(intervals, this.durations, forecast.safeTurns)
+    // 稳定热前缀上，给整理至少留一个完整业务轮。余量已经耗尽时由封段路径直接交接。
+    const window = historyWindow(status, forecast, timing, this.fixedRunway)
     const lead = historyLead(
       {
         ...forecast,
@@ -226,6 +229,7 @@ export class AutomaticContext implements AutomaticContextApi {
       this.fixedRunway
     )
     if (
+      window !== 'advance' &&
       !(lead && work?.continuing) &&
       (status.runway?.turns ?? Infinity) > runway &&
       (status.inputTokens < status.inputLimit * ratio || !status.runway?.growthPerTurn) &&
@@ -250,7 +254,7 @@ export class AutomaticContext implements AutomaticContextApi {
         runway,
         forecast,
         timing,
-        lead && Boolean(work?.continuing),
+        window === 'advance' || (lead && Boolean(work?.continuing)),
         work,
         turn
       )
@@ -356,9 +360,8 @@ export class AutomaticContext implements AutomaticContextApi {
           : status.inputTokens >= status.inputLimit * ratio && status.runway?.growthPerTurn
             ? 'occupancy'
             : lead &&
-                task.plan &&
-                work?.taskId === task.id &&
-                work.planKey === scriptOutputs.hash(task.plan)
+                (!task.plan ||
+                  (work?.taskId === task.id && work.planKey === scriptOutputs.hash(task.plan)))
               ? 'latency'
               : 'boundary'
     if (
@@ -413,6 +416,11 @@ export class AutomaticContext implements AutomaticContextApi {
         signal
       )
     }
+    if (
+      trigger !== 'faults' &&
+      historyWindow(status, forecast, timing, this.fixedRunway) === 'late'
+    )
+      return skip('deferred')
     const maxCalls = this.tools.canContinueHistory ? this.policy.maxCallsPerJob : 1
     const limits = this.config?.limits
     if (

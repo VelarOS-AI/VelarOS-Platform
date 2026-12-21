@@ -29,6 +29,7 @@ export async function* boundedModelStream(
 ): AsyncIterable<ModelTurnDelta> {
   // 保留直接驱动的增量顺序；增加生成器转发层会改变同步取消与 usage 的先后。
   let dispatched = false
+  let measured = false
   let registration: Promise<void> | undefined
   const dispatch = () =>
     (registration ??= (async () => {
@@ -57,7 +58,9 @@ export async function* boundedModelStream(
             throw new AppError('PROTOCOL', '模型驱动在派发确认前返回响应')
           // 取消后的用量是已经发生的请求事实；按原身份记账，不恢复任务或执行响应。
           if (!next.done && next.value?.type === 'usage') {
+            if (measured) throw new AppError('PROTOCOL', '模型重复返回用量')
             checkUsage(next.value)
+            measured = true
             receivedUsage = next.value
             recordedUsage = onUsage?.(next.value) ?? Promise.resolve()
             await recordedUsage

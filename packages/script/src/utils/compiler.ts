@@ -219,8 +219,8 @@ function referencedTypeNames(node: ts.Node): string[] {
 }
 
 /**
- * 只查语法：交上来的这份与它 import 到的库里的脚本各解析一遍，再核对每个 import 都落得到。
- * 不查类型——字段名写错、入参形状不对，留给运行时当场报（能力的入参照样按 schema 校验）。
+ * 核对语法和模块引用，原生 Node 程序另检查静态可确定的未定义局部变量。
+ * 能力调用另按授权声明检查，运行时仍根据 schema 校验。
  * 行号就是模型写的那一行；出在库里别的脚本上的带着那个脚本的路径。
  */
 export function diagnoseSyntax(
@@ -247,11 +247,12 @@ export function diagnoseSyntax(
     fileExists: (name) => byName.has(name),
     readFile: (name) => byName.get(name)?.text,
   }
-  // 只要语法诊断：不读标准库、不解析 import（上面已经按隔离里的规矩自己落过了），建程序只是为了拿到「这个语法只能在 TypeScript 里用」那一族
+  // 本地检查不读项目和标准库。语法错误优先，避免连带的名字诊断影响语法修复。
   const program = ts.createProgram(
     [...byName.keys()],
     {
       allowJs: true,
+      checkJs: input.nativeImports,
       noLib: true,
       noResolve: true,
       noEmit: true,
@@ -259,7 +260,7 @@ export function diagnoseSyntax(
     },
     host
   )
-  return [
+  const syntax = [
     ...files.flatMap((file) =>
       program.getSyntacticDiagnostics(file).map((diagnostic) => toDiagnostic(diagnostic, mainFile))
     ),
@@ -267,6 +268,53 @@ export function diagnoseSyntax(
       located(file, node.getStart(file), code, message, mainFile)
     ),
   ]
+  if (syntax.length || !input.nativeImports || typescript) return syntax
+  return files.flatMap((file) => {
+    // 这里只检查裸标识符。忽略 typeof 探测、宿主全局及运行时才可见的模块成员。
+    const probes = new Set<number>()
+    const visit = (node: ts.Node): void => {
+      if (ts.isTypeOfExpression(node)) {
+        let value: ts.Expression = node.expression
+        while (ts.isParenthesizedExpression(value)) value = value.expression
+        if (ts.isIdentifier(value)) probes.add(value.getStart(file))
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(file)
+    return program.getSemanticDiagnostics(file).flatMap((d) => {
+      if (
+        !isUndefined(d.start) &&
+        [2304, 2552, 18004].includes(d.code) &&
+        d.length &&
+        !probes.has(d.start)
+      ) {
+        const name = file.text.slice(d.start, d.start + d.length)
+        if (
+          !Object.hasOwn(globalThis, name) &&
+          ![
+            'undefined',
+            'NaN',
+            'Infinity',
+            'global',
+            'process',
+            'Buffer',
+            'setImmediate',
+            'clearImmediate',
+          ].includes(name)
+        )
+          return [
+            located(
+              file,
+              d.start,
+              d.code,
+              `未定义变量 ${name}。核对拼写和作用域，先在本段声明或导入，exec 之间不共享局部变量。`,
+              mainFile
+            ),
+          ]
+      }
+      return []
+    })
+  })
 }
 
 /** 程序（连同它 import 到的库里的脚本）import 了哪些这一轮没有的能力模块：只回命名空间，按出现的顺序、不重复。 */
@@ -467,7 +515,8 @@ export function diagnoseCapabilityCalls(
   },
   typescript: boolean
 ): CodeProgramDiagnostic[] {
-  const capabilityModules = new Set(declaredModules(input.capabilities).keys())
+  const catalog = declaredModules(input.capabilities)
+  const capabilityModules = new Set(catalog.keys())
   if (capabilityModules.size === 0) return []
   const parsed = readProgramFiles(input, typescript)
   if (
@@ -532,6 +581,10 @@ export function diagnoseCapabilityCalls(
         if (ts.isCallExpression(node)) {
           const declaration = capabilityDeclaration(node, checker, capabilityModules)
           if (declaration) calls.push({ node, declaration })
+          else {
+            const problem = missingOperation(node, checker, catalog, parsed.mainFile)
+            if (problem) diagnostics.push(problem)
+          }
         }
         ts.forEachChild(node, visit)
       }
@@ -539,13 +592,15 @@ export function diagnoseCapabilityCalls(
       if (isEmpty(calls)) continue
       const reported = new Set<ts.CallExpression>()
       for (const diagnostic of program.getSemanticDiagnostics(file)) {
-        if (isUndefined(diagnostic.start) || !isArgumentProblem(diagnostic)) continue
+        if (isUndefined(diagnostic.start)) continue
         const start = diagnostic.start
         // 嵌套调用落到最里面那一个上。
         const owner = calls
           .filter(({ node }) => node.getStart(file) <= start && start < node.getEnd())
           .sort((a, b) => a.node.getWidth(file) - b.node.getWidth(file))[0]
         if (!owner || reported.has(owner.node)) continue
+        if (!isArgumentProblem(diagnostic) && !literalMismatch(owner.node, diagnostic.code, start))
+          continue
         const parameterless = isEmpty(owner.declaration.parameters)
         if (
           parameterless &&
@@ -567,6 +622,49 @@ export function diagnoseCapabilityCalls(
           )
         )
       }
+      for (const { node, declaration } of calls) {
+        if (
+          reported.has(node) ||
+          declaration.parameters.length !== 1 ||
+          node.arguments.length !== 1
+        )
+          continue
+        const arg = node.arguments[0]!
+        if (!ts.isIdentifier(arg)) continue
+        const binding = checker.getSymbolAtLocation(arg)?.valueDeclaration
+        if (
+          !binding ||
+          !ts.isVariableDeclaration(binding) ||
+          !(binding.parent.flags & ts.NodeFlags.Const) ||
+          !binding.initializer ||
+          !ts.isObjectLiteralExpression(binding.initializer) ||
+          binding.initializer.properties.some((p) => !p.name || ts.isComputedPropertyName(p.name))
+        )
+          continue
+        const type = checker.getTypeAtLocation(declaration.parameters[0]!)
+        if (
+          !(type.flags & ts.TypeFlags.Object) ||
+          checker.getIndexInfosOfType(type).length ||
+          !type.getProperties().length
+        )
+          continue
+        const extra = binding.initializer.properties.find(
+          (property) =>
+            property.name &&
+            (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+            !type.getProperty(property.name.text)
+        )
+        if (extra?.name)
+          diagnostics.push(
+            located(
+              file,
+              arg.getStart(file),
+              2353,
+              `能力调用的参数不对：未知字段 ${extra.name.getText()}。${capabilityUsage(declaration, checker)}`,
+              parsed.mainFile
+            )
+          )
+      }
     }
   } catch (error) {
     // 超长值链会让类型推断栈溢出：到了分析边界就不在执行前拦，参数仍由运行时 schema 校验。
@@ -574,6 +672,92 @@ export function diagnoseCapabilityCalls(
     throw error
   }
   return diagnostics
+}
+
+/** 只拦参数本身和直接字段上的字面量，避免把变量的类型拓宽误判为错误。 */
+function literalMismatch(call: ts.CallExpression, code: number, start: number) {
+  if (code !== 2322 && code !== 2345) return false
+  const literal = (node: ts.Expression) =>
+    ts.isStringLiteralLike(node) ||
+    ts.isNumericLiteral(node) ||
+    node.kind === ts.SyntaxKind.TrueKeyword ||
+    node.kind === ts.SyntaxKind.FalseKeyword
+  return call.arguments.some((arg) =>
+    literal(arg)
+      ? arg.getStart() === start
+      : ts.isObjectLiteralExpression(arg) &&
+        arg.properties.every((p) => p.name && !ts.isComputedPropertyName(p.name)) &&
+        arg.properties.some(
+          (p) =>
+            ts.isPropertyAssignment(p) &&
+            literal(p.initializer) &&
+            (start === p.name.getStart() || start === p.initializer.getStart())
+        )
+  )
+}
+
+/** 从类型符号追溯到本轮授权声明，别名和局部同名对象不会混淆。动态键仍交给运行时。 */
+function missingOperation(
+  call: ts.CallExpression,
+  checker: ts.TypeChecker,
+  catalog: ReturnType<typeof declaredModules>,
+  mainFile: string
+) {
+  const member = call.expression
+  if (
+    call.questionDotToken ||
+    !(ts.isPropertyAccessExpression(member) || ts.isElementAccessExpression(member))
+  )
+    return
+  const key = ts.isPropertyAccessExpression(member) ? member.name : member.argumentExpression
+  const name = ts.isPropertyAccessExpression(member)
+    ? member.name.text
+    : ts.isStringLiteralLike(key)
+      ? key.text
+      : undefined
+  if (!name) return
+  const owner = checker
+    .getTypeAtLocation(member.expression)
+    .getSymbol()
+    ?.declarations?.find(ts.isModuleDeclaration)
+  const specifier =
+    owner &&
+    owner.getSourceFile().fileName === DeclarationFileName &&
+    ts.isStringLiteral(owner.name)
+      ? owner.name.text
+      : importedNamespace(member.expression, checker)
+  if (!specifier) return
+  const info = catalog.get(specifier)
+  if (!info || info.open || info.names.has(name)) return
+  const file = call.getSourceFile()
+  return located(
+    file,
+    key.getStart(file),
+    CodeSurfaceDiagnosticCodes.missingExport,
+    missingExportMessage(specifier, name, info.listed),
+    mainFile
+  )
+}
+
+/** 不依赖 Promise 库类型。只跟踪不可重赋值、直接绑定到动态导入的命名空间。 */
+function importedNamespace(expression: ts.Expression, checker: ts.TypeChecker) {
+  if (ts.isIdentifier(expression)) {
+    const binding = checker.getSymbolAtLocation(expression)?.valueDeclaration
+    if (
+      !binding ||
+      !ts.isVariableDeclaration(binding) ||
+      !(binding.parent.flags & ts.NodeFlags.Const) ||
+      !binding.initializer
+    )
+      return
+    expression = binding.initializer
+  }
+  while (ts.isParenthesizedExpression(expression)) expression = expression.expression
+  if (!ts.isAwaitExpression(expression)) return
+  const call = expression.expression
+  if (!ts.isCallExpression(call) || call.expression.kind !== ts.SyntaxKind.ImportKeyword) return
+  const target = call.arguments[0]
+  return target && ts.isStringLiteralLike(target) ? target.text : undefined
 }
 
 /** 调用落到授权能力模块里声明的函数上时交回那份声明；本地函数、未授权模块与 Node 包都交回 undefined。 */
@@ -984,9 +1168,13 @@ function unresolvedMessage(specifier: string, target: Nullable<string>): string 
 function missingExportMessage(specifier: string, name: string, listed: readonly string[]): string {
   if (name === 'default')
     return `'${specifier}' 没有默认导出：用 import { 名字 } from '${specifier}' 或 import * as 名字 from '${specifier}'。`
+  const catalog =
+    specifier.startsWith('velaros:') && ['help', 'describe', 'list', 'search'].includes(name)
+      ? ' 查询能力请从 velaros:system 导入 modules，再调用 modules.search({query}) 或 modules.describe({module,exports})。'
+      : ''
   return listed.length === 0
-    ? `'${specifier}' 没有导出 ${name}。`
-    : `'${specifier}' 没有导出 ${name}；它导出 ${listed.join('、')}。`
+    ? `'${specifier}' 没有导出 ${name}。${catalog}`
+    : `'${specifier}' 没有导出 ${name}；它导出 ${listed.join('、')}。${catalog}`
 }
 
 /**

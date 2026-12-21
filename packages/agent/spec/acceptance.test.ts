@@ -4987,7 +4987,7 @@ test('output length truncation retries with split instruction and never executes
     expect(retry!.message).toContain('提高到 200 token')
     expect(requests[1]).toContain('输出达到长度上限')
     expect(requests[1]).toContain('单次回复输出上限约 200 token')
-    expect(requests[1]).toContain('编写程序时请按需拆小、分步提交')
+    expect(requests[1]).toContain('一个最小可验证步骤')
     expect(JSON.parse(requests[1]!).outputTokens).toBe(200)
     expect(requests[1]).not.toContain('must-not-execute')
     expect(events.at(-1)).toMatchObject({ type: 'state', status: 'completed' })
@@ -4996,9 +4996,11 @@ test('output length truncation retries with split instruction and never executes
   }
 })
 
-test('consecutive output length truncations fail with a clear length-limit error', async () => {
+test('consecutive output length truncations narrow the retry and pause without losing the task', async () => {
   const f = runFixture()
   const executed: string[] = []
+  f.options.promptLanguage = 'zh'
+  const prompts: string[] = []
   let calls = 0
   f.options.protocol = {
     open: () => {
@@ -5018,8 +5020,14 @@ test('consecutive output length truncations fail with a clear length-limit error
       }
     },
   }
-  f.options.model.stream = async function* () {
+  f.options.model.stream = async function* (request) {
+    prompts.push(request.protocol ?? '')
     calls++
+    if (calls === 4) {
+      yield { type: 'text', text: JSON.stringify({ message: 'resumed', done: true }) }
+      yield { type: 'finish', reason: 'stop' }
+      return
+    }
     yield {
       type: 'text',
       text: JSON.stringify({
@@ -5042,7 +5050,14 @@ test('consecutive output length truncations fail with a clear length-limit error
     const error = events.find((event) => event.type === 'error')
     expect(error?.message).toContain('输出达到长度上限')
     expect(error?.message).toContain('连续 3 次')
-    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'failed' })
+    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'waiting' })
+    expect(prompts[1]).toContain('一个最小可验证步骤')
+    expect(prompts[2]).toContain('最后一次重试')
+    expect(prompts[2]).not.toContain('must-not-execute')
+    for await (const event of service.submit('继续')) events.push(event)
+    expect(events.at(-1)).toMatchObject({ type: 'state', status: 'completed' })
+    expect(prompts[3]).not.toContain('最后一次重试')
+    expect(executed).toEqual([])
   } finally {
     await service.close()
   }

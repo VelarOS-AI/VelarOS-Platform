@@ -500,7 +500,7 @@ test('failed or truncated model transport neither consumes result lease nor disp
     })
     ok(await f.session.execute({ source: write }))
     const events = await submit(f)
-    assert.equal(events.at(-1).status, 'failed')
+    assert.equal(events.at(-1).status, reason === 'length' ? 'waiting' : 'failed')
     assert.equal(f.world.writes, 1)
     assert.equal((await f.state()).completedTurns, 0)
     assert.equal((await f.state()).leases[0].expiresAfter, 2)

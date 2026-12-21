@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { diagnoseCapabilityCalls } from '../src/utils/compiler.js'
+import { diagnoseCapabilityCalls, diagnoseSyntax } from '../src/utils/compiler.js'
 
 const capabilities = `declare module 'velaros:sessions' {
   export function list(): Promise<string[]>
@@ -47,4 +47,48 @@ test('ordinary JavaScript is not type-checked', () => {
   expect(check('function list(a) { return a }\nlist(1, 2, 3)\nconst xs = []\nxs.push(1)')).toEqual(
     []
   )
+})
+
+test('known capability namespaces reject invented operations without blocking shadowed or optional calls', () => {
+  const start = "import * as s from 'velaros:sessions';"
+  for (const code of [
+    's.help({})',
+    's["describe"]({})',
+    'const api=s;await api.aks({})',
+    "const api=await import('velaros:sessions');await api.missing()",
+  ]) {
+    const diagnostics = check(start + code)
+    expect(diagnostics.length).toBe(1)
+    expect(diagnostics[0]?.message).toContain('ask')
+  }
+  expect(check(start + 's.describe({})')[0]?.message).toContain('modules.describe')
+  expect(check(start + 'function example(s){s.help()} s.help?.();')).toEqual([])
+  expect(check(start + "const key=JSON.parse('null'); s[key]()")).toEqual([])
+})
+
+test('native JavaScript checks local references without guessing runtime object shapes', () => {
+  const native = (source: string) =>
+    diagnoseSyntax({ source, declarations: '', nativeImports: true }, false)
+  expect(native('const n=1; console.log(amtVP+n)')[0]?.message).toContain('未定义变量 amtVP')
+  expect(native('console.log({missing})')[0]?.message).toContain('未定义变量 missing')
+  expect(native('const f=x=>x+1; {let n=2; console.log(f(n))}')).toEqual([])
+  expect(
+    native('console.log(typeof (maybe), process.platform, Buffer, globalThis.notKnown)')
+  ).toEqual([])
+  expect(native("import {readFile} from 'node:fs/promises'; await readFile('x')")).toEqual([])
+  expect(native('const {x:y}={x:1}; const obj={foo:y}; console.log(obj.foo)')).toEqual([])
+})
+
+test('aliased operations flag invented fields in named inputs and literal type errors', () => {
+  const start = "import {ask as dispatch} from 'velaros:sessions';"
+  for (const call of [
+    "dispatch({to: 1,task:'b'})",
+    "dispatch('abc')",
+    "const input={to:'a', task:'b', invented:true};dispatch(input)",
+  ]) {
+    const result = check(start + call)
+    expect(result).toHaveLength(1)
+    expect(result[0]?.message).toContain('正确写法：ask')
+  }
+  expect(check(start + "const input={to:'a', task:'b'};dispatch(input)")).toEqual([])
 })

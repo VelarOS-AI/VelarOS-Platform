@@ -1866,3 +1866,29 @@ test('a plan-only update can suspend on the existing job without publishing anot
   assert.deepEqual(f.frames[2].work.ready, [1])
   assert.equal(f.frames[2].jobs.length, 1)
 })
+
+test('preflight prevents writes before undefined locals and guessed capability calls', async (t) => {
+  const invalid = [
+    'console.log(amtVP)',
+    "import * as system from 'velaros:system';await system.help()",
+    "import {modules} from 'velaros:system';await modules.describe({wrongField:true})",
+    "import {modules} from 'velaros:system';await modules.nonexistent()",
+  ]
+  const f = await fixture(t, 'tools', async ({ requests }) => {
+    const i = requests.length - 1
+    if (i < invalid.length)
+      return [
+        {
+          code:
+            "import {writeFileSync} from 'node:fs';writeFileSync('unsafe" +
+            i +
+            "','yes');" +
+            invalid[i],
+        },
+      ]
+  })
+  await f.collect()
+  assert.equal(f.requests.length, invalid.length + 1)
+  for (const i of invalid.keys())
+    await assert.rejects(readFile(join(f.root, 'unsafe' + i)), { code: 'ENOENT' })
+})

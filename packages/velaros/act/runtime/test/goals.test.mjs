@@ -406,8 +406,14 @@ test('paused goals survive normal submissions and cancellation never completes a
   session.cancel()
   await running
   assert.equal((await session.getGoal()).status, 'active')
+  await assert.rejects(
+    session.execute({
+      source: `import {goal} from 'velaros:system';await goal.update({baseRevision:3,status:'removed'});`,
+    }),
+    { code: 'SCRIPT_CHECK', executed: false }
+  )
   const removed = await session.execute({
-    source: `import {goal} from 'velaros:system';await goal.update({baseRevision:3,status:'removed'});`,
+    source: `import {goal} from 'velaros:system';await goal.update({baseRevision:3,status:JSON.parse('"removed"')});`,
   })
   assert.match(removed.result.failed.message, /status 只能是/)
   assert.equal((await session.getGoal()).status, 'active')

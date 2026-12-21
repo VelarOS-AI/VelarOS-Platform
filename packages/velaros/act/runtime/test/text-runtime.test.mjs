@@ -335,10 +335,16 @@ test('repair candidates reproduce historical edits or defer ambiguous intent', a
     mode: 'execute',
   })
   const fixtures = [
-    ['console.log(lines.filter(l=>l.includes(1)))}', 'console.log(lines.filter(l=>l.includes(1)))'],
-    ["edits.push({path:'a'}])", "edits.push({path:'a'})"],
+    [
+      'const lines=[];console.log(lines.filter(l=>l.includes(1)))}',
+      'const lines=[];console.log(lines.filter(l=>l.includes(1)))',
+    ],
+    ["const edits=[];edits.push({path:'a'}])", "const edits=[];edits.push({path:'a'})"],
     ["const edit={[...[]+'tests/'+p]:[]}", undefined],
-    ['console.log({items:xs.map(x=>x?1:0})', 'console.log({items:xs.map(x=>x?1:0)})'],
+    [
+      'const xs=[];console.log({items:xs.map(x=>x?1:0})',
+      'const xs=[];console.log({items:xs.map(x=>x?1:0)})',
+    ],
     ['const cmd=`"${compose[@]}" ps`', 'const cmd=`"\\${compose[@]}" ps`'],
   ]
   for (const [source, expected] of fixtures) {

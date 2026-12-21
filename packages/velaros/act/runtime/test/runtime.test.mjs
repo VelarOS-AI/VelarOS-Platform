@@ -248,7 +248,7 @@ test('INV-3 基础契约放不进窗口时明确阻塞；截断响应不执行�
     const events = []
     for await (const event of (await truncated.openSession('truncated')).submit('执行'))
       events.push(event)
-    assert.equal(events.at(-1).status, 'failed')
+    assert.equal(events.at(-1).status, 'waiting')
     assert.equal(effects, 0)
   } finally {
     await truncated.close()

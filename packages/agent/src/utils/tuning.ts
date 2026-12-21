@@ -10,6 +10,10 @@ export const AgentTuning = Object.freeze({
   outputLimitRetries: 3,
   /** 未收到结束标记时首次重试的退避，毫秒。 */
   streamRetryDelayMs: 2_000,
+  /** 工具拒收后只等计量与结束标记，防止无终态流拖住修复。 */
+  rejectionDrainMs: 1_500,
+  /** 工具拒收后允许丢弃的尾部内容事件上限，单位为条。 */
+  rejectionDrainEvents: 64,
 })
 /** 上下文规划的缺省值；宿主经 frames.policy 覆盖容量与恢复策略。 */
 export const ContextPlanTuning = Object.freeze({
@@ -52,7 +56,7 @@ export const ContextPlanTuning = Object.freeze({
   /** 本次运行连续没有进展这么多步，ContextStatus 给出停滞提示。 */
   stallNotice: 3,
   /** 连续没有进展这么多步，本帧尾加反思说明。 */
-  stallReflect: 6,
+  stallReflect: 2,
   /** 连续没有进展这么多步，暂停运行等用户。 */
   stallPause: 9,
   /** 一段里缺页至少这么多次、且平均不到 faultTurns 轮一次，按结构性超载处理。 */

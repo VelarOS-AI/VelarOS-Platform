@@ -363,7 +363,49 @@ export function historyTimingEstimate(
   }
 }
 
-/** 只在接近原热缓存水位时提前。余量为零时沿用原压力路径。 */
+/** 只有连续实测、且即将进入复核窗口时才移动整理时机。显式调度和冷启动沿用宿主策略。 */
+export function historyWindow(
+  status: {
+    inputTokens: number
+    inputLimit: number
+    runway?: { turns: number; growthPerTurn: number }
+  },
+  forecast: { cacheRatio?: number; cacheSamples: number; safeTurns: number },
+  timing: HistorySchedule['timing'],
+  explicit: boolean
+) {
+  if (
+    explicit ||
+    !status.runway?.growthPerTurn ||
+    forecast.cacheSamples < HistoryTuning.deferSamples ||
+    !(
+      forecast.cacheRatio !== undefined &&
+      forecast.cacheRatio >= HistoryTuning.warmRatio &&
+      forecast.cacheRatio <= 1
+    )
+  )
+    return 'normal'
+  const required = Math.max(1, timing?.requiredTurns ?? 1)
+  if (
+    forecast.safeTurns < required ||
+    (forecast.safeTurns === required &&
+      status.inputTokens >= status.inputLimit * HistoryTuning.prepareRatio) ||
+    (forecast.safeTurns <= required + 1 &&
+      status.inputTokens + status.runway.growthPerTurn * forecast.safeTurns >=
+        status.inputLimit * HistoryTuning.warmPrepareRatio)
+  )
+    return 'late'
+  if (
+    forecast.safeTurns <= required + 1 &&
+    status.runway.turns <= HistoryTuning.warmRunway + HistoryTuning.leadTurns &&
+    status.inputTokens + status.runway.growthPerTurn * HistoryTuning.leadTurns >=
+      status.inputLimit * HistoryTuning.prepareRatio
+  )
+    return 'advance'
+  return 'normal'
+}
+
+/** 只在接近原热缓存水位时提前。 */
 export function historyLead(
   input: Pick<
     HistorySchedule,

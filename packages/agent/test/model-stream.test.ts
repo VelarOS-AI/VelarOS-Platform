@@ -115,3 +115,31 @@ test('an iterator ending simultaneously with cancellation preserves the cancella
     boundedModelStream(driver, request, controller.signal)[Symbol.asyncIterator]().next()
   ).rejects.toThrow('cancelled EOF')
 })
+
+test('duplicate usage is rejected before the accounting hook runs twice', async () => {
+  const controller = new AbortController()
+  const usage = { type: 'usage', inputTokens: 1, outputTokens: 2 } as const
+  const driver: ModelDriver = {
+    ...simultaneous(controller, usage),
+    async *stream() {
+      yield usage
+      yield usage
+    },
+  }
+  let calls = 0
+  await expect(
+    (async () => {
+      for await (const _delta of boundedModelStream(
+        driver,
+        request,
+        controller.signal,
+        undefined,
+        async () => {
+          calls++
+        }
+      )) {
+      }
+    })()
+  ).rejects.toThrow('重复返回用量')
+  expect(calls).toBe(1)
+})

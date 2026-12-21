@@ -356,7 +356,7 @@ test('rejected protocol and truncated provider responses retain raw text without
   })
   const events = []
   for await (const event of f.session.submit('work')) events.push(event)
-  assert.equal(events.at(-1).status, 'failed')
+  assert.equal(events.at(-1).status, 'waiting')
   const turns = events.filter((event) => event.type === 'turn')
   assert.equal(turns.length, 4) // One malformed response followed by three length-limited attempts.
   for (const event of turns) {
@@ -704,7 +704,7 @@ test('INV-51 a run without progress reflects, then pauses for the user, and the 
   const f = await setup(t, async function* (request) {
     calls++
     stalls.push(request.contextStatus.stall?.repeatedSteps ?? 0)
-    if (request.protocol.includes('按回执换一种做法')) reflected = true
+    if (request.protocol.includes('已连续 2 步没有进展。不要重复同一读取')) reflected = true
     // 安全阀：暂停失效时让测试失败而不是一直跑
     if (calls > 40) {
       yield* done(request)

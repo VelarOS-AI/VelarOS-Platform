@@ -25,8 +25,8 @@ const messages = {
     "en": "\nThe previous completion check did not pass: {0}. Address the reason first. Correct the submission or provide evidence. Do not automatically replay a script whose effects are unknown."
   },
   "frame.feedback.stall": {
-    "zh": "\n已连续 {0} 步没有进展。按回执换一种做法。",
-    "en": "\nNo progress for {0} consecutive steps. Use the receipts to choose a different approach."
+    "zh": "\n已连续 {0} 步没有进展。不要重复同一读取或仅调整输出长度。回执已验证交付就收尾，未验证则只补缺失证据。",
+    "en": "\nNo progress for {0} consecutive steps. Do not repeat a read or just vary its length. Finish if receipts verify delivery, otherwise check only missing evidence."
   },
   "frame.heading.text": {
     "zh": "本帧协议（宿主生成；控制标记以最后出现的这一段为准）：",
@@ -44,9 +44,13 @@ const messages = {
     "zh": "{0}\n本帧上次响应未通过校验，任何程序都没有执行。请重新输出完整响应并修复：{1}",
     "en": "{0}\nThe previous response failed validation. No program was executed. Return the complete response again and fix: {1}"
   },
+  "frame.truncated.minimal": {
+    "zh": "{0}\n连续两次输出达到长度上限，均未执行。剩最后一次重试（上限 {1} token）。放弃之前的长方案。已完成就只用两句话交付结果和未证实项。否则只提交一次极短操作，针对一个未完成项或核验一个已有产物，只输出关键数字或布尔值。不要重复写入、重算、展开推理或返回大段原文。",
+    "en": "{0}\nTwo truncated responses, neither executed. Last retry ({1} token limit). Drop the long approach. If complete, report the result and any uncertainty in two sentences. Otherwise submit one tiny action for a pending item or verify one existing artifact. Return a number or boolean. Do not repeat writes, recompute prior results, explain reasoning or reproduce long content."
+  },
   "frame.truncated.retry": {
-    "zh": "{0}\n上一轮输出达到长度上限（单次约 {1} token）被截断，程序没有执行。编写程序时请按需拆小、分步提交，并重新输出完整响应。",
-    "en": "{0}\nThe previous response was truncated at the output length limit (about {1} tokens per response). No program was executed. When writing programs, split them into smaller parts as needed and submit them step by step, then return a complete response."
+    "zh": "{0}\n上一轮输出达到长度上限（单次约 {1} token）被截断，程序没有执行。复用此前已确认的结果。若交付已验证，直接简短答复，说明证据缺口。否则本轮只提交一个最小可验证步骤，控制在上限四分之一以内，等回执再继续。不要重写整个程序或穷举猜测。",
+    "en": "{0}\nThe previous response was truncated at the output length limit (about {1} tokens per response). No program was executed. Reuse confirmed results. If delivery is verified, finish briefly and state evidence gaps. Otherwise submit one verifiable step within a quarter of the limit and wait for its receipt. Do not repeat the full program or enumerate guesses."
   },
   "input.images.placeholder": {
     "zh": "[用户图片输入]",

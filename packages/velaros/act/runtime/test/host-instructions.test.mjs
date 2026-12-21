@@ -386,6 +386,7 @@ test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细
   })
   assert.match(sheet.result.value, /interface OfficeSpreadsheetInput/)
   assert.match(sheet.result.value, /outputPath: string/)
+  assert.match(sheet.result.value, /columns 自动写入表头，rows 只放数据/)
   assert.match(sheet.result.value, /exports: .*SpreadsheetSheetInput/)
   assert.ok(sheet.result.value.length <= 2400)
   const module = 'velaros:browser'
