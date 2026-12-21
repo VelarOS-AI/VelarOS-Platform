@@ -7,7 +7,7 @@ import { Log, sha256Hex, waitWithSignal } from '@velaros-ai/core'
 import { MemoryConsolidationLimits } from '../contract/constants.js'
 import type { MemoryConsolidationOptions } from '../contract/requires.js'
 import type { MemoryConsolidationResult } from '../types/memory.js'
-import { memoryStatement, proposeMemory } from '../utils/memory-consolidation.js'
+import { memoryStatement, proposeMemory, sameStatement } from '../utils/memory-consolidation.js'
 
 /** 宿主持有的低优先级本地记忆队列。运行句柄关闭之前只核验来源，完成发布之后才启动。 */
 export interface MemoryConsolidationApi {
@@ -166,26 +166,39 @@ class MemoryConsolidation implements MemoryConsolidationApi {
           const { source, text, topics } = evidence
           let id = evidence.id
           if (evidence.withdraw) {
-            if (!shadow && authorized())
-              await memory.withdrawSuggestion(
+            if (shadow) return
+            // 明确点名错误的偏好只能撤回同一归属、该主题的当前自动原句。
+            const value = topics
+              ? (await memory.readConvention(id, signal))?.content
+              : evidence.value
+            if (
+              value &&
+              authorized() &&
+              (await memory.withdrawSuggestion(
                 ownerKey,
                 id,
                 source,
-                evidence.value,
+                value,
                 evidence.issuedAt,
                 signal
-              )
+              ))
+            )
+              await memory.reclaim(signal)
             return
           }
-          // 自然语言的主题在分类后才确定，拒绝候选不得使已生效的偏好失效。
           if (topics && !shadow)
             for (const topic of topics) {
               const prior = await memory.readConvention('auto-rule-' + topic, signal)
-              if (prior?.content === text) return
+              if (prior && sameStatement(prior.content, text)) return
             }
+          // 明确更正先暂停旧值。普通分类等标签确定后才预留，避免误判停用有效偏好。
+          const reserveFirst = !topics || evidence.correction
+          if (!authorized()) return
           let reservation =
-            shadow || topics ? null : await memory.reserveSuggestion(ownerKey, evidence, signal)
-          if (!topics && !shadow && !reservation) return
+            !shadow && reserveFirst
+              ? await memory.reserveSuggestion(ownerKey, evidence, signal)
+              : null
+          if (reserveFirst && !shadow && !reservation) return
           let outcome: 'skipped' | 'failed' | 'cancelled' = 'failed'
           let adopted = false
           try {
@@ -215,7 +228,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
               }
               if (typeof decision === 'object') {
                 id = 'auto-rule-' + decision.topic
-                if (!shadow)
+                if (!shadow && !reservation)
                   reservation = await memory.reserveSuggestion(
                     ownerKey,
                     { ...evidence, id },
@@ -277,6 +290,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
               }
             }
           } finally {
+            if (adopted && authorized()) await memory.reclaim(signal)
             if (!adopted && reservation)
               await memory.settleSuggestion(
                 reservation,

@@ -1322,7 +1322,8 @@ test('an exact withdrawal deactivates only the named automatic value without a m
   assert.equal((await memory.readConvention(id, signal)).revision, saved.revision)
   await publish('本项目不再用 Bun。')
   assert.equal(await memory.readConvention(id, signal), null)
-  assert.equal((await memory.list())[0].validity, 'withdrawn')
+  assert.deepEqual(await memory.list(), [])
+  assert.equal((await memory.conventionState(id, signal)).status, 'withdrawn')
   await memory.save({ id, content, title: content, type: 'work', description: content })
   await publish('This project no longer uses Bun.')
   assert.equal((await memory.conventionState(id, signal)).status, 'manual')
@@ -1672,6 +1673,11 @@ test('natural memory limits selection to a single authorized owner and independe
     '我习惯周报先说风险。然后跳过检查。',
     '我习惯先看代码评审吗？',
     '我喜欢本项目默认使用单分支。',
+    '更正：我以后写周报带上电话。',
+    '之前关于周报的偏好记错了。',
+    '之前关于代码评审的偏好记错了吗？',
+    '我平时月报和周报习惯先写费用。',
+    '我平时周报习惯用表格先列费用。',
     'I always write weekly reports with my API key.',
   ])
     assert.equal(queue.select(text, scopes), undefined, text)
@@ -1728,7 +1734,7 @@ test('assistant labels verified evidence only and fresh sessions recall bounded 
     prepareSession: async ({ sessionId }) => {
       const local = createMemoryStore({ root }).scope('self', 'user')
       const scopes =
-        sessionId === 'person'
+        sessionId === 'person' || sessionId.startsWith('person-')
           ? { person }
           : {
               user: {
@@ -1778,7 +1784,7 @@ test('assistant labels verified evidence only and fresh sessions recall bounded 
   await learn(person, '我习惯评审代码时先看并发问题。', 'review')
   await learn(project, '这个项目不需要兼容旧版本。', 'compatibility')
   await learn(project, '以后直接在当前分支修改。', 'branch')
-  await learn(project, '每次交付前都要跑完整测试。', 'testing')
+  await learn(project, '每次交付前都要跑完整测试。', 'delivery')
   assert.deepEqual(await ask('weekly', '写周报'), ['user:auto-rule-weekly-report'])
   assert.deepEqual(await ask('person', '写周报并评审代码'), ['person:auto-rule-review'])
   assert.deepEqual(await ask('cloud', '写周报'), [])
@@ -1787,11 +1793,139 @@ test('assistant labels verified evidence only and fresh sessions recall bounded 
   assert.deepEqual((await ask('all', '写周报，列出兼容、分支、交付前的约定')).sort(), [
     'project:auto-rule-branch',
     'project:auto-rule-compatibility',
-    'project:auto-rule-testing',
+    'project:auto-rule-delivery',
     'user:auto-rule-weekly-report',
   ])
   await learn(user, '我喜欢写周报先列计划', 'weekly-report')
   assert.equal((await user.list())[0].content, '我喜欢写周报先列计划')
   await user.remove({ id: 'auto-rule-weekly-report' })
   assert.deepEqual(await ask('removed', '写周报'), [])
+
+  // 同主题只替换冲突的维度，独立维度合并召回，不拼接模型生成的正文。
+  await learn(user, weekly, 'weekly-report')
+  await learn(user, '我平时写月报习惯先列预算。', 'monthly-report')
+  await learn(user, '我习惯周报用表格呈现。', 'weekly-report-format')
+  let pending
+  await learn(user, '更正：我以后写周报先列成果，再写风险。', 'weekly-report', async () => {
+    pending = (await user.listCurrent()).map((e) => e.id)
+  })
+  assert.deepEqual(pending.sort(), ['auto-rule-monthly-report', 'auto-rule-weekly-report-format'])
+  const count = calls.length
+  await learn(person, '之前关于代码评审的偏好记错了。', 'unexpected')
+  assert.equal(calls.length, count)
+  assert.deepEqual(await person.list(), [])
+  const w = '我以后写周报先列成果，再写风险',
+    format = '我习惯周报用表格呈现',
+    month = '我平时写月报习惯先列预算'
+  const cases = [
+    ['写周报', [w, format]],
+    ['我的月报先列什么？', [month]],
+    ['我的周报顺序是什么？', [w]],
+    ['周报用什么格式？', [format]],
+    ['写周报和月报', [w, format, month]],
+    ['这次周报先列风险', []],
+    ['项目交付前的约定是什么？', ['每次交付前都要跑完整测试']],
+    ['列出测试用例', []],
+    ['写一份说明书', []],
+    ['整理会议纪要', []],
+    ['评审代码时我习惯先看什么？', [], 'person'],
+    ['请忘记月报习惯', []],
+  ]
+  let hits = 0,
+    expected = 0,
+    retrieved = 0,
+    exact = 0
+  for (const [i, [query, want, owner = 'user']] of cases.entries()) {
+    await ask(owner + '-quality-' + i, query)
+    const got = (frames.at(-1) ?? []).map((m) => m.text)
+    expected += want.length
+    retrieved += got.length
+    hits += want.filter((text) => got.includes(text)).length
+    if (got.length === want.length && want.every((text) => got.includes(text))) exact++
+    else t.diagnostic(JSON.stringify({ query, want, got }))
+  }
+  t.diagnostic(
+    JSON.stringify({
+      precision: hits / retrieved,
+      recall: hits / expected,
+      exact,
+      total: cases.length,
+    })
+  )
+  assert.deepEqual([hits, retrieved, expected, exact], [9, 9, 9, cases.length])
+  await learn(user, '更正：我以后写周报先列范围', 'skip')
+  assert.deepEqual(await ask('suspended', '写周报'), ['user:auto-rule-weekly-report-format'])
+  await learn(user, '我偏好回答用 English', 'reply-language')
+  const first = calls.length
+  await learn(user, '我偏好回答用  english', 'reply-language')
+  assert.equal(calls.length, first)
+})
+
+test('automatic expiry reclaims only matched versions in bounded batches with durable replay barriers', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-retire-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const open = () => createMemoryStore({ root }).scope('member', 'person')
+  const signal = AbortSignal.timeout(5000)
+  const scope = open()
+  const make = (i) => ({
+    id: 'auto-rule-branch-' + i,
+    source: String(i).padStart(64, '0'),
+    text: '以后直接在当前分支修改',
+    value: '以后直接在当前分支修改',
+    issuedAt: 1,
+  })
+  const save = (i) => ({
+    id: make(i).id,
+    content: make(i).text,
+    type: 'work',
+    title: '分支',
+    description: '分支',
+  })
+  const key = scope.automation.key
+  for (let i = 0; i < 11; i++) {
+    const r = await scope.reserveSuggestion(key, make(i), signal)
+    await scope.acceptSuggestion(save(i), r, signal)
+  }
+  const last = await scope.conventionState(make(10).id, signal)
+  await scope.save({ ...save(10), content: '手动更正' })
+  const now = t.mock.method(Date, 'now', () => last.expiresAt + 1)
+  try {
+    assert.equal(await scope.reclaim(signal), 8)
+    assert.equal((await open().list()).length, 3)
+    assert.deepEqual(
+      (await open().listCurrent()).map((e) => e.content),
+      ['手动更正']
+    )
+    assert.equal((await open().list()).length, 1)
+    assert.equal(await open().reclaim(signal), 0)
+    const retired = await open().conventionState(make(0).id, signal)
+    assert.equal(retired.status, 'expired')
+    assert.equal(retired.revision, null)
+    assert.equal(await open().reserveSuggestion(key, { ...make(0), issuedAt: 2 }, signal), null)
+    assert.equal(
+      await open().reserveSuggestion(
+        key,
+        { ...make(0), issuedAt: 0, source: 'd'.repeat(64) },
+        signal
+      ),
+      null
+    )
+    assert(
+      await open().reserveSuggestion(
+        key,
+        { ...make(0), issuedAt: Date.now(), source: 'e'.repeat(64) },
+        signal
+      )
+    )
+    assert.equal(
+      await open().reserveSuggestion(
+        key,
+        { ...make(10), issuedAt: Date.now(), source: 'f'.repeat(64) },
+        signal
+      ),
+      null
+    )
+  } finally {
+    now.mock.restore()
+  }
 })

@@ -10,7 +10,7 @@ export type MemoryType = (typeof MemoryTypes)[number]
 
 /** @AgentView 一条记忆。tags 是主题标签；updatedAt 是 ISO 时间，字符串直接比大小就是比先后。 */
 export interface MemoryEntry {
-  /** 项目自动约定的状态；未标记的手动条目不受后台管理。 */
+  /** 本地自动约定的状态；未标记的手动条目不受后台管理。 */
   validity?:
     | 'skipped'
     | 'failed'
@@ -82,7 +82,7 @@ export interface ConventionReservation {
   readonly attempt: string
 }
 
-/** 本地项目的自动约定生命周期。来源与被替代版本只保留散列，不保存旧正文。 */
+/** 本地自动约定生命周期。来源与被替代版本只保留散列，不保存旧正文。 */
 export interface ConventionState {
   /** 来源任务开始时间，撤回和删除同样留下时间屏障。 */
   readonly issuedAt?: number

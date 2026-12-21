@@ -6,7 +6,7 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { isPresent } from '@velaros-ai/core'
+import { isPresent, Log } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { writeFileAtomically } from '@velaros-ai/core/utils/FilePersistence'
 
@@ -25,6 +25,7 @@ import {
   assertMemoryExpected,
   compareByRecency,
   memoryFileName,
+  memoryIdOfFile,
   memoryRevision,
   ownsReservation,
   parseMemoryContents,
@@ -33,6 +34,7 @@ import {
 } from '../utils/entry-file.js'
 import {
   memoryPathExists,
+  readDirectoryNames,
   readMemoryEntries,
   readTextIfExists,
   removeFileIfExists,
@@ -50,6 +52,10 @@ export interface MemoryScopeApi extends MemoryScopePort {
     /** 同一归属的任务准入与取消使用的稳定标识。 */
     readonly key: string
   }
+  /** 管理列表仅显示有效的自动条目和人工条目，顺带回收失效版本。 */
+  listCurrent(signal?: AbortSignal): Promise<MemoryEntry[]>
+  /** 在本地写入之后分批回收过期和已撤回的自动正文。 */
+  reclaim(signal?: AbortSignal): Promise<number>
   /** 按一个明确主题读取生效的本地约定。 */
   readConvention(id: string, signal: AbortSignal): Promise<Nullable<MemoryEntry>>
   /** 读取当前约定的有效性、来源和前一版本，无正文。 */
@@ -110,6 +116,71 @@ export class MemoryScope implements MemoryScopeApi {
     return entries.sort(compareByRecency)
   }
 
+  public async listCurrent(signal?: AbortSignal) {
+    const entries = await this.list(signal)
+    const retired = entries.filter((e) => e.validity === 'expired' || e.validity === 'withdrawn')
+    if (retired.length)
+      await this.reclaimIds(
+        retired.map((e) => e.id),
+        signal
+      )
+    return entries.filter((e) => !e.validity || e.validity === 'manual' || e.validity === 'active')
+  }
+
+  public async reclaim(signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    if (!this.automation) return 0
+    const names = await readDirectoryNames(this.directory)
+    return this.reclaimIds(names.map(memoryIdOfFile).filter(isPresent), signal)
+  }
+
+  private async reclaimIds(ids: string[], signal?: AbortSignal) {
+    let count = 0
+    for (const id of ids) {
+      signal?.throwIfAborted()
+      if (!MemoryScope.conventionId.test(id)) continue
+      const path = join(this.directory, memoryFileName(id))
+      try {
+        const record = await readTextIfExists(path + '.suggestion', signal)
+        if (!record) continue
+        const prior: ConventionState = JSON.parse(record)
+        if (!prior.revision || !prior.source || !Number.isSafeInteger(prior.issuedAt)) continue
+        const expired =
+          prior.status === 'active' &&
+          Number.isSafeInteger(prior.expiresAt) &&
+          prior.expiresAt! > 0 &&
+          prior.expiresAt! <= Date.now()
+        if (!expired && prior.status !== 'withdrawn') continue
+        // 重新核对元数据和正文。相同内容的续期、人工修改、正在纠正的版本均不可删。
+        const removed = await withMemoryWriteLock(
+          path,
+          async () => {
+            if ((await readTextIfExists(path + '.suggestion', signal)) !== record) return false
+            const raw = await readTextIfExists(path, signal)
+            if (!raw || memoryRevision(raw) !== prior.revision) return false
+            const barrier: ConventionState = {
+              status: expired ? 'expired' : 'withdrawn',
+              revision: null,
+              issuedAt: prior.issuedAt,
+              source: prior.source,
+              withdrawnBy: prior.withdrawnBy,
+            }
+            signal?.throwIfAborted()
+            if (!(await removeFileIfExists(path))) return false
+            await writeFileAtomically(path + '.suggestion', JSON.stringify(barrier))
+            return true
+          },
+          signal
+        )
+        if (removed && ++count >= ConventionLimits.reclaimBatch) break
+      } catch (error) {
+        signal?.throwIfAborted()
+        Log.tag('MemoryFile').debug('跳过本轮不可回收的自动记忆', error)
+      }
+    }
+    return count
+  }
+
   public async readConvention(id: string, signal: AbortSignal): Promise<Nullable<MemoryEntry>> {
     if (!this.automation || !MemoryScope.conventionId.test(id)) return null
     const raw = await readTextIfExists(join(this.directory, memoryFileName(id)), signal)
@@ -146,7 +217,9 @@ export class MemoryScope implements MemoryScopeApi {
     // 不认识的版本（含外部编辑）永远不允许后台替换。删除标记不能被外部删文件解除。
     if (!saved || saved.revision !== revision) {
       if (revision) return { status: 'manual', revision }
-      return saved ? { status: 'deleted', revision } : null
+      return saved
+        ? { status: 'deleted', revision, issuedAt: saved.issuedAt, source: saved.source }
+        : null
     }
     if (saved.status === 'pending' && !(Number(saved.expiresAt) > Date.now()))
       return { ...saved, status: 'failed', attempt: undefined, expiresAt: undefined }
@@ -178,8 +251,11 @@ export class MemoryScope implements MemoryScopeApi {
         const prior = await this.state(path, raw, signal)
         if (
           (prior?.issuedAt !== undefined && issuedAt < prior.issuedAt) ||
-          (prior?.status === 'deleted' && issuedAt === prior.issuedAt) ||
+          (prior &&
+            ['deleted', 'withdrawn', 'expired'].includes(prior.status) &&
+            issuedAt === prior.issuedAt) ||
           prior?.status === 'manual' ||
+          prior?.withdrawnBy === source ||
           (prior?.source === source && prior.status !== 'failed')
         )
           return null

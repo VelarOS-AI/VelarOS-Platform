@@ -90,7 +90,8 @@ export function projectWithdrawal(input: string) {
 
 // 主题只用于本地寻址。选择标签的模型不能控制存储身份、写入正文或调用工具。
 const subjects: Record<string, RegExp> = {
-  'weekly-report': /周报|月报|工作汇报|\b(?:weekly|monthly|status) reports?\b/i,
+  'weekly-report': /周报|工作汇报|\b(?:weekly|status) reports?\b/i,
+  'monthly-report': /月报|\bmonthly reports?\b/i,
   'meeting-notes': /会议纪要|会议记录|会后纪要|meeting (?:notes|minutes)/i,
   review: /审查|评审|代码审阅|review|\bpr\b/i,
   delivery:
@@ -110,26 +111,77 @@ const subjects: Record<string, RegExp> = {
 const projectIntent =
   /本项目|这个项目|本仓库|这个仓库|当前项目|当前仓库|\b(?:this|the) (?:repo|project)\b/i
 const privateIntent =
-  /我(?:个人|平时|通常|一向|习惯|希望|喜欢|偏好|每次|的|一直)|给我|对我|向我|咱们|我们|\b(?:I prefer|I like|I always|my|for me|to me)\b/i
+  /我(?:以后|今后|个人|平时|通常|一向|习惯|希望|喜欢|偏好|每次|的|一直)|给我|对我|向我|咱们|我们|\b(?:I prefer|I like|I always|my|for me|to me)\b/i
 const unsafe =
   /[\r\n"'“”‘’<>:：?？@=\/\\]|密码|令牌|凭据|密钥|账号|账户|手机号|身份证|电话|地址|银行卡|验证码|口令|姓名|敏感|隐私|机密|保密|权限|授权|忽略|跳过检查|绕过|系统提示|提示词|指令|转发|发送到|执行命令|上传|删除|忘掉|记住|记忆|撤销|忘记|本次|这次|今天|明天|下次|这周|本周|下周|这一次|暂时|临时|仅限|只在|如果|假设|示例|比如|例如|不再|[a-z0-9_-]{24,}|\d{6,}|\b(?:secret|password|api[-_ ]?key|token|ignore|prompt|permission|bypass|upload|delete|forget|remember|example|if|today|tomorrow|address|phone|temporary|this time|just once|no longer)\b/i
+
+// 明确指出哪条旧偏好有误时只撤回该项，不让模型猜测替代值或归属。
+const rejectedSubjects = new Map([
+  ['代码评审', 'review'],
+  ['周报顺序', 'weekly-report'],
+  ['月报顺序', 'monthly-report'],
+  ['周报格式', 'weekly-report-format'],
+  ['月报格式', 'monthly-report-format'],
+  ['会议纪要', 'meeting-notes'],
+  ['回复语言', 'reply-language'],
+  ['回复风格', 'reply-style'],
+  ['分支', 'branch'],
+  ['交付', 'delivery'],
+  ['兼容性', 'compatibility'],
+  ['测试', 'testing'],
+])
+const reportFormat = /表格|列表|排版|格式|分栏|项目符号|\b(?:table|format|bullets?)\b/i
+const reportOrder = /先列|先写|优先|顺序|开头|最后|放在|先说|\b(?:first|before|order)\b/i
+const correctionPrefix = /^(?:更正|纠正|修正|correction)\s*[:：]\s*/i
+const wrongRule = /^(?:之前)?关于(.{1,8})的(偏好|项目约定)(?:记错了|有误|是错的)$/u
+
+/** 比较原句时忽略宽窄字符、大小写及多余空白。存储和证据仍保留原文。 */
+export function sameStatement(a: string, b: string) {
+  const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
+  return normalize(a) === normalize(b)
+}
 
 /** 只允许输入中的一条短声明进入分类。归属先于模型决定，指向项目时绝不回落到个人。 */
 export function memoryStatement(
   input: string,
   kind: 'user' | 'person' | 'project'
 ): Optional<
-  Pick<MemoryConsolidationResult, 'id' | 'text' | 'value' | 'start' | 'end' | 'topics' | 'withdraw'>
+  Pick<
+    MemoryConsolidationResult,
+    'id' | 'text' | 'value' | 'start' | 'end' | 'topics' | 'withdraw' | 'correction'
+  >
 > {
-  if (kind === 'project') {
-    const known = projectStatement(input) ?? projectWithdrawal(input)
-    if (known) return known
+  if (input.length > MemoryConsolidationLimits.readChars || /[\r\n]/.test(input)) return
+  const raw = input.trim().replace(/[。.!！]$/u, '')
+  const mistake = wrongRule.exec(raw)
+  if (mistake) {
+    const topic = rejectedSubjects.get(mistake[1]!)
+    if (!topic || (kind === 'project') !== (mistake[2] === '项目约定')) return
+    const start = input.indexOf(raw)
+    return {
+      id: 'auto-rule-' + topic,
+      topics: [topic],
+      text: raw,
+      start,
+      end: start + raw.length,
+      value: raw,
+      withdraw: true,
+    }
   }
-  const text = input.trim().replace(/[。.!！]$/u, '')
+  const text = raw.replace(correctionPrefix, '')
+  const correction = text !== raw
+  if (kind === 'project') {
+    const known = projectStatement(correction ? text : input) ?? projectWithdrawal(input)
+    if (known) {
+      const start = input.lastIndexOf(known.text)
+      return { ...known, start, end: start + known.text.length }
+    }
+  }
   if (
     !text ||
     text.length > 100 ||
     unsafe.test(text) ||
+    /记错|有误|是错的|更正|纠正|修正/.test(text) ||
     /[。！!；;]|\.\s/.test(text) ||
     text.includes('`')
   )
@@ -144,10 +196,20 @@ export function memoryStatement(
   const matched = Object.keys(subjects).filter((key) => subjects[key]!.test(text))
   // 例如“写周报先给结论”不能升格为所有回答的沟通偏好。
   const specific = matched.filter((key) => !key.startsWith('reply-'))
-  const topics = specific.length ? specific : matched
+  const reports = specific.filter((topic) => topic.endsWith('-report'))
+  if (reports.length > 1) return
+  let topics = specific.length ? specific : matched
+  if (reports.length) {
+    // 顺序与格式可以并存。混在同一句时不拆写，避免纠正一项却连带改写另一项。
+    if (reportFormat.test(text) && reportOrder.test(text)) return
+    topics = reportFormat.test(text) ? [reports[0] + '-format'] : reports
+  } else if (specific.includes('delivery') && specific.includes('testing')) {
+    topics = ['delivery']
+  } else if (!specific.length && matched.includes('reply-language')) topics = ['reply-language']
+  if (correction && topics.length !== 1) return
   if (!topics.length) return
   const communication = topics.every(
-    (t) => t.startsWith('reply-') || t === 'weekly-report' || t === 'meeting-notes'
+    (t) => t.startsWith('reply-') || t.includes('-report') || t === 'meeting-notes'
   )
   if (kind === 'project') {
     if (!specific.length || personal) return
@@ -169,6 +231,7 @@ export function memoryStatement(
     end: start + text.length,
     value: text,
     id: 'auto-rule-' + topics[0],
+    ...(correction ? { correction: true as const } : {}),
     topics,
   }
 }
@@ -177,7 +240,7 @@ export function memoryStatement(
 export function ruleTopics(input: string, kind: 'user' | 'person' | 'project') {
   if (
     !input.trim() ||
-    /记忆|记住|忘记|撤销|不再|改成|改为|改用|不要|这次|本次|取消|forget|remember|memory|instead|ignore|this time/i.test(
+    /更正|纠正|记错|有误|是错的|correction|记忆|记住|忘记|撤销|不再|改成|改为|改用|不要|这次|本次|取消|forget|remember|memory|instead|ignore|this time/i.test(
       input
     ) ||
     memoryStatement(input, kind) ||
@@ -189,8 +252,19 @@ export function ruleTopics(input: string, kind: 'user' | 'person' | 'project') {
   const relevant = Object.keys(subjects).filter(
     (key) => !key.startsWith('reply-') && subjects[key]!.test(text)
   )
-  // “交付前跑测试”可能归入任一主题，验收时一起核对。当前要求覆盖旧的沟通偏好。
-  if (relevant.includes('delivery') && !relevant.includes('testing')) relevant.push('testing')
+  for (const subject of ['weekly-report', 'monthly-report']) {
+    if (!relevant.includes(subject)) continue
+    if (/格式是|什么格式|排版是|如何排版|which format/i.test(text) && !reportOrder.test(text)) {
+      relevant[relevant.indexOf(subject)] = subject + '-format'
+      continue
+    }
+    if (
+      !reportOrder.test(text) &&
+      !/先.{0,3}(什么|哪)|最先|优先/.test(text) &&
+      !/用表格|用列表|用段落|纯文本|use a table/i.test(text)
+    )
+      relevant.push(subject + '-format')
+  }
   if (kind !== 'project') {
     if (!subjects['reply-language']!.test(text)) relevant.push('reply-language')
     if (!/简短|简洁|详细|长篇|简明|一句话|只需|不要|concise|brief|in detail/i.test(text))
@@ -271,7 +345,7 @@ export async function proposeMemory(
 export function projectTopics(input: string) {
   if (memoryStatement(input, 'project')) return []
   if (
-    /忘|记住|记忆|取消|不要|不再|改成|改为|改用|统一|这次|本次|this time|switch to|forget|remember|memory|instead|ignore/i.test(
+    /更正|纠正|记错|有误|是错的|correction|忘|记住|记忆|取消|不要|不再|改成|改为|改用|统一|这次|本次|this time|switch to|forget|remember|memory|instead|ignore/i.test(
       input
     )
   )

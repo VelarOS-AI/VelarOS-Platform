@@ -22,7 +22,8 @@ export async function memoryPathExists(path: string): Promise<boolean> {
 }
 
 /** 列一个目录下的名字；目录还不存在时交回空的。 */
-async function readDirectoryNames(directory: string): Promise<string[]> {
+/** 只读取当前作用域文件名，回收候选无需打开普通记忆正文。 */
+export async function readDirectoryNames(directory: string): Promise<string[]> {
   return readdir(directory).catch((error: unknown) => {
     if (readErrnoCode(error) === 'ENOENT') return []
     throw error

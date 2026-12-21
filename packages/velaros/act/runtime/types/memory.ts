@@ -141,6 +141,7 @@ export interface MemoryConsolidationResult {
   readonly issuedAt: number
   readonly value: string
   readonly withdraw?: true
+  readonly correction?: true
   readonly id: string
   readonly text: string
   readonly start: number
