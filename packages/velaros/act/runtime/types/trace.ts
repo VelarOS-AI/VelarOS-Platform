@@ -419,7 +419,14 @@ export interface ActTracePage {
 }
 
 /** 逻辑任务的调用归属。 */
-export type TaskModelRole = 'work' | 'agent' | 'search' | 'history' | 'recovery' | 'memory'
+export type TaskModelRole =
+  | 'work'
+  | 'agent'
+  | 'search'
+  | 'history'
+  | 'recovery'
+  | 'memory'
+  | 'routing'
 
 /** 按调用身份去重后的模型计量，不含材料正文。 */
 export interface TaskModelReceipt {
@@ -428,8 +435,10 @@ export interface TaskModelReceipt {
   readonly model: Nullable<string>
   readonly durationMs: Nullable<number>
   readonly usage: ActModelAccounting['usage']
-  /** 只给摘要和记忆报告实际采用情况。 */
+  /** 选路按指南实际交付计，摘要与记忆按实际采用计。 */
   readonly adopted: Nullable<boolean>
+  /** 分类结果与实际交付分别记录，不保存任务、目录或回答原文。 */
+  readonly routing?: 'selected' | 'abstained' | 'invalid' | 'timeout' | 'cancelled' | 'failed'
   readonly history?: ActTurnTrace['history']
 }
 

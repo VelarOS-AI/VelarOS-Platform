@@ -935,6 +935,16 @@ class ComposedRuntime implements VelarosRuntime {
         const projectMemory = prepared?.memory?.scopes.project
         session = new RuntimeSession(id, {
           automatic,
+          routingModel:
+            maintenance === false || maintenance?.routing === false || !this.options.model
+              ? undefined
+              : async (signal) => {
+                  if (!this.tools.canStartHistory) return
+                  const source = maintenance?.model ?? this.options.model!
+                  const driver = typeof source === 'function' ? await source(signal) : source
+                  signal.throwIfAborted()
+                  return this.tools.model(id, driver, true)
+                },
           projectMemory:
             projectMemory && 'readConvention' in projectMemory ? projectMemory : undefined,
           promptLanguage: this.options.promptLanguage,

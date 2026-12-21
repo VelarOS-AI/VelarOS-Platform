@@ -189,7 +189,14 @@ import type { TaskLedger } from '../types/trace.js'
 import { historyWork, projectWork } from '../utils/work-tree.js'
 import { readTaskLedger } from '../utils/task-ledger.js'
 import { executionUsage } from '../utils/tool-usage.js'
-import { rememberToolRoutes, rememberToolUsage, toolRoutes } from '../utils/tool-routes.js'
+import type { ToolAdvice, ToolAdvisorRun } from '../types/tool-advisor.js'
+import { adviseTools, routingCatalog } from '../utils/tool-advisor.js'
+import {
+  activeText,
+  rememberToolRoutes,
+  rememberToolUsage,
+  toolRoutes,
+} from '../utils/tool-routes.js'
 import { RuntimeTrace } from './RuntimeTrace.js'
 import { ScriptTurnDecoder } from './ScriptTurnDecoder.js'
 import type { SessionGoalApi } from './SessionGoal.js'
@@ -284,6 +291,8 @@ export interface RuntimeSessionDependencies {
   readonly renewRuns?: boolean
   /** 仅主会话持有提前准备的历史摘要。 */
   readonly automatic?: AutomaticContextApi
+  /** 按需绑定当次后台驱动，无容量则跳过。 */
+  readonly routingModel?: (signal: AbortSignal) => Promise<ModelDriver | undefined>
   /** 仅主会话绑定的项目约定读取口。 */
   readonly projectMemory?: MemoryScopeApi
   /** 宿主是否主动安排了材料整理。 */
@@ -542,6 +551,9 @@ export class RuntimeSession implements VelarosSession {
   private explicitMemory = false
   private conventionTopics: string[] = []
   private readonly runInputs = new Set<string>()
+  private readonly routingCache = { entries: new Map<string, ToolAdvice>(), resumeAt: 0 }
+  private routing: ToolAdvisorRun = { attempted: true }
+  private routingInput?: string
   private readonly seenOperations = new Map<string, number>()
   /** 短标记按会话登记，重开句柄也不复用已发出的控制身份。 */
   private static readonly frameMarkerRecordPrefix = 'runtime:frame-marker:'
@@ -1600,7 +1612,7 @@ export class RuntimeSession implements VelarosSession {
     return {
       retainFrames: true,
       project: (budget: number, maxImages?: number) =>
-        this.project(budget, stable, memory, maxImages),
+        this.project(budget, stable, memory, signal, version, maxImages),
       reconcile: async (...args: Parameters<typeof memory.reconcile>) => {
         const result = await memory.reconcile(...args)
         if (result.dynamic) dynamicDeliveries.add(result.body)
@@ -1651,6 +1663,8 @@ export class RuntimeSession implements VelarosSession {
     maxChars: number,
     stable: Awaited<ReturnType<RuntimeSession['prepareFrame']>>,
     memory: Awaited<ReturnType<ContextMemoryApi['beginFrame']>>,
+    signal: AbortSignal,
+    version: string,
     maxImages?: number
   ) {
     const { stores, goal, goalControl, environment } = stable
@@ -1735,15 +1749,86 @@ export class RuntimeSession implements VelarosSession {
         this.contextPhase === 'work' &&
         (!stable.plan || stable.plan.taskId === runtime.taskId)
       ) {
-        runtime.toolRoutes = toolRoutes(
-          stable.inventory,
-          stable.plan,
-          work,
-          frame.partitions.task.goals,
-          stable.seenOperations,
-          (id) => this.dependencies.kernel.describe(id),
-          Math.min(Math.floor(maxChars / 12), maxChars - projected.body.length - extra)
-        )
+        const budget = Math.min(Math.floor(maxChars / 12), maxChars - projected.body.length - extra)
+        const goals = frame.partitions.task.goals
+        const choose = (advice?: ToolAdvice) =>
+          toolRoutes(
+            stable.inventory,
+            stable.plan,
+            work,
+            goals,
+            stable.seenOperations,
+            (id) => this.dependencies.kernel.describe(id),
+            budget,
+            advice?.operations
+          )
+        runtime.toolRoutes = choose()
+        const resolve = this.dependencies.routingModel
+        const policy = this.dependencies.contextOptions?.maintenance
+        const model = this.dependencies.model
+        if (
+          resolve &&
+          model &&
+          policy !== false &&
+          policy?.routing !== false &&
+          (!this.routing.attempted || this.routing.advice)
+        ) {
+          const active = activeText(stable.plan, work, goals)
+          const remaining =
+            Math.min(deadline ?? Infinity, this.runDeadline ?? Infinity) - Date.now()
+          const timeoutMs = Math.min(
+            policy?.routing?.timeoutMs ?? ActRuntimeTuning.routingTimeoutMs,
+            ActRuntimeTuning.routingTimeoutMs
+          )
+          const catalog =
+            !runtime.toolRoutes &&
+            (this.routing.advice ? budget > 0 : budget >= ActRuntimeTuning.routeBytes) &&
+            !work?.focus &&
+            active &&
+            (active.step || active.text === this.routingInput) &&
+            (this.routing.advice ||
+              (!stable.seenOperations.size && (active.step || !runtime.jobs?.length))) &&
+            routingCatalog(stable.inventory, active.text)
+          if (
+            catalog &&
+            active &&
+            (this.routing.advice || remaining > timeoutMs + ActRuntimeTuning.routingReserveMs)
+          ) {
+            const advice = await adviseTools({
+              resolve,
+              run: this.routing,
+              cache: this.routingCache,
+              view: this.view,
+              signal,
+              catalog,
+              text: active.text,
+              step: active.step,
+              taskId: runtime.taskId,
+              language: this.promptLanguage,
+              timeoutMs,
+              scope: scriptOutputs.hash([
+                version,
+                stable.inventory.branches,
+                stable.plan,
+                model.id,
+              ]),
+              routeKey:
+                policy?.routeKey ??
+                (typeof policy?.model === 'function' ? undefined : policy?.model?.id),
+              reusable: !!policy?.routeKey || typeof policy?.model !== 'function',
+              reserveForMain: model.limits.inputTokens + model.limits.outputTokens,
+              save: async (receipt) => {
+                await this.context.append({
+                  kind: 'audit',
+                  title: 'routing:receipt',
+                  body: JSON.stringify({ taskId: runtime.taskId, receipt }),
+                })
+              },
+            })
+            signal.throwIfAborted()
+            if (advice?.operations.length) runtime.toolRoutes = choose(advice)
+          }
+        }
       }
     }
     if (goal) frame.partitions.runtime.goal = goal
@@ -1892,6 +1977,8 @@ export class RuntimeSession implements VelarosSession {
       this.runDeadline = Date.now() + this.dependencies.limits.timeoutMs
       this.runInputs.clear()
       this.seenOperations.clear()
+      this.routing = { attempted: false }
+      this.routingInput = typeof input === 'string' ? input : input.text
       this.explicitMemory = false
       this.conventionTopics = this.dependencies.projectMemory
         ? projectTopics(typeof input === 'string' ? input : (input.text ?? ''))
@@ -1919,6 +2006,8 @@ export class RuntimeSession implements VelarosSession {
       this.submissionDeadline = undefined
       this.runController = undefined
       this.goalSeed = undefined
+      this.routingInput = undefined
+      this.routing = { attempted: true }
     }
   }
 
@@ -3140,7 +3229,14 @@ export class RuntimeSession implements VelarosSession {
           frame.frameId,
           signal,
           request,
-          routes
+          routes,
+          routes?.some(({ module, operation }: { module: string; operation: string }) =>
+            this.routing.advice?.operations.some(
+              (o) => o.module === module && o.operation === operation
+            )
+          )
+            ? this.routing.advice?.requestId
+            : undefined
         )
         if (routes?.length) rememberToolRoutes(this.seenOperations, routes)
         if (frame.partitions.runtime.stores)

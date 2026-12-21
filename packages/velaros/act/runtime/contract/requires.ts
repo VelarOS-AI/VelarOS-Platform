@@ -164,6 +164,8 @@ export interface ObservationReuseOptions {
 
 /** 上下文模型工具的宿主配置，任务数据仍来自已有存储。 */
 export interface ContextMaintenanceOptions {
+  /** 主会话自然语言选路。默认有条件开启，最多等 1800ms，可缩短至 1ms 或关闭。 */
+  readonly routing?: false | { readonly timeoutMs?: number }
   /** 主会话默认后台整理并在封段时采用。shadow 只记录候选。 */
   readonly automatic?: {
     /** 评估模式只留审计，应用模式在安全边界采用。 */

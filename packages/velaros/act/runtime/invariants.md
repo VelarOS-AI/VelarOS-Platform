@@ -274,3 +274,5 @@ INV-78、INV-83 随无生产注入方的领域验收器和报告框架退役；�
 
 - 未声明计划也能从当前任务可见的交付、待答和异常提取有限提示，正常成功不常驻，已展示的失败不会按归档反复提醒。计划依赖只引用更早步骤和当前任务回执。追问、缺失或失败不能解锁后继。结果租约结束后仍能恢复回执引用。验证见 `test/protocol-parity.test.mjs` 与 `test/task-lifecycle.test.mjs`。
 - 账本按当前任务、分支和实际请求归集，未知费用与未采用分列，跨页不重复。验证见 `test/act-children.test.mjs`、`test/context-management.test.mjs`、`test/task-lifecycle.test.mjs` 与 `test/session-control.test.mjs`。
+
+- INV-57 辅助工具选路只看当前就绪步骤或本次短输入，不读历史和工具结果，不执行操作。每次提交至多派发一次，保留下一次主调用额度，按派发结算，只有接纳帧实际交付才计采用。精确点名、待复核、预算不足、超时或输出越界均不增加辅助指南。验证见 `test/tool-advisor.test.mjs`。

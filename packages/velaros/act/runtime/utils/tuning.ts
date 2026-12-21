@@ -30,6 +30,16 @@ export const ActRuntimeTuning = Object.freeze({
   routeSignals: 64,
   /** 一个未消费的操作在同一次提交中最多提示两轮，支持先生成再核验。 */
   routeDeliveries: 2,
+  /** 分类从解析驱动开始的总等待上限，毫秒。 */
+  routingTimeoutMs: 1800,
+  /** 发起分类前应留出的前台响应时间，毫秒。 */
+  routingReserveMs: 700,
+  /** 选路的保守输入估算上限。 */
+  routingInputTokens: 2048,
+  /** 只需返回两个编号。 */
+  routingOutputTokens: 16,
+  /** 同会话最多保留的选路身份数。 */
+  routingCacheSize: 16,
   /** 当前运行状态的目标字符上限；不可裁剪的事实超过它时明确报告。 */
   stateChars: 8192,
   /** 当前状态细节的软预算份额，必要事实仍由最终请求核对。 */

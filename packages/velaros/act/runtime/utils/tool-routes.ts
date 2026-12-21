@@ -36,7 +36,7 @@ export function rememberToolUsage(seen: Map<string, number>, usage: readonly Too
 }
 
 /** 有计划时只看可执行步骤。否则只读取本次用户输入，忽略历史、工具输出和辅助建议。 */
-function activeText(
+export function activeText(
   plan: Optional<TaskPlan>,
   work: ReturnType<typeof projectWork>,
   goals: readonly (ContextContent & { earlier?: boolean })[]
@@ -60,7 +60,19 @@ function activeText(
     : undefined
 }
 
-/** 只为明确的方法名提供短期参考，绝不调用操作。完整的授权目录、固定选路和模型工具定义保持不变。 */
+/** 资源与分支点名优先于模型选路，即使完整指南无法放入本帧。 */
+export function namedToolBranches(inventory: RuntimeInventory, text: string) {
+  // 宿主分支或资源必须完整点名。只使用本帧已授权的挂载，不从资源说明提取指令。
+  const ids = new Set(text.match(/[a-zA-Z0-9_@.$:/-]+/gu))
+  return inventory.branches?.filter(
+    (b) =>
+      b.use &&
+      !b.use.member &&
+      (ids.has(b.id) || b.resources?.some((resource) => ids.has(resource.id)))
+  )
+}
+
+/** 只为精确匹配或已校验的操作提供短期参考，绝不调用操作。完整的授权目录、固定选路和模型工具定义保持不变。 */
 export function toolRoutes(
   inventory: RuntimeInventory,
   plan: Optional<TaskPlan>,
@@ -68,7 +80,8 @@ export function toolRoutes(
   goals: readonly (ContextContent & { earlier?: boolean })[],
   seen: ReadonlyMap<string, number>,
   describe: (id: string) => ModuleDescription,
-  budget: number
+  budget: number,
+  advice?: readonly { module: string; operation: string }[]
 ) {
   const active = activeText(plan, work, goals)
   if (
@@ -84,14 +97,7 @@ export function toolRoutes(
   const { text, step } = active
   const words = new Set(text.match(/[a-zA-Z_$][a-zA-Z0-9_$]*/gu))
   const modules = new Set(text.match(/velaros:[a-zA-Z0-9_-]+/gu))
-  // 宿主分支或资源必须完整点名。只使用本帧已授权的挂载，不从资源说明提取指令。
-  const ids = new Set(text.match(/[a-zA-Z0-9_@.$:/-]+/gu))
-  const named = inventory.branches?.filter(
-    (b) =>
-      b.use &&
-      !b.use.member &&
-      (ids.has(b.id) || b.resources?.some((resource) => ids.has(resource.id)))
-  )
+  const named = namedToolBranches(inventory, text)
   const candidates = []
   for (const card of inventory.capabilities) {
     if (
@@ -148,6 +154,30 @@ export function toolRoutes(
       text.indexOf(a.operation) - text.indexOf(b.operation) ||
       a.module.localeCompare(b.module)
   )
+  // 精确匹配始终优先。辅助选择只提供身份，权限、阶段与声明从本帧重新取得。
+  if (!candidates.length && advice) {
+    for (const { module, operation } of advice) {
+      const card = inventory.capabilities.find(
+        (c) => !c.member && c.module === module && Object.hasOwn(c.operations, operation)
+      )
+      if (
+        !card ||
+        (seen.get(JSON.stringify([module, operation])) ?? 0) >= ActRuntimeTuning.routeDeliveries
+      )
+        continue
+      const branch = inventory.branches?.find(
+        (b) => b.use?.module === module && !b.use.member && b.use.operation === operation
+      )
+      candidates.push({
+        named: false,
+        module,
+        operation,
+        stage: branch?.stage ?? card.stage,
+        branch: branch?.id,
+        step,
+      })
+    }
+  }
   const selected = []
   const encoder = new TextEncoder()
   const limit = Math.min(budget, ActRuntimeTuning.routeBytes)

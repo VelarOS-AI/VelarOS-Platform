@@ -64,3 +64,5 @@ prepare、beforeDispatch、handler、领域 reconcile 即使不响应 signal，�
 声明 automaticHistory 的容量报告保留完整宿主诊断，编码到模型的状态只包含模式、阶段、自动归档说明以及当前过载与停滞；输入段余量不作为模型任务预算展示。原始请求及用户材料不修改，work、maintenance、finalizing 阶段保持原值。声明缺省时兼容完整报告编码。
 
 验证：`spec/model-continuation.test.ts`。
+
+后台任务标签含 routing，仅用于宿主并发与计量，不改变模型消息布局和可复用前缀。验证见 `spec/model-continuation.test.ts`。

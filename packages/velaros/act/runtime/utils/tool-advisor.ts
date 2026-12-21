@@ -1,0 +1,283 @@
+import type { ContextViewApi } from '@velaros-ai/context'
+import { waitWithSignal, Log } from '@velaros-ai/core'
+import type { ModelTurnDelta } from '@velaros-ai/kernel'
+import {
+  createProviderRequestCompiler,
+  modelRequestDispatcher,
+  type ModelDriver,
+} from '@velaros-ai/model'
+import { scriptOutputs } from '@velaros-ai/script'
+import { VelarosRunLimits } from '../contract/constants.js'
+import type { RuntimeInventory } from '../types/inventory.js'
+import type { TaskModelReceipt } from '../types/trace.js'
+import type { ToolAdvice, ToolAdvisorRun, ToolAdvisorCache } from '../types/tool-advisor.js'
+import { prompt } from './prompts.generated.js'
+import { namedToolBranches } from './tool-routes.js'
+import { modelAccounting } from './trace-accounting.js'
+import { ActRuntimeTuning } from './tuning.js'
+
+/** 只接收短任务，不复制历史、材料或工作流资源内容。精确选路由调用方先处理。 */
+export function routingCatalog(inventory: RuntimeInventory, text: string) {
+  if (
+    text.length < 12 ||
+    text.length > 480 ||
+    namedToolBranches(inventory, text)?.length ||
+    /[a-zA-Z]+\(|\b(?:node:|API\b)/u.test(text) ||
+    /[\r\n{}<>]|https?:|[\\/]|@|密码|密钥|令牌|凭据|口令|验证码|私钥|secret|password|passwd|token|bearer|api[-_ ]?key|[a-z0-9_-]{24}|velaros:|只解释|不要执行|禁止操作/iu.test(
+      text
+    ) ||
+    !/生成|制作|创建|新建|写入|修改|转换|导出|编辑|整理|打开|搜索|查询|下载|提取|绘制|填入|填写|\b(?:create|make|write|edit|update|convert|export|build|open|search|find|download|extract|draw|fill)\b/iu.test(
+      text
+    ) ||
+    !/核对|验证|校验|回读|检查|然后|并将|再把|接着|预览|\b(?:then|verify|validate|check|preview|confirm)\b/iu.test(
+      text
+    )
+  )
+    return
+  if (
+    !inventory.capabilities.some(
+      (c) =>
+        c.module === 'velaros:system' &&
+        c.member === 'modules' &&
+        Object.hasOwn(c.operations, 'search')
+    )
+  )
+    return
+  const explicit = text.match(/[a-zA-Z_$][a-zA-Z0-9_$]*/gu) ?? []
+  if (
+    explicit.some(
+      (word) =>
+        /[a-z][A-Z_]/u.test(word) &&
+        inventory.capabilities.some((card) => Object.hasOwn(card.operations, word))
+    )
+  )
+    return
+  const words = new Set(text.toLowerCase().match(/[a-z][a-z0-9]{2,}/gu))
+  // 同一个二字短语重复出现不增加相关度，通用动词不代表业务领域。
+  const phrases = [
+    ...new Set([...text.matchAll(/(?=([\p{Script=Han}]{2}))/gu)].map((m) => m[1]!)),
+  ].filter(
+    (w) =>
+      !/^(?:生成|新建|实际|文件|创建|当前|核对|回读|验证|检查|校验|预览|使用|需要|工作|目录|一个|读取|内容|然后|数据)$/u.test(
+        w
+      )
+  )
+  const options = []
+  for (const card of inventory.capabilities) {
+    if (
+      card.member ||
+      !card.module.startsWith('velaros:') ||
+      /^velaros:(?:system|sessions|agents?|memory|interaction|context|search|features|feedback|conversation|console)(?:-|$)/u.test(
+        card.module
+      )
+    )
+      continue
+    const branches = inventory.branches?.filter(
+      (b) =>
+        b.live &&
+        b.use?.module === card.module &&
+        !b.use.member &&
+        Object.hasOwn(card.operations, b.use.operation)
+    )
+    if (!branches?.length) continue
+    // 工作树可能只挂一个包入口。按目录补充同包已授权的细分操作（例如不同Office格式）。
+    const rows = Object.entries(card.operations).map(([operation, summary]) => {
+      const branch = branches.find((b) => b.use?.operation === operation)
+      const label = summary.slice(0, 36)
+      // 分支条件只参与本地召回，不把宿主的自由文本送给辅助模型。
+      const clues = label + ' ' + (branch?.when.slice(0, 80) ?? '')
+      const tokens = clues.toLowerCase().match(/[a-z][a-z0-9]{2,}/gu) ?? []
+      const score =
+        tokens.filter(
+          (t) =>
+            words.has(t) &&
+            !/^(?:the|this|that|and|from|for|then|file|with|read|create|when|write|verify|check|open|use|into|data|current|task|user|are|not|new|has|can)$/u.test(
+              t
+            )
+        ).length *
+          3 +
+        phrases.filter((p) => clues.includes(p)).length
+      return {
+        module: card.module,
+        operation,
+        label,
+        stage: branch?.stage ?? card.stage,
+        score,
+        linked: !!branch,
+      }
+    })
+    if (rows.some((r) => r.score >= 2)) options.push(...rows)
+  }
+  if (options.length < 2) return
+  return options
+    .sort((a, b) => b.score - a.score || Number(b.linked) - Number(a.linked))
+    .slice(0, 8)
+    .map(({ module, operation, label, stage }) => ({ module, operation, label, stage }))
+}
+
+/** 只采纳有效序号。空选可缓存，协议错误与部分返回不可缓存。 */
+export function parseRouting(answer: string, count: number) {
+  const value = answer.trim()
+  if (value === '0') return []
+  if (!/^[1-9]\d?(?:,\s*[1-9]\d?)?$/u.test(value)) return
+  const indices = value.split(',').map((n) => Number(n) - 1)
+  if (new Set(indices).size === indices.length && indices.every((n) => n < count)) return indices
+}
+
+/** 主帧仅等待一次短分类。预算与前台共享，丢失 usage 时保留派发占位。 */
+export async function adviseTools(input: {
+  run: ToolAdvisorRun
+  cache: ToolAdvisorCache
+  catalog: NonNullable<ReturnType<typeof routingCatalog>>
+  text: string
+  step?: number
+  taskId: string
+  scope: string
+  routeKey?: string
+  reusable: boolean
+  language: 'zh' | 'en'
+  resolve: (signal: AbortSignal) => Promise<ModelDriver | undefined>
+  view: ContextViewApi
+  save: (receipt: TaskModelReceipt) => Promise<void>
+  signal: AbortSignal
+  timeoutMs: number
+  reserveForMain: number
+}): Promise<ToolAdvice | undefined> {
+  const { run, catalog, language, taskId, view } = input
+  const cache = input.cache.entries
+  const instructions = prompt(language, 'maintenance.routing.worker')
+  const text = JSON.stringify({
+    operations: catalog.map(({ module, operation, label, stage }, i) => [
+      i + 1,
+      module,
+      operation,
+      stage,
+      label,
+    ]),
+    task: input.text,
+  })
+  const key = scriptOutputs.hash([
+    input.scope,
+    input.routeKey,
+    language,
+    instructions,
+    input.step,
+    text,
+  ])
+  if (run.attempted) return run.advice?.key === key ? run.advice : undefined
+  run.attempted = true
+  const cached = input.reusable ? cache.get(key) : undefined
+  if (cached) return (run.advice = cached)
+  const start = performance.now()
+  if (start < input.cache.resumeAt) return
+  const timeout = input.timeoutMs
+  if (!Number.isSafeInteger(timeout) || timeout <= 0) return
+  const signal = AbortSignal.any([input.signal, AbortSignal.timeout(timeout)])
+  const requestId = crypto.randomUUID()
+  const identity = { taskId, requestId, reserveForMain: input.reserveForMain }
+  let outcome: TaskModelReceipt['routing'] = 'failed'
+  let reserved = 0,
+    dispatched = false
+  let dispatch: Promise<void> | undefined
+  let usage: Extract<ModelTurnDelta, { type: 'usage' }> | undefined
+  let model: ModelDriver | undefined
+  try {
+    model = await waitWithSignal(input.resolve(signal), signal)
+    if (!model) return
+    const compiled = await waitWithSignal(
+      createProviderRequestCompiler().compileModelTurn(
+        {
+          promptLanguage: language,
+          instructions,
+          cacheKey: 'tool-routing-v1-' + language,
+          mode: 'maintenance',
+          background: 'routing',
+          history: [],
+          materials: [{ ref: 'routing', origin: 'workflow', text, totalChars: text.length }],
+          compiledPrompt: text,
+          response: { type: 'text' },
+          outputTokens: Math.min(model.limits.outputTokens, ActRuntimeTuning.routingOutputTokens),
+        },
+        model,
+        VelarosRunLimits.safetyTokens
+      ),
+      signal
+    )
+    if (!compiled.okToSend || compiled.estimate.tokens > ActRuntimeTuning.routingInputTokens) return
+    const tokens = compiled.estimate.tokens + compiled.request.outputTokens
+    await view.reserveModel('context', tokens, identity)
+    reserved = tokens
+    signal.throwIfAborted()
+    let answer = '',
+      done = false,
+      invalid = false
+    for await (const delta of modelRequestDispatcher.stream(
+      model,
+      { ...compiled.request, budgetRequestId: requestId },
+      signal,
+      async () => {
+        signal.throwIfAborted()
+        dispatch = view.dispatchModel(identity).then(() => {
+          dispatched = true
+        })
+        await dispatch
+      }
+    )) {
+      if (delta.type === 'usage') {
+        usage = delta
+        continue
+      }
+      signal.throwIfAborted()
+      if (delta.type === 'reasoning' || delta.type === 'continuation') continue
+      if (done) invalid = true
+      else if (delta.type === 'finish' && delta.reason === 'stop') done = true
+      else if (delta.type === 'text' && answer.length <= 16) answer += delta.text
+      else invalid = true
+    }
+    signal.throwIfAborted()
+    const picks =
+      done && !invalid && answer.length <= 16 ? parseRouting(answer, catalog.length) : undefined
+    if (!picks || !dispatched) {
+      outcome = 'invalid'
+      return
+    }
+    outcome = picks.length ? 'selected' : 'abstained'
+    const operations = picks.map((i) => ({
+      module: catalog[i]!.module,
+      operation: catalog[i]!.operation,
+    }))
+    if (input.reusable) {
+      if (cache.size >= ActRuntimeTuning.routingCacheSize) cache.delete(cache.keys().next().value!)
+      cache.set(key, { key, operations })
+    }
+    return (run.advice = { key, operations, requestId })
+  } catch {
+    outcome = input.signal.aborted ? 'cancelled' : signal.aborted ? 'timeout' : 'failed'
+    input.signal.throwIfAborted()
+    Log.tag('ActRuntime').debug('可选工具选路未完成，继续常规发现')
+    return
+  } finally {
+    if (outcome === 'timeout' || (dispatched && (outcome === 'failed' || outcome === 'invalid')))
+      input.cache.resumeAt = performance.now() + ActRuntimeTuning.backgroundCooldownMs
+    // 超时可能落在持久化派发期间，等登记完成再决定是否可退款。
+    if (dispatch && !dispatched)
+      await dispatch.catch((error) =>
+        Log.tag('ActRuntime').caught('选路派发登记失败，归还未派发占位', error)
+      )
+    if (reserved && !dispatched) await view.releaseModel('context', reserved, identity, true)
+    if (dispatched) {
+      const receipt = modelAccounting({ usage }, false).usage
+      if (receipt.inputTokens !== null && receipt.outputTokens !== null)
+        await view.recordUsage(receipt.inputTokens, receipt.outputTokens, identity)
+      await input.save({
+        requestId,
+        model: model!.id,
+        role: 'routing',
+        durationMs: Math.round(performance.now() - start),
+        usage: receipt,
+        adopted: false,
+        routing: outcome,
+      })
+    }
+  }
+}

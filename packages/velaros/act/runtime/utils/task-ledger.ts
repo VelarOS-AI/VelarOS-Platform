@@ -91,8 +91,35 @@ export async function readTaskLedger(
   const rejections = new Map<string, HistoryJob['outcome']>()
   const seals = new Map<number, { time: string; sequence: number }>()
   const used = new Set<string>()
+  const requests = new Map<string, TaskModelReceipt>()
+  const pendingRoutes = new Set<string>()
   let gaps = 0
   for (const record of records) {
+    if (record.kind === 'audit' && record.title === 'routing:receipt') {
+      const raw = await storage.get(session, record.objectId)
+      if (!raw) {
+        gaps++
+        continue
+      }
+      const { taskId, receipt } = JSON.parse(raw)
+      if (taskId === task.id && receipt.role === 'routing') {
+        requests.set(receipt.requestId, receipt)
+        if (receipt.routing === 'selected') pendingRoutes.add(receipt.requestId)
+      }
+      continue
+    }
+    if (record.title === 'context:delivered' && pendingRoutes.size) {
+      const raw = await storage.get(session, record.objectId)
+      if (!raw) {
+        gaps++
+        continue
+      }
+      const { routingRequestId } = JSON.parse(raw)
+      const call = requests.get(routingRequestId)
+      if (call && pendingRoutes.delete(routingRequestId))
+        requests.set(routingRequestId, { ...call, adopted: true })
+      continue
+    }
     if (
       ![
         'context:volume',
@@ -147,7 +174,6 @@ export async function readTaskLedger(
       seals.set(volume.from, { time: record.createdAt, sequence: record.sequence })
     for (const id of volume.prepared?.activities ?? []) used.add(id)
   }
-  const requests = new Map<string, TaskModelReceipt>()
   const invocations = new Map<string, ActTurnTrace['invocations'][number]['summary']>()
   const branches = new Map<string, TaskModelRole>([[session, 'work']])
   for (const [id, role] of branches) {
@@ -225,7 +251,15 @@ export async function readTaskLedger(
   if ((await storage.loadMetadata(session))?.version !== state.version)
     throw new AppError('CONFLICT', '任务在读取账本时发生变化')
   const totals = {} as TaskLedger['totals']
-  for (const role of ['work', 'agent', 'search', 'history', 'recovery', 'memory'] as const)
+  for (const role of [
+    'work',
+    'agent',
+    'search',
+    'history',
+    'recovery',
+    'memory',
+    'routing',
+  ] as const)
     totals[role] = {
       calls: 0,
       unknown: 0,

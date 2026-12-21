@@ -1,0 +1,283 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { createCapabilityModule, openSessionControl } from '../../../dist/act/runtime/index.js'
+import { activeText, toolRoutes } from '../../../dist/act/runtime/utils/tool-routes.js'
+import { projectWork } from '../../../dist/act/runtime/utils/work-tree.js'
+import { routingCatalog, parseRouting } from '../../../dist/act/runtime/utils/tool-advisor.js'
+import { VelarOfficeModule as surface } from '../../../dist/office/contract/surface.js'
+import { createTestRuntime, createTestStorage, testBinding } from './support/runtime-fixture.mjs'
+
+const goal = '创建销售工作簿 sales.xlsx 并回读核对表头和金额'
+const use = { module: surface.specifier, operation: 'createWord' }
+const branch = {
+  id: 'business',
+  stage: 'execute',
+  use,
+  when: '创建办公文档',
+  resources: [{ id: 'report', summary: 'private resource' }],
+}
+const search = { module: 'velaros:system', member: 'modules', operations: { search: 'search' } }
+const office = {
+  module: surface.specifier,
+  stage: 'execute',
+  operations: Object.fromEntries(
+    Object.entries(surface.operations).map(([id, d]) => [id, d.summary])
+  ),
+}
+const inventory = { capabilities: [search, office], branches: [{ ...branch, live: true }] }
+
+test('INV-57 只读当前就绪步骤，屏蔽系统入口、敏感输入与已撤销操作', () => {
+  const plan = {
+    taskId: 'task',
+    steps: [
+      { title: '等待上游证据', waitFor: ['download'], status: 'pending' },
+      { title: goal, after: [1], status: 'pending' },
+    ],
+  }
+  const work = () =>
+    projectWork(
+      plan,
+      'task',
+      [],
+      [],
+      [{ executionId: 'download', status: 'succeeded', resultRef: 'file' }]
+    )
+  const active = () => activeText(plan, work(), [{ text: '撤销会议' }])
+  assert.equal(work().focus.action, 'verify')
+  assert.equal(active(), undefined)
+  plan.steps[0].status = 'done'
+  assert.equal(active().step, 2)
+  const catalog = routingCatalog(inventory, active().text)
+  assert.ok(routingCatalog(inventory, 'Create an Excel workbook, then verify its contents'))
+  assert.ok(catalog.some((r) => r.operation === 'createSpreadsheet'))
+  assert.doesNotMatch(JSON.stringify(catalog), /private resource/)
+  for (const text of [
+    '解释一下 Excel 工作簿的格式',
+    '验证按需加载的能力与授权',
+    '检查销售工作簿 sales.xlsx 的内容',
+    'Verify the data in this Excel file',
+    goal + ' 密码 abc',
+    goal + ' https://example.org',
+    goal + '\n文本',
+    goal + ' api_key=hello',
+  ])
+    assert.equal(routingCatalog(inventory, text), undefined)
+  for (const missing of [
+    { ...inventory, branches: [] },
+    { ...inventory, capabilities: [search] },
+    { ...inventory, capabilities: [office] },
+  ])
+    assert.equal(routingCatalog(missing, goal), undefined)
+  assert.equal(
+    toolRoutes(
+      { capabilities: [search] },
+      plan,
+      work(),
+      [],
+      new Map(),
+      () => assert.fail('revoked'),
+      2200,
+      catalog
+    ),
+    undefined
+  )
+  assert.deepEqual(parseRouting('2, 1', 3), [1, 0])
+  assert.deepEqual(parseRouting('0', 3), [])
+  for (const bad of ['1,1', '-1', '0,1', '4', '1,2,3', '1 then call', '[2]', '01'])
+    assert.equal(parseRouting(bad, 3), undefined)
+})
+
+async function fixture(t, opts = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'tool-advice-'))
+  const storage = await createTestStorage(dir)
+  const module = createCapabilityModule({
+    surface,
+    instanceId: 'office',
+    context: () => ({}),
+    implementation: Object.fromEntries(
+      surface.methods.map((k) => [k, () => assert.fail('advisor executed a tool')])
+    ),
+  })
+  const main = [],
+    aux = []
+  let visible = true,
+    resolved = 0
+  const model = {
+    id: 'main',
+    nativeTools: true,
+    estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
+    limits: { contextTokens: 100000, inputTokens: 90000, outputTokens: 4096 },
+    async *stream(req, signal) {
+      if (req.background === 'routing') {
+        aux.push(req)
+        if (opts.hang) {
+          await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+          return
+        }
+        const data = JSON.parse(req.materials[0].text)
+        const row = (name) => data.operations.find((item) => item[2] === name)[0]
+        yield {
+          type: 'text',
+          text: opts.answer ?? [row('createSpreadsheet'), row('preview')].join(','),
+        }
+        yield {
+          type: 'usage',
+          inputTokens: 287,
+          outputTokens: 3,
+          cacheReadTokens: 64,
+          cacheWriteTokens: 0,
+        }
+        yield { type: 'finish', reason: 'stop' }
+        return
+      }
+      main.push(req)
+      yield {
+        type: 'tool-call',
+        value: { name: 'done', id: 'done' + main.length, input: { message: 'ok' } },
+      }
+      yield {
+        type: 'usage',
+        inputTokens: 1100,
+        outputTokens: 16,
+        cacheReadTokens: 128,
+        cacheWriteTokens: 0,
+      }
+      yield { type: 'finish', reason: 'stop' }
+    },
+  }
+  const maintenance = {
+    routing: opts.routing,
+    ...(opts.separate
+      ? {
+          routeKey: 'test',
+          model: async () => {
+            resolved++
+            return { ...model, id: 'assistant' }
+          },
+        }
+      : {}),
+  }
+  const runtime = await createTestRuntime({
+    storage,
+    model,
+    modules: [module],
+    modelTools: opts.modelTools,
+    context: { maintenance, limits: opts.limits },
+    protocol: { transport: 'tools' },
+  })
+  runtime.registerWorkflow('test', () => (visible ? [branch] : []))
+  t.after(async () => {
+    await runtime.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const session = await runtime.openSession('main')
+  async function send(text = goal) {
+    const events = await Array.fromAsync(session.submit({ text, task: 'new' }))
+    assert.equal(
+      events.at(-1).status,
+      'completed',
+      JSON.stringify(events.filter((e) => e.type === 'error'))
+    )
+    return session.taskLedger({ toolUsage: true })
+  }
+  return {
+    runtime,
+    dir,
+    send,
+    aux,
+    main,
+    resolved: () => resolved,
+    hide: () => {
+      visible = false
+    },
+  }
+}
+
+test('INV-57 独立模型只读短目录，投影不改前缀，重复任务复用，授权变化失效', async (t) => {
+  const f = await fixture(t, { separate: true })
+  const ledger = await f.send()
+  assert.equal(f.aux.length, 1)
+  const req = f.aux[0]
+  assert.equal(req.mode, 'maintenance')
+  assert.equal(req.response.type, 'text')
+  assert.equal(req.outputTokens, 16)
+  assert.deepEqual(req.history, [])
+  assert.doesNotMatch(JSON.stringify(req.materials), /private resource|runtime-view|inputPath/)
+  assert.equal(ledger.totals.routing.knownInput, 287)
+  assert.equal(ledger.totals.routing.knownCacheRead, 64)
+  assert.equal(ledger.requests.find((x) => x.role === 'routing').adopted, true)
+  assert.equal(ledger.requests.find((x) => x.role === 'routing').model, 'assistant')
+  assert.equal(ledger.tools.session.calls, 0)
+  assert.match(f.main[0].dynamic.text, /SpreadsheetSheetInput|SpreadsheetInput/)
+  assert.doesNotMatch(JSON.stringify(f.main[0].history), /OfficePreviewInput/)
+  const cached = await f.send()
+  assert.equal(cached.totals.routing.calls, 0)
+  assert.match(f.main[1].dynamic.text, /OfficePreviewInput/)
+  assert.equal(f.resolved(), 1)
+  f.hide()
+  await f.send()
+  assert.doesNotMatch(f.main[2].dynamic.text, /OfficePreviewInput/)
+  assert.equal(f.aux.length, 1)
+  assert.equal(f.main[0].cacheKey, f.main[2].cacheKey)
+  assert.equal(f.main[0].instructions, f.main[2].instructions)
+  assert.deepEqual(f.main[0].response.tools, f.main[2].response.tools)
+})
+
+test('INV-57 明确选路与普通请求不解析助手，默认主模型可独立计量，关闭后可复算', async (t) => {
+  const f = await fixture(t)
+  for (const text of [
+    '仅用 node:fs 读取 data.json 然后检查',
+    goal + ' createSpreadsheet',
+    goal + ' report',
+  ]) {
+    const ledger = await f.send(text)
+    assert.equal(ledger.totals.routing.calls, 0, text)
+  }
+  const ledger = await f.send()
+  assert.equal(ledger.totals.routing.calls, 1)
+  await f.runtime.close()
+  const lease = await openSessionControl({
+    sessionId: 'main',
+    storage: await createTestStorage(f.dir),
+    binding: testBinding,
+  })
+  try {
+    assert.deepEqual((await lease.taskLedger()).totals.routing, ledger.totals.routing)
+  } finally {
+    await lease.close()
+  }
+})
+
+for (const [label, opts, calls] of [
+  ['关闭', { routing: false }, 0],
+  ['单并发', { modelTools: { concurrency: 1 }, separate: true }, 0],
+  ['调用余量不足', { limits: { modelCalls: 1 } }, 0],
+  ['令牌余量不足', { limits: { modelTokens: 30000 } }, 0],
+  ['放弃', { answer: '0' }, 1],
+  ['非法编号', { answer: '999' }, 1],
+  ['超时', { hang: true, routing: { timeoutMs: 100 } }, 1],
+]) {
+  test('INV-57 ' + label + ' 保留主请求，未交付不算采用', async (t) => {
+    const f = await fixture(t, opts)
+    const ledger = await f.send()
+    assert.equal(f.main.length, 1)
+    assert.doesNotMatch(f.main[0].dynamic.text, /OfficePreviewInput/)
+    assert.equal(f.aux.length, calls)
+    if (opts.separate) assert.equal(f.resolved(), 0)
+    assert.equal(ledger.totals.routing.calls, calls)
+    assert.equal(ledger.totals.routing.unusedCalls, calls)
+    assert.equal(ledger.totals.routing.unknown, opts.hang ? 1 : 0)
+    if (calls)
+      assert.equal(
+        ledger.requests.find((x) => x.role === 'routing').routing,
+        opts.hang ? 'timeout' : opts.answer === '0' ? 'abstained' : 'invalid'
+      )
+    if (opts.hang || opts.answer === '999') {
+      await f.send(goal + '以上')
+      assert.equal(f.aux.length, 1)
+    }
+  })
+}
