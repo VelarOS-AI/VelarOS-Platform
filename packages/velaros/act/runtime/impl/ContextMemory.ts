@@ -388,6 +388,7 @@ export class ContextMemory implements ContextMemoryApi {
       (!isUndefined(input.through) && (!Number.isSafeInteger(input.through) || input.through < 0))
     )
       throw new AppError('VALIDATION', '材料目录分页无效')
+    if (input.kind === 'image') return this.imageCatalog(input, after, limit, signal)
     const { snapshot, reset, notes } = await this.notes(signal)
     const latest = new Map(notes.map((item) => [item.record.ref.id, item]))
     const reattached = new Set(
@@ -425,6 +426,51 @@ export class ContextMemory implements ContextMemoryApi {
     }
     const page = items.slice(0, limit)
     return { items: page, nextAfter: items.length > limit ? page.at(-1)!.sequence : null }
+  }
+
+  /** 仅检索已发布的图片清单与附件索引，不载入原图、预览、笔记或对话正文。 */
+  private async imageCatalog(
+    input: MemoryQuery,
+    after: number,
+    limit: number,
+    signal: AbortSignal
+  ): Promise<MemoryPage> {
+    const snapshot = await this.snapshot(signal, [
+      { title: 'search:history-reset', latest: true },
+      { title: 'user:image-batch' },
+      { title: 'user:image' },
+    ])
+    const records = snapshot?.records ?? []
+    const floor = Math.max(
+      after,
+      snapshot?.task?.startedSequence ?? 0,
+      records.findLast((record) => record.title === 'search:history-reset')?.sequence ?? 0
+    )
+    const through = input.through ?? Infinity
+    const query = input.query?.toLowerCase()
+    const uploads = new Map<string, string>()
+    for (const batch of records) {
+      if (batch.title !== 'user:image-batch' || batch.sequence <= floor || batch.sequence > through)
+        continue
+      signal.throwIfAborted()
+      const body = await this.storage.get(this.id, batch.objectId)
+      signal.throwIfAborted()
+      if (isNull(body)) throw new AppError('NOT_FOUND', '用户图片批次目录缺失')
+      const entries: Array<{ ref: ContextRef; label: string }> = JSON.parse(body)
+      for (const { ref, label } of entries)
+        if (ref.sessionId === this.id && (!query || label.toLowerCase().includes(query)))
+          uploads.set(ref.id, label)
+    }
+    const items: ContextRecord[] = []
+    for (const record of records) {
+      if (record.title !== 'user:image' || record.sequence <= floor || record.sequence > through)
+        continue
+      const label = uploads.get(record.ref.id)
+      if (isUndefined(label)) continue
+      if (items.length === limit) return { items, nextAfter: items.at(-1)!.sequence }
+      items.push({ ...record, title: label || record.title })
+    }
+    return { items, nextAfter: null }
   }
 
   public async readMaterial(

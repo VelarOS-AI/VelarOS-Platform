@@ -1,6 +1,6 @@
 # @velaros-ai/velaros/act/system
 
-模型的自管理系统包 `velaros:system`：`modules` 发现能力与定向合同，`programs` 发布和发现参数化程序，`executions` 读取当前任务作业的状态与有界输出、定向停止，`goal` 管目标，`memory` 管长期记忆，`materials` 查任务原文和回执，`store` 管共享状态，`environment` 管持久 npm 依赖。`createRuntime` 按会话装配；宿主固定记忆、空间、程序与来源权限。
+模型的自管理系统包 `velaros:system`：`modules` 发现能力与定向合同，`programs` 发布和发现参数化程序，`executions` 读取当前任务作业的状态与有界输出、定向停止，`goal` 管目标，`memory` 管长期记忆，`materials` 查任务原文和回执（`list({kind:"image"})` 专查上传图片的文件名与附件 ID），`store` 管共享状态，`environment` 管持久 npm 依赖。`createRuntime` 按会话装配；宿主固定记忆、空间、程序与来源权限。
 
 ## 用法
 

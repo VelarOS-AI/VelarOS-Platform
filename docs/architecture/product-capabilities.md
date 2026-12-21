@@ -24,7 +24,7 @@ Sessions 通过宿主目录寻址已有会话。list 的 recentTasks 在宿主�
 
 ## Images
 
-Images 把图片内容和编辑请求通过显式宿主端口交付，文件定位、授权、真实产物的发布各有自己的证据。本机 `imageOverview.render` 按上传顺序生成一张带序号的 JPEG 总览，只使用预览，解码前核对格式和尺寸；归档原图保持独立。模型输入的预算预览仍须能定位原图；操作返回值只描述实际交付的资料和效果。[Images 不变量](../../packages/velaros/images/spec/invariants.md)
+Images 把图片内容和编辑请求通过显式宿主端口交付，文件定位、授权、真实产物的发布各有自己的证据。本机 `imageOverview.render` 按上传顺序生成一张带序号的 JPEG 总览，只使用预览，解码前核对格式和尺寸；归档原图保持独立。模型输入的预算预览仍须能定位原图；`images.view` 只返回展示元数据，`images.read` 经同一上传授权端口把原图交给脚本解码，不自动发给模型。[Images 不变量](../../packages/velaros/images/spec/invariants.md)
 
 不同后端的格式和大小限制需要在入口公开。优化应以图片顺序、取消后结果和实际产物路径的验收为准。
 

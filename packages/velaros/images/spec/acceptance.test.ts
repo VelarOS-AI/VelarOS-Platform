@@ -732,6 +732,39 @@ describe('入参与格式', () => {
 })
 
 describe('代码面 images 命名空间', () => {
+  it('INV-16 标注程序能读取超过一页的完整原图，不定位文件或向模型交图', async () => {
+    const space = imageSpace({ root, attach: false })
+    const bytes = Buffer.concat([pngImage(20, 20), Buffer.alloc(350000, 97)])
+    space.context.readAttachment = async (id, original) => {
+      expect(id).toBe('photo')
+      expect(original).toBe(true)
+      return { mediaType: 'image/png', label: 'photo', data: bytes.toString('base64') }
+    }
+    const { result, attachments } = await runModelProgram(
+      space,
+      `import { read } from 'velaros:images'
+      const { data, mediaType } = await read({ attachmentId: 'photo' })
+      const bytes = Buffer.from(data, 'base64')
+      export default [mediaType, bytes.length, bytes[0], bytes.at(-1)]`
+    )
+    expect(result.failed).toBeUndefined()
+    expect(result.value).toEqual(['image/png', bytes.length, 137, 97])
+    expect(attachments).toEqual([])
+    expect(space.located).toEqual([])
+  }, 60_000)
+
+  it('INV-16 原图读取拒绝无效 ID、缺少授权端口或已取消的请求', async () => {
+    const { context } = imageSpace({ root })
+    const input = { attachmentId: 'photo' }
+    expect((await failureOf(imageOperations.read({ attachmentId: ' ' }, context))).code).toBe(
+      'VALIDATION'
+    )
+    expect((await failureOf(imageOperations.read(input, context))).code).toBe('UNAVAILABLE')
+    await expect(
+      imageOperations.read(input, { ...context, abortSignal: AbortSignal.abort() })
+    ).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
   it('INV-11 模型写的程序照生成的声明调到真实操作：图走代码面的图片通道，程序只拿到尺寸', async () => {
     const shot = pngImage(40, 30)
     await writeFile(join(root, 'shot.png'), shot)
@@ -838,7 +871,10 @@ describe('模型面', () => {
         match[1],
         match[2],
       ])
-    ).toEqual([['view', 'input: ImageViewInput']])
+    ).toEqual([
+      ['read', 'input: ImageReadInput'],
+      ['view', 'input: ImageViewInput'],
+    ])
   })
 
   test('INV-13 空间端口、调用上下文、缩图与交图的口子都不进模型面', () => {

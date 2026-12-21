@@ -6,9 +6,24 @@
  * 文本文件用读文件的能力读；PDF 与其他文档不在这里看。
  */
 declare module 'velaros:images' {
+  /** 标注、编辑或保存上传图时取原图的 base64，仅返回给程序，不展示、不写文件。看图用 view。
+   */
+  export function read(input: ImageReadInput): Promise<ImageReadResult>
+
   /** 看一批图片（最多 10 张）：用 path 看文件，或用 attachmentId 看上传预览；需要细节时用 original 或 region。
    */
   export function view(input: ImageViewInput): Promise<ImageViewResult>
+
+  /** 当前任务的上传图片，使用 userImages.attachmentId 或 materials.list({kind:'image'}) 返回的 ref.id。 */
+  interface ImageReadInput {
+    attachmentId: string
+  }
+
+  /** 上传原图。在程序内把 data 按 base64 解码，勿输出整段 data。 */
+  interface ImageReadResult {
+    mediaType: string
+    data: string
+  }
 
   /** 一批最多 10 张，单个图片文件最大 20 MB（再大的先用命令缩小）。 */
   interface ImageViewInput {

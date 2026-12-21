@@ -1140,16 +1140,16 @@ export const prompts = {
         placement: 'frame',
         messages: {
           'image-overview': {
-            zh: 'overview.attached 为真时只附一张编号总览，按上传顺序从左至右逐行排列；否则本帧仅有前 previewsInRequest 张单图。总览不证明细节。看第 N 张直接用 velaros:images 的 view({files:[{attachmentId:overview.attachmentPrefix+N,original:true}]})，N 从 1 开始，可传 region 看原图局部。未交付的图不得当作已看。',
-            en: 'When overview.attached, one numbered sheet covers all uploads in row order; otherwise only the first previewsInRequest previews are attached. A sheet does not prove details. For image N (1-based), use velaros:images view({files:[{attachmentId:overview.attachmentPrefix+N,original:true}]}); region crops the original. Treat undelivered images as unread.',
+            zh: 'overview.attached 为真时只附一张编号总览，按上传顺序从左至右逐行排列；否则本帧仅有前 previewsInRequest 张单图。总览不证明细节。看第 N 张直接用 velaros:images 的 view({files:[{attachmentId:overview.attachmentPrefix+N,original:true}]})，N 从 1 开始，可传 region 看原图局部。标注用同一 ID 调 images.read({attachmentId}) 取原图，勿打印 data。未交付的图不得当作已看。',
+            en: 'When overview.attached, one numbered sheet covers all uploads in row order; otherwise only the first previewsInRequest previews are attached. A sheet does not prove details. For image N (1-based), use velaros:images view({files:[{attachmentId:overview.attachmentPrefix+N,original:true}]}); region crops the original. For editing use images.read({attachmentId}) with the same ID. Never print data. Treat undelivered images as unread.',
           },
           'user-images': {
-            zh: '单图用 userImages.attachmentId，不用 read 的清单引用。previewsInRequest 为 1 时本帧已附预览。需要细节时用 velaros:images 的 view({files:[{attachmentId:userImages.attachmentId,original:true}]}) 或加 region 看局部。未交付的图片不得当作已看。',
-            en: 'Use userImages.attachmentId for this image. The read reference identifies its manifest. A preview is attached only if previewsInRequest is 1. For detail use velaros:images view({files:[{attachmentId:userImages.attachmentId,original:true}]}) or add region for a crop. Do not claim to see an undelivered image.',
+            zh: '单图用 userImages.attachmentId，read 引用仅指清单。previewsInRequest 为 1 才已附预览。用 velaros:images 的 view({files:[{attachmentId,original:true}]}) 看细节。标注用 Buffer.from((await images.read({attachmentId})).data,"base64")，勿打印图片数据。',
+            en: 'Use userImages.attachmentId for this image. The read reference identifies its manifest. A preview is attached only if previewsInRequest is 1. For detail use velaros:images view({files:[{attachmentId,original:true}]}). For editing use Buffer.from((await images.read({attachmentId})).data,"base64"). Never print image data.',
           },
           'deferred-images': {
-            zh: 'deferred 图片本帧没有交付，不能声称已看。先用 materials.release({ref: resultRef}) 释放旧结果（包括本批来源）的租约，再按原路径分批 images.view，每帧合计最多 20 张/20 MiB，单图最多 4 MiB；超大图先缩小。read 仅回读归档 JSON，不展示像素。持续观察的图像需修改 observe 减少数量或 clear 后分批查看；release 不会清除持续观察。用户图片占满时本轮没有剩余图像容量，需在新任务仅附必要图片；仅释放工具结果不能解决。不会自动补送。',
-            en: 'Deferred images were not delivered in this frame. Release old result leases with materials.release({ref: resultRef}), including the source of this batch, then use images.view in batches from the original paths. The per-frame limit is 20 images and 20 MiB. Resize oversized images first. read returns archived JSON only. For observation images, reduce or clear observe before reviewing in batches; release does not clear it. If user images fill the budget there is no room for other images; attach only necessary images in a new task. Deferred images are not delivered automatically.',
+            zh: 'deferred 图片本帧没有交付，不能声称已看。先用 materials.release({ref: resultRef}) 释放旧结果（包括本批来源）的租约，再按原路径分批 images.view，每帧合计最多 20 张/20 MiB，单图最多 4 MiB；超大图先缩小。materials.read 仅回读归档 JSON，不展示像素。持续观察的图像需修改 observe 减少数量或 clear 后分批查看；release 不会清除持续观察。用户图片占满时本轮没有剩余图像容量，需在新任务仅附必要图片；仅释放工具结果不能解决。不会自动补送。',
+            en: 'Deferred images were not delivered in this frame. Release old result leases with materials.release({ref: resultRef}), including the source of this batch, then use images.view in batches from the original paths. The per-frame limit is 20 images and 20 MiB. Resize oversized images first. materials.read returns archived JSON only. For observation images, reduce or clear observe before reviewing in batches; release does not clear it. If user images fill the budget there is no room for other images; attach only necessary images in a new task. Deferred images are not delivered automatically.',
           },
         },
       },

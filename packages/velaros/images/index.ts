@@ -1,5 +1,5 @@
 /**
- * 看图能力根入口（`@velaros-ai/velaros/images`），给 Node 宿主：代码面 `velaros:images` 的 view，外加它用到的数据与空间端口，
+ * 看图能力根入口（`@velaros-ai/velaros/images`），给 Node 宿主：代码面 `velaros:images` 的 view 与 read，外加它用到的数据与空间端口，
  * 以及本机看图端口（`./local` 入口）的配置。另一个入口 `./contracts` 是它的子集，只有可移植数据。
  */
 

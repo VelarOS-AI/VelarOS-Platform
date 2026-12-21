@@ -34,3 +34,7 @@
 ## Store 动态投影
 
 自动投影只携带活跃空间和事件。全目录通过 list 分页，活跃共享引用保留授权范围。见 store.test.mjs。
+
+## 上传图片目录
+
+显式按 image 查询时只列当前任务中已发布的上传图，以 ref.id 作为 attachmentId。按文件名检索和分页不解析原图正文，不返回原图分段。由 act/runtime/test/context-index.test.mjs 验证。

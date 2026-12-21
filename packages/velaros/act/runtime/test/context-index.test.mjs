@@ -86,12 +86,23 @@ test('single image stays unchanged, unsupported batch falls back to a truthful b
     assert.equal(status.userImages.overview?.attached, i === 1 ? undefined : false)
     assert.equal(status.imagesOmitted, i === 2)
   }
+  await f.context.append({ kind: 'audit', title: 'user:image', sources: [f.goal.ref], body: '{}' })
+  const first = await f.memory.catalog({ kind: 'image', query: 'PNG', limit: 1 }, signal())
+  assert.equal(first.items[0].ref.id, entries[0].ref.id)
+  assert.equal(first.items[0].title, 'png')
+  assert.equal(first.nextAfter, first.items[0].sequence)
+  const rest = await f.memory.catalog({ kind: 'image', after: first.nextAfter }, signal())
+  assert.deepEqual(
+    rest.items.map((item) => item.ref.id),
+    [entries[1].ref.id]
+  )
   const none = await f.programs.project(view, undefined, [], signal(), 100000, [], true, 0)
   assert.equal(none.images.length, 0)
   const prefix = JSON.parse(none.body).materialStatus.userImages.overview.attachmentPrefix
   await f.view.end('completed')
   const next = await f.context.append({ kind: 'user', body: 'new task' })
   await f.view.begin(next.ref, signal(), 'new')
+  assert.deepEqual((await f.memory.catalog({ kind: 'image' }, signal())).items, [])
   await assert.rejects(f.memory.readImageAttachment(entries[0].ref.id, true, signal()), {
     code: 'NOT_FOUND',
   })
@@ -105,13 +116,29 @@ test('a replacement model can read the single original by upload or manifest aft
   t.after(() => rm(root, { recursive: true, force: true }))
   const path = join(root, 'context.sqlite')
   const canvas = createCanvas(2, 2)
-  const original = canvas.toBuffer('image/png').toString('base64')
+  const original = Buffer.concat([
+    canvas.toBuffer('image/png'),
+    Buffer.alloc(3 * 1024 * 1024, 97),
+  ]).toString('base64')
   const preview = createCanvas(1, 1).toBuffer('image/png').toString('base64')
   let batchId
   for (const id of ['denied', 'replacement']) {
     const frames = []
+    const module = createCapabilityModule({
+      surface: VelarImagesModule,
+      implementation: imageOperations,
+      instanceId: 'test-read-original',
+      context: (call) => ({
+        abortSignal: call.signal,
+        images: { locate: () => assert.fail('no upload path') },
+        readAttachment: (id, original) => session.readImageAttachment(id, original, call.signal),
+        attachImage: () => assert.fail('read should not display an image'),
+      }),
+    })
+    let session
     const runtime = await createTestRuntime({
       storage: localContextStorage({ path }),
+      modules: [module],
       context: { maintenance: false },
       model: {
         id,
@@ -126,12 +153,23 @@ test('a replacement model can read the single original by upload or manifest aft
               httpStatus: 403,
               message: 'model not activated',
             }
-          else yield* done(request, 'ok')
+          else if (frames.length === 1) {
+            const tag = marker(request)
+            const { attachmentId } = runtimeFrame(request).materialStatus.userImages
+            yield {
+              type: 'text',
+              text: `${tag} execute\nimport {read} from 'velaros:images'
+const {data} = await read({attachmentId:${JSON.stringify(attachmentId)}})
+export default 'original-bytes-' + Buffer.from(data,'base64').length
+${tag}\n`,
+            }
+            yield { type: 'finish', reason: 'stop' }
+          } else yield* done(request, 'ok')
         },
       },
     })
     try {
-      const session = await runtime.openSession('photo')
+      session = await runtime.openSession('photo')
       let final
       const input =
         id === 'denied'
@@ -150,7 +188,12 @@ test('a replacement model can read the single original by upload or manifest aft
           : '继续'
       for await (const event of session.submit(input)) final = event
       assert.equal(final.status, id === 'denied' ? 'failed' : 'completed')
-      assert.equal(frames.length, 1)
+      assert.equal(frames.length, id === 'denied' ? 1 : 2)
+      if (id === 'replacement') {
+        const reply = JSON.stringify(frames[1])
+        assert.ok(reply.includes('original-bytes-' + Buffer.from(original, 'base64').length))
+        assert.ok(!reply.includes(original.slice(1000, 2000)))
+      }
       const info = runtimeFrame(frames[0]).materialStatus.userImages
       assert.equal(frames[0].images[0].data, preview)
       assert.notEqual(info.attachmentId, info.read.input.ref.id)

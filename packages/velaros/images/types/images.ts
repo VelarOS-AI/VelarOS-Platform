@@ -9,6 +9,17 @@ export interface ImageUploadPrepared {
   readonly preview?: { data: string; mediaType: string }
 }
 
+/** @AgentView 当前任务的上传图片，使用 userImages.attachmentId 或 materials.list({kind:'image'}) 返回的 ref.id。 */
+export interface ImageReadInput {
+  attachmentId: string
+}
+
+/** @AgentView 上传原图。在程序内把 data 按 base64 解码，勿输出整段 data。 */
+export interface ImageReadResult {
+  mediaType: string
+  data: string
+}
+
 /** @AgentView 图上的一块，按原图的像素算。 */
 export interface ImageRegion {
   x: number

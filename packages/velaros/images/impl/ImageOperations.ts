@@ -3,14 +3,20 @@
  * 一份实现挂在每个空间上，空间之间的差别全由调用上下文里的端口 `ImageSpacePort` 给：路径能到哪儿、许不许看、由谁来裁图缩图。
  */
 
-import { isPresent, Log, waitWithSignal } from '@velaros-ai/core'
+import { isPlainObject, isString, isPresent, Log, waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { PlatformCompatibilityApi } from '@velaros-ai/core/platform'
 import { currentPlatform } from '@velaros-ai/core/platform'
 
 import { ImageLimits } from '../contract/constants.js'
 import type { ImageOperationContext } from '../contract/requires.js'
-import type { ImageViewInput, ImageViewItem, ImageViewResult } from '../types/images.js'
+import type {
+  ImageReadInput,
+  ImageReadResult,
+  ImageViewInput,
+  ImageViewItem,
+  ImageViewResult,
+} from '../types/images.js'
 import type { ImageResizeRequest, ImageViewed } from '../types/space.js'
 import {
   base64Length,
@@ -33,6 +39,10 @@ const log = Log.tag('ImageOperations')
  * 文本文件用读文件的能力读；PDF 与其他文档不在这里看。
  */
 export interface ImageOperationsApi {
+  /** @AgentView 标注、编辑或保存上传图时取原图的 base64，仅返回给程序，不展示、不写文件。看图用 view。
+   * @OperationEffect none
+   */
+  read(input: ImageReadInput, ctx: ImageOperationContext): Promise<ImageReadResult>
   /** @AgentView 看一批图片（最多 10 张）：用 path 看文件，或用 attachmentId 看上传预览；需要细节时用 original 或 region。
    * @OperationEffect none
    */
@@ -41,6 +51,21 @@ export interface ImageOperationsApi {
 
 export class ImageOperations implements ImageOperationsApi {
   constructor(private readonly platform: PlatformCompatibilityApi) {}
+
+  /** 只读当前任务的上传原图，不经过文件定位、缩图和展示通道。 */
+  public async read(input: ImageReadInput, ctx: ImageOperationContext): Promise<ImageReadResult> {
+    const signal = ctx.abortSignal
+    signal.throwIfAborted()
+    if (!isPlainObject(input) || !isString(input.attachmentId) || !input.attachmentId.trim())
+      throw new AppError('VALIDATION', 'read 需要当前任务的上传图片 attachmentId')
+    if (!ctx.readAttachment) throw new AppError('UNAVAILABLE', '这个宿主没有上传图片读取端口')
+    const { mediaType, data } = await waitWithSignal(
+      ctx.readAttachment(input.attachmentId, true),
+      signal
+    )
+    signal.throwIfAborted()
+    return { mediaType, data }
+  }
 
   public async view(input: ImageViewInput, ctx: ImageOperationContext): Promise<ImageViewResult> {
     ctx.abortSignal.throwIfAborted()

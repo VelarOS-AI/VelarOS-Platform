@@ -2,6 +2,8 @@
 
 看图能力：代码面 `velaros:images` 的 `view`，把 PNG、JPEG、GIF、WebP 交到模型眼前，返回值里只有尺寸。系统空间和项目空间挂同一份实现，差别全在空间端口：本机端口在 `./local`，项目里的用 `@velaros-ai/velaros/project` 的 `projectCapabilityPorts.images`。
 
+标注或编辑上传图时，程序可以调用 `read({attachmentId})` 取得原图的 `mediaType` 和 base64 `data`。宿主须提供 `readAttachment` 授权端口。读取不生成文件、不占用模型图像槽，也不自动展示像素。
+
 ## 用法
 
 ```ts
@@ -45,7 +47,7 @@ export const imagesModule = createCapabilityModule({
 | 入口 | 运行环境 | 内容 |
 | --- | --- | --- |
 | `@velaros-ai/velaros/images` | Node | `imageOperations`、空间端口 `ImageSpacePort` 与调用上下文、端口上流动的数据 |
-| `@velaros-ai/velaros/images/contracts` | 任何进程 | 上限 `ImageLimits`、`view` 的入参与结果、模型面 `VelarImagesModule` |
+| `@velaros-ai/velaros/images/contracts` | 任何进程 | 上限 `ImageLimits`、`view`、`read` 的入参与结果、模型面 `VelarImagesModule` |
 | `@velaros-ai/velaros/images/local` | Node | 本机看图端口 `createLocalImagePort` 与上传总览 `imageOverview.render` |
 | `@velaros-ai/velaros/images/renderer` | Chromium 渲染进程 | 用 `imageUpload.prepare` 生成聊天附件的模型预览 |
 

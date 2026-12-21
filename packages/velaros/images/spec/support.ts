@@ -105,6 +105,7 @@ export function imageSpace(options: {
   if (options.attach !== false) context.attachImage = (image) => attached.push(image)
   /** 代码面宿主给每次调用装的上下文，与系统空间、项目空间的装法相同：同一个端口，图交给代码面的图片通道。 */
   const hostContext = (call: CapabilityOperationContext): ImageOperationContext => ({
+    ...context,
     abortSignal: call.signal ?? new AbortController().signal,
     images: port,
     attachImage: (image) => call.attach({ type: 'image-data', ...image }),
@@ -143,7 +144,7 @@ export function typecheckTemplate(source: string) {
 }
 
 /**
- * 让一段真程序过语法检查，再在隔离里跑完。能力端口由一张只有 `images.view` 的操作表接出来，
+ * 让一段真程序过语法检查，再在隔离里跑完。能力端口由一张包含 `images.view` 和 `images.read` 的操作表接出来，
  * 每次调用经 `hostContext` 装一份 `ImageOperationContext`；交出程序的结果与跟在结果旁边交给模型的图。
  */
 export async function runModelProgram(
@@ -153,6 +154,7 @@ export async function runModelProgram(
 ) {
   const capabilities = createCapabilityPort({
     images: {
+      read: async (input, context) => imageOperations.read(input, space.hostContext(context)),
       view: async (input, context) => imageOperations.view(input, space.hostContext(context)),
     },
   })
