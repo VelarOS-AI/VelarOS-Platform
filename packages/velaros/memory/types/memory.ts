@@ -11,7 +11,16 @@ export type MemoryType = (typeof MemoryTypes)[number]
 /** @AgentView 一条记忆。tags 是主题标签；updatedAt 是 ISO 时间，字符串直接比大小就是比先后。 */
 export interface MemoryEntry {
   /** 项目自动约定的状态；未标记的手动条目不受后台管理。 */
-  validity?: 'pending' | 'active' | 'expired' | 'withdrawn' | 'deleted' | 'manual'
+  validity?:
+    | 'skipped'
+    | 'failed'
+    | 'cancelled'
+    | 'pending'
+    | 'active'
+    | 'expired'
+    | 'withdrawn'
+    | 'deleted'
+    | 'manual'
   /** @AgentView 本条内容版本；条件写入时原样作为 expectedRevision。 */
   revision: string
   id: string
@@ -65,9 +74,22 @@ export interface MemoryScopeSummary {
   updatedAt: string
 }
 
+/** 预留绑定同项目主题、原文来源、正文版本和本次尝试。 */
+export interface ConventionReservation {
+  readonly id: string
+  readonly source: string
+  readonly revision: Nullable<string>
+  readonly attempt: string
+}
+
 /** 本地项目的自动约定生命周期。来源与被替代版本只保留散列，不保存旧正文。 */
 export interface ConventionState {
-  readonly status: 'pending' | 'active' | 'expired' | 'withdrawn' | 'deleted' | 'manual'
+  readonly attempt?: string
+  readonly statementHash?: string
+  readonly proposedHash?: string
+  readonly acceptedHash?: string
+  readonly withdrawnBy?: string
+  readonly status: NonNullable<MemoryEntry['validity']>
   readonly revision: Nullable<string>
   readonly source?: string
   readonly replaces?: string

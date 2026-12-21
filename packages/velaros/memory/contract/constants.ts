@@ -25,6 +25,8 @@ export const MemoryLimits = Object.freeze({
 
 /** 自动项目约定超过半年未重新确认则停止自动召回，仍允许用户查阅。 */
 export const ConventionLimits = Object.freeze({
+  /** 预留超过后台作业总时限仍未结算时，允许新尝试接管。 */
+  reservationMs: 30_000,
   /** 半年后停止自动召回。 */
   lifetimeMs: 15_552_000_000,
 })

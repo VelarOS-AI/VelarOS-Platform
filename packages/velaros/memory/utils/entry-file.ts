@@ -8,7 +8,12 @@ import { createHash } from 'node:crypto'
 import { isArray, isNull, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
-import type { MemoryEntry, MemorySaveInput } from '../types/memory.js'
+import type {
+  ConventionReservation,
+  ConventionState,
+  MemoryEntry,
+  MemorySaveInput,
+} from '../types/memory.js'
 
 import { isMemoryId, saveInput } from './input.js'
 
@@ -121,4 +126,17 @@ export function assertMemoryExpected(
       'CONFLICT',
       '记忆已经被别处更新；重新 list 读取最新 revision，再决定如何保存或删除'
     )
+}
+
+/** 在条目锁内核对同一来源、正文版本与尝试，防止迟到的旧尝试结算新预留。 */
+export function ownsReservation(
+  state: Nullable<ConventionState>,
+  reservation: ConventionReservation
+): state is ConventionState {
+  return (
+    state?.status === 'pending' &&
+    state.source === reservation.source &&
+    state.attempt === reservation.attempt &&
+    state.revision === reservation.revision
+  )
 }

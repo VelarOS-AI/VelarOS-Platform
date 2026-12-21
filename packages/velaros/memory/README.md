@@ -57,4 +57,4 @@ export const runtime = await createRuntime({ storage, runner, binding, prepareSe
 
 并发修改时，`list`/`save` 的 `revision` 可作为 `save`/`remove` 的 `expectedRevision`；`null` 表示要求目标不存在，过期或同条目写锁冲突报 `CONFLICT`。省略版本时按最后提交者覆盖正文，未提供的标签沿用锁内最新标签。写锁按磁盘条目协调遵守该协议的进程；外部直接编辑器不参与锁。取消在提交前生效，原子提交开始后保留实际结果。
 
-本地项目的 `auto-*` 条目可附带 `validity`。独立的 .suggestion 文件记录来源散列、版本和有效期。普通手工条目保持原有格式。项目约定的预留、提交和撤回由运行时控制，模型没有这些管理入口。详见[记忆版本合同](../../../docs/architecture/core-and-storage.md#memory)。
+本地项目的 `auto-*` 条目可附带 `validity`。独立的 .suggestion 文件记录来源与约定散列、版本、尝试号及有效期，跳过、失败、取消和撤回均有明确终态。普通手工条目保持原有格式。项目约定的预留、提交和撤回由运行时控制，模型没有这些管理入口。详见[记忆版本合同](../../../docs/architecture/core-and-storage.md#memory)。

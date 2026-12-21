@@ -74,7 +74,14 @@ export function projectWithdrawal(input: string) {
   const old = projectStatement('本项目统一用 ' + match[1])
   if (!old) return
   const start = input.indexOf(text)
-  return { id: old.id, text, start, end: start + text.length, withdraw: old.value }
+  return {
+    id: old.id,
+    text,
+    start,
+    end: start + text.length,
+    value: old.value,
+    withdraw: true as const,
+  }
 }
 
 /** 单次只读判断。模型不能列举记忆、拼写待保存内容或调用工具。 */
@@ -86,7 +93,7 @@ export async function proposeMemory(
   authorized: () => boolean,
   requestId: string,
   meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> }
-) {
+): Promise<'propose' | 'skipped' | 'failed'> {
   const compiled = await waitWithSignal(
     createProviderRequestCompiler().compileModelTurn(
       {
@@ -108,7 +115,7 @@ export async function proposeMemory(
     ),
     signal
   )
-  if (!compiled.okToSend || compiled.estimate.tokens > 2048) return false
+  if (!compiled.okToSend || compiled.estimate.tokens > 2048) return 'skipped'
   let answer = ''
   let done = false
   for await (const delta of modelRequestDispatcher.stream(
@@ -125,13 +132,14 @@ export async function proposeMemory(
     signal.throwIfAborted()
     if (delta.type === 'usage' || delta.type === 'reasoning' || delta.type === 'continuation')
       continue
-    if (done) return false
+    if (done) return 'failed'
     if (delta.type === 'finish' && delta.reason === 'stop') done = true
     else if (delta.type === 'text') answer += delta.text
-    else return false
-    if (answer.length > 32) return false
+    else return 'failed'
+    if (answer.length > 32) return 'failed'
   }
-  return done && answer.trim() === 'propose'
+  if (done && answer.trim() === 'propose') return 'propose'
+  return done && answer.trim() === 'skip' ? 'skipped' : 'failed'
 }
 
 /** 只按用户明示的主题寻址，最多两条。遇到反向指令或显式存删，交给工作模型自行核对。 */

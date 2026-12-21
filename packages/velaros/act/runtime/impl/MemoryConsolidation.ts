@@ -156,78 +156,98 @@ class MemoryConsolidation implements MemoryConsolidationApi {
           if (signal.aborted || !authorized()) return
           const { id, source, text } = evidence
           if (evidence.withdraw) {
-            if (shadow) return
-            const current = await memory.readConvention(id, signal)
-            if (
-              current &&
-              projectStatement(current.content)?.value === evidence.withdraw &&
-              authorized()
-            )
-              await memory.withdrawSuggestion(project, id, source, current.revision, signal)
+            if (!shadow && authorized())
+              await memory.withdrawSuggestion(project, id, source, evidence.value, signal)
             return
           }
-          if (!shadow && !(await memory.reserveSuggestion(project, id, source, signal, text)))
-            return
-          const driver =
-            typeof model === 'function' ? await waitWithSignal(model(signal), signal) : model
-          signal.throwIfAborted()
-          const requestId = crypto.randomUUID()
-          const meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> } =
-            { dispatched: false }
-          const start = performance.now()
+          const reservation = shadow
+            ? null
+            : await memory.reserveSuggestion(project, evidence, signal)
+          if (!shadow && !reservation) return
+          let outcome: 'skipped' | 'failed' | 'cancelled' = 'failed'
           let adopted = false
           try {
-            if (
-              !authorized() ||
-              !(await waitWithSignal(
+            signal.throwIfAborted()
+            if (!authorized()) {
+              outcome = 'cancelled'
+              return
+            }
+            const driver =
+              typeof model === 'function' ? await waitWithSignal(model(signal), signal) : model
+            signal.throwIfAborted()
+            const requestId = crypto.randomUUID()
+            const meter: {
+              dispatched: boolean
+              usage?: Extract<ModelTurnDelta, { type: 'usage' }>
+            } = { dispatched: false }
+            const start = performance.now()
+            try {
+              const decision = await waitWithSignal(
                 proposeMemory(driver, text, language, signal, authorized, requestId, meter),
                 signal
-              ))
-            )
-              return
-            signal.throwIfAborted()
-            if (!authorized()) return
-            if (shadow) {
-              Log.tag('MemoryConsolidation').debug('项目记忆候选', { source, id })
-              return
-            }
-            const saved = await memory.acceptSuggestion(
-              {
-                id,
-                type: 'work',
-                title: text,
-                description: text,
-                content: text,
-                tags: ['project'],
-              },
-              source,
-              signal
-            )
-            adopted = true
-            Log.tag('MemoryConsolidation').debug('已保存项目约定', {
-              source,
-              id,
-              revision: saved.revision,
-              taskId: evidence.taskId,
-              ref: evidence.ref,
-              start: evidence.start,
-              end: evidence.end,
-              objectId: evidence.objectId,
-            })
-          } finally {
-            if (meter.dispatched) {
-              const receipt: TaskModelReceipt = {
-                role: 'memory',
-                requestId,
-                model: driver.id,
-                adopted,
-                usage: modelAccounting(meter, false).usage,
-                durationMs: performance.now() - start,
+              )
+              signal.throwIfAborted()
+              if (!authorized()) {
+                outcome = 'cancelled'
+                return
               }
-              if (directory)
-                await saveMemoryReceipt(directory, evidence.ref.sessionId, evidence.taskId, receipt)
-              onReceipt?.(receipt)
+              if (decision !== 'propose') {
+                outcome = decision
+                return
+              }
+              if (!reservation) {
+                Log.tag('MemoryConsolidation').debug('项目记忆候选', { source, id })
+                return
+              }
+              const saved = await memory.acceptSuggestion(
+                {
+                  id,
+                  type: 'work',
+                  title: text,
+                  description: text,
+                  content: text,
+                  tags: ['project'],
+                },
+                reservation,
+                signal
+              )
+              adopted = true
+              Log.tag('MemoryConsolidation').debug('已保存项目约定', {
+                source,
+                id,
+                revision: saved.revision,
+                taskId: evidence.taskId,
+                ref: evidence.ref,
+                start: evidence.start,
+                end: evidence.end,
+                objectId: evidence.objectId,
+              })
+            } finally {
+              if (meter.dispatched) {
+                const receipt: TaskModelReceipt = {
+                  role: 'memory',
+                  requestId,
+                  model: driver.id,
+                  adopted,
+                  usage: modelAccounting(meter, false).usage,
+                  durationMs: performance.now() - start,
+                }
+                if (directory)
+                  await saveMemoryReceipt(
+                    directory,
+                    evidence.ref.sessionId,
+                    evidence.taskId,
+                    receipt
+                  )
+                onReceipt?.(receipt)
+              }
             }
+          } finally {
+            if (!adopted && reservation)
+              await memory.settleSuggestion(
+                reservation,
+                controller.signal.aborted || !authorized() ? 'cancelled' : outcome
+              )
           }
         })
         .catch((error: unknown) => {

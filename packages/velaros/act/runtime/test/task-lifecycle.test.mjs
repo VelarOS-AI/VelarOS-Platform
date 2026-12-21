@@ -767,8 +767,12 @@ test('project assistant verifies a completed task before close and publishes onc
   assert.equal(
     await createMemoryStore({ root })
       .scope('project:one')
-      .reserveSuggestion('one', saved.id, 'e'.repeat(64), AbortSignal.timeout(1000), text),
-    false
+      .reserveSuggestion(
+        'one',
+        { id: saved.id, source: 'e'.repeat(64), text, value: 'bun' },
+        AbortSignal.timeout(1000)
+      ),
+    null
   )
   assert.deepEqual(await memory.list(), [])
 })
@@ -794,6 +798,7 @@ test('automatic memory excludes revoked, conflicting, deleted, shadow, duplicate
   }
   for (const mode of [
     'denied',
+    'resolution',
     'unknown',
     'deleted',
     'duplicate',
@@ -828,8 +833,11 @@ test('automatic memory excludes revoked, conflicting, deleted, shadow, duplicate
             type: 'work',
             content: 'explicit',
           })
-        yield { type: 'text', text: mode === 'invalid' ? 'propose more' : 'propose' }
-        if (!['unknown', 'duplicate'].includes(mode)) yield { type: 'finish', reason: 'stop' }
+        yield {
+          type: 'text',
+          text: mode === 'invalid' ? 'propose more' : mode === 'duplicate' ? 'skip' : 'propose',
+        }
+        if (mode !== 'unknown') yield { type: 'finish', reason: 'stop' }
       },
     }
     const options = {
@@ -841,6 +849,10 @@ test('automatic memory excludes revoked, conflicting, deleted, shadow, duplicate
       model,
       shadow: mode === 'shadow',
     }
+    if (mode === 'resolution')
+      options.model = async () => {
+        throw Error('fixture unavailable')
+      }
     if (mode === 'explicit')
       options.session = {
         ...session,
@@ -860,7 +872,26 @@ test('automatic memory excludes revoked, conflicting, deleted, shadow, duplicate
       publish?.()
       await queue.drain()
     }
-    assert.equal(calls, ['denied', 'corrected', 'explicit', 'user'].includes(mode) ? 0 : 1, mode)
+    assert.equal(
+      calls,
+      ['denied', 'resolution', 'corrected', 'explicit', 'user'].includes(mode) ? 0 : 1,
+      mode
+    )
+    const terminal = {
+      resolution: 'failed',
+      unknown: 'failed',
+      deleted: 'deleted',
+      duplicate: 'skipped',
+      edit: 'manual',
+      revoke: 'cancelled',
+      invalid: 'failed',
+      stale: 'cancelled',
+    }
+    assert.equal(
+      (await memory.conventionState('auto-packages', AbortSignal.timeout(1000)))?.status,
+      terminal[mode],
+      mode
+    )
     assert.deepEqual(
       (await memory.list()).map((e) => e.content),
       mode === 'edit' ? ['explicit'] : [],
@@ -1007,8 +1038,17 @@ test('explicit project corrections replace only automatic revisions, suspend sta
   const input = (content) => ({ id, content, type: 'work', description: content, title: content })
   const bun = '本项目统一用 Bun'
   const pnpm = '这个项目改用 pnpm'
-  const reserve = (n, s) => memory.reserveSuggestion('a', id, source(n), signal, s)
-  const accept = (n, s) => memory.acceptSuggestion(input(s), source(n), signal)
+  const reservations = new Map()
+  const reserve = async (n, s) => {
+    const reservation = await memory.reserveSuggestion(
+      'a',
+      { ...projectStatement(s), source: source(n) },
+      signal
+    )
+    reservations.set(n, reservation)
+    return !!reservation
+  }
+  const accept = (n, s) => memory.acceptSuggestion(input(s), reservations.get(n), signal)
   assert.equal(projectStatement(pnpm).id, id)
   assert.equal(await reserve(1, bun), true)
   const original = await accept(1, bun)
@@ -1041,6 +1081,66 @@ test('explicit project corrections replace only automatic revisions, suspend sta
   await memory.remove({ id })
   assert.equal(await reserve(7, bun), false)
   assert.equal((await scope().conventionState(id, signal)).status, 'deleted')
+})
+
+test('automatic memory settles skips, retries only failed attempts and rejects stale completions after reopening', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-attempt-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const open = () => createMemoryStore({ root }).scope('project:p')
+  const scope = open()
+  const id = 'auto-packages'
+  const signal = AbortSignal.timeout(5000)
+  const reserve = (source, value) =>
+    open().reserveSuggestion(
+      'p',
+      { id, source: source.repeat(64), value, text: '本项目统一用 ' + value },
+      signal
+    )
+  const accept = (reservation, value) =>
+    scope.acceptSuggestion(
+      {
+        id,
+        content: '本项目统一用 ' + value,
+        type: 'work',
+        title: value,
+        description: value,
+      },
+      reservation,
+      signal
+    )
+  const state = () => open().conventionState(id, signal)
+  await accept(await reserve('1', 'bun'), 'bun')
+  const declined = await reserve('2', 'pnpm')
+  assert(await scope.settleSuggestion(declined, 'skipped'))
+  assert.equal((await state()).status, 'skipped')
+  assert.equal(await reserve('2', 'pnpm'), null)
+  assert.equal(await open().readConvention(id, signal), null)
+  assert.equal(await scope.withdrawSuggestion('p', id, '3'.repeat(64), 'npm', signal), false)
+  assert(await scope.withdrawSuggestion('p', id, '4'.repeat(64), 'bun', signal))
+  assert.equal((await state()).status, 'withdrawn')
+  const first = await reserve('5', 'pnpm')
+  assert(await scope.settleSuggestion(first, 'failed'))
+  const retry = await reserve('5', 'pnpm')
+  assert.notEqual(retry.attempt, first.attempt)
+  assert.equal(await scope.settleSuggestion(first, 'cancelled'), false)
+  await assert.rejects(accept(first, 'pnpm'), { code: 'CONFLICT' })
+  await assert.rejects(accept(retry, 'yarn'), { code: 'CONFLICT' })
+  await accept(retry, 'pnpm')
+  assert.equal((await state()).status, 'active')
+  const interrupted = await reserve('6', 'npm')
+  const expiry = (await state()).expiresAt
+  const clock = t.mock.method(Date, 'now', () => expiry + 1)
+  try {
+    assert.equal((await state()).status, 'failed')
+    assert.equal(await open().readConvention(id, signal), null)
+    const replacement = await reserve('6', 'npm')
+    await assert.rejects(accept(interrupted, 'npm'), { code: 'CONFLICT' })
+    assert(await scope.withdrawSuggestion('p', id, '7'.repeat(64), 'npm', signal))
+    await assert.rejects(accept(replacement, 'npm'), { code: 'CONFLICT' })
+    assert.equal((await state()).status, 'withdrawn')
+  } finally {
+    clock.mock.restore()
+  }
 })
 
 test('work tree retains receipts beyond the result lease and the ledger scopes calls to the logical task', async (t) => {
@@ -1113,10 +1213,14 @@ test('an exact withdrawal deactivates only the named automatic value without a m
   const id = 'auto-packages',
     source = 'a'.repeat(64),
     content = '本项目统一用 Bun'
-  await memory.reserveSuggestion('demo', id, source, signal, content)
+  const reservation = await memory.reserveSuggestion(
+    'demo',
+    { id, source, text: content, value: 'bun' },
+    signal
+  )
   const saved = await memory.acceptSuggestion(
     { id, content, title: content, type: 'work', description: content },
-    source,
+    reservation,
     signal
   )
   const ref = { sessionId: 's', id: 'user' }
