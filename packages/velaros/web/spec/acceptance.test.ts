@@ -1224,7 +1224,7 @@ describe('代码面 web 命名空间', () => {
       `import { read, search } from 'velaros:web'
 
 const { engine, results } = await search({ query: '事件循环', limit: 2 })
-const page = await read({ url: results[0].url })
+const page = await read({ url: results[0].url, chars: 16000 })
 let failed
 try {
   await read({ url: 'https://nowhere.example/' })

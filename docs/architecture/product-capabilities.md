@@ -30,6 +30,8 @@ Images 把图片内容和编辑请求通过显式宿主端口交付，文件定�
 
 ## Office
 
+基础 Office 合同和模板只提供八项独立操作。可选转换器由单独的 `velaros:markitdown` 提供，宿主在装配时按可用性注册，实际转换前重新定位。没有安装时仍可用 readPdf 和 preview。验收见 Office INV-15 和 Desktop 工作区目录测试。
+
 创建 Excel 时，单表和多表输入的非空 columns 都会写入首行表头，rows 只传数据。省略 columns 时按 rows 原样写入。两种入口的模型说明由同一份操作类型生成，验收检查定向查询返回的参数指南。
 
 Office 在空间根内读写、预览和转换文档。转换器通过宿主的原生参数接口调用，读写结果按已知事实记录效果。预览明确实际范围和截断，HTML 由受限规则净化。近期限制了 Markdown 预览开销，并补齐 PDF 提取取消。[Office 不变量](../../packages/velaros/office/spec/invariants.md)
@@ -49,6 +51,8 @@ Browser 通过宿主的已有站点资源操作页面。动作按会话串行，
 DOM 行为、完整页面截图和 CDP 隔离依赖真实 Electron。实现测试与真机验收分别记录，新增页面操作优先验证资源归属、截图坐标和取消。
 
 ## Web
+
+工具摘要直接展示 search 与 read 的参数名，read 返回正文的位置是 text。仅 read 允许用 chars 表示 maxChars，二者同时出现时拒绝。生成声明、参数检查和分页使用同一长度上限。见 Web INV-8、INV-12。
 
 Web 负责 HTTP 取证与搜索，按实际响应预算读取并保留来源。最近补了搜索服务响应上限和取消后的发布边界，避免不受控读取进入模型投影。[Web 不变量](../../packages/velaros/web/spec/invariants.md)
 

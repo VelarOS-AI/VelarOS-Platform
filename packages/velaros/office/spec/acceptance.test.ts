@@ -17,6 +17,7 @@ import {
   officeOperations,
   OfficePdfLimits,
   VelarOfficeModule,
+  VelarMarkitdownModule,
 } from '../index.js'
 import { sanitizePreviewHtml } from '../utils/preview/sanitize.js'
 import { OfficeTuning } from '../utils/tuning.js'
@@ -480,11 +481,13 @@ describe('办公文档不变量验收', () => {
         'latexToPdf',
         'preview',
         'readPdf',
-        'toMarkdown',
         'wordToPdf',
       ].sort()
     )
     expect(VelarOfficeModule.declarations).toBe(OfficeDeclarations)
+    expect(JSON.stringify(VelarOfficeModule)).not.toMatch(/toMarkdown|markitdown/i)
+    expect(VelarMarkitdownModule.specifier).toBe('velaros:markitdown')
+    expect(VelarMarkitdownModule.methods).toEqual(['toMarkdown'])
     for (const hidden of [
       'OfficeOperationContext',
       'OfficeSpacePort',
@@ -535,10 +538,13 @@ export const bytes = written.bytes
       `字号（${OfficePdfLimits.minFontSize} 到 ${OfficePdfLimits.maxFontSize}`,
       `缺省 ${OfficeTuning.preview.items}`,
       '给得比上限大时按上限返回',
-      `缺省 ${OfficeTuning.markdown.returnChars}，${OfficeMarkdownLimits.minReturnChars} 到 ${OfficeMarkdownLimits.maxReturnChars}`,
-      OfficeMarkItDownInputExtensions.slice(0, -1).join('、'),
     ]
     for (const text of expected) expect(OfficeDeclarations).toContain(text)
+    for (const text of [
+      `缺省 ${OfficeTuning.markdown.returnChars}，${OfficeMarkdownLimits.minReturnChars} 到 ${OfficeMarkdownLimits.maxReturnChars}`,
+      OfficeMarkItDownInputExtensions.slice(0, -1).join('、'),
+    ])
+      expect(VelarMarkitdownModule.declarations).toContain(text)
   })
 
   test('INV-17 代码模版照真实声明过类型检查，不嵌进声明', () => {

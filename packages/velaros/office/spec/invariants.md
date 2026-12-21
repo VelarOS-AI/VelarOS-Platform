@@ -33,7 +33,7 @@ INV-12（工具 schema 由源码生成）随工具面一起作废，模型面的
 | INV-11 | 文件分工与对外边界不塌：九个操作在一个操作文件里、空间端口的每个方法都有操作在调；合同、类型、常量分开且接口成员有中文说明；实现一类一文件、类实现接口、按登记分层引用；utils 只放带中文说明的函数与常量；对外入口只转发；环境变量全部登记；随包资产写进包清单；渲染进程可加载的入口不碰 Node 内置模块 | 门禁 | `check:module-ownership` |
 | INV-13 | 缺外部转换器或 MarkItDown 时抛带专属码的错误（`OFFICE_CONVERTER_MISSING`、`OFFICE_MARKITDOWN_UNAVAILABLE`），message 说清缺哪个、为什么要它，并请模型如实告诉用户、不要自己去装；外部命令失败抛 `OFFICE_CONVERSION_FAILED`，message 带命令输出的结尾，LaTeX 的 .tex 源码留在原处可改 | 测试 | `spec/acceptance.test.ts` |
 | INV-14 | 入参在做事之前核对：形状、取值与上限不对当场 `VALIDATION`，message 点名字段；正文与结构化内容（content 与 blocks、slides、sheets）只给一样；不合法时空间端口一次都不调、一个文件都不写 | 测试 | `spec/acceptance.test.ts` |
-| INV-15 | 模型面是 `velaros:office`：声明从源码生成、只放出九个操作，随包发布的声明（`VelarOfficeModule`）与生成物是同一份；空间端口与调用上下文不进模型面；能由别的操作拼出来的不单做（PDF 转 Word 就是 readPdf 加 createWord）；模型写的程序照这份声明调到真实操作 | 测试 | `spec/acceptance.test.ts` |
+| INV-15 | `velaros:office` 只声明八个基础操作，声明和模板不出现可选转换器。`toMarkdown` 仅由独立的 `velaros:markitdown` 暴露，随包发布的声明（`VelarOfficeModule`）与生成物是同一份；空间端口与调用上下文不进模型面；能由别的操作拼出来的不单做（PDF 转 Word 就是 readPdf 加 createWord）；模型写的程序照这份声明调到真实操作 | 测试 | `spec/acceptance.test.ts` |
 | INV-16 | 声明里写给模型的数字就是常量表里的：路径、标题、作者、正文、内容块、页、条目这些上限（`OfficeInputLimits`、`OfficePdfLimits`、`OfficeMarkdownLimits`、`OfficePreviewLimits`）与 MarkItDown 认的扩展名；改常量不改说明（或反过来）过不了验收 | 测试 | `spec/acceptance.test.ts` |
 | INV-17 | 代码模版（`template.js`）是日常用法的示例程序（只是示例，模型按需要改写、不要求照着写），import 只写一次；它整份照生成的真实声明过类型检查，不嵌进声明，随模型面发布、按需读（`velaros:system` 的 modules.describe）；每个函数照写法跑通由 `test/template.test.ts` 核对 | 测试 | `spec/acceptance.test.ts` |
 | INV-18 | 写之前就停下的失败（入参不对、路径越界、目标已在、输入不在、缺转换器或 MarkItDown、Word 追加目标不完整）都标成没有写入（`executionOutcome: 'not-applied'`），运行时据此记成没有效果；转换后的失败保留已知事实：LaTeX 的 .tex 已写时标 applied 并列出源码路径，原转换错误码与原因保留；无法确认的外部副作用不冒称没有效果 | 测试 | `spec/acceptance.test.ts` |

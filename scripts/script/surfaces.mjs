@@ -74,11 +74,7 @@ export const CodeSurfaces = [
     namespace: 'office',
     directory: 'velaros',
     unit: 'office',
-    interfaces: [
-      'OfficeOperationsApi',
-      'OfficeOperationsDocumentsApi',
-      'OfficeOperationsMarkdownApi',
-    ],
+    interfaces: ['OfficeOperationsApi', 'OfficeOperationsDocumentsApi'],
     templates: 'template.js',
   },
   {

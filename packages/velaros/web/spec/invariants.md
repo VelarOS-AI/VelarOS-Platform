@@ -15,7 +15,7 @@
 | INV-5 | 两个搜索引擎都搜不了抛 `WEB_SEARCH_FAILED`，message 写着搜的是什么、两边各自为什么没成；搜索引擎明说没有结果（Bing 的 `.b_no`）不算失败，交回空的 results | 测试 | `spec/acceptance.test.ts` |
 | INV-6 | read 在页面加载完之后先等渲染：readyState 是 complete、正文长度 `WebTuning.read.stableMs` 不变、宿主报的主框架也没在加载（`WebPage.loading`，加载完之后页面自己又跳走的那种）才读，最多等 `WebTuning.read.settleMs`；等的时候看不到页面（正在跳走、脚本出错）只当还没稳。到点还在加载的不等渲染，已经出来的正文照读 | 测试 | `spec/acceptance.test.ts` |
 | INV-7 | read 交回的网页正文收拾过：换行统一成 `\n`，行内连续空白并成一个空格、行首尾不留空白，段落之间正好空一行；url 是跳转之后的最终地址，title 是网页标题。纯文本文件不这样收拾，见 INV-20 | 测试 | `spec/acceptance.test.ts` |
-| INV-8 | read 按字符切段：text 是整页正文从 offset 起最多 maxChars 个字符（缺省 `WebLimits.defaultReadChars`、最多 `WebLimits.maxReadChars`），切口不劈开代理对、每段至少前进一个字；totalChars 是整页正文的字符数，nextOffset 读到头是 null，offset 超出全文交回空 text | 测试 | `spec/acceptance.test.ts` |
+| INV-8 | read 的 chars 与 maxChars 互斥并共用取值限制，其余未知字段拒绝。read 按字符切段：text 是整页正文从 offset 起最多 maxChars 个字符（缺省 `WebLimits.defaultReadChars`、最多 `WebLimits.maxReadChars`），切口不劈开代理对、每段至少前进一个字；totalChars 是整页正文的字符数，nextOffset 读到头是 null，offset 超出全文交回空 text | 测试 | `spec/acceptance.test.ts` |
 | INV-9 | 网页打不开抛 `WEB_PAGE_UNREACHABLE`（宿主报加载出错；到点还什么都没加载出来）；打开的是 PDF、读正文的脚本没跑成（出错或超时）抛 `WEB_PAGE_UNREADABLE`；message 都带网址与原因 | 测试 | `spec/acceptance.test.ts` |
 | INV-10 | 页面一定关：开出来的每一页都关掉，搜成、搜不通、打不开、脚本出错、超时、取消都一样；撒手之后宿主才开出来的页面也关掉。开页面、装地址、跑脚本都有时限，到点就撒手，不陪宿主一直等；到点连一个文档都没落下的页面不再往里跑脚本（宿主对它跑脚本会一直卡着） | 测试 | `spec/acceptance.test.ts` |
 | INV-11 | 取消：调用之前就取消的一页都不开；中途取消不等页面，立刻以取消原因失败，搜索不再试下一个搜索引擎，开着的页面照关 | 测试 | `spec/acceptance.test.ts` |

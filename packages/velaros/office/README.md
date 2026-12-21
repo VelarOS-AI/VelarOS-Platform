@@ -1,6 +1,6 @@
 # @velaros-ai/velaros/office
 
-办公文档能力：代码面 `velaros:office` 的九个操作，生成 Word、PowerPoint、Excel，读 PDF 的文字、编辑 PDF，Word 与 LaTeX 转 PDF，预览 Office 文档，把文档转成 Markdown。宿主挂在要写文档的空间上；独立发布的 Document Renderer 只用 `./office/renderer` 的解析与渲染原语。
+办公文档能力：代码面 `velaros:office` 的八个操作，生成 Word、PowerPoint、Excel，读 PDF 的文字、编辑 PDF，Word 与 LaTeX 转 PDF，预览 Office 文档。只有可定位 MarkItDown 时，宿主才挂载独立的 `velaros:markitdown` 执行 `toMarkdown`。宿主挂在要写文档的空间上；独立发布的 Document Renderer 只用 `./office/renderer` 的解析与渲染原语。
 
 ## 用法
 
@@ -47,7 +47,7 @@ export const officeModule = createCapabilityModule({
   surface: VelarOfficeModule,
   implementation: officeOperations,
   instanceId: 'workspace-office',
-  // 不给 outputPath 的 preview 与 toMarkdown 只是读，经 recordEffect 记成没有效果
+  // 不给 outputPath 的 preview 只是读，经 recordEffect 记成没有效果
   context: (call) => ({ abortSignal: call.signal, office, recordEffect: call.recordEffect }),
 })
 ```

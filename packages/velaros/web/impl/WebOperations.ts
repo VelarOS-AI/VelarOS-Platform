@@ -95,11 +95,11 @@ export interface WebOperationsClock {
  * WEB_PAGE_UNREACHABLE 网页打不开（连不上、加载出错，或者超时了什么都没出来）；WEB_PAGE_UNREADABLE 打开了却读不成文字（比如是 PDF）。入参不对是 VALIDATION。
  */
 export interface WebOperationsApi {
-  /** @AgentView 用搜索引擎搜一次，交回前几条结果的标题、真实地址与摘要（默认 8 条、最多 20 条）。
+  /** @AgentView search({query, limit?}) 用搜索引擎搜一次，交回前几条结果的标题、真实地址与摘要（默认 8 条、最多 20 条）。
    * @OperationEffect none
    */
   search(input: WebSearchInput, ctx: WebOperationContext): Promise<WebSearchResults>
-  /** @AgentView 打开一个网页、等它渲染完，读出正文（去掉脚本、导航、页眉页脚、侧栏与表单；源码、Markdown、JSON 这类纯文本文件原样读出），按字符分段交回：默认一次 8000 个字符、最多 20000 个字符。
+  /** @AgentView read({url, offset?, maxChars?}) 打开网页并等待渲染，从返回值的 text 读取正文（去掉脚本、导航、页眉页脚、侧栏与表单；源码、Markdown、JSON 这类纯文本文件原样读出），按字符分段交回：默认一次 8000 个字符、最多 20000 个字符。
    * 每次 read 都重新打开网页，长网页一次多读一些。
    * @OperationEffect none
    */

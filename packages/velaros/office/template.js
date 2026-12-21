@@ -1,6 +1,6 @@
 // velaros:office 的代码模版：日常最常用的几种写法，一段一个函数。只是示例——按你的需要改写、只取其中几行都行，不必照着写。
 // 路径相对当前空间的工作区根；目标文件已经在时要传 overwrite: true 才覆盖。
-import { createPresentation, createSpreadsheet, createWord, editPdf, latexToPdf, preview, readPdf, toMarkdown, wordToPdf } from 'velaros:office'
+import { createPresentation, createSpreadsheet, createWord, editPdf, latexToPdf, preview, readPdf, wordToPdf } from 'velaros:office'
 
 // 写报告后用真实文件做结构解析：生成回执与结构检查分别交付；解析成功只证明能读到这些结构，布局仍需查看预览。
 async function report(outputPath = 'reports/weekly.docx') {
@@ -120,17 +120,4 @@ async function check(inputPath = 'slides/review.pptx', maxItems = 10) {
   const result = await preview({ inputPath, maxItems })
   return { path: result.path, kind: result.kind, title: result.title, summary: result.summary,
     outline: result.outline, slides: result.slides, sheets: result.sheets, maxItems, contentTruncated: result.contentTruncated }
-}
-
-// 把文档转成 Markdown 来读；没装 MarkItDown 时 PDF 改用 readPdf。
-async function asMarkdown(inputPath = 'docs/manual.pdf') {
-  try {
-    const converted = await toMarkdown({ inputPath, maxChars: 20000 })
-    return { path: inputPath, truncated: converted.truncated || converted.markdown.length > 2000, head: converted.markdown.slice(0, 2000) }
-  } catch (error) {
-    if (error.code !== 'OFFICE_MARKITDOWN_UNAVAILABLE') throw error
-    const pdf = await readPdf({ inputPath, maxPages: 5 })
-    const text = pdf.pages.map((page) => page.text).join('\n')
-    return { path: inputPath, pageCount: pdf.pageCount, selectedPages: pdf.pages.map((page) => page.page), truncated: pdf.hasMore || text.length > 2000, head: text.slice(0, 2000) }
-  }
 }

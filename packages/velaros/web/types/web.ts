@@ -50,6 +50,8 @@ export interface WebReadInput {
   url: string
   offset?: number
   maxChars?: number
+  /** maxChars 的简写，二者只能提供一个。 */
+  chars?: number
 }
 
 /**

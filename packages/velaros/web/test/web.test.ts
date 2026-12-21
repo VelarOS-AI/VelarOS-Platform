@@ -337,6 +337,14 @@ describe('入参的规范写法', () => {
     })
   })
 
+  test('read 只将明确的 chars 简写归一为 maxChars，冲突或未知字段继续拒绝', () => {
+    const url = 'https://example.com/'
+    expect(readRequest({ url, chars: 16000 })).toEqual({ url, offset: 0, maxChars: 16000 })
+    expect(() => readRequest({ url, chars: 10, maxChars: 20 })).toThrow(/只能提供一个/)
+    expect(() => readRequest({ url, chars: 20001 })).toThrow(/chars/)
+    expect(() => readRequest({ url, length: 8 })).toThrow(/length/)
+  })
+
   test('报错点名字段', () => {
     const messageOf = (run: () => unknown): string => {
       try {

@@ -14,7 +14,7 @@ import { httpUrl } from './urls.js'
 /** 一个操作收哪些字段：多给的字段当场拒，免得模型以为它起了作用。 */
 const AcceptedFields = Object.freeze({
   search: Object.freeze(['query', 'limit']),
-  read: Object.freeze(['url', 'offset', 'maxChars']),
+  read: Object.freeze(['url', 'offset', 'maxChars', 'chars']),
 })
 
 /** 入参要是对象、只带这个操作认的字段；否则当场拒。 */
@@ -79,6 +79,9 @@ export function searchRequest(input: unknown): WebSearchRequest {
  */
 export function readRequest(input: unknown): WebReadRequest {
   const fields = fieldsOf(input, 'read')
+  const short = Object.hasOwn(fields, 'chars')
+  if (short && Object.hasOwn(fields, 'maxChars'))
+    throw new AppError('VALIDATION', 'read 的 chars 和 maxChars 只能提供一个，请用 maxChars')
   if (!isNonBlankString(fields.url))
     throw new AppError('VALIDATION', "url 要是网址，比如 read({ url: 'https://example.com/page' })")
   const written = fields.url.trim()
@@ -100,8 +103,8 @@ export function readRequest(input: unknown): WebReadRequest {
     url: url.href,
     offset: offsetField(fields.offset),
     maxChars: countField(
-      fields.maxChars,
-      'maxChars',
+      short ? fields.chars : fields.maxChars,
+      short ? 'chars' : 'maxChars',
       WebLimits.defaultReadChars,
       WebLimits.maxReadChars
     ),

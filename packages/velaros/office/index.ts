@@ -1,5 +1,5 @@
 /**
- * 办公文档根入口（`@velaros-ai/velaros/office`），给 Node 宿主：代码面 `velaros:office` 的九个操作，
+ * 办公文档根入口（`@velaros-ai/velaros/office`），给 Node 宿主：代码面 `velaros:office` 的八个操作及独立的 `velaros:markitdown`，
  * 产品面与注入面的接口，以及它们签名里用到的数据。类、工具函数与单元内部数据一律不出单元；
  * 可移植数据在 `./office/contracts`，本机资源定位在 `./office/locator`，独立 Document Renderer 使用 `./office/renderer`。
  */
