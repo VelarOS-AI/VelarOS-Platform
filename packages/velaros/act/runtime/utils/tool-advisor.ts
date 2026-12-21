@@ -1,5 +1,5 @@
 import type { ContextViewApi } from '@velaros-ai/context'
-import { waitWithSignal, Log } from '@velaros-ai/core'
+import { waitWithSignal, Log, isArray, isString } from '@velaros-ai/core'
 import type { ModelTurnDelta } from '@velaros-ai/kernel'
 import {
   createProviderRequestCompiler,
@@ -123,6 +123,43 @@ export function routingCatalog(inventory: RuntimeInventory, text: string) {
     .map(({ module, operation, label, stage }) => ({ module, operation, label, stage }))
 }
 
+/** 首轮只按请求大小与敏感信息边界控制分类成本，不按业务用词推断可拆分性。 */
+export function reviewCandidate(text: string) {
+  return (
+    text.length >= ActRuntimeTuning.divisionMinChars &&
+    text.length <= ActRuntimeTuning.divisionMaxChars &&
+    !/https?:|密码|密钥|令牌|凭据|口令|验证码|私钥|secret|password|passwd|token|bearer|api[-_ ]?key|[a-z0-9_-]{24}/iu.test(
+      text
+    )
+  )
+}
+
+/** 只校验输出协议和两个不重叠的原文范围，不判断其语义。 */
+export function parseDivision(answer: string, text: string): string[] | undefined {
+  if (answer.trim() === '0') return []
+  let value: unknown
+  try {
+    value = JSON.parse(answer)
+  } catch {
+    return
+  }
+  if (
+    !isArray(value) ||
+    value.length !== 2 ||
+    !value.every(isString) ||
+    value.some(
+      (s) =>
+        !s || s.length > ActRuntimeTuning.divisionScopeChars || s.trim() !== s || /[\r\n]/u.test(s)
+    )
+  )
+    return
+  const [a, b] = value
+  const first = text.indexOf(a),
+    second = text.indexOf(b)
+  if (first < 0 || second < 0 || (first + a.length > second && second + b.length > first)) return
+  return value
+}
+
 /** 只采纳有效序号。空选可缓存，协议错误与部分返回不可缓存。 */
 export function parseRouting(answer: string, count: number) {
   const value = answer.trim()
@@ -154,7 +191,7 @@ export async function adviseTools(input: {
   timeoutMs: number
   reserveForMain: number
 }): Promise<ToolAdvice | undefined> {
-  const { run, catalog, language, taskId, view } = input
+  const { run, catalog, language, taskId } = input
   const cache = input.cache.entries
   const instructions = prompt(language, 'maintenance.routing.worker')
   const text = JSON.stringify({
@@ -209,6 +246,76 @@ export async function adviseTools(input: {
   }
   const timeout = input.timeoutMs
   if (!Number.isSafeInteger(timeout) || timeout <= 0) return
+  try {
+    const result = await classifyRouting({
+      ...input,
+      start,
+      instructions,
+      text,
+      cacheKey: 'tool-routing-v1-',
+      outputTokens: ActRuntimeTuning.routingOutputTokens,
+      maxChars: ActRuntimeTuning.routingAnswerChars,
+      parse: (answer) => parseRouting(answer, catalog.length),
+      save: async (receipt) => {
+        observation.receipt = receipt
+        await input.save(receipt)
+      },
+      ready: async (signal) => {
+        if (adaptive) {
+          observation.history = await waitWithSignal(input.history(title), signal)
+          // 读取失败或超时时不以空窗口覆盖已有样本。
+          observation.title = title
+        }
+        const decision =
+          start < input.cache.resumeAt
+            ? 'cooldown'
+            : routingDecision(observation.history, Date.now())
+        observation.decision = decision
+        return decision !== 'cooldown' && decision !== 'backoff'
+      },
+    })
+    if (!result) return
+    const { picks, requestId } = result
+    const operations = picks.map((i) => ({
+      module: catalog[i]!.module,
+      operation: catalog[i]!.operation,
+    }))
+    if (input.reusable) {
+      if (cache.size >= ActRuntimeTuning.routingCacheSize) cache.delete(cache.keys().next().value!)
+      cache.set(key, { key, operations })
+    }
+    return (run.advice = { key, operations, requestId })
+  } finally {
+    if (
+      !observation.receipt &&
+      (observation.decision === 'classify' || observation.decision === 'probe')
+    )
+      observation.decision = 'unavailable'
+    observation.waitMs = Math.round(performance.now() - start)
+  }
+}
+
+/** 工具选择和任务拆分共用一次有界、可撤销的只读分类。派发前占位，派发后即使协议无效也记账。 */
+export async function classifyRouting<T>(input: {
+  start: number
+  text: string
+  instructions: string
+  cacheKey: string
+  taskId: string
+  cache: ToolAdvisorCache
+  language: 'zh' | 'en'
+  signal: AbortSignal
+  timeoutMs: number
+  maxChars: number
+  outputTokens: number
+  reserveForMain: number
+  view: ContextViewApi
+  resolve: (signal: AbortSignal) => Promise<ModelDriver | undefined>
+  save: (receipt: TaskModelReceipt) => Promise<void>
+  ready?: (signal: AbortSignal) => Promise<boolean>
+  parse: (answer: string) => T[] | undefined
+}) {
+  const { start, taskId, language, text, instructions, view, timeoutMs: timeout } = input
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(timeout)])
   const requestId = crypto.randomUUID()
   const identity = { taskId, requestId, reserveForMain: input.reserveForMain }
@@ -219,15 +326,7 @@ export async function adviseTools(input: {
   let usage: Extract<ModelTurnDelta, { type: 'usage' }> | undefined
   let model: ModelDriver | undefined
   try {
-    if (adaptive) {
-      observation.history = await waitWithSignal(input.history(title), signal)
-      // 读取失败或超时时不以空窗口覆盖已有样本。
-      observation.title = title
-    }
-    const decision =
-      start < input.cache.resumeAt ? 'cooldown' : routingDecision(observation.history, Date.now())
-    observation.decision = decision
-    if (decision === 'cooldown' || decision === 'backoff') return
+    if (input.ready && !(await input.ready(signal))) return
     model = await waitWithSignal(input.resolve(signal), signal)
     if (!model) return
     const compiled = await waitWithSignal(
@@ -235,14 +334,14 @@ export async function adviseTools(input: {
         {
           promptLanguage: language,
           instructions,
-          cacheKey: 'tool-routing-v1-' + language,
+          cacheKey: input.cacheKey + language,
           mode: 'maintenance',
           background: 'routing',
           history: [],
           materials: [{ ref: 'routing', origin: 'workflow', text, totalChars: text.length }],
           compiledPrompt: text,
           response: { type: 'text' },
-          outputTokens: Math.min(model.limits.outputTokens, ActRuntimeTuning.routingOutputTokens),
+          outputTokens: Math.min(model.limits.outputTokens, input.outputTokens),
         },
         model,
         VelarosRunLimits.safetyTokens
@@ -277,26 +376,18 @@ export async function adviseTools(input: {
       if (delta.type === 'reasoning' || delta.type === 'continuation') continue
       if (done) invalid = true
       else if (delta.type === 'finish' && delta.reason === 'stop') done = true
-      else if (delta.type === 'text' && answer.length <= 16) answer += delta.text
+      else if (delta.type === 'text' && answer.length <= input.maxChars) answer += delta.text
       else invalid = true
     }
     signal.throwIfAborted()
     const picks =
-      done && !invalid && answer.length <= 16 ? parseRouting(answer, catalog.length) : undefined
+      done && !invalid && answer.length <= input.maxChars ? input.parse(answer) : undefined
     if (!picks || !dispatched) {
       outcome = 'invalid'
       return
     }
     outcome = picks.length ? 'selected' : 'abstained'
-    const operations = picks.map((i) => ({
-      module: catalog[i]!.module,
-      operation: catalog[i]!.operation,
-    }))
-    if (input.reusable) {
-      if (cache.size >= ActRuntimeTuning.routingCacheSize) cache.delete(cache.keys().next().value!)
-      cache.set(key, { key, operations })
-    }
-    return (run.advice = { key, operations, requestId })
+    return { picks, requestId }
   } catch {
     outcome = input.signal.aborted ? 'cancelled' : signal.aborted ? 'timeout' : 'failed'
     input.signal.throwIfAborted()
@@ -315,7 +406,7 @@ export async function adviseTools(input: {
       const receipt = modelAccounting({ usage }, false).usage
       if (receipt.inputTokens !== null && receipt.outputTokens !== null)
         await view.recordUsage(receipt.inputTokens, receipt.outputTokens, identity)
-      observation.receipt = {
+      await input.save({
         requestId,
         model: model!.id,
         role: 'routing',
@@ -323,10 +414,7 @@ export async function adviseTools(input: {
         usage: receipt,
         adopted: false,
         routing: outcome,
-      }
-      await input.save(observation.receipt)
-    } else if (observation.decision === 'classify' || observation.decision === 'probe')
-      observation.decision = 'unavailable'
-    observation.waitMs = Math.round(performance.now() - start)
+      })
+    }
   }
 }

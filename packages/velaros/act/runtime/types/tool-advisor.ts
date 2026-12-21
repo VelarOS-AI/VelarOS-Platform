@@ -11,6 +11,8 @@ export interface ToolAdvice {
 /** 每次提交只在首次可用的业务帧判断一次。重投影不重发。 */
 export interface ToolAdvisorRun {
   attempted: boolean
+  /** 本次短分类用于分工，不再推送同一任务的派发建议。 */
+  division?: boolean
   advice?: ToolAdvice
   observation?: RoutingObservation
 }

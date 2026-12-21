@@ -255,7 +255,7 @@ test('INV-57 就绪的独立步骤只推荐一次派发，阻塞、已有分工�
   assert.equal(choose(), undefined)
 })
 
-test('INV-57 分项交付与汇总可提示分工，不读取旧消息，不覆盖独自完成的要求', () => {
+test('INV-57 单靠用户用词不推送分工指南', () => {
   const inventory = {
     capabilities: [modules, card(VelarAgentsModule)],
     branches: [
@@ -279,11 +279,8 @@ test('INV-57 分项交付与汇总可提示分工，不读取旧消息，不覆�
       true
     )
   const text = '分别核实每个组件的最低版本和受影响的功能，汇总成表。'
-  assert.equal(choose(text)?.[0].operation, 'start')
-  assert.equal(
-    choose('Review each project separately, then summarize findings.')?.[0].module,
-    'velaros:agents'
-  )
+  assert.equal(choose(text), undefined)
+  assert.equal(choose('Review each project separately, then summarize findings.'), undefined)
   assert.equal(choose(text, true), undefined)
   assert.equal(
     choose('Review each project separately and summarize the findings yourself.'),

@@ -197,7 +197,13 @@ import {
 } from '../utils/routing-evaluation.js'
 import { executionUsage } from '../utils/tool-usage.js'
 import type { ToolAdvice, ToolAdvisorRun } from '../types/tool-advisor.js'
-import { adviseTools, routingCatalog } from '../utils/tool-advisor.js'
+import {
+  adviseTools,
+  routingCatalog,
+  classifyRouting,
+  parseDivision,
+  reviewCandidate,
+} from '../utils/tool-advisor.js'
 import {
   activeText,
   rememberToolRoutes,
@@ -298,6 +304,8 @@ export interface RuntimeSessionDependencies {
   readonly renewRuns?: boolean
   /** 仅主会话持有提前准备的历史摘要。 */
   readonly automatic?: AutomaticContextApi
+  /** 默认业务子任务的模型上限，用于自动分工之前预留主线与子任务额度。 */
+  readonly reviewWorker?: ModelDriver['limits']
   /** 按需绑定当次后台驱动，无容量则跳过。 */
   readonly routingModel?: (signal: AbortSignal) => Promise<ModelDriver | undefined>
   /** 仅主会话绑定的项目约定读取口。 */
@@ -559,6 +567,8 @@ export class RuntimeSession implements VelarosSession {
   private readonly routingCache = { entries: new Map<string, ToolAdvice>(), resumeAt: 0 }
   private routing: ToolAdvisorRun = { attempted: true }
   private routingInput?: string
+  private reviewInput?: string
+  private readonly divisionCache = new Map<string, readonly string[]>()
   private readonly seenOperations = new Map<string, number>()
   /** 短标记按会话登记，重开句柄也不复用已发出的控制身份。 */
   private static readonly frameMarkerRecordPrefix = 'runtime:frame-marker:'
@@ -1070,7 +1080,20 @@ export class RuntimeSession implements VelarosSession {
             if (!dependencies.tool && (status === 'completed' || status === 'cancelled'))
               await this.programs.endTask()
           },
-          prepare: async (signal) => {
+          prepare: async (signal, interrupt, hasInput) => {
+            const review = this.reviewInput
+            this.reviewInput = undefined
+            if (review && !hasInput && !interrupt?.aborted) {
+              try {
+                await this.prepareReview(
+                  review,
+                  interrupt ? AbortSignal.any([signal, interrupt]) : signal
+                )
+              } catch (error) {
+                signal.throwIfAborted()
+                if (!interrupt?.aborted) throw error
+              }
+            }
             await this.restoreFrameMarkers(signal)
             this.preparedFrameMarker = this.createFrameMarker()
             await this.context.append(
@@ -1516,6 +1539,177 @@ export class RuntimeSession implements VelarosSession {
     return entries.length ? entries : undefined
   }
 
+  /** 首次业务观察前至多派出一项核查。重投影、压缩、续跑和子会话均不触发。 */
+  private async prepareReview(text: string, signal: AbortSignal) {
+    const {
+      routingModel,
+      reviewWorker,
+      model,
+      agents,
+      contextOptions,
+      workflowCustomization,
+      kernel,
+    } = this.dependencies
+    const policy = contextOptions?.maintenance
+    if (
+      !routingModel ||
+      !reviewWorker ||
+      !model ||
+      !agents ||
+      policy === false ||
+      policy?.routing === false ||
+      workflowCustomization?.mode === 'replace' ||
+      !isUndefined(workflowCustomization?.stages?.execute) ||
+      workflowCustomization?.omitBranches?.includes('platform/delegate-subtask') ||
+      !this.config.allowed.includes('execute') ||
+      !this.dependencies.allowedModules().includes(AgentsModuleId) ||
+      !reviewCandidate(text) ||
+      this.routing.attempted ||
+      agents.pending(this.id) ||
+      this.jobs.size ||
+      this.hasDecision()
+    )
+      return
+    const timeoutMs = Math.min(
+      policy?.routing?.timeoutMs ?? ActRuntimeTuning.routingTimeoutMs,
+      ActRuntimeTuning.routingTimeoutMs
+    )
+    if (
+      (this.executionDeadline() ?? Infinity) - Date.now() <=
+      timeoutMs + ActRuntimeTuning.routingReserveMs
+    )
+      return
+    const task = await this.view.inspect()
+    if (
+      !task?.id ||
+      task.plan ||
+      task.goals.length !== 1 ||
+      !this.runInputs.has(task.goals[0]!.id) ||
+      task.usage.mainCalls ||
+      (
+        await this.dependencies.storage.selectSnapshot(this.id, [
+          {
+            titlePrefix: 'act:child:',
+            after: task.startedSequence ?? 0,
+            latest: true,
+          },
+        ])
+      )?.records.length
+    )
+      return
+    const limits = contextOptions?.limits
+    const reserveForMain =
+      model.limits.inputTokens +
+      model.limits.outputTokens +
+      reviewWorker.inputTokens +
+      reviewWorker.outputTokens
+    if (
+      (limits?.modelCalls ?? Infinity) - task.usage.contextCalls < 4 ||
+      (limits?.modelTokens ?? Infinity) - (task.usage.budgetTokens ?? 0) < reserveForMain
+    )
+      return
+    const binding = kernel.bind(this.id, AgentsModuleId)
+    const instructions = prompt(
+      this.promptLanguage,
+      'maintenance.routing.split',
+      ActRuntimeTuning.divisionScopeChars
+    )
+    const reusable = !!policy?.routeKey || typeof policy?.model !== 'function'
+    const key = scriptOutputs.hash([
+      text,
+      instructions,
+      binding,
+      model.id,
+      policy?.routeKey ?? (typeof policy?.model !== 'function' ? policy?.model?.id : undefined),
+    ])
+    let picks = reusable ? this.divisionCache.get(key) : undefined
+    let requestId: Optional<string>
+    const taskId = task.id
+    this.routing.attempted = true
+    this.routing.division = true
+    if (!picks) {
+      const start = performance.now()
+      if (start < this.routingCache.resumeAt) return
+      const result = await classifyRouting({
+        text: JSON.stringify({ task: text }),
+        instructions,
+        language: this.promptLanguage,
+        cacheKey: 'task-division-v1-',
+        resolve: routingModel,
+        view: this.view,
+        signal,
+        start,
+        timeoutMs,
+        taskId,
+        cache: this.routingCache,
+        reserveForMain,
+        outputTokens: ActRuntimeTuning.divisionOutputTokens,
+        maxChars: ActRuntimeTuning.divisionAnswerChars,
+        parse: (answer) => parseDivision(answer, text),
+        save: async (receipt) => {
+          await this.context.append({
+            kind: 'audit',
+            title: 'routing:receipt',
+            body: JSON.stringify({ taskId, receipt }),
+          })
+        },
+      })
+      if (!result) return
+      picks = result.picks
+      requestId = result.requestId
+      if (reusable) {
+        if (this.divisionCache.size >= ActRuntimeTuning.routingCacheSize)
+          this.divisionCache.delete(this.divisionCache.keys().next().value!)
+        this.divisionCache.set(key, picks)
+      }
+    }
+    signal.throwIfAborted()
+    if (
+      !picks.length ||
+      agents.pending(this.id) ||
+      this.hasDecision() ||
+      !this.dependencies.allowedModules().includes(AgentsModuleId)
+    )
+      return
+    const current = await this.view.inspect()
+    if (
+      current?.id !== taskId ||
+      current.goals.length !== 1 ||
+      current.goals[0]?.id !== task.goals[0]?.id
+    )
+      return
+    const [workerScope, mainScope] = picks
+    // 通过正常 Kernel 入口重新鉴权。分类输出永远不能选择 profile、模块、写入声明或可执行程序。
+    const executionId = 'division:' + crypto.randomUUID()
+    const receipt = await kernel.invoke(
+      {
+        mode: 'execute',
+        id: executionId + ':1',
+        sessionId: this.id,
+        executionId,
+        binding,
+        operation: 'start',
+        input: {
+          profile: 'worker',
+          task: prompt(this.promptLanguage, 'maintenance.routing.assignment', workerScope!, text),
+        },
+      },
+      signal
+    )
+    if (receipt.outcome !== 'succeeded') return
+    const job = receipt.value as AgentJob
+    await this.context.append({
+      kind: 'audit',
+      title: 'routing:assignment',
+      body: JSON.stringify({
+        taskId,
+        requestId,
+        executionId,
+        assignment: { jobId: job.id, workerScope, mainScope },
+      }),
+    })
+  }
+
   private async prepareFrame(signal: AbortSignal, maxChars: number, nativeTools: boolean) {
     const dynamicState = await this.programs.state()
     const observationScope = await this.observationScope(signal)
@@ -1800,7 +1994,8 @@ export class RuntimeSession implements VelarosSession {
             (id) => this.dependencies.kernel.describe(id),
             budget,
             advice?.operations,
-            !runtime.children?.length &&
+            !this.routing.division &&
+              !runtime.children?.length &&
               isUndefined(this.dependencies.workflowCustomization?.stages?.execute)
           )
         runtime.toolRoutes = choose()
@@ -2062,6 +2257,12 @@ export class RuntimeSession implements VelarosSession {
       this.seenOperations.clear()
       this.routing = { attempted: false }
       this.routingInput = typeof input === 'string' ? input : input.text
+      this.reviewInput =
+        !options.goal &&
+        (typeof input === 'string' ||
+          (!input.origin && !input.files?.length && !input.images?.length))
+          ? this.routingInput
+          : undefined
       this.explicitMemory = false
       this.conventionTopics = this.dependencies.projectMemory
         ? projectTopics(typeof input === 'string' ? input : (input.text ?? ''))
@@ -2121,6 +2322,7 @@ export class RuntimeSession implements VelarosSession {
       this.runController = undefined
       this.goalSeed = undefined
       this.routingInput = undefined
+      this.reviewInput = undefined
       this.routing = { attempted: true }
     }
   }

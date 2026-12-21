@@ -1445,6 +1445,7 @@ export class ContextMemory implements ContextMemoryApi {
         taskId: snapshot?.task?.id,
         decision,
         scope: material.scope,
+        assignment: material.assignment,
         children: material.children,
         mandatory: memoryCommittedGroups(
           material.mandatory.map((item: ContextFeedback) => {

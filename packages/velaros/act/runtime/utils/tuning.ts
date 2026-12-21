@@ -38,6 +38,18 @@ export const ActRuntimeTuning = Object.freeze({
   routingInputTokens: 2048,
   /** 只需返回两个编号。 */
   routingOutputTokens: 16,
+  /** 操作编号回答的字符上限。 */
+  routingAnswerChars: 16,
+  /** 分工回答允许两个有界范围。 */
+  divisionOutputTokens: 80,
+  /** 分工分类的原始回复长度上限。 */
+  divisionAnswerChars: 160,
+  /** 太短的输入不预支一次分类调用。 */
+  divisionMinChars: 40,
+  /** 不截断用户约束，超长输入直接交给主线。 */
+  divisionMaxChars: 1200,
+  /** 每个分工范围的原文长度上限。 */
+  divisionScopeChars: 48,
   /** 同会话最多保留的选路身份数。 */
   routingCacheSize: 16,
   /** 当前模型与工作树能力组用于评估的最近付费样本。 */
@@ -68,6 +80,8 @@ export const ActRuntimeTuning = Object.freeze({
   parentTaskPreviewChars: 8192,
   /** 子任务追踪中单行展示标题的字符上限。 */
   agentTitleChars: 120,
+  /** 自动分工的交付正文预览上限，全文仍由结果引用提供。 */
+  reviewAnswerChars: 1024,
   /** 原始状态中同类成功回执的汇总起点；模型展示另按实际编码大小选择。 */
   receiptGroupCount: 9,
   /** 同一观察代码连续失败后暂停自动重跑的次数。 */

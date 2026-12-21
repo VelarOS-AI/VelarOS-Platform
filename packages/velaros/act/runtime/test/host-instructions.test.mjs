@@ -248,8 +248,8 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
   assert.equal(delegation.use, undefined)
   assert.match(parentFrames[0].compiledPrompt, /platform\/delegate-subtask/)
   assert.match(delegation.guidance, /start\(\{task\}\).*waitAny\(\{ids\}\)/)
-  assert.match(parentFrames[0].instructions, /主线和子任务分工/)
-  assert.doesNotMatch(childFrames[0].instructions, /主线和子任务分工/)
+  assert.match(parentFrames[0].instructions, /runtime\.assignment/)
+  assert.doesNotMatch(childFrames[0].instructions, /runtime\.assignment/)
   assert.ok(
     !routes(inventory(childFrames[0]).workflow.execute, 'velaros:agents', 'start').some(
       ({ id }) => id === 'platform/delegate-subtask'
@@ -1785,11 +1785,11 @@ for (const [executionDepth, expected] of [
     )
     if (executionDepth === 'max') {
       assert(!start)
-      assert.doesNotMatch(text, /主线和子任务分工/)
+      assert.doesNotMatch(text, /runtime\.assignment/)
     } else {
       assert.ok(capabilities.some(({ module }) => module === 'velaros:agents'))
       assert.ok(start)
-      assert.match(text, /主线和子任务分工.*第一个 exec.*用户禁止.*写冲突/)
+      assert.match(text, /runtime\.assignment.*主动.*用户禁止.*写入冲突/)
     }
     if (executionDepth === 'low') {
       assert.doesNotMatch(text, /维护 task.plan/)

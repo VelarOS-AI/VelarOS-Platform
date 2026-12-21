@@ -429,6 +429,8 @@ export interface RuntimeSessionContext {
 
 /** 子任务调度的宿主配置。 */
 export interface VelarosAgentsOptions {
+  /** 自动分工仅使用已配置的 worker 做独立只读核查。关闭后仍可由主线显式调用 start。 */
+  readonly automatic?: false
   /** 子任务有序实时事件，只用于宿主展示；回调异常记录日志，不改变执行或持久事实。 */
   onEvent?(job: Readonly<AgentJob>, event: ActRunEvent): void
   /** 可选配置及其能力范围。 */

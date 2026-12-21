@@ -89,6 +89,7 @@ import {
   programOutputViews,
 } from '../utils/program-context.js'
 import { prompt } from '../utils/prompts.generated.js'
+import { childAnswerText } from '../utils/tracePresentation.js'
 import { ActRuntimeTuning } from '../utils/tuning.js'
 
 /** 与 ContextStorage 共用记录的脚本上下文及可见租约。 */
@@ -235,6 +236,7 @@ export interface ProgramContextApi {
 /** 程序选择与可见租约使用原有会话审计记录，正文始终按引用召回。 */
 export class ProgramContext implements ProgramContextApi {
   // 同一帧可能因预算反复投影。只缓存最近一次拼图，不保留解码后的像素。
+  private reviewAnswer?: { id: string; text: string; chars: number }
   private overview?: { batchId: string; image: ModelImage | null }
   public readonly catalog: ProgramCatalogPort = {
     publish: (input, signal) => this.catalogPublish(input, signal),
@@ -250,6 +252,25 @@ export class ProgramContext implements ProgramContextApi {
     private readonly promptLanguage?: 'en' | 'zh',
     private readonly imageOverview?: VelarosContextOptions['imageOverview']
   ) {}
+
+  /** 自动派发的子任务没有主线脚本接收正文。按不可变结果引用取一次末次回答，只向工作帧交付有界摘录。 */
+  private async reviewPreview(ref: ContextRef, maxChars: number) {
+    if (ref.sessionId !== this.sessionId || maxChars < 1) return
+    if (this.reviewAnswer?.id !== ref.id) {
+      const { record } = await this.context.read(ref, { limit: 1 })
+      if (record.title !== 'act:child-result') return
+      const raw = await this.storage.get(this.sessionId, record.objectId)
+      if (!raw) return
+      const answer = childAnswerText(JSON.parse(raw))
+      this.reviewAnswer = {
+        id: ref.id,
+        text: answer.slice(0, ActRuntimeTuning.reviewAnswerChars),
+        chars: answer.length,
+      }
+    }
+    const text = this.reviewAnswer.text.slice(0, maxChars)
+    if (text) return { text, omittedChars: this.reviewAnswer.chars - text.length }
+  }
 
   private async catalogPublish(
     request: ProgramPublishInput,
@@ -1649,6 +1670,7 @@ export class ProgramContext implements ProgramContextApi {
           ]
         : []),
       { titlePrefix: 'act:child:', latestPerTitle: true },
+      { title: 'routing:assignment', latest: true },
     ])
     const state = await this.readState(selected)
     const snapshot = selected ? { ...selected.metadata, records: selected.records } : null
@@ -2288,7 +2310,14 @@ export class ProgramContext implements ProgramContextApi {
     const childRecords = (snapshot?.records ?? []).filter(
       (r) => r.title?.startsWith('act:child:') && r.sequence > reset
     )
+    const division = snapshot?.records.find(
+      (r) => r.title === 'routing:assignment' && r.sequence > reset
+    )
+    const assignment = division
+      ? JSON.parse((await this.storage.get(this.sessionId, division.objectId))!).assignment
+      : undefined
     const body = JSON.stringify({
+      assignment,
       decision: {
         frameId,
         missing: [...leaseMissing, ...missingRequired],
@@ -2298,9 +2327,17 @@ export class ProgramContext implements ProgramContextApi {
       goals: view.goals,
       capsule: view.capsule,
       children: await Promise.all(
-        [...new Map(childRecords.map((r) => [r.title, r])).values()].map(async (r) =>
-          JSON.parse((await this.storage.get(this.sessionId, r.objectId))!)
-        )
+        [...new Map(childRecords.map((r) => [r.title, r])).values()].map(async (r) => {
+          const child = JSON.parse((await this.storage.get(this.sessionId, r.objectId))!)
+          if (
+            assignment &&
+            child.id === assignment.jobId &&
+            child.status === 'completed' &&
+            child.result
+          )
+            child.answerPreview = await this.reviewPreview(child.result, Math.floor(maxChars / 16))
+          return child
+        })
       ),
       mandatory: view.mandatory.filter(
         (item) =>

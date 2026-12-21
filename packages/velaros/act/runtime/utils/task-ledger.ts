@@ -119,13 +119,18 @@ export async function readTaskLedger(
       }
       continue
     }
-    if (record.title === 'context:delivered' && pendingRoutes.size) {
+    if (
+      (record.title === 'context:delivered' || record.title === 'routing:assignment') &&
+      pendingRoutes.size
+    ) {
       const raw = await storage.get(session, record.objectId)
       if (!raw) {
         gaps++
         continue
       }
-      const { routingRequestId } = JSON.parse(raw)
+      const delivery = JSON.parse(raw)
+      const routingRequestId =
+        record.title === 'routing:assignment' ? delivery.requestId : delivery.routingRequestId
       const call = requests.get(routingRequestId)
       if (call && pendingRoutes.delete(routingRequestId))
         requests.set(routingRequestId, { ...call, adopted: true })

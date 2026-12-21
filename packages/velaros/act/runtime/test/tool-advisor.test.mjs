@@ -12,7 +12,12 @@ import {
 } from '../../../dist/act/runtime/utils/routing-evaluation.js'
 import { activeText, toolRoutes } from '../../../dist/act/runtime/utils/tool-routes.js'
 import { projectWork } from '../../../dist/act/runtime/utils/work-tree.js'
-import { routingCatalog, parseRouting } from '../../../dist/act/runtime/utils/tool-advisor.js'
+import {
+  routingCatalog,
+  parseRouting,
+  parseDivision,
+  reviewCandidate,
+} from '../../../dist/act/runtime/utils/tool-advisor.js'
 import { VelarOfficeModule as surface } from '../../../dist/office/contract/surface.js'
 import { createTestRuntime, createTestStorage, testBinding } from './support/runtime-fixture.mjs'
 
@@ -438,4 +443,22 @@ test('INV-57 首次失败、补查、辅助消耗和慢调用降低等级，撤�
   assert.equal(next.evaluation.routingTokens, null)
   assert.equal(next.history.skips, 3)
   assert.equal(routingDecision(next.history, 501), 'cooldown')
+})
+
+test('INV-57 分工只检查协议和原文边界，不按领域词重判模型选择', () => {
+  const text =
+    '请对风险表与报告两个独立模块分别做质量调查，各自给出依据，并汇总当前发现与影响范围。'
+  assert.equal(reviewCandidate(text), true)
+  assert.deepEqual(parseDivision('["风险表","报告"]', text), ['风险表', '报告'])
+  assert.deepEqual(parseDivision('0', text), [])
+  for (const answer of [
+    '["风险表","风险"]',
+    '["风险表","其他"]',
+    '["风险表","报告","当前"]',
+    '["风险表",""]',
+    '{"profile":"worker"}',
+    'not-json',
+  ])
+    assert.equal(parseDivision(answer, text), undefined)
+  assert.equal(reviewCandidate(text + ' api_key=example'), false)
 })

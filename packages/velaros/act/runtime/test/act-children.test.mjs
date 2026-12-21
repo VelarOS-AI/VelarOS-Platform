@@ -1412,3 +1412,171 @@ test('INV-31 child delivers during parent completion and its result is observed 
   assert.equal(events.at(-1).status, 'completed', JSON.stringify(events).slice(-500))
   assert.equal(main, 3)
 })
+
+const reviewText =
+  '请分别审查 payment 的重复退款风险和 auth 的会话权限，汇总各自的文件证据，全程只读。'
+async function reviewFixture(t, options = {}) {
+  const stats = { calls: 0, workers: [], frames: [], starts: 0 }
+  const helper = model(async function* (req, signal) {
+    stats.calls++
+    options.entered?.resolve()
+    assert.equal(req.background, 'routing')
+    assert.deepEqual(JSON.parse(req.compiledPrompt), { task: options.text ?? reviewText })
+    if (options.slow || options.entered)
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+    yield { type: 'text', text: options.answer ?? '["payment","auth"]' }
+    yield { type: 'usage', inputTokens: 140, outputTokens: 9, cacheReadTokens: 60 }
+    yield { type: 'finish', reason: 'stop' }
+  })
+  helper.id = 'dedicated'
+  const parent = model(async function* (req, signal) {
+    if (req.mode === 'maintenance') {
+      yield* helper.stream(req, signal)
+      return
+    }
+    const frame = runtimeFrame(req)
+    stats.frames.push(frame)
+    if (frame.children?.[0]?.answerPreview) stats.rendered = modelText(req)
+    if (options.long) {
+      yield {
+        type: 'tool-call',
+        value: { id: 'complete', name: 'done', input: { message: 'parent checked' } },
+      }
+      yield { type: 'finish', reason: 'stop' }
+      return
+    }
+    if (frame.children?.some((c) => c.status === 'running')) {
+      yield task(
+        req,
+        `import {wait} from 'velaros:agents';await wait({id:${JSON.stringify(frame.children[0].id)}})`
+      )
+      yield { type: 'finish', reason: 'stop' }
+    } else yield* done(req, 'parent checked')
+  })
+  const worker = model(async function* (req) {
+    stats.workers.push(req)
+    yield* done(req, options.long ? 'review evidence' + 'x'.repeat(1800) : 'review evidence')
+  })
+  if (options.long) {
+    parent.nativeTools = true
+    parent.limits = { contextTokens: 32768, inputTokens: 24000, outputTokens: 1024 }
+  }
+  const f = await setup(t, {
+    model: parent,
+    context: {
+      maintenance: options.off
+        ? false
+        : {
+            model: options.default ? undefined : helper,
+            routing: { timeoutMs: options.slow ? 50 : 1500 },
+          },
+      limits: options.limits,
+    },
+    agents: {
+      automatic: options.automatic,
+      concurrency: 1,
+      maxChildren: 1,
+      profiles: { worker: { model: worker, modules: [] } },
+    },
+    authorize: async (call) => {
+      if (call.binding.moduleId === 'velaros:agents' && call.operation === 'start') {
+        stats.starts++
+        if (options.deny) throw Error('denied')
+      }
+    },
+  })
+  return {
+    ...f,
+    stats,
+    async run(text = reviewText) {
+      const events = []
+      for await (const e of f.session.submit({ text, task: 'new' })) events.push(e)
+      assert.equal(events.at(-1)?.status, 'completed', JSON.stringify(events).slice(-700))
+      return f.session.taskLedger()
+    },
+  }
+}
+test('INV-31 split routes once, starts a worker before the main frame, and reuses only the selection', async (t) => {
+  const f = await reviewFixture(t)
+  const ledger = await f.run()
+  assert.equal(f.stats.calls, 1)
+  assert.equal(f.stats.starts, 1)
+  assert.equal(f.stats.workers.length, 1)
+  const frame = f.stats.frames[0]
+  assert.deepEqual(frame.assignment, {
+    jobId: frame.children[0].id,
+    workerScope: 'payment',
+    mainScope: 'auth',
+  })
+  assert.match(modelText(f.stats.workers[0]), /payment/)
+  assert.deepEqual(f.stats.frames.at(-1).children[0].answerPreview, {
+    text: 'review evidence\n',
+    omittedChars: 0,
+  })
+  assert.match(f.stats.rendered, /answerPreview/)
+  assert.equal(ledger.totals.agent.calls, 1)
+  assert.equal(ledger.totals.routing.calls, 1)
+  assert.equal(ledger.requests.find((r) => r.role === 'routing').adopted, true)
+  const next = await f.run()
+  assert.equal(f.stats.calls, 1)
+  assert.equal(f.stats.starts, 2)
+  assert.equal(next.totals.routing.calls, 0)
+})
+
+test('INV-31 split defaults to the main model and never recurses', async (t) => {
+  const f = await reviewFixture(t, { default: true })
+  const ledger = await f.run()
+  assert.equal(f.stats.calls, 1)
+  assert.equal(f.stats.workers.length, 1)
+  assert.equal(ledger.requests.find((r) => r.role === 'routing').model, 'fixture')
+})
+
+for (const [name, options, expected] of [
+  ['opt-out', { text: '请独自完成。' + reviewText, answer: '0' }, 'abstained'],
+  ['edits', { text: reviewText + '然后修改源码。', answer: '0' }, 'abstained'],
+  ['one task', { text: '检查 README 里的安装步骤。' }, null],
+  ['disabled', { off: true }, null],
+  ['manual', { automatic: false }, null],
+  ['budget', { limits: { modelCalls: 3 } }, null],
+  ['abstention', { answer: '0' }, 'abstained'],
+  ['invented scope', { answer: '["payment","other"]' }, 'invalid'],
+  ['same scope', { answer: '["payment","pay"]' }, 'invalid'],
+  ['timeout', { slow: true }, 'timeout'],
+  ['permission denied', { deny: true }, 'selected'],
+])
+  test('INV-31 split safely falls back on ' + name, async (t) => {
+    const f = await reviewFixture(t, options)
+    const ledger = await f.run(options.text)
+    assert.equal(f.stats.calls, expected ? 1 : 0)
+    assert.equal(f.stats.workers.length, 0)
+    assert.equal(f.stats.starts, options.deny ? 1 : 0)
+    assert.equal(f.stats.frames.length, 1)
+    assert.equal(f.stats.frames[0].assignment, undefined)
+    const receipt = ledger.requests.find((r) => r.role === 'routing')
+    assert.equal(receipt?.routing, expected ?? undefined)
+    if (receipt) assert.equal(receipt.adopted, false)
+  })
+
+test('INV-31 split discards an in-flight decision when the user steers', {
+  timeout: 5000,
+}, async (t) => {
+  const entered = Promise.withResolvers()
+  const f = await reviewFixture(t, { entered })
+  const run = f.run()
+  await entered.promise
+  await f.session.steer('只检查退款，其他部分先放下。')
+  const ledger = await run
+  assert.equal(f.stats.starts, 0)
+  assert.equal(f.stats.frames[0].assignment, undefined)
+  assert.equal(ledger.requests.find((r) => r.role === 'routing').routing, 'cancelled')
+})
+
+test('INV-31 split delivers bounded evidence in the encoded request', async (t) => {
+  const f = await reviewFixture(t, { long: true })
+  await f.run()
+  const child = f.stats.frames.at(-1).children[0]
+  assert(child.result.id)
+  assert.equal(child.answerPreview.text.length, 1024)
+  assert(child.answerPreview.omittedChars > 0)
+  assert.match(f.stats.rendered, /answerPreview/)
+})

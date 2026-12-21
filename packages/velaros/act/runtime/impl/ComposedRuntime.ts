@@ -949,6 +949,10 @@ class ComposedRuntime implements VelarosRuntime {
         const projectMemory = prepared?.memory?.scopes.project
         session = new RuntimeSession(id, {
           automatic,
+          reviewWorker:
+            this.options.agents?.automatic === false
+              ? undefined
+              : this.options.agents?.profiles.worker?.model.limits,
           routingModel:
             maintenance === false || maintenance?.routing === false || !this.options.model
               ? undefined

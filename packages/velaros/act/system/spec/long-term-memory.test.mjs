@@ -244,6 +244,11 @@ test('INV-12 anonymous children get no implicit scope and an explicitly prepared
   const f = await fixture(t, (store) => ({
     executionDepth: 'max',
     model: model(async function* (request) {
+      if (request.background === 'routing') {
+        yield { type: 'text', text: '0' }
+        yield { type: 'finish', reason: 'stop' }
+        return
+      }
       if (!dispatched) {
         dispatched = true
         yield turn(request, {
