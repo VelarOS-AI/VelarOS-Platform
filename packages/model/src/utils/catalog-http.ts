@@ -157,6 +157,9 @@ export function readRemoteModelEntries(
         return [
           {
             id: item.id,
+            owner: [item.owned_by, item.provider, item.ownedBy]
+              .find((value): value is string => isString(value) && !!value.trim())
+              ?.trim(),
             speechVoice: isArray(item.supported_voices)
               ? item.supported_voices.flatMap((voice) =>
                   isString(voice)
@@ -218,4 +221,27 @@ export function normalizeProviderErrorMessage(
   )
     return `${providerLabel} API Key 不可用`
   return message ? message.slice(0, ModelTuning.catalog.errorMessageChars) : `HTTP ${status}`
+}
+
+/** 聚合目录常用组织前缀或 owned_by 区分上游。只修饰混合目录的展示名，出线 ID 保持原样。 */
+export function labelGatewayModelSources(
+  entries: RemoteProviderModelEntry[]
+): RemoteProviderModelEntry[] {
+  const namespaces = entries.map(({ id }) => /^([^/]+)\//u.exec(id.trim())?.[1])
+  const sources = entries.map(({ owner }, index) => owner || namespaces[index])
+  if (new Set(sources.filter(Boolean)).size < 2) {
+    if (new Set(namespaces.filter(Boolean)).size < 2) return entries
+    return entries.map((entry, index) => withSourceLabel(entry, namespaces[index]))
+  }
+  return entries.map((entry, index) => withSourceLabel(entry, sources[index]))
+}
+
+/** 远端名称已经带来源时避免重复前缀。 */
+function withSourceLabel(
+  entry: RemoteProviderModelEntry,
+  source?: string
+): RemoteProviderModelEntry {
+  const label = entry.label?.trim() || entry.id.trim()
+  if (!source || label.toLowerCase().startsWith(source.toLowerCase() + '/')) return entry
+  return { ...entry, label: source + ' · ' + label }
 }

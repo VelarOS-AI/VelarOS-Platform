@@ -82,6 +82,38 @@ describe('ProviderModelCatalogService', () => {
     expect(calls).toBe(1)
   })
 
+  test('混合网关展示来源，保留原始模型 ID，单一来源不加前缀', async () => {
+    const service = createService(async () =>
+      Response.json({
+        data: [
+          { id: 'a', display_name: 'Chat', owned_by: 'A' },
+          { id: 'b', display_name: 'Chat', owned_by: 'B' },
+          { id: 'C/fast' },
+        ],
+      })
+    )
+    const result = await service.listProviderModels({
+      provider: 'openai-compatible-gateway',
+      apiKey: 'key',
+      baseURL: 'https://example.test/v1',
+    })
+    expect(result.models.map(({ id, label }) => [id, label])).toEqual([
+      ['a', 'A · Chat'],
+      ['b', 'B · Chat'],
+      ['C/fast', 'C/fast'],
+    ])
+    const single = createService(async () => Response.json({ data: [{ id: 'a', owned_by: 'A' }] }))
+    expect(
+      (
+        await single.listProviderModels({
+          provider: 'openai-responses',
+          apiKey: 'key',
+          baseURL: 'https://example.test/v1',
+        })
+      ).models[0]?.label
+    ).toBe('a')
+  })
+
   test('loads and normalizes OpenAI-compatible remote models', async () => {
     let capturedUrl = ''
     let capturedAuthorization = ''

@@ -25,6 +25,7 @@ import {
   createEmptyRemoteCatalog,
   createProviderModelListRequest,
   createProviderValidationRequest,
+  labelGatewayModelSources,
   normalizeProviderErrorMessage,
   readRemoteModelEntries,
 } from '../../utils/catalog-http'
@@ -422,7 +423,13 @@ export class ProviderModelCatalogService implements ProviderModelCatalogApi {
     validationKind: ModelProviderValidationKind,
     payload: unknown
   ): ProviderModelCatalogEntry[] {
-    return this.normalizeModels(provider, readRemoteModelEntries(validationKind, payload))
+    const entries = readRemoteModelEntries(validationKind, payload)
+    return this.normalizeModels(
+      provider,
+      this.getProviderPreset(provider).baseURLConfigurable
+        ? labelGatewayModelSources(entries)
+        : entries
+    )
   }
 
   private normalizeModels(
