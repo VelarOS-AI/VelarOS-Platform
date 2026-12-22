@@ -27,8 +27,10 @@ export interface CodeProgramEdit {
  * 走 `blobs` 只有一层；脚本里按名字引用（`blobs.patch`）。
  */
 export interface CodeProgramRequest {
-  /** 默认 Node.js ESM，已授权的宿主也可执行 Python 3。 */
-  language?: 'node' | 'python'
+  /** 默认 Node.js ESM，其他语言由宿主公布。 */
+  language?: string
+  /** 依次消费上一步完整 stdout 的独立程序，与入口共用审批和计时。 */
+  pipe?: readonly { readonly language: string; readonly code: string }[]
   /**
    * Python 直接提交源码，由解释器执行并通过 print 输出，使用 velaros_input 和 velaros_blobs 读取参数。
    * 默认 JavaScript ES 模块支持普通 `import`、顶层 `await` 与 `export`。
@@ -231,17 +233,18 @@ export type CodeProgramEditResult =
       readonly editIndex?: number
     }
 
-/** 受管 Node 或 Python 子进程的宿主请求。 */
+/** 受管程序的宿主请求。 */
 export interface NodeProcessRequest {
   /** 宿主固定的依赖命令目录，前置到该进程及后代的 PATH。 */
   readonly binDirectories?: readonly string[]
-  /** Node 启动正文或 Python 的 JSON 输入。source 保持原文用于审批与归档。 */
+  /** 入口启动正文或解释器的标准输入。source 保持原文用于审批与归档。 */
   readonly bootstrap?: string
   /** 能力加载器的 file URL；宿主追加到 NODE_OPTIONS 的 --import，供普通 Node 后代继承。 */
   readonly preload?: string
   /** 宿主生成的启动文件；使用文件入口使 fork 可以直接继承普通 Node 参数。 */
   readonly entrypoint?: string
-  readonly language?: 'node' | 'python'
+  readonly language?: string
+  readonly pipe?: CodeProgramRequest['pipe']
   /** 宿主选择的权限，不由模型源码决定。 */
   readonly mode?: 'execute' | 'observe'
   readonly source: string

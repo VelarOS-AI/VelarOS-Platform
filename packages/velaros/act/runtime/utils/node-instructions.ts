@@ -1,12 +1,34 @@
-import { CodeSurfaceLimits, NodeEnvironmentVariables } from '@velaros-ai/script'
+import {
+  CodeSurfaceLimits,
+  NodeEnvironmentVariables,
+  NodeExecutionLimits,
+} from '@velaros-ai/script'
 
+import { executionLanguages } from './script-protocol.js'
 import { prompt } from './prompts.generated.js'
 
 /** 基础运行说明与工作区任务无关；任务方法和领域合同由宿主工作区提供。 */
-export function nodeRuntimeInstructions(promptLanguage?: 'en' | 'zh', python = false): string {
+export function nodeRuntimeInstructions(
+  promptLanguage?: 'en' | 'zh',
+  python = false,
+  interpreters?: readonly string[],
+  computer?: string
+): string {
   return [
     prompt(promptLanguage, 'runtime.node.esm'),
     ...(python ? [prompt(promptLanguage, 'runtime.node.python')] : []),
+    ...(python && computer ? [prompt(promptLanguage, 'runtime.node.computer', computer)] : []),
+    ...(interpreters
+      ? [
+          prompt(
+            promptLanguage,
+            'runtime.node.interpreters',
+            executionLanguages({ python, interpreters }).join(', '),
+            CodeSurfaceLimits.pipeSteps,
+            NodeExecutionLimits.previewChars
+          ),
+        ]
+      : []),
     prompt(promptLanguage, 'runtime.node.process-state'),
     prompt(
       promptLanguage,

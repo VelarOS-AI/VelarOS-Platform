@@ -136,6 +136,8 @@ export interface ScriptProtocolOptions {
   readonly presentation?: 'node'
   /** 由执行器能力决定，不能通过模型输入安装解释器。 */
   readonly python?: boolean
+  /** 额外语言名，存在时支持串行 pipe。 */
+  readonly interpreters?: readonly string[]
   /** 宿主核验后的持续程序可用性；false 时 observe 仍可选择已有授权历史。 */
   readonly observationPrograms?: boolean
   readonly observationUnavailableReason?: string

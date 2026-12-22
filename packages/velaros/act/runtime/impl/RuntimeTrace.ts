@@ -709,7 +709,7 @@ export class RuntimeTrace implements RuntimeTraceApi {
         try {
           const data = JSON.parse(program) as { source?: unknown; language?: unknown }
           text = data.source
-          if (isString(text)) language = data.language === 'python' ? 'python' : 'node'
+          if (isString(text)) language = isString(data.language) ? data.language : 'node'
         } catch (error) {
           this.log.debug('程序记录读不出源码', { ref, error: AppError.getMessage(error) })
           gaps.push(`程序记录读不出源码：${ref}`)

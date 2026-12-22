@@ -3603,3 +3603,238 @@ test('Python cancellation stops the process, rejects unapproved code and never f
   assert.match(blocked.error.message, /denied/)
   assert.equal(blocked.process, undefined)
 })
+
+test('multilingual pipe shares approval, cwd and replay, keeps stderr and host credentials out of stdin', async (t) => {
+  const seen = []
+  const f = await fixture(t, {
+    interpreters: {
+      script: { executable: process.execPath, extension: 'mjs' },
+      missing: { executable: join(tmpdir(), 'missing-interpreter') },
+    },
+    authorize: async (request) => seen.push([request.language, request.pipe]),
+  })
+  assert.ok(f.node.interpreters.includes('script'))
+  assert.ok(!f.node.interpreters.includes('missing'))
+  const runtime = await createRuntime({
+    node: f.node,
+    storage: localContextStorage({ path: join(f.root, 'pipe.sqlite') }),
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('pipe')
+  await session.context.append({ kind: 'user', body: 'Pipe programs.' })
+  const source = `import {readFileSync,writeFileSync} from 'node:fs'
+const {input,blobs}=JSON.parse(readFileSync(0,'utf8'))
+writeFileSync('shared.txt',blobs.raw)
+console.error('warning')
+console.log(input*2)`
+  const raw = "原文 ' ${x} 🦊"
+  const pipe = [
+    {
+      language: 'node',
+      code: `import {readFileSync} from 'node:fs'
+if(process.env.VELAROS_HOST_TOKEN || process.env.VELAROS_HOST_SOCKET) process.exit(1)
+console.log(JSON.stringify([Number(readFileSync(0,'utf8'))+1,readFileSync('shared.txt','utf8')]))`,
+    },
+  ]
+  const first = await session.execute({
+    language: 'script',
+    source,
+    input: 4,
+    blobs: { raw },
+    pipe,
+  })
+  assert.equal(first.result.failed, undefined, JSON.stringify(first.result))
+  assert.deepEqual(JSON.parse(first.result.process.stdout), [9, raw])
+  assert.deepEqual(seen, [['script', pipe]])
+  const replay = await session.execute({ sourceRef: first.sourceRef, input: 10 })
+  assert.deepEqual(JSON.parse(replay.result.process.stdout), [21, raw])
+  await assert.rejects(session.observe({ sourceRef: first.sourceRef }))
+  await assert.rejects(
+    session.execute({ source: 'console.log(1)', pipe: [{ language: 'missing', code: 'stop' }] })
+  )
+  await assert.rejects(
+    session.execute({
+      source: 'console.log(1)',
+      pipe: [{ language: 'node', code: 'x'.repeat(CodeSurfaceLimits.sourceChars) }],
+    })
+  )
+  assert.equal(seen.length, 2)
+  if (f.node.python && f.node.interpreters.includes('bash')) {
+    const mixed = await session.execute({
+      language: 'python',
+      source: 'print(sum(velaros_input))',
+      input: [3, 4],
+      pipe: [
+        { language: 'bash', code: 'read n; echo $((n*3))' },
+        {
+          language: 'node',
+          code: "import {readFileSync} from 'node:fs';console.log(Number(readFileSync(0,'utf8'))+1)",
+        },
+      ],
+    })
+    assert.equal(mixed.result.process.stdout.trim(), '22', JSON.stringify(mixed.result))
+  }
+})
+
+test('multilingual pipe never forwards failures, timeout or a truncated preview', async (t) => {
+  const f = await fixture(t)
+  const runner = createNodeCodeRunner(f.node)
+  const sentinel = {
+    language: 'node',
+    code: "import {writeFileSync} from 'node:fs';writeFileSync('bad','bad')",
+  }
+  const run = (source, steps, timeout) =>
+    runner.run({ ...request(source, timeout), pipe: [...steps, sentinel] }, noCalls, () => {})
+  const failed = await run("console.log('ready')", [{ language: 'node', code: 'process.exit(9)' }])
+  assert.equal(failed.process.exitCode, 9)
+  assert.match(failed.process.stderr, /pipe 2\/3/)
+  const large = await run("console.log('x'.repeat(30000))", [])
+  assert.equal(large.ok, false)
+  assert.match(large.process.stderr, /截断/)
+  const timed = await run(
+    'console.log(1)',
+    [{ language: 'node', code: 'setTimeout(()=>{},30000)' }],
+    1000
+  )
+  assert.equal(timed.error.code, 'TIMEOUT')
+  await assert.rejects(readFile(join(f.cwd, 'bad')), { code: 'ENOENT' })
+  const disabled = await fixture(t, { interpreters: false })
+  const blocked = await createNodeCodeRunner(disabled.node).run(
+    { ...request('console.log(1)'), pipe: [sentinel] },
+    noCalls,
+    () => {}
+  )
+  assert.equal(blocked.ok, false)
+  assert.equal(blocked.process, undefined)
+})
+
+test('Python computer uses the granted Kernel binding with image delivery and input validation', async (t) => {
+  const f = await fixture(t)
+  if (!f.node.python) return t.skip('Python 3 not installed')
+  const seen = []
+  const data =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII='
+  const runtime = await createRuntime({
+    node: f.node,
+    storage: localContextStorage({ path: join(f.root, 'computer.sqlite') }),
+    modules: [
+      {
+        binding: {
+          moduleId: 'velaros:cua',
+          instanceId: 'mock-window',
+          generation: 1,
+          schemaRevision: '1',
+        },
+        summary: 'Simulated window',
+        operations: {
+          list_windows: {
+            summary: 'List windows',
+            input: { type: 'object' },
+            output: { type: 'object' },
+            effects: 'none',
+            run: () => ({ pid: 7 }),
+          },
+          get_window_state: {
+            summary: 'Read a synthetic screenshot',
+            input: {
+              type: 'object',
+              properties: { pid: { type: 'integer' } },
+              required: ['pid'],
+              additionalProperties: false,
+            },
+            output: { type: 'object' },
+            effects: 'none',
+            run: (input, call) => {
+              seen.push(input.pid)
+              call.attach({ type: 'image-data', mediaType: 'image/png', data, label: 'mock' })
+              return { title: '测试' }
+            },
+          },
+        },
+      },
+    ],
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('computer')
+  await session.context.append({ kind: 'user', body: 'Inspect the synthetic window.' })
+  const receipt = await session.execute({
+    language: 'python',
+    source: `from velaros import computer
+pid = computer.list_windows({})["pid"]
+print(computer.get_window_state(pid=pid)["title"])
+try:
+    computer.get_window_state({"pid":"invalid"})
+except RuntimeError as e:
+    print(e.code)`,
+  })
+  assert.equal(receipt.result.failed, undefined, JSON.stringify(receipt.result))
+  assert.deepEqual(seen, [7])
+  assert.match(receipt.result.process.stdout, /测试\s+INPUT_SCHEMA/)
+  assert.equal(receipt.attachments[0].data, data)
+})
+
+test('Python computer rejects other namespaces on the server and propagates refusals', async (t) => {
+  const f = await fixture(t)
+  if (!f.node.python) return t.skip('Python 3 not installed')
+  const runner = createNodeCodeRunner(f.node)
+  const names = []
+  const result = await runner.run(
+    {
+      ...request(
+        `from velaros import computer
+try:
+    computer.click({"x":1})
+except RuntimeError as e:
+    print(e.code)
+import __main__
+__main__.bridge["namespace"]="unrelated"
+try:
+    computer.click({"x":1})
+except RuntimeError as e:
+    print(e.code)`,
+        10000,
+        { 'velaros:computer': ['click'], unrelated: ['click'] }
+      ),
+      language: 'python',
+    },
+    async (call) => {
+      names.push(call.namespace)
+      return { error: { code: 'PERMISSION', message: 'refused' } }
+    },
+    () => {}
+  )
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.deepEqual(names, ['velaros:computer'])
+  assert.deepEqual(result.process.stdout.trim().split(/\s+/), ['PERMISSION', 'PERMISSION'])
+})
+
+test('single-file C compiles after approval, reads pipeline input and stops on compiler failure', async (t) => {
+  const f = await fixture(t)
+  if (!f.node.interpreters.includes('c')) return t.skip('no C compiler')
+  const runner = createNodeCodeRunner(f.node)
+  const ok = await runner.run(
+    {
+      ...request('console.log(14)'),
+      pipe: [
+        {
+          language: 'c',
+          code: '#include <stdio.h>\nint main(void) {int n; if (scanf("%d",&n)!=1) return 1; printf("%d",n*3);return 0;}',
+        },
+      ],
+    },
+    noCalls,
+    () => {}
+  )
+  assert.equal(ok.process.stdout, '42', JSON.stringify(ok))
+  const bad = await runner.run(
+    {
+      ...request('not a C program'),
+      language: 'c',
+      pipe: [{ language: 'node', code: "console.log('unexpected')" }],
+    },
+    noCalls,
+    () => {}
+  )
+  assert.equal(bad.ok, false)
+  assert.match(bad.process.stderr, /编译失败/)
+})

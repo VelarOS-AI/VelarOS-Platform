@@ -89,6 +89,8 @@ export const CodeSurfaceDiagnosticCodes = Object.freeze({
 export const CodeSurfaceLimits = Object.freeze({
   /** 一份脚本正文的字符上限。 */
   sourceChars: 60_000,
+  /** 同次执行可追加的串行程序数。 */
+  pipeSteps: 8,
   /** 一步的 blobs 加上 input（按 JSON 算）的字符上限。 */
   blobChars: 400_000,
   /**

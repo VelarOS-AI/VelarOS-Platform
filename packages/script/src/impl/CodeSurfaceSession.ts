@@ -87,7 +87,7 @@ class CodeSurfaceSession implements CodeSurfaceSessionApi {
         `程序时限必须是 1 到 ${CodeSurfaceLimits.maxExecutionTimeoutMs} 的整数毫秒`
       )
     const source = program.source
-    const oversized = describeProgramOversize(source, program.blobs, program.input)
+    const oversized = describeProgramOversize(source, program.blobs, program.input, program.pipe)
     if (isString(oversized))
       return {
         checked: true,
@@ -147,6 +147,7 @@ class CodeSurfaceSession implements CodeSurfaceSessionApi {
           host: input.host,
           mode: input.mode,
           language: program.language,
+          pipe: program.pipe,
           source: normalized.source,
           path: program.path,
           modules: normalized.modules,

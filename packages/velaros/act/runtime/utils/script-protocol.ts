@@ -112,6 +112,7 @@ export function protocolConfig(options: ScriptProtocolOptions = {}) {
           'markerPrefix',
           'presentation',
           'python',
+          'interpreters',
           'observationPrograms',
           'observationUnavailableReason',
           ...Object.keys(ScriptProtocolLimits),
@@ -183,7 +184,20 @@ export function protocolConfig(options: ScriptProtocolOptions = {}) {
     observation.observationUnavailableReason = options.observationUnavailableReason
   if (!isUndefined(options.python) && !isBoolean(options.python))
     throw protocolFailure('python 必须是布尔值')
+  if (
+    !isUndefined(options.interpreters) &&
+    (!Array.isArray(options.interpreters) ||
+      options.interpreters.some(
+        (name) =>
+          !isString(name) ||
+          !/^[a-zA-Z][a-zA-Z0-9_+-]{0,31}$/u.test(name) ||
+          name === 'node' ||
+          name === 'python'
+      ))
+  )
+    throw protocolFailure('解释器名称无效')
   const configured = {
+    ...(options.interpreters ? { interpreters: options.interpreters } : {}),
     ...(options.python ? { python: true } : {}),
     transport: options.transport ?? DefaultScriptProtocolTransport,
     names,
@@ -196,6 +210,11 @@ export function protocolConfig(options: ScriptProtocolOptions = {}) {
   // JSON 合同要求缺席字段不出现；undefined 不是可持久化的参数。
   if (options.presentation) Object.assign(configured, { presentation: options.presentation })
   return scriptInputCopy(configured)
+}
+
+/** 原生合同与文本校验使用同一份已发现语言。 */
+export function executionLanguages(config: ScriptProtocolOptions): string[] {
+  return ['node', ...(config.python ? ['python'] : []), ...(config.interpreters ?? [])]
 }
 
 /** 空响应或孤立原文的修复说明，普通答复和本帧控制头都是合法入口。 */

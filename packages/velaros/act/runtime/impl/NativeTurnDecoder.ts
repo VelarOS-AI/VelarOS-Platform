@@ -27,7 +27,7 @@ import type { ScriptProtocolOptions } from '../types/runtime.js'
 import { nativeProgramToolInput, nativeToolName } from '../utils/native-protocol.js'
 import { scriptInputCopy } from '../utils/program-context.js'
 import { prompt } from '../utils/prompts.generated.js'
-import { protocolConfig, protocolFailure } from '../utils/script-protocol.js'
+import { executionLanguages, protocolConfig, protocolFailure } from '../utils/script-protocol.js'
 import { compileScriptRecords } from '../utils/script-records.js'
 
 /** 原生 JSON 与文本传输共用声明语义；完整响应通过后才执行。 */
@@ -60,8 +60,12 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     this.config = protocolConfig(options)
     // 会话启动时确定语言集合。验证与发给模型的合同使用同一份投影。
     const schema = structuredClone(NativeExecutionSchema)
-    if (!this.config.python)
-      Reflect.deleteProperty(schema.properties.options.properties, 'language')
+    const fields = schema.properties.options.properties
+    const languages = executionLanguages(this.config)
+    if (languages.length === 1) Reflect.deleteProperty(fields, 'language')
+    else Object.assign(fields.language, { enum: languages })
+    if (!this.config.interpreters) Reflect.deleteProperty(fields, 'pipe')
+    else Object.assign(fields.pipe.items.properties.language, { enum: languages })
     if (!Object.keys(inputs).length)
       Reflect.deleteProperty(schema.properties.options.properties, 'inputRef')
     this.executionSchema = schema

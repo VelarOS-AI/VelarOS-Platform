@@ -107,12 +107,39 @@ function checkProgram(value: unknown, label: 'observe' | 'execute'): void {
     checkText(value.snapshot.plan, 'snapshot.plan', 1, 128)
     if (!Object.hasOwn(value.snapshot, 'input')) throw submissionInput('snapshot 需要 input')
   } else if (!isUndefined(value.source)) {
-    checkFields(value, ['source', 'language', 'modules', 'input', 'blobs', ...lease], label)
+    checkFields(
+      value,
+      [
+        'source',
+        'language',
+        'modules',
+        'input',
+        'blobs',
+        ...(label === 'execute' ? ['pipe'] : []),
+        ...lease,
+      ],
+      label
+    )
     checkText(value.source, `${label}.source`, 1)
-    if (!isUndefined(value.language) && value.language !== 'node' && value.language !== 'python')
-      throw submissionInput('language 必须是 node 或 python')
-    if (value.language === 'python' && (label !== 'execute' || !isUndefined(value.modules)))
-      throw submissionInput('Python 仅限执行源码，不接受 JS 模块或只读观察')
+    if (!isUndefined(value.language)) {
+      checkText(value.language, 'language', 1, 32)
+      if (value.language !== 'node' && (label !== 'execute' || !isUndefined(value.modules)))
+        throw submissionInput('非 Node 语言仅限执行源码，不接受 JS 模块或只读观察')
+    }
+    if (!isUndefined(value.pipe)) {
+      if (
+        !isArray(value.pipe) ||
+        !value.pipe.length ||
+        value.pipe.length > CodeSurfaceLimits.pipeSteps
+      )
+        throw submissionInput(`pipe 需要 1 到 ${CodeSurfaceLimits.pipeSteps} 个后续程序`)
+      for (const step of value.pipe) {
+        if (!isPlainObject(step)) throw submissionInput('pipe 每一步必须是对象')
+        checkFields(step, ['language', 'code'], 'pipe')
+        checkText(step.language, 'pipe.language', 1, 32)
+        checkText(step.code, 'pipe.code', 1, CodeSurfaceLimits.sourceChars)
+      }
+    }
     if (!isUndefined(value.modules)) checkStrings(value.modules, `${label}.modules`)
   } else if (!isUndefined(value.sourceRef)) {
     checkFields(value, ['sourceRef', 'edits', 'input', 'blobs', ...lease], label)

@@ -81,8 +81,10 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
   >()
 
   public readonly python: boolean
+  public readonly interpreters?: readonly string[]
   public constructor(private readonly options: NodeCodeRunnerOptions) {
     this.python = options.python === true
+    this.interpreters = options.interpreters
   }
 
   public get cwd(): string {
@@ -150,13 +152,30 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       logs: [],
       error: { code, message },
     })
-    const python = request.language === 'python'
-    if (python && !this.python) return failure('UNAVAILABLE', '当前宿主未提供 Python 3')
+    const language = request.language ?? 'node'
+    const external = language !== 'node'
+    // Python 仅绑定当前会话已授权的桌面模块，不能借桥访问其他模块或程序控制端口。
+    const computer =
+      language === 'python' && request.mode !== 'observe'
+        ? ['velaros:cua', 'velaros:computer'].find((name) => request.operations[name]?.length)
+        : undefined
     if (
-      python &&
+      request.pipe &&
+      (!this.interpreters ||
+        request.mode === 'observe' ||
+        !request.pipe.length ||
+        request.pipe.length > CodeSurfaceLimits.pipeSteps)
+    )
+      return failure('VALIDATION', '当前执行不支持该 pipe')
+    for (const name of [language, ...(request.pipe ?? []).map((step) => step.language)]) {
+      if (name !== 'node' && !(name === 'python' ? this.python : this.interpreters?.includes(name)))
+        return failure('UNAVAILABLE', `当前宿主未提供语言 ${name}`)
+    }
+    if (
+      external &&
       (request.mode === 'observe' || Object.keys(request.modules).length || request.path)
     )
-      return failure('VALIDATION', 'Python 仅支持一次性执行，不支持 JS 模块')
+      return failure('VALIDATION', '非 Node 程序仅支持一次性执行，不支持 JS 模块')
     if (signal?.aborted) {
       const stopped = shapeExecutionStop(signal.reason)
       return failure(stopped.code, stopped.message)
@@ -260,6 +279,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       }
       if (
         incoming.method !== 'POST' ||
+        (external && incoming.url !== '/') ||
         !['/', '/result', '/packages', '/decision'].includes(incoming.url ?? '') ||
         (incoming.url === '/packages' && packagesPublished) ||
         incoming.headers.authorization !== `Bearer ${token}`
@@ -409,6 +429,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         if (
           !isPlainObject(input) ||
           !isString(input.namespace) ||
+          (external && input.namespace !== computer) ||
           !isString(input.operation) ||
           !Object.hasOwn(request.operations, input.namespace) ||
           !request.operations[input.namespace]!.includes(input.operation)
@@ -450,7 +471,12 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     const listener = pipeServer ?? server
     listener.maxConnections = 64
     try {
-      if (!python && process.platform === 'win32' && process.versions.bun && !pipeServer)
+      if (
+        (!external || computer) &&
+        process.platform === 'win32' &&
+        process.versions.bun &&
+        !pipeServer
+      )
         throw new AppError(
           'UNAVAILABLE',
           '当前 Bun 不支持通过本地命名管道处理 HTTP 连接；请使用 Node 宿主或支持此连接处理器的 Bun。'
@@ -464,29 +490,65 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           controller.abort(new AppError('TIMEOUT', 'Node 执行环境准备超过时限。'))
         }
       )
-      if (!python) runtimeLease = await this.options.acquireRuntime?.(controller.signal)
+      if (!external) runtimeLease = await this.options.acquireRuntime?.(controller.signal)
       controller.signal.throwIfAborted()
       await mkdir(this.options.directory, { recursive: true, mode: 0o700 })
       controller.signal.throwIfAborted()
       directory = await realpath(
-        await mkdtemp(join(this.options.directory, python ? 'python-' : 'node-'))
+        await mkdtemp(join(this.options.directory, external ? 'external-' : 'node-'))
       )
       controller.signal.throwIfAborted()
       const logPath = join(directory, 'output.log')
       log = openSync(logPath, 'wx', 0o600)
       controller.signal.throwIfAborted()
+      let socket = ''
+      if (!external || computer) {
+        socket =
+          process.platform === 'win32'
+            ? `\\\\.\\pipe\\velaros-node-${randomUUID()}`
+            : join(
+                (socketDirectory = await realpath(await mkdtemp(join(tmpdir(), 'vn-')))),
+                'rpc.sock'
+              )
+        controller.signal.throwIfAborted()
+        await new Promise<void>((resolve, reject) => {
+          listener.once('error', reject)
+          listener.listen(socket, () => {
+            listener.off('error', reject)
+            resolve()
+          })
+        })
+        controller.signal.throwIfAborted()
+        server.on('error', (error) => controller.abort(error))
+        pipeServer?.on('error', (error) => controller.abort(error))
+      }
       let processRequest: NodeProcessRequest
-      if (python) {
-        // 只给 stdin 传数据。Python 不创建 Node 能力目录、套接字或凭据。
+      if (external) {
+        // 仅在有桌面授权时随 stdin 交付专用桥，凭据不进入后代环境。
         processRequest = {
-          language: 'python',
+          language,
           source: request.source,
           mode: request.mode,
           cwd: this.options.cwd,
           sessionId: request.host?.sessionId,
           executionId: request.host?.executionId,
-          environment: {},
-          bootstrap: JSON.stringify([request.source, request.input ?? null, request.blobs]),
+          environment: computer ? { VELAROS_HOST_SOCKET: socket } : {},
+          bootstrap:
+            language === 'python'
+              ? JSON.stringify([
+                  request.source,
+                  request.input ?? null,
+                  request.blobs,
+                  computer
+                    ? {
+                        socket,
+                        token,
+                        namespace: computer,
+                        operations: request.operations[computer],
+                      }
+                    : null,
+                ])
+              : JSON.stringify({ input: request.input ?? null, blobs: request.blobs }),
         }
       } else {
         const catalog = join(directory, 'host')
@@ -609,24 +671,6 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           { mode: 0o600, signal: controller.signal }
         )
         controller.signal.throwIfAborted()
-        const socket =
-          process.platform === 'win32'
-            ? `\\\\.\\pipe\\velaros-node-${randomUUID()}`
-            : join(
-                (socketDirectory = await realpath(await mkdtemp(join(tmpdir(), 'vn-')))),
-                'rpc.sock'
-              )
-        controller.signal.throwIfAborted()
-        await new Promise<void>((resolve, reject) => {
-          listener.once('error', reject)
-          listener.listen(socket, () => {
-            listener.off('error', reject)
-            resolve()
-          })
-        })
-        controller.signal.throwIfAborted()
-        server.on('error', (error) => controller.abort(error))
-        pipeServer?.on('error', (error) => controller.abort(error))
         outputFile = join(directory, 'output.ndjson')
         await writeFile(outputFile, '', { mode: 0o600, signal: controller.signal })
         controller.signal.throwIfAborted()
@@ -662,6 +706,11 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         }
       }
       // 用户审批不消耗准备额度，后续执行仍从完整计时额度开始并保留宿主等待停表。
+      if (request.pipe)
+        processRequest = {
+          ...processRequest,
+          pipe: request.pipe.map(({ language, code }) => ({ language, code })),
+        }
       preparation.cancel()
       await this.options.authorize?.(processRequest, controller.signal)
       controller.signal.throwIfAborted()
@@ -792,7 +841,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               ? describeChildExit(result.exitCode, result.stderr)
               : {
                   code,
-                  message: `${diagnostic ? `${diagnostic}\n` : ''}${python ? 'Python' : 'Node'} 执行失败：${code}${timedOut ? `（程序计时时限 ${request.timeoutMs} ms，直接等待子进程也计时）` : ''}；exitCode=${result.exitCode}；signal=${result.signal ?? 'none'}。完整输出见 ${logPath}。`,
+                  message: `${diagnostic ? `${diagnostic}\n` : ''}${request.pipe ? 'pipe' : language === 'node' ? 'Node' : language === 'python' ? 'Python' : language} 执行失败：${code}${timedOut ? `（程序计时时限 ${request.timeoutMs} ms，直接等待子进程也计时）` : ''}；exitCode=${result.exitCode}；signal=${result.signal ?? 'none'}。完整输出见 ${logPath}。`,
                 })
         ),
       }

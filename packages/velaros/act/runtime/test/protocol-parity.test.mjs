@@ -1165,3 +1165,30 @@ test('work wake uses actual receipts across multiple dependencies and transitive
   assert.equal(plan.steps[2].status, 'pending')
   assert.equal(workWake(plan, ['a', 'b'], [], [])(), true, 'invalid dependencies need review')
 })
+
+test('one execution negotiates only available languages for every pipe step', () => {
+  const config = { python: true, interpreters: ['ruby'] }
+  const pipe = [{ language: 'python', code: 'print(input())' }]
+  const record = { kind: 'execute', code: 'puts 7', options: { language: 'ruby', pipe } }
+  const fields = new NativeTurnDecoder(config).response.tools.find((t) => t.name === 'exec').schema
+    .properties.options.properties
+  assert.deepEqual(fields.language.enum, ['node', 'python', 'ruby'])
+  assert.deepEqual(fields.pipe.items.properties.language.enum, fields.language.enum)
+  for (const mode of ['text', 'native']) {
+    const { program } = decode(mode, [record], config).submission.executions[0]
+    assert.equal(program.language, 'ruby')
+    assert.deepEqual(program.pipe, pipe)
+    assert.throws(() => decode(mode, [record], { interpreters: ['ruby'] }))
+    assert.throws(() => decode(mode, [record], { python: true }))
+    for (const options of [
+      { pipe: [] },
+      { pipe: Array(9).fill(pipe[0]) },
+      { pipe: [{ ...pipe[0], args: [] }] },
+      { pipe: [{ language: 'node', code: '' }] },
+      { language: 'ruby', modules: {} },
+      { language: '../ruby' },
+    ])
+      assert.throws(() => decode(mode, [{ ...record, options }], config))
+    assert.throws(() => decode(mode, [{ ...record, kind: 'observe', options: { pipe } }], config))
+  }
+})

@@ -19,7 +19,7 @@ import type { ScriptProtocolRecord, ScriptProtocolSubmission } from '../types/pr
 import type { ScriptSubmission } from '../types/session.js'
 
 import { scriptInputCopy } from './program-context.js'
-import { type protocolConfig, protocolFailure } from './script-protocol.js'
+import { executionLanguages, type protocolConfig, protocolFailure } from './script-protocol.js'
 import { checkScriptSubmission } from './script-submission.js'
 
 /** 仅分发已校验的结构化控制，固定源码用于展示与归档。保留 Kernel 授权与回执，壁钟由调度器管理。 */
@@ -265,8 +265,14 @@ export function compileScriptRecords(
     const reference = 'sourceRef' in fields || 'edits' in fields || 'snapshot' in fields
     if (reference && !isEmpty(record.body))
       throw protocolFailure('引用或编辑模式必须使用空源码', record.line)
-    if (!isUndefined(fields.language) && !config.python)
-      throw protocolFailure('当前宿主只有默认语言，不能指定 language', record.line)
+    const languages = executionLanguages(config)
+    if (
+      !isUndefined(fields.language) &&
+      (languages.length === 1 || !isString(fields.language) || !languages.includes(fields.language))
+    )
+      throw protocolFailure(`当前可用语言：${languages.join(', ')}`, record.line)
+    if (!isUndefined(fields.pipe) && !config.interpreters)
+      throw protocolFailure('当前宿主不支持 pipe', record.line)
     const program: Record<string, unknown> = { ...fields }
     if (!reference) program.source = record.body
     if (!isEmpty(Object.keys(blobs))) {
@@ -288,6 +294,12 @@ export function compileScriptRecords(
     try {
       const candidate = scriptInputCopy({ [record.kind]: program })
       checkScriptSubmission(candidate)
+      if (
+        candidate.execute &&
+        'source' in candidate.execute &&
+        candidate.execute.pipe?.some((step) => !languages.includes(step.language))
+      )
+        throw protocolFailure(`pipe 可用语言：${languages.join(', ')}`, record.line)
       parsed = candidate
     } catch (error) {
       throw protocolFailure(error instanceof Error ? error.message : String(error), record.line)

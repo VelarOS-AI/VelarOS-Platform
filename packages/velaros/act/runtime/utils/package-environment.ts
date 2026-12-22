@@ -12,6 +12,7 @@ export function withPackageEnvironment(
   return {
     cwd: node.cwd,
     python: node.python,
+    interpreters: node.interpreters,
     directory: node.directory,
     packageDirectory: node.packageDirectory,
     runtime: node.runtime,

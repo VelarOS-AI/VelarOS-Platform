@@ -17,6 +17,8 @@ import type { NodeProcessRequest, NodeProcessResult } from '../types/script.js'
 export interface NodeCodeRunnerOptions {
   /** 宿主已配置可用的 Python 3 原生执行口。 */
   readonly python?: boolean
+  /** 额外的宿主解释器名。提供该列表时同时支持 pipe，缺省宿主保持原合同。 */
+  readonly interpreters?: readonly string[]
   /** 已授权的绝对工作目录，也是原生 ESM/npm 解析起点。 */
   readonly cwd: string
   /** 宿主持有的归档目录，进程只需读取其中的能力目录。 */
@@ -162,6 +164,8 @@ export interface CodeSurfaceEventSink {
 export interface CodeRunnerApi {
   /** 宿主已配置可用的 Python 3 原生执行口。 */
   readonly python?: boolean
+  /** 额外的宿主解释器名。提供该列表时同时支持 pipe，缺省宿主保持原合同。 */
+  readonly interpreters?: readonly string[]
   /** 当前执行器使用的工作目录，供宿主说明环境。 */
   readonly cwd?: string
   /** 标准 Node 语义；自定义测试执行器可省略。 */

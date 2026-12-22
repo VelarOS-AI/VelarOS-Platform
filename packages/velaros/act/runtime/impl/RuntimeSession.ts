@@ -662,6 +662,7 @@ export class RuntimeSession implements VelarosSession {
                 ? prompt(this.promptLanguage, 'protocol.program.readonly-unsupported')
                 : undefined),
             python: this.executionRunner.python === true,
+            interpreters: this.executionRunner.interpreters,
             presentation: 'node',
           }
         : observationSupport
@@ -816,7 +817,9 @@ export class RuntimeSession implements VelarosSession {
           this.executionRunner.environment === 'node'
             ? nodeRuntimeInstructions(
                 this.promptLanguage,
-                execute && this.executionRunner.python === true
+                execute && this.executionRunner.python === true,
+                execute ? this.executionRunner.interpreters : undefined,
+                ['velaros:cua', 'velaros:computer'].find((name) => modules.includes(name))
               )
             : runtimeInstructions({
                 modules,
@@ -2902,7 +2905,7 @@ export class RuntimeSession implements VelarosSession {
             (d) => (d.code >= 1000 && d.code < 2000) || (d.code >= 8000 && d.code < 8100)
           )
         preflight = { syntaxError, retryOf }
-        if (candidate.language !== 'python' && check.ok) {
+        if ((candidate.language ?? 'node') === 'node' && check.ok) {
           const issue = checkModelProgram(
             check.transpiled === undefined ? candidate : { ...candidate, source: check.transpiled }
           )

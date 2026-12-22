@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 
 import { AppError } from '@velaros-ai/core/error'
@@ -14,7 +15,12 @@ import type { ShellRunCommandHooks } from '../../../execution/contract/requires.
 import { createNpmClient } from '../../../execution/local.js'
 import type { ShellRunCommandOptions } from '../../../execution/types/shell-command.js'
 import type { NodeExecutionEnvironmentOptions } from '../contract/requires.js'
-import { pythonExecutable, PythonEntry } from '../utils/python.js'
+import {
+  resolveInterpreters,
+  PythonEntry,
+  processFailed,
+  stageFailure,
+} from '../utils/interpreters.js'
 
 /** 标准 Node 执行适配器，统一接入进程权限、环境与回收。 */
 export interface NodeExecutionEnvironmentApi {
@@ -22,6 +28,8 @@ export interface NodeExecutionEnvironmentApi {
   readonly npm?: NpmClientApi
   /** 本宿主发现且允许使用 Python 3。 */
   readonly python: boolean
+  /** 额外的文件型语言名，存在时可用 pipe。 */
+  readonly interpreters?: readonly string[]
   /** 标准进程的工作目录。 */
   readonly cwd: string
   /** 本次执行的归档父目录。 */
@@ -50,7 +58,8 @@ export interface NodeExecutionEnvironmentApi {
 class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
   public readonly npm?: NpmClientApi
   public readonly python: boolean
-  private readonly interpreter?: string
+  public readonly interpreters?: readonly string[]
+  private readonly resolved: ReturnType<typeof resolveInterpreters>
   public readonly cwd: string
   public readonly directory: string
   public readonly packageDirectory?: string
@@ -61,11 +70,10 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
   public readonly observationSupport: NonNullable<NodeCodeRunnerOptions['observationSupport']>
 
   public constructor(private readonly options: NodeExecutionEnvironmentOptions) {
-    this.interpreter = pythonExecutable(
-      options.pythonExecutable,
-      options.environment?.PATH ?? process.env.PATH
-    )
-    this.python = Boolean(this.interpreter)
+    this.resolved = resolveInterpreters(options)
+    this.python = Boolean(this.resolved.python)
+    if (options.interpreters !== false)
+      this.interpreters = Object.freeze([...this.resolved.files.keys()])
     this.cwd = options.cwd
     this.directory = options.directory
     this.packageDirectory = options.packageDirectory
@@ -99,17 +107,110 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
     signal: AbortSignal
   ): Promise<NodeProcessResult> {
     signal.throwIfAborted()
+    const language = request.language ?? 'node'
+    const pipe = request.pipe ?? []
+    if (request.pipe && (!this.interpreters || request.mode === 'observe'))
+      throw new AppError('VALIDATION', '当前环境不支持 pipe')
+    if (request.mode === 'observe' && language !== 'node')
+      throw new AppError('VALIDATION', '仅 Node 支持观察')
+    // 先解析全链，避免后续命令不可用时先执行了前一步。
+    const stages = [{ language, code: request.source }, ...pipe].map((step) => {
+      const runtime =
+        step.language === 'node'
+          ? {
+              file: this.options.executable ?? nodeExecutable.resolve(),
+              args: ['--max-old-space-size=512'],
+              extension: 'mjs',
+            }
+          : step.language === 'python'
+            ? { file: this.resolved.python, args: ['-X', 'utf8', '-u'], extension: 'py' }
+            : this.resolved.files.get(step.language)
+      if (!runtime?.file) throw new AppError('UNAVAILABLE', `宿主未配置 ${step.language}`)
+      return { ...step, ...runtime, file: runtime.file }
+    })
+    let stdin = request.bootstrap ?? request.source
+    for (const [index, stage] of stages.entries()) {
+      signal.throwIfAborted()
+      const entry = index === 0 && (language === 'node' || language === 'python')
+      const last = index === pipe.length
+      let directory: string | undefined
+      try {
+        const current: NodeProcessRequest = entry
+          ? request
+          : {
+              cwd: request.cwd,
+              sessionId: request.sessionId,
+              executionId: request.executionId,
+              source: stage.code,
+              language: stage.language,
+              environment: {},
+              mode: 'execute',
+            }
+        let command = { file: stage.file, args: [...stage.args] }
+        if (entry) {
+          if (language === 'python' && !request.bootstrap)
+            throw new AppError('VALIDATION', 'Python 仅接受已准备的一次性程序')
+          command.args.push(
+            ...(language === 'python'
+              ? ['-c', PythonEntry]
+              : request.entrypoint
+                ? [request.entrypoint]
+                : ['--input-type=module'])
+          )
+        } else {
+          directory = await mkdtemp(join(this.directory, 'stage-'))
+          const path = join(directory, `main.${stage.extension}`)
+          await writeFile(path, stage.code, { mode: 0o600, flag: 'wx', signal })
+          command.args.push(path)
+          if ('compile' in stage && stage.compile) {
+            const file = join(directory, process.platform === 'win32' ? 'main.exe' : 'main')
+            command.args.push('-o', file)
+            const compiled = await this.launch(current, command, '', onOutput, signal)
+            if (compiled.cleanupIncomplete) directory = undefined
+            if (processFailed(compiled))
+              return stageFailure(
+                compiled,
+                index,
+                stages.length,
+                stage.language,
+                '编译失败',
+                onOutput
+              )
+            command = { file, args: [] }
+          }
+        }
+        const result = await this.launch(
+          current,
+          command,
+          current.entrypoint ? undefined : stdin,
+          onOutput,
+          signal
+        )
+        const failed = processFailed(result)
+        if (result.cleanupIncomplete) directory = undefined
+        if (pipe.length && (failed || (!last && result.truncated))) {
+          const reason = failed ? '执行失败' : '中间输出已截断，请用文件传递大数据'
+          return stageFailure(result, index, stages.length, stage.language, reason, onOutput)
+        }
+        if (last) return result
+        stdin = result.stdout
+      } finally {
+        if (directory) await rm(directory, { recursive: true, force: true })
+      }
+    }
+    throw new AppError('INVARIANT', '缺少执行程序')
+  }
+
+  private async launch(
+    request: NodeProcessRequest,
+    nativeCommand: { file: string; args: string[] },
+    stdin: string | undefined,
+    onOutput: (text: string, stream?: 'stdout' | 'stderr' | 'combined') => void,
+    signal: AbortSignal
+  ): Promise<NodeProcessResult> {
+    signal.throwIfAborted()
+    const executable = nativeCommand.file
     const python = request.language === 'python'
-    if (python && (request.mode === 'observe' || !request.bootstrap))
-      throw new AppError('VALIDATION', 'Python 仅接受已准备的一次性程序')
-    const executable = python
-      ? this.interpreter
-      : (this.options.executable ?? nodeExecutable.resolve())
-    if (!executable)
-      throw new AppError(
-        'UNAVAILABLE',
-        python ? '宿主未配置 Python 3' : '宿主需要提供 Node.js 执行文件'
-      )
     const environment = { ...this.options.environment, ...request.environment }
     environment.PATH = [
       dirname(executable),
@@ -121,11 +222,15 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
     if (request.preload)
       environment.NODE_OPTIONS =
         `${environment.NODE_OPTIONS ?? process.env.NODE_OPTIONS ?? ''} --import ${JSON.stringify(request.preload)}`.trim()
-    const command = python ? 'Python 3' : 'Node.js'
+    const command = python
+      ? 'Python 3'
+      : (request.language ?? 'node') === 'node'
+        ? 'Node.js'
+        : request.language!
     const options: ShellRunCommandOptions & ShellRunCommandHooks = {
       cwd: request.cwd,
       sessionId: request.sessionId,
-      stdin: request.entrypoint ? undefined : (request.bootstrap ?? request.source),
+      stdin,
       timeoutMs: null,
       maxOutputChars: NodeExecutionLimits.previewChars,
       environment,
@@ -143,15 +248,7 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
             stream,
           })
       },
-      nativeCommand: {
-        file: executable!,
-        args: python
-          ? ['-X', 'utf8', '-u', '-c', PythonEntry]
-          : [
-              '--max-old-space-size=512',
-              ...(request.entrypoint ? [request.entrypoint] : ['--input-type=module']),
-            ],
-      },
+      nativeCommand,
     }
     if (request.mode === 'observe' && !this.options.host.runObservationCommand)
       throw new AppError('UNAVAILABLE', '宿主没有提供只读进程执行口')

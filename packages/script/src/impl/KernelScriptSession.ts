@@ -2,7 +2,11 @@ import { isArray, isString, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { ModuleBinding } from '@velaros-ai/kernel'
 
-import { CodeProgramEditLimits, CodeSurfaceErrorCodes } from '../contract/constants.js'
+import {
+  CodeProgramEditLimits,
+  CodeSurfaceErrorCodes,
+  CodeSurfaceLimits,
+} from '../contract/constants.js'
 import type { KernelScriptSessionOptions } from '../contract/requires.js'
 import { ProgramModuleDeclarations } from '../contract/surface.js'
 import type { CodeSurfaceOutcome } from '../types/outcome.js'
@@ -115,16 +119,32 @@ class KernelScriptSession implements KernelScriptSessionApi {
   }
 
   public check(program: CodeProgramRequest): CodeProgramCheckResult {
-    const oversized = describeProgramOversize(program.source, program.blobs, program.input)
+    const oversized = describeProgramOversize(
+      program.source,
+      program.blobs,
+      program.input,
+      program.pipe
+    )
     if (oversized) throw new AppError(CodeSurfaceErrorCodes.tooLarge, oversized)
     const nativeNode = this.options.runner.environment === 'node'
-    if (program.language === 'python') {
-      if (this.options.mode === 'observe' || program.modules || program.path)
-        throw new AppError('VALIDATION', 'Python 只支持一次性源码执行，不接受 JS 模块或观察登记')
-      if (!nativeNode || !this.options.runner.python)
-        throw new AppError('UNAVAILABLE', '当前宿主未提供 Python 3')
-      return { ok: true }
+    const language = program.language ?? 'node'
+    const runner = this.options.runner
+    if (language !== 'node' && (this.options.mode === 'observe' || program.modules || program.path))
+      throw new AppError('VALIDATION', '非 Node 程序不接受 JS 模块或观察登记')
+    if (program.pipe) {
+      if (this.options.mode === 'observe' || !runner.interpreters || !nativeNode)
+        throw new AppError('VALIDATION', '当前执行环境不支持 pipe')
+      if (!program.pipe.length || program.pipe.length > CodeSurfaceLimits.pipeSteps)
+        throw new AppError('VALIDATION', 'pipe 步数超出范围')
     }
+    for (const name of [language, ...(program.pipe ?? []).map((step) => step.language)]) {
+      if (
+        name !== 'node' &&
+        (!nativeNode || !(name === 'python' ? runner.python : runner.interpreters?.includes(name)))
+      )
+        throw new AppError('UNAVAILABLE', `当前宿主未提供语言 ${name}`)
+    }
+    if (language !== 'node') return { ok: true }
     const port = this.invocationPort(nativeNode ? [] : readProgramModuleSpecifiers(program))
     const surface = scriptPackageCompiler.compile(
       this.options.packages ?? [],
@@ -154,7 +174,7 @@ class KernelScriptSession implements KernelScriptSessionApi {
   }
 
   public dependencies(program: CodeProgramRequest): readonly ModuleBinding[] {
-    if (program.language === 'python') return []
+    if ((program.language ?? 'node') !== 'node') return []
     return this.invocationPort(readProgramModuleSpecifiers(program)).dependencies()
   }
 
@@ -164,7 +184,7 @@ class KernelScriptSession implements KernelScriptSessionApi {
         new AppError('CONFLICT', '同一脚本执行身份不能再次运行；继续工作请创建新的执行')
       )
     this.used = true
-    if (program.language === 'python') this.check(program)
+    if (program.pipe || (program.language ?? 'node') !== 'node') this.check(program)
     const nativeNode = this.options.runner.environment === 'node'
     // 原生 Node 由授权目录提供挂载并在执行时链接；兼容执行器仍登记所有已交来的源码引用。
     const port = this.invocationPort(
@@ -175,7 +195,7 @@ class KernelScriptSession implements KernelScriptSessionApi {
     if (nativeNode) {
       const mode = this.options.mode ?? 'execute'
       const modules = Object.fromEntries(
-        (program.language === 'python' ? [] : Object.entries(port.listOperations())).map(
+        ((program.language ?? 'node') !== 'node' ? [] : Object.entries(port.listOperations())).map(
           ([namespace, available]) => {
             const description = this.options.runtime.describe(namespace)
             const operations = available.filter((name) => {

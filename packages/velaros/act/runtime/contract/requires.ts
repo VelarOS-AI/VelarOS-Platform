@@ -313,6 +313,22 @@ export interface NodeExecutionEnvironmentOptions {
   readonly executable?: string
   /** 绝对路径（可指向虚拟环境），false 禁用。省略时只查宿主 PATH。 */
   readonly pythonExecutable?: string | false
+  /** 以语言名覆盖或扩展文件型解释器。可执行文件须为绝对路径，固定参数后追加源码文件。false 关闭扩展及 pipe。 */
+  readonly interpreters?:
+    | false
+    | Readonly<
+        Record<
+          string,
+          | false
+          | {
+              readonly executable: string
+              readonly args?: readonly string[]
+              readonly extension?: string
+              /** 使用 source -o binary 编译并在成功后执行。 */
+              readonly compile?: boolean
+            }
+        >
+      >
   /** 本次原生进程的宿主环境覆盖。 */
   readonly environment?: Readonly<Record<string, string | undefined>>
   /** 在启动前审批本次源码，拒绝时不派发。 */

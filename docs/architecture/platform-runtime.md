@@ -106,6 +106,22 @@ Desktop 与 Workbench 在主会话接纳输入后开始记录。运行时通过 
 
 ## 执行与协议
 
+### 多语言调用示例
+
+在 `createNodeExecutionEnvironment` 中，`pythonExecutable` 可指定 Python 3 绝对路径，省略时查 PATH，false 禁用。额外语言按已安装命令发现，包括 sh、bash、ruby、perl、lua、php、swift、typescript（Bun）、go、c、cpp、rust、Rscript 和 julia。可用 `interpreters: { custom: { executable: "/opt/bin/tool", args: ["run"], extension: "src" }, bash: false }` 扩展或禁用。设 `interpreters: false` 关闭扩展和串联。
+
+以下原生调用把 Python 的输出交给 Node，直接提交代码即可。其他文件型语言的入口从 stdin 读取 `{input,blobs}` JSON。后续步骤只读上一步的标准输出，不继承入口能力。
+
+```json
+{"code":"print(sum(velaros_input))","options":{"language":"python","input":[1,2],"pipe":[{"language":"node","code":"import {readFileSync} from 'node:fs'; console.log(Number(readFileSync(0,'utf8')) * 2)"}]}}
+```
+
+已挂载桌面能力时，Python 入口可以同步调用当前操作。Desktop 使用 `from velaros import computer` 和 `computer.list_windows({})`。在 `dir(computer)` 中核对当前方法，传字典或关键字参数。被拒时停止，截图随调用附件交付。
+
+`exec` 与文本 `execute` 共用语言选择和程序串联。创建环境时只核对 PATH 绝对目录或宿主固定的可执行文件，不运行探测代码。可用名称裁剪原生 schema，也约束文本声明和源码重放。宿主可用 `interpreters` 登记接收文件参数的命令，或用 `compile` 声明接受 `source -o binary` 的编译器。每次使用独立目录，编译和执行均通过原有进程宿主。路径存在无法证明工具链完整，缺依赖或沙箱拒绝时保留真实错误。
+
+差量说明：以前模型需要先找解释器，独立执行块失败也可能继续。新增 `pipe` 把有依赖的程序放在一次执行中，正文随源码归档，最多追加八步。代价是逐步启动进程、缓存有界文本和少量语言提示。无新增常驻进程或模型请求。独立执行块仍保留原调度。Python 与 Node 由模型按任务选择，源码省略语言仍按 Node 处理。Python 的桌面调用复用当前 Kernel 绑定，后续步骤没有能力导入。协议对照见 `protocol-parity.test.mjs`，真实执行见 `node-runtime.test.mjs` 与 `execution-observability.test.mjs`。
+
 模型直接提交源码。原生工具使用 `exec({code,options})`，文本传输使用 `execute(options)` 加源码段。执行控制统一走空源码与 `control`，保留 read、wait 和 stop。调用方不能在控制通道提交程序。移除模型层的 format 和 retain，宿主用 defaultRetain 管理普通结果。控制回执只在实际交付后消耗一轮，账本保留有限引用和计划所需的依赖证据。
 
 会话按 FIFO 移交普通槽和控制槽，阻塞等待使用独立订阅。取消尚未启动的顺序项立即交付取消结果，后继仍等待前序收束。纯有限并行批次没有观察变更时，调度器复用工作树的就绪判定。存在独立待办时立即继续，步骤所需回执全部成功时提前交付，否则等有限作业全部收束。失败、取消、未知效果、用户输入、决策、子任务和 Store 通知可提前解除等待。常驻服务不参与有限任务的完成计数。模型刷新同源观察延用原租期，持续失败暂停并交付原因后自动退役，宿主观察仍由宿主管理。

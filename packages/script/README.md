@@ -22,7 +22,7 @@ const result = await session.run({
 if (result.checked) console.log(result.result.process)
 ```
 
-每个会话执行一次 Node.js ESM 程序，支持顶层 await。请提交 JavaScript。入口误带可擦除的类型标注时，原生 Node 自动去掉类型并重新预检，不处理枚举等需要生成代码的语法。预装标准库见下表；无需先加载 Skill 或安装，用 `velaros:npm/<包名>` 显式选择宿主安装，例如 `import {execa} from "velaros:npm/execa"`。裸包名按 Node 的工作区规则解析，损坏的项目依赖保留原错误；宿主包子路径沿用该安装的 exports。stdout、stderr、退出状态和有界日志路径随结果返回。跨轮状态与复用脚本使用普通文件。
+每个会话执行一次程序。按任务选 Node 或 Python，省略语言时按 Node.js ESM 解析，支持顶层 await。宿主提供 `interpreters` 时可选择其他已装语言并用 `pipe` 串联，具体示例见 [Runtime 用法](../velaros/act/runtime/README.md)。Node 入口请提交 JavaScript。入口误带可擦除的类型标注时，原生 Node 自动去掉类型并重新预检，不处理枚举等需要生成代码的语法。预装标准库见下表；无需先加载 Skill 或安装，用 `velaros:npm/<包名>` 显式选择宿主安装，例如 `import {execa} from "velaros:npm/execa"`。裸包名按 Node 的工作区规则解析，损坏的项目依赖保留原错误；宿主包子路径沿用该安装的 exports。stdout、stderr、退出状态和有界日志路径随结果返回。跨轮状态与复用脚本使用普通文件。
 
 
 | 用途 | 默认 npm 包 |

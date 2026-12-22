@@ -64,7 +64,11 @@ Context 保存输入、证据对象、任务与状态投影，并把 SQLite 作�
 
 原生 Node 程序执行前检查裸变量的静态绑定，保留 typeof 探测和宿主全局。授权模块按本次真实声明核对命名空间、别名、字符串方法名和直接动态导入。参数检查覆盖确定的必填项、未知字段、数量和直接字面量冲突。诊断给出行列及可用导出或签名，禁止自动改写业务调用。动态键、无法稳定推断的值和可选调用仍由运行时处理，授权与 schema 校验始终保留。Python 通过提示自检并由解释器报告错误。见 capability-arguments 和 execution-observability 测试。
 
-宿主可以将 `pythonExecutable` 指向 Python 3 解释器绝对路径，省略时从 PATH 绝对目录查找，设为 false 关闭。默认语言为 Node。启用后，模型可提交 `{"code":"print(sum(velaros_input))","options":{"language":"python","input":[1,2]}}`。Python 复用进程审批、工作目录、日志、超时、进程树取消和结果归档，通过标准输入接收源码和 JSON 数据，原文绑定在 velaros_blobs 中。Python 的语法错误由解释器报告。只读观察、工作区脚本模块与内核 RPC 仍使用 Node。宿主负责提供解释器及依赖。
+同一次执行按宿主给出的语言名选择运行环境。省略语言保持原 Node 语义。Python 直接使用 `velaros_input`、`velaros_blobs`，其余外部语言从标准输入读 JSON。非 Node 入口不走 JS 语法修复、脚本依赖或观察登记。宿主仅在批准后编译和运行源码。
+
+Python 入口若有已授权的 `velaros:cua` 或 `velaros:computer`，可用 `from velaros import computer`。优先绑定前者，按本次授权操作表生成同步方法。客户端只通过本机 Unix 套接字或 Windows 命名管道与宿主通信，短期凭据经标准输入发送。服务端仅接受该模块的操作请求，禁用程序控制、包登记与其他命名空间。Kernel 仍校验参数、记录拒绝和结算附件。没有授权时不创建 Python 桥，后续管道步骤也不获得凭据。见 `node-runtime.test.mjs` 的模拟窗口与图片回传测试。
+
+追加的 pipe 源码与入口共享 60,000 字符上限，整个执行一次审批、同一超时和取消信号。每步进程树回收后才启动下一步。截断的中间结果不得作为数据继续处理，失败回执保留停止步骤和日志。观察仍限 Node。
 
 工作树的 parameters 投影仅显示方法签名和输入类型，按完整语句折叠依赖。它与含模块规则的目录查询分开缓存。检索提示不参与编译和派发。
 

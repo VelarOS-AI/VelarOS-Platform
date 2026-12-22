@@ -15,8 +15,10 @@ export interface NativeProgramOptions {
 
 /** 一次性执行独有的语言与调度选项。 */
 export interface NativeExecutionOptions extends NativeProgramOptions {
-  /** 默认 Node，Python 仅在宿主支持时出现。 */
-  readonly language?: 'node' | 'python'
+  /** 默认 Node，可选当前宿主已配置的语言。 */
+  readonly language?: string
+  /** 按顺序将完整 stdout 送入下一个程序的 stdin，最多 8 步。 */
+  readonly pipe?: readonly { readonly language: string; readonly code: string }[]
   /** 替换模型自己的计划，最多 16 步，每个标题 1 到 160 个字符；空数组清除。 */
   readonly plan?: readonly TaskPlanStep[]
   /** 默认顺序执行。true 为可收束的并行任务，service 用于需立即取得句柄的常驻服务。 */
@@ -40,7 +42,7 @@ export interface NativeObservationOptions extends NativeProgramOptions {
 
 /** exec 的源码与选项载荷。 */
 export interface NativeExecutionInput {
-  /** 直接执行的源码。默认 Node ESM，宿主支持时可选 Python 3。 */
+  /** 直接执行的源码。默认 Node ESM，可选宿主提供的其他语言。 */
   readonly code: string
   readonly options?: NativeExecutionOptions
 }

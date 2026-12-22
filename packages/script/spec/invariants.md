@@ -89,4 +89,4 @@ npm 目录由本次 Node 进程按程序入口查询，工作区版本覆盖后�
 
 ## 受管 Python 子进程
 
-Python 3 与 Node 共用受管进程生命周期。禁用解释器、观察模式和 JS 模块不得通过 Python 执行。见 packages/velaros/act/runtime/test/node-runtime.test.mjs。
+Python 3、其他语言和 Node 共用受管进程生命周期。pipe 各步共享审批与计时，只有成功且输出完整时才向下游传值。Python 桌面操作仅限本次已挂载的桌面模块，沿用授权、参数校验和图像附件。禁用解释器、观察模式和 JS 模块不得通过 Python 执行。见 packages/velaros/act/runtime/test/node-runtime.test.mjs。

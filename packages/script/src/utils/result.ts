@@ -8,6 +8,7 @@ import type { CodeRunOutcome } from '../types/runner.js'
 import type {
   CodeCallNotice,
   CodeProgramFailure,
+  CodeProgramRequest,
   CodeProgramResult,
   CompletedCall,
 } from '../types/script.js'
@@ -26,10 +27,11 @@ import { describeOversized } from './program.js'
 export function describeProgramOversize(
   source: string,
   blobs: Optional<Readonly<Record<string, string>>>,
-  input?: unknown
+  input?: unknown,
+  pipe?: CodeProgramRequest['pipe']
 ): Nullable<string> {
-  if (source.length > CodeSurfaceLimits.sourceChars)
-    return describeOversized('source', source.length)
+  const chars = source.length + (pipe?.reduce((sum, step) => sum + step.code.length, 0) ?? 0)
+  if (chars > CodeSurfaceLimits.sourceChars) return describeOversized('source', chars)
   const blobChars = Object.values(blobs ?? {}).reduce((sum, value) => sum + value.length, 0)
   const inputChars = isUndefined(input) ? 0 : (JSON.stringify(input) ?? '').length
   return blobChars + inputChars > CodeSurfaceLimits.blobChars

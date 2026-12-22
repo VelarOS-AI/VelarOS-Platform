@@ -27,7 +27,7 @@
 
 `execute()` 默认按批次依赖顺序执行，等待有效事件或执行完成。有限任务用 `async:true` 并行执行。没有可推进步骤时，运行时合并成功回执，不按固定时间返回。计划中的 `waitFor:["@1"]` 引用本批第一个执行，从 1 计数，不含观察和材料。接纳时替换为真实执行 ID，跨批次必须使用真实 ID。越界、控制程序或常驻服务引用整批拒绝。常驻服务用 `async:"service"` 立即取得句柄，`async:false` 显式等待前台结果。新输入、并行程序收束或子任务进展也可提前返回，原程序继续运行。只有等待工作时交付进度正文，由 Runtime 挂起；需要指定目标的结果时用空段 `control:{kind:"wait",executionId}`，不传 `waitMs` 等到终态，显式窗口 1..60000 毫秒。模型直接提交源码，不再提交 format 或 retain。宿主通过 allowed 限定入口，defaultRetain 取 1–32、segment 或 task。普通结果默认随历史封段退役，搜索结果保留至任务结束，执行控制回执仅在成功交付后消耗一轮。
 
-小参数使用 input，宿主参数使用 inputRef，二者互斥。默认语言是 JavaScript。宿主允许 Python 3 时使用 `execute({language:"python"})`，在正文中直接写 Python，参数和原文分别从 velaros_input 和 velaros_blobs 读取。只读观察仅支持 Node。
+小参数使用 input，宿主参数使用 inputRef，二者互斥。原生工具和文本协议都按任务选择可用的 `language`，省略时解析为 JavaScript。宿主允许 Python 3 时使用 `execute({language:"python"})`，在正文中直接写 Python，参数和原文分别从 velaros_input 和 velaros_blobs 读取。只读观察仅支持 Node。
 
 执行输出通过 `read` 或 `wait` 分页。两种模型传输的说明都取执行观测的分页常量，告知模型 `limit` 默认读取 8000 个 UTF-16 字符，单次最多读取 16000 个。
 
@@ -87,6 +87,8 @@ output(blobs.payload);
 协议修复得到定位到块、行和属性的诊断。修复次数和实际模型用量有共享上限；同一帧的纯协议修复使用原帧，避免重跑观察造成基线漂移。需要重建材料时显式发布新帧。
 
 ## 3. 顺序、依赖和局部变量
+
+入口可选 `pipe:[{language:"python",code:"import sys; print(int(sys.stdin.read()) * 2)"}]`。例如入口 Node 输出 `console.log(21)`，最终标准输出是 42。最多追加八步，逐步传递完整 stdout 文本，stderr 只进日志。中间任一流超过 24,000 字符、进程失败、超时、取消或回收不完整即停止。大数据及二进制用工作目录文件。追加步骤不带入口的能力、参数变量或模块。执行时限覆盖整条链，已经落地的文件修改不自动回滚。
 
 普通执行块按批次依赖顺序运行；前一块返回稳定作业身份不代表程序已经结束。模型生成多个块时尚未看到中间结果。
 

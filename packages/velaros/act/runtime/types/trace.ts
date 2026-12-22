@@ -80,7 +80,7 @@ export interface ActExecutionFailure {
 /** 本回合响应派发的一段 execute；状态由持久结果与调用回执推出，宿主不必解析内部记录。 */
 export interface ActExecutionSummary {
   /** 可识别的归档源码语言，供宿主渲染执行记录。 */
-  readonly language?: 'node' | 'python'
+  readonly language?: string
   /** 本次模型预检，包括未执行的拒绝草稿；重试只按引用关联。 */
   readonly preflight?: NonNullable<ScriptControlReceipt['preflight']> & {
     readonly draftRef?: string

@@ -1892,3 +1892,32 @@ test('preflight prevents writes before undefined locals and guessed capability c
   for (const i of invalid.keys())
     await assert.rejects(readFile(join(f.root, 'unsafe' + i)), { code: 'ENOENT' })
 })
+
+for (const transport of ['tools', 'text'])
+  test(
+    transport + ': negotiated non-JS code reaches the interpreter and pipe in a model turn',
+    async (t) => {
+      const f = await fixture(t, transport, async (f) => {
+        if (f.requests.length === 1)
+          return [
+            {
+              code: "printf '7'",
+              options: {
+                language: 'sh',
+                pipe: [
+                  {
+                    language: 'node',
+                    code: "import {readFileSync} from 'node:fs';console.log(Number(readFileSync(0,'utf8'))*6)",
+                  },
+                ],
+              },
+            },
+          ]
+      })
+      if (!f.session.executionRunner.interpreters?.includes('sh')) return t.skip('No sh')
+      await f.collect()
+      const trace = await f.session.trace(f.events.find((e) => e.type === 'turn').turnId)
+      assert.equal(trace.executions[0].language, 'sh')
+      assert.match(trace.executions[0].processOutput, /42/)
+    }
+  )

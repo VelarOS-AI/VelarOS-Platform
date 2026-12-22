@@ -1,10 +1,16 @@
 /** 进程执行请求、回执与能力调用约定。 */
 import type { ScriptOutputCapture } from './output.js'
-import type { CodeCallNotice, NodeProcessReceipt, ScriptPackageDefinition } from './script.js'
+import type {
+  CodeCallNotice,
+  CodeProgramRequest,
+  NodeProcessReceipt,
+  ScriptPackageDefinition,
+} from './script.js'
 
 /** 交给运行器的一次任务。 */
 export interface CodeRunRequest {
-  readonly language?: 'node' | 'python'
+  readonly language?: string
+  readonly pipe?: CodeProgramRequest['pipe']
   readonly mode?: 'execute' | 'observe'
   /** 标准环境的能力文档与执行身份，由宿主提供。 */
   host?: {
