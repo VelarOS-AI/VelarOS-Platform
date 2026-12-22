@@ -1,5 +1,12 @@
 import type { ContextViewApi } from '@velaros-ai/context'
-import { waitWithSignal, Log, isArray, isPlainObject, isString } from '@velaros-ai/core'
+import {
+  resourceScorer,
+  waitWithSignal,
+  Log,
+  isArray,
+  isPlainObject,
+  isString,
+} from '@velaros-ai/core'
 import type { ModelTurnDelta } from '@velaros-ai/kernel'
 import {
   createProviderRequestCompiler,
@@ -72,6 +79,35 @@ export function routingCatalog(inventory: RuntimeInventory, text: string) {
       )
   )
   const options = []
+  // 外部摘要只在本机打分。辅助模型只选择已授权的加载操作，具体资源留在当前工作帧。
+  const load = inventory.capabilities.find(
+    (card) =>
+      card.module === 'velaros:features' && !card.member && Object.hasOwn(card.operations, 'load')
+  )
+  if (load) {
+    const score = resourceScorer(intent)
+    let best = 0
+    for (const branch of inventory.branches ?? []) {
+      if (
+        !branch.live ||
+        branch.use?.module !== load.module ||
+        branch.use.operation !== 'load' ||
+        branch.use.member
+      )
+        continue
+      for (const resource of branch.resources ?? [])
+        best = Math.max(best, score(resource.id, resource.summary))
+    }
+    if (best >= 2)
+      options.push({
+        module: load.module,
+        operation: 'load',
+        label: 'Load matching task skill',
+        stage: load.stage,
+        score: best,
+        linked: true,
+      })
+  }
   for (const card of inventory.capabilities) {
     if (
       card.member ||

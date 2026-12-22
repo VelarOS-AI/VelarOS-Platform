@@ -1,4 +1,6 @@
-import { waitWithSignal } from '@velaros-ai/core'
+import { resourceScorer, waitWithSignal } from '@velaros-ai/core'
+import { AppError } from '@velaros-ai/core/error'
+import { FeatureLimits } from '../contract/constants.js'
 
 import type { FeaturesOperationContext } from '../contract/requires.js'
 import type {
@@ -7,6 +9,8 @@ import type {
   FeatureInstallInput,
   FeatureLoaded,
   FeaturePathInput,
+  FeatureResource,
+  FeatureSearchInput,
   FeatureSummary,
 } from '../types/features.js'
 import { featureGuide } from '../utils/guide.js'
@@ -22,7 +26,14 @@ export interface FeaturesOperationsApi {
    * @OperationEffect none
    */
   list(ctx: FeaturesOperationContext): Promise<readonly FeatureSummary[]>
-  /** @AgentView 按身份加载已安装能力的完整 Skill 说明和资源目录，不要求预先引用。id 最多 214 个字符。新 npm 包从下一次程序执行生效。
+  /** @AgentView 按任务或名称搜索本轮可加载的能力、人员和项目技能。query 最多 512 个字符，limit 为 1 至 20 的整数，默认 5。返回摘要，按 id 调用 load。
+   * @OperationEffect none
+   */
+  search(
+    input: FeatureSearchInput,
+    ctx: FeaturesOperationContext
+  ): Promise<readonly FeatureResource[]>
+  /** @AgentView 按身份加载本轮可用的完整 Skill 说明和资源目录，不要求预先引用。id 最多 214 个字符。新 npm 包从下一次程序执行生效。
    * @OperationEffect none
    */
   load(input: FeatureIdInput, ctx: FeaturesOperationContext): Promise<FeatureLoaded>
@@ -30,7 +41,7 @@ export interface FeaturesOperationsApi {
    * @OperationEffect none
    */
   validate(input: FeaturePathInput, ctx: FeaturesOperationContext): Promise<FeatureDefinition>
-  /** @AgentView 安装或升级本机来源，path 最多 4096 个字符；发布前由宿主确认，依赖脚本默认关闭。
+  /** @AgentView 安装或升级本机来源，下一轮可用。path 最多 4096 个字符；发布前由宿主确认，依赖脚本默认关闭。
    * @OperationEffect write
    * @OperationModes execute
    */
@@ -57,6 +68,40 @@ class FeaturesOperations implements FeaturesOperationsApi {
         (item) => item.id === feature.id && item.generation === feature.generation
       ),
     }))
+  }
+  public async search(
+    input: FeatureSearchInput,
+    ctx: FeaturesOperationContext
+  ): Promise<readonly FeatureResource[]> {
+    const { query, limit = 5 } = input
+    ctx.abortSignal.throwIfAborted()
+    if (
+      !query.trim() ||
+      query.length > FeatureLimits.queryChars ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > FeatureLimits.results
+    )
+      throw new AppError('VALIDATION', '技能查询或结果数量超出范围')
+    const resources = ctx.features.discover
+      ? await waitWithSignal(ctx.features.discover(ctx.abortSignal), ctx.abortSignal)
+      : (await this.list(ctx))
+          .filter((item) => item.installed)
+          .map((item) => ({
+            id: item.id,
+            summary: item.name + ' ' + item.description,
+            scope: 'global' as const,
+            default: item.selected,
+          }))
+    const score = resourceScorer(query)
+    return resources
+      .map((resource) => ({ resource, score: score(resource.id, resource.summary) }))
+      .filter((item) => item.score > 0)
+      .sort(
+        (a, b) => b.score - a.score || Number(!!b.resource.default) - Number(!!a.resource.default)
+      )
+      .slice(0, limit)
+      .map((item) => item.resource)
   }
   public async load(input: FeatureIdInput, ctx: FeaturesOperationContext): Promise<FeatureLoaded> {
     ctx.abortSignal.throwIfAborted()

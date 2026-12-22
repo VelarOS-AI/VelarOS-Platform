@@ -1,6 +1,6 @@
 # Skill 与标准 Node 运行环境
 
-产品能力管理使用 `@velaros-ai/velaros/features` 的合同，模型入口是 `velaros:features`。本单元继续承担底层依赖、代码合同与租约适配；下面的 Skill 包描述属于这层内部运行机制。Feature 模块可以通过 `sdkCapabilities` 声明宿主 SDK，使用 `velaros:host.invoke` 派生调用，每次重新经过 Kernel 授权，沿用父身份、模式与取消，禁止只读操作转发写入。
+产品能力管理使用 `@velaros-ai/capabilities/features` 的合同，模型入口是 `velaros:features`。本单元继续承担底层依赖、代码合同与租约适配；下面的 Skill 包描述属于这层内部运行机制。Feature 模块可以通过 `sdkCapabilities` 声明宿主 SDK，使用 `velaros:host.invoke` 派生调用，每次重新经过 Kernel 授权，沿用父身份、模式与取消，禁止只读操作转发写入。
 
 Skill 是可以安装、升级和卸载的包。Agent 始终在标准 Node.js 中执行；Skill 按需要贡献标准 npm 包、说明、资源和外部能力。
 
@@ -44,15 +44,15 @@ flowchart TD
 
 ## 使用与发现
 
-宿主可通过 `createSkillSession({ registry, selection })` 启用按需会话：全部已安装 Skill 的用途进入发现目录，selection 只预加载工作区默认项与手动选择。宿主经 `session.catalog` 发现并调用 `activate`，或在能力调用时装配所需依赖；并发重复加载合并，每次程序保持自己的固定快照，新增 npm 包从下一次执行使用。session 传给能力装配，并以 `acquireRuntime` 提供 Node 快照。全部前台与后台执行收束后才 release。固定选择宿主仍可使用 `registry.acquire()`。
+宿主可通过 `createSkillSession({ registry, selection })` 启用按需会话：全部已安装 Skill 的用途进入发现目录，selection 指定需要立即激活的包，宿主可将默认偏好只用于发现排序。宿主经 `session.catalog` 发现并调用 `activate`，或在能力调用时装配所需依赖；并发重复加载合并，每次程序保持自己的固定快照，新增 npm 包从下一次执行使用。session 传给能力装配，并以 `acquireRuntime` 提供 Node 快照。全部前台与后台执行收束后才 release。固定选择宿主仍可使用 `registry.acquire()`。
 
 基础任务环境不公开 `typescript` 和 `ts-morph`；它们与格式化、结构搜索及网页测试依赖统一由 `jsts` 按需提供。Script 内部保留工具合同编译所需的 TypeScript 依赖，该内部依赖不进入模型默认包目录。工作区已有 npm 依赖仍按原生 Node 规则优先解析。
 
 基础 npm 只提供 `execa`、`@vscode/ripgrep`、`globby` 和 `diff`；普通文件与 JSON 处理使用 Node 标准库。其他库不作为 Script 基础依赖保存，由实际使用的工作区或能力模块自行声明。宿主模块用于 YAML、校验、Office 等功能的内部依赖不自动进入模型包目录。
 
-产品宿主管理 Feature 的导入、安装、启停和工作区选择，保存确切代次及声明能力授权。升级后重新选择，已有队列不会自动获得新能力。底层 Registry 继续负责静态校验、安装收据、成功发布通知、不可变目录、授权核对和回收；不再接收另一条 plugins 注入轨。宿主现有 Feature 分发与 provider 生命周期保持独立。
+产品宿主管理 Feature 的导入、安装、卸载和工作区选择，保存确切代次及声明能力授权。升级后重新选择，已有队列不会自动获得新能力。底层 Registry 继续负责静态校验、安装收据、成功发布通知、不可变目录、授权核对和回收；不再接收另一条 plugins 注入轨。宿主现有 Feature 分发与 provider 生命周期保持独立。
 
-模型从 `velaros:features` 按需 import：guide 查询 Feature、Codex Skill 导入和宿主 SDK 规范；list 查询能力用途与当前状态；load 按身份读取本轮可用能力的说明和资源；validate 静态校验来源；install、remove 经宿主确认管理本机来源。旧 `velaros:skills` 模型管理面已退役。未挂载 Feature 模块时，经实际 `$VELAROS_HOST_DIR/index.json` 的 skills 目录和 instructions 路径按需读取普通说明文件，不假定管理模块存在。普通目录创建与 npm 使用仍由 Node 执行，来源约束由实际宿主操作核对。
+模型从 `velaros:features` 按需 import：guide 查询 Feature、Codex Skill 导入和宿主 SDK 规范；list 查询能力用途与当前状态，search 按任务检索授权范围内的技能摘要，load 按身份读取本轮可用能力的说明和资源；validate 静态校验来源；install、remove 经宿主确认管理本机来源。旧 `velaros:skills` 模型管理面已退役。未挂载 Feature 模块时，经实际 `$VELAROS_HOST_DIR/index.json` 的 skills 目录和 instructions 路径按需读取普通说明文件，不假定管理模块存在。普通目录创建与 npm 使用仍由 Node 执行，来源约束由实际宿主操作核对。
 
 安装默认关闭依赖生命周期脚本，需要时明确申请；进行中的安装可取消。注册处成功发布后通知订阅者，设置页与聊天候选列表直接刷新。说明正文和开发规范只在查询时返回。
 

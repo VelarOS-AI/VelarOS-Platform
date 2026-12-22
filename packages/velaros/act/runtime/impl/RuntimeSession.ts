@@ -2014,11 +2014,9 @@ export class RuntimeSession implements VelarosSession {
     const tool = this.dependencies.tool?.material?.(
       Math.min(ActRuntimeTuning.modelToolContextChars, Math.floor(maxChars / 2))
     )
+    const inventoryBudget = Math.min(ActRuntimeTuning.inventoryChars, Math.floor(maxChars / 4))
     const inventory = presentInventory(
-      boundedInventory(
-        stable.inventory,
-        Math.min(ActRuntimeTuning.inventoryChars, Math.floor(maxChars / 4))
-      )
+      boundedInventory(stable.inventory, inventoryBudget, this.routingInput)
     )
     const observedAt = Date.now()
     const deadline = this.executionDeadline()
@@ -2085,6 +2083,13 @@ export class RuntimeSession implements VelarosSession {
         stable.previousVisible
       )
       if (work) runtime.work = work
+      // 交接、引导和工作树切换后，按实际就绪节点重新排当帧资源，沿用同一份授权目录。
+      const active = activeText(stable.plan, work, frame.partitions.task.goals)
+      if (active && active.text !== this.routingInput && stable.inventory.totals.liveBranches) {
+        runtime.inventory = presentInventory(
+          boundedInventory(stable.inventory, inventoryBudget, active.text)
+        )
+      }
       if (
         this.dependencies.workflowCustomization?.mode !== 'replace' &&
         this.dependencies.audience !== 'worker' &&
@@ -2120,7 +2125,6 @@ export class RuntimeSession implements VelarosSession {
           policy?.routing !== false &&
           (!this.routing.attempted || this.routing.advice)
         ) {
-          const active = activeText(stable.plan, work, goals)
           const remaining =
             Math.min(deadline ?? Infinity, this.runDeadline ?? Infinity) - Date.now()
           const timeoutMs = Math.min(

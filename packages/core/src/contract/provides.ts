@@ -47,6 +47,7 @@ export { Result } from '../utils/data/result.js'
 export { shortReferenceId } from '../utils/data/shortReferenceId.js'
 export {
   clampToCodePointBoundary,
+  resourceScorer,
   isBlank,
   takeTail,
   textLineSpans,

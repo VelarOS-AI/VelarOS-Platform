@@ -9,6 +9,8 @@ export type {
   FeatureInstallInput,
   FeatureLoaded,
   FeaturePathInput,
+  FeatureResource,
+  FeatureSearchInput,
   FeatureSelection,
   FeatureSummary,
 } from './types/features.js'

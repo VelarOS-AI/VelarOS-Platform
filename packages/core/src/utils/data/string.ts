@@ -65,3 +65,24 @@ export function* textLineSpans(
     from = newline + 1
   }
 }
+
+/** 为同一查询复用去重的词和中文相邻字对。完整资源标识优先于描述匹配。 */
+export function resourceScorer(query: string): (id: string, summary: string) => number {
+  const text = query.normalize('NFKC').toLowerCase()
+  const ids = new Set(text.match(/[a-z0-9_@.$:/-]+/gu))
+  const terms = new Set([
+    ...(text.match(/[a-z0-9]{2,}/gu) ?? []),
+    ...[...text.matchAll(/(?=([\p{Script=Han}]{2}))/gu)].map((match) => match[1]!),
+  ])
+  return (id, summary) => {
+    const name = id.toLowerCase()
+    if (ids.has(name) || ids.has('$' + name)) return terms.size * 2 + 1
+    const description = summary.normalize('NFKC').toLowerCase()
+    let score = 0
+    for (const term of terms) {
+      if (name.includes(term)) score += 2
+      else if (description.includes(term)) score++
+    }
+    return score
+  }
+}

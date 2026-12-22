@@ -12,6 +12,7 @@ import {
 import { executionUsage } from '../../../dist/act/runtime/utils/tool-usage.js'
 import { memoryFrameTail } from '../../../dist/act/runtime/utils/context-memory.js'
 import { VelarAgentsModule } from '../../../dist/act/agents/contract/surface.js'
+import { VelarFeaturesModule, featuresOperations } from '../../../dist/features/index.js'
 import { VelarOfficeModule } from '../../../dist/office/contract/surface.js'
 import { VelarBrowserModule } from '../../../dist/browser/contract/surface.js'
 import { VelarComputerModule } from '../../../dist/computer/contract/surface.js'
@@ -20,6 +21,7 @@ import { createTestRuntime, createTestStorage, testBinding } from './support/run
 const modules = { module: 'velaros:system', member: 'modules', operations: { search: 'search' } }
 const describe = (id) => {
   const surface = [
+    VelarFeaturesModule,
     VelarOfficeModule,
     VelarBrowserModule,
     VelarComputerModule,
@@ -84,6 +86,28 @@ test('INV-57 工作树资源只按当前授权和精确标识选路，撤回后�
   assert.equal(pick('使用 sales-check 核验文件', []), undefined)
   assert.equal(pick('使用 sales-check-more 核验文件', [branch]), undefined)
   assert.equal(pick('app/convert', [branch])[0].operation, 'preview')
+})
+
+test('INV-57 点名技能时仅推荐当前目录中已核对的加载参数', () => {
+  const resource = { id: 'react-review', summary: '性能审阅' }
+  const branch = {
+    id: 'desktop.features/installed',
+    stage: 'investigate',
+    live: true,
+    use: { module: 'velaros:features', operation: 'load' },
+    resources: [resource],
+  }
+  const inventory = { capabilities: [modules, card(VelarFeaturesModule)], branches: [branch] }
+  const result = toolRoutes(
+    inventory,
+    undefined,
+    {},
+    [{ text: '请用 $react-review' }],
+    new Map(),
+    describe,
+    2200
+  )
+  assert.deepEqual(result[0].suggestedInput, { id: resource.id })
 })
 
 test('INV-57 同名查询只提示一次检索，不预编译各包声明，帧尾撤回显式覆盖', () => {
@@ -151,7 +175,18 @@ test('INV-57 实际请求只在动态尾部交付，账本按任务复算且离�
   const runtime = await createTestRuntime(
     {
       storage: await createTestStorage(dir),
-      modules: [module],
+      modules: [
+        module,
+        createCapabilityModule({
+          surface: VelarFeaturesModule,
+          implementation: featuresOperations,
+          instanceId: 'features',
+          context: () => ({
+            abortSignal: new AbortController().signal,
+            features: { discover: async () => [] },
+          }),
+        }),
+      ],
       context: { maintenance: false },
       protocol: { transport: 'tools' },
       model: {
@@ -163,6 +198,8 @@ test('INV-57 实际请求只在动态尾部交付，账本按任务复算且离�
           frames.push(request)
           const code = `import {modules} from 'velaros:system'
        import {preview} from 'velaros:office'
+       import {search} from 'velaros:features'
+       await search({query:'private-skill-query'})
        for(let i=0;i<2;i++)await modules.search({query:'preview',module:'velaros:office'})
        await modules.describe({module:'velaros:office',exports:['preview']})
        await preview({inputPath:'secret-path.xlsx'})`
@@ -194,7 +231,8 @@ test('INV-57 实际请求只在动态尾部交付，账本按任务复算且离�
     assert.doesNotMatch(next.dynamic.text, /OfficePreviewInput/)
     assert.equal((await session.taskLedger()).tools.session, undefined)
     report = (await session.taskLedger({ toolUsage: true })).tools.session
-    assert.equal(report.calls, 4)
+    assert.equal(report.calls, 5)
+    assert.deepEqual(report.skills, { discovery: 1, loads: 0, providerCalls: 0 })
     assert.equal(report.exchanges.exec, 1)
     assert.deepEqual(report.directory, { list: 0, search: 2, describe: 1, repeated: 1 })
     const row = report.operations.find((x) => x.operation === 'preview')
@@ -202,7 +240,10 @@ test('INV-57 实际请求只在动态尾部交付，账本按任务复算且离�
       [row.routed, row.usedAfterRoute, row.guides, row.descriptions, row.calls, row.first],
       [1, true, 2, 1, 1, 'succeeded']
     )
-    assert.doesNotMatch(JSON.stringify(report), /secret-path|OfficePreviewInput/)
+    assert.doesNotMatch(
+      JSON.stringify(report),
+      /secret-path|private-skill-query|OfficePreviewInput/
+    )
   } finally {
     await runtime.close()
   }

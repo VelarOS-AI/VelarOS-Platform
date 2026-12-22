@@ -4,13 +4,13 @@
 
 ## Features
 
-Features 向模型提供产品能力发现和按需加载。默认引用影响初始展示，已安装能力仍可按需发现。安装和卸载由宿主授权并负责真正发布，取消在副作用边界生效。[Features 不变量](../../packages/velaros/features/spec/invariants.md)
+Features 向模型提供产品能力发现和按需加载。`list` 读取宿主能力快照。`search({ query, limit })` 通过可选的 `discover(signal)` 检索当前会话的全局、项目与人员技能摘要，未提供该端口时从已安装列表检索。查询最多 512 字符，默认返回 5 项，上限 20 项。相关性相同时优先默认引用。`load({ id })` 由宿主重新核对当前范围并读取正文。安装和卸载由宿主授权并负责真正发布，取消在副作用边界生效。[Features 不变量](../../packages/velaros/features/spec/invariants.md)
 
 分发来源和安装成本由宿主决定。扩展目录时应验证取消后的迟到结果、初始上下文和显式加载使用同一身份。
 
 ## Skills
 
-Skills 从安装目录登记包及其依赖，按会话激活，按程序租约固定依赖视图。可以共享包合同，各会话的活动选择、授权和 Node 环境保持独立。减少重复包读取和环境写入时，需保住安装代次、取消及关闭后的失效语义。[Skill 运行](skill-runtime.md) · [Skills 不变量](../../packages/velaros/skills/spec/invariants.md)
+Skills 从安装目录登记包及其依赖，按会话激活，按程序租约固定依赖视图。同一注册处按模块名和完整声明文本复用冻结的静态合同，各会话的活动选择、授权和 Node 环境保持独立。减少重复包读取和环境写入时，需保住安装代次、取消及关闭后的失效语义。[Skill 运行](skill-runtime.md) · [Skills 不变量](../../packages/velaros/skills/spec/invariants.md)
 
 包安装和重载可能跨进程。性能改进要分别测共享目录中的冷读取、并发加载以及旧租约在版本变化后的行为。
 

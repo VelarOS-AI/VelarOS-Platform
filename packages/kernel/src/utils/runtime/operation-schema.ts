@@ -157,6 +157,7 @@ export function normalizeOperationInput(schema: OperationSchema, input: unknown)
   const coerce = (child: OperationSchema, value: unknown): unknown => {
     const current = resolveSchema(child, definitions)
     if (current.anyOf) {
+      if (isNull(value) && acceptsNull(current, definitions)) return null
       const exact = current.anyOf.find((item) => item.const !== undefined && item.const === value)
       if (exact) return value
       const branches = current.anyOf.filter((item) => item.type !== 'null' && item.const !== null)

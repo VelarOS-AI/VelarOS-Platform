@@ -4,6 +4,7 @@ import type {
   FeatureInstallInput,
   FeatureLoaded,
   FeaturePathInput,
+  FeatureResource,
   FeatureSelection,
   FeatureSummary,
 } from '../types/features.js'
@@ -14,6 +15,8 @@ export interface FeatureHost {
   readonly selection?: readonly FeatureSelection[]
   /** 查询全部产品能力及安装状态，不按默认引用过滤。 */
   list(): Promise<readonly FeatureSummary[]>
+  /** 提供本轮可读取的用途摘要，包含宿主管理的人员和项目知识。 */
+  discover?(signal: AbortSignal): Promise<readonly FeatureResource[]>
   /** 在本轮固定目录里加载知识和依赖。 */
   load(input: FeatureIdInput, signal: AbortSignal): Promise<FeatureLoaded>
   /** 只做静态格式和资源检查。 */

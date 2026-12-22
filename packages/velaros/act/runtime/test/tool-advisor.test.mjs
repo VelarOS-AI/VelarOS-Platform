@@ -105,6 +105,22 @@ test('INV-57 只读当前就绪步骤，屏蔽系统入口、敏感输入与已�
     assert.equal(parseRouting(bad, 3), undefined)
 })
 
+test('INV-57 本轮技能只提供加载候选，外部资源摘要和身份留在宿主', () => {
+  const module = 'velaros:features'
+  const load = { module, stage: 'investigate', operations: { load: '按需加载' } }
+  const route = {
+    live: true,
+    use: { module, operation: 'load' },
+    resources: [{ id: 'private-review', summary: 'Excel 工作簿 private-resource' }],
+  }
+  const result = routingCatalog(
+    { capabilities: [...inventory.capabilities, load], branches: [...inventory.branches, route] },
+    '创建 Excel 工作簿，然后核对生成的文档'
+  )
+  assert.ok(result.some((item) => item.module === module && item.operation === 'load'))
+  assert.doesNotMatch(JSON.stringify(result), /private-/u)
+})
+
 async function fixture(t, opts = {}) {
   const dir = opts.dir ?? (await mkdtemp(join(tmpdir(), 'tool-advice-')))
   const storage = await createTestStorage(dir)

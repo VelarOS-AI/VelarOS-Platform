@@ -60,6 +60,7 @@ function collectUsage() {
     }
     return row
   }
+  const skills = { discovery: 0, loads: 0, providerCalls: 0 }
   const directory = { list: 0, search: 0, describe: 0, repeated: 0 }
   const queries = new Set<string>()
   const seen = new Set<string>()
@@ -69,6 +70,10 @@ function collectUsage() {
       if (seen.has(id)) continue
       seen.add(id)
       const module = binding.moduleId
+      if (module === 'velaros:features') {
+        if (operation === 'list' || operation === 'search') skills.discovery++
+        if (operation === 'load') skills.loads++
+      } else if (/^(?:feature|skill):/u.test(module)) skills.providerCalls++
       const member = systemMembers((candidate) => candidate === module)[0]?.[0]
       const row = member
         ? entry(SystemPackageSpecifier, member + '.' + operation)
@@ -98,6 +103,7 @@ function collectUsage() {
       calls: seen.size,
       exchanges: { ...exchanges },
       directory,
+      skills,
       operations: [...operations.values()],
     }),
   }

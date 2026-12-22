@@ -51,3 +51,17 @@ export interface FeatureSelection {
   readonly id: string
   readonly generation: string
 }
+
+/** @AgentView 在本轮可加载的能力和技能中搜索，结果按相关性排序。 */
+export interface FeatureSearchInput {
+  readonly query: string
+  readonly limit?: number
+}
+
+/** @AgentView 按 id 加载的用途摘要，scope 表明资源来源。 */
+export interface FeatureResource {
+  readonly id: string
+  readonly summary: string
+  readonly scope: 'global' | 'person' | 'project'
+  readonly default?: boolean
+}

@@ -665,6 +665,57 @@ test('INV-57 折叠长指引时保留分支、默认资源和可导入包', () =
   assert.equal(inventory.branches[0].guidance, guide)
 })
 
+test('INV-57 Feature resources share one description and many preferences fit the live budget', () => {
+  const resources = Array.from({ length: 100 }, (_, i) => ({
+    id: 'skill-' + i,
+    summary: '技术说明'.repeat(10),
+    default: true,
+  }))
+  const result = boundedInventory(
+    {
+      skills: [
+        ...resources.map(({ id, summary }) => ({ name: id, version: '1', description: summary })),
+        { name: 'separate', description: 'Node only', version: '1' },
+      ],
+      packages: [],
+      capabilities: [
+        {
+          module: 'velaros:features',
+          stage: 'investigate',
+          summary: 'Feature',
+          operations: { load: 'Read' },
+        },
+      ],
+      branches: [
+        ...Array.from({ length: 30 }, (_, i) => ({
+          id: 'host/guide-' + i,
+          live: true,
+          stage: 'execute',
+          when: 'other',
+        })),
+        {
+          id: 'host/skills',
+          stage: 'investigate',
+          live: true,
+          when: 'use',
+          use: { module: 'velaros:features', operation: 'load' },
+          resources,
+        },
+      ],
+      totals: { branches: 31, liveBranches: 31, capabilities: 1, skills: 101, packages: 0 },
+    },
+    4096,
+    '使用 skill-99'
+  )
+  assert.deepEqual(
+    result.skills.map((skill) => skill.name),
+    ['separate']
+  )
+  assert.equal(result.branches[0].resources[0].id, 'skill-99')
+  assert.equal(result.branches[0].resourcesTotal, 100)
+  assert.ok(JSON.stringify(inventoryForFrame(presentInventory(result), true)).length <= 1024)
+})
+
 test('INV-57 changing live resources does not reduce the stable capability index', () => {
   const maxChars = 3600
   const use = { module: 'host:features', operation: 'load' }

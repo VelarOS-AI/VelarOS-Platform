@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { AppError } from '@velaros-ai/core/error'
 
 import type { FeaturesOperationContext, FeatureSummary } from '../index.js'
-import { featuresOperations } from '../index.js'
+import { featuresOperations, FeatureLimits, VelarFeaturesModule } from '../index.js'
 
 test('INV-1 拒绝安装不调用写入口', async () => {
   let installed = false
@@ -102,6 +102,35 @@ test('INV-1 取消待授权的卸载不会发布写入，取消后也不会再�
   expect(effects).toEqual(['none', 'none'])
 })
 
+test('INV-3 搜索按作用域返回摘要，数量与查询上限和公开声明一致', async () => {
+  const context = {
+    abortSignal: new AbortController().signal,
+    features: {
+      discover: async () =>
+        Array.from({ length: 30 }, (_, i) => ({
+          id: 'check-' + i,
+          scope: i === 28 ? 'person' : 'project',
+          summary: 'React 性能优化',
+          default: i === 28,
+        })),
+    },
+  } as FeaturesOperationContext
+  const find = (query: string, limit?: number) =>
+    featuresOperations.search({ query, limit }, context)
+  const first = await find('React 性能')
+  expect(first.length).toBe(5)
+  expect(first[0]?.scope).toBe('person')
+  expect((await find('$check-2', 1)).map((item) => item.id)).toEqual(['check-2'])
+  expect((await find('性能', FeatureLimits.results)).length).toBe(FeatureLimits.results)
+  expect(await find('无关')).toEqual([])
+  for (const n of [0, 1.5, FeatureLimits.results + 1])
+    await expect(find('性能', n)).rejects.toThrow()
+  await expect(find('a'.repeat(FeatureLimits.queryChars + 1))).rejects.toThrow()
+  await expect(find('  ')).rejects.toThrow()
+  for (const limit of [FeatureLimits.results, FeatureLimits.queryChars])
+    expect(VelarFeaturesModule.operations.search.summary).toContain(String(limit))
+})
+
 test('INV-3 默认引用不筛选目录，也不阻止加载未引用能力', async () => {
   const selected: FeatureSummary = {
     schemaVersion: 1,
@@ -151,6 +180,10 @@ test('INV-3 默认引用不筛选目录，也不阻止加载未引用能力', as
     { id: 'selected', selected: true },
     { id: 'available', selected: false },
   ])
+  expect(
+    (await featuresOperations.search({ query: 'available' }, context)).map((item) => item.id)
+  ).toEqual(['available'])
+  expect(loaded).toEqual([])
   expect((await featuresOperations.load({ id: available.id }, context)).feature).toBe(available)
   expect(loaded).toEqual(['available'])
 })

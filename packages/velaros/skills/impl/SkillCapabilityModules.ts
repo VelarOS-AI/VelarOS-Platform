@@ -6,10 +6,15 @@ import { z } from 'zod'
 import { toNullable } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { OperationDefinition, OperationModuleDefinition } from '@velaros-ai/kernel'
-import { createNodeCodeRunner, scriptContractCompiler } from '@velaros-ai/script'
+import {
+  createNodeCodeRunner,
+  scriptContractCompiler,
+  type ScriptCompiledContract,
+} from '@velaros-ai/script'
 
 import { SkillLimits } from '../contract/constants.js'
 import type { SkillCapabilityModuleOptions } from '../contract/requires.js'
+import { freezeSkillData } from '../utils/manifest.js'
 import { containedSkillPath, readSkillText } from '../utils/package-io.js'
 
 /** 将已授权的 Skill 能力绑定到同一个 Kernel，第三方入口只在受控 Node 中求值。 */
@@ -20,12 +25,28 @@ export interface SkillCapabilityModulesApi {
 
 /** 静态合同负责发现和校验，每次调用固定版本并重新核对授权。 */
 class SkillCapabilityModules implements SkillCapabilityModulesApi {
+  // 只复用相同模块和声明的静态编译结果，执行上下文、授权和闭包逐次创建。
+  private readonly contracts = new WeakMap<
+    SkillCapabilityModuleOptions['registry'],
+    Map<string, { source: string; contract: ScriptCompiledContract }>
+  >()
+
   public async create(
     options: SkillCapabilityModuleOptions
   ): Promise<readonly OperationModuleDefinition[]> {
     const modules: OperationModuleDefinition[] = []
     const mountedHosts = new Set<string>()
     const catalog = options.session?.catalog ?? options.lease.skills
+    const contracts =
+      this.contracts.get(options.registry) ??
+      new Map<string, { source: string; contract: ScriptCompiledContract }>()
+    this.contracts.set(options.registry, contracts)
+    const active = new Set(
+      catalog.flatMap((skill) =>
+        skill.manifest.contribution.capabilities.map((item) => item.module)
+      )
+    )
+    for (const id of contracts.keys()) if (!active.has(id)) contracts.delete(id)
     for (const skill of catalog) {
       for (const name of skill.manifest.contribution.hostCapabilities ?? []) {
         if (
@@ -119,10 +140,13 @@ class SkillCapabilityModules implements SkillCapabilityModulesApi {
         const source = await readSkillText(
           await containedSkillPath(skill.directory, join(skill.directory, capability.contract))
         )
-        const { optionalInputs, ...surface } = scriptContractCompiler.compile(
-          source,
-          capability.module
-        )
+        const cached = contracts.get(capability.module)
+        const contract =
+          cached?.source === source
+            ? cached.contract
+            : freezeSkillData(scriptContractCompiler.compile(source, capability.module))
+        if (cached?.contract !== contract) contracts.set(capability.module, { source, contract })
+        const { optionalInputs, ...surface } = contract
         const operations: Record<string, OperationDefinition> = Object.create(null)
         for (const name of surface.methods) {
           const { hasInput, ...descriptor } = surface.operations[name]!

@@ -1,4 +1,5 @@
 import type { ContextContent, TaskPlan } from '@velaros-ai/context'
+import { resourceScorer } from '@velaros-ai/core'
 import type { ModuleDescription } from '@velaros-ai/kernel'
 
 import { AgentsModuleId } from '../../agents/contract/constants.js'
@@ -70,7 +71,12 @@ export function namedToolBranches(inventory: RuntimeInventory, text: string) {
     (b) =>
       b.use &&
       !b.use.member &&
-      (ids.has(b.id) || b.resources?.some((resource) => ids.has(resource.id)))
+      (ids.has(b.id) ||
+        b.resources?.some(
+          (resource) =>
+            ids.has(resource.id) ||
+            (b.use?.module === 'velaros:features' && ids.has('$' + resource.id))
+        ))
   )
 }
 
@@ -100,13 +106,13 @@ export function toolRoutes(
     return
   const { text, step } = active
   const words = new Set(text.match(/[a-zA-Z_$][a-zA-Z0-9_$]*/gu))
-  const modules = new Set(text.match(/velaros:[a-zA-Z0-9_-]+/gu))
+  const modules = new Set(text.match(/(?:velaros|feature|skill):[a-zA-Z0-9_-]+/gu))
   const named = namedToolBranches(inventory, text)
   const candidates = []
   for (const card of inventory.capabilities) {
     if (
       card.member ||
-      !card.module.startsWith('velaros:') ||
+      (!card.module.startsWith('velaros:') && !modules.has(card.module)) ||
       (modules.size && !modules.has(card.module))
     )
       continue
@@ -252,8 +258,19 @@ export function toolRoutes(
     const inputGuide = moduleInputGuide(description, candidate.operation, 'parameters')
     if (!inputGuide) continue
     const { effects, allowedModes } = description.operations[candidate.operation]!
+    let suggestedInput: Readonly<Record<string, string>> | undefined
+    if (candidate.module === 'velaros:features' && candidate.operation === 'load') {
+      const branch = inventory.branches?.find((item) => item.id === candidate.branch)
+      const score = resourceScorer(text)
+      const best = branch?.resources
+        ?.map((resource) => ({ resource, score: score(resource.id, resource.summary) }))
+        .filter((item) => item.score > 0)
+        .sort((a, b) => b.score - a.score)[0]
+      if (best) suggestedInput = { id: best.resource.id }
+    }
     const route = {
       ...candidate,
+      ...(suggestedInput ? { suggestedInput } : {}),
       effects,
       allowedModes,
       inputGuide,

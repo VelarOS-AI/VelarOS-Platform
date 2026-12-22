@@ -380,10 +380,12 @@ test('INV-11 共用能力合同按真实执行会话激活 Skill 并使用各自
     expect(main.skills).toHaveLength(0)
     const provider = modules.find((module) => module.binding.moduleId === 'feature:session-proof')!
     expect(await provider.operations.identity!.run(null, call(provider, 'child'))).toBe(
-      childNode.cwd
+      await realpath(childNode.cwd)
     )
     expect(main.skills).toHaveLength(0)
-    expect(await provider.operations.identity!.run(null, call(provider, 'main'))).toBe(mainNode.cwd)
+    expect(await provider.operations.identity!.run(null, call(provider, 'main'))).toBe(
+      await realpath(mainNode.cwd)
+    )
     expect(main.skills).toHaveLength(1)
   } finally {
     await Promise.all([main.release(), child.release()])

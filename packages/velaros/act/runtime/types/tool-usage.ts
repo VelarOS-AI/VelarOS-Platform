@@ -28,6 +28,12 @@ export interface TaskToolUsage {
   readonly exchanges: Readonly<Record<string, number>>
   /** 总调用数包含目录和系统调用，不包含直接 Node API。 */
   readonly calls: number
+  /** 能力发现、说明加载和外部模块实际调用次数，按调用身份去重。 */
+  readonly skills: {
+    readonly discovery: number
+    readonly loads: number
+    readonly providerCalls: number
+  }
   readonly directory: {
     readonly list: number
     readonly search: number

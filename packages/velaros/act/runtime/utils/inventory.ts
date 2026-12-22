@@ -1,4 +1,4 @@
-import { isEmpty } from '@velaros-ai/core'
+import { isEmpty, resourceScorer } from '@velaros-ai/core'
 import type { ModuleDescription } from '@velaros-ai/kernel'
 import type { ScriptPackageDefinition } from '@velaros-ai/script'
 
@@ -372,7 +372,11 @@ export function capabilityHints(
 }
 
 /** 按稳定清单和帧尾各自的预算收拢，宿主资源的变化不折叠稳定能力。 */
-export function boundedInventory(input: RuntimeInventory, maxChars: number): RuntimeInventory {
+export function boundedInventory(
+  input: RuntimeInventory,
+  maxChars: number,
+  query = ''
+): RuntimeInventory {
   // 能力发现仍能访问完整授权目录。执行控制与系统管理只按需显示，业务固定入口不折叠，宿主实时分支另在帧尾展示。
   const branches = input.branches ?? []
   const discover = input.capabilities.some(
@@ -440,8 +444,17 @@ export function boundedInventory(input: RuntimeInventory, maxChars: number): Run
         ),
       }
     })
+  // 已由宿主 load 分支交付的技能只在实时目录出现，完整环境仍可由 Node 索引读取。
+  const managed = new Set(
+    branches.flatMap((branch) =>
+      branch.live && branch.use?.module === 'velaros:features' && branch.use.operation === 'load'
+        ? (branch.resources?.map((resource) => resource.id) ?? [])
+        : []
+    )
+  )
   const fixed = {
     ...input,
+    skills: input.skills.filter((skill) => !managed.has(skill.name)),
     capabilities: pinned,
     ...(deferred.length ? { onDemand: deferred.map((item) => item.member ?? item.module) } : {}),
     branches:
@@ -461,7 +474,28 @@ export function boundedInventory(input: RuntimeInventory, maxChars: number): Run
     maxChars
   )
   // 按需成员只补回宿主当前指向的操作，不把动态资源或它的调用说明带入稳定前缀。
-  const liveBranchesOnly = branches.filter((branch) => branch.live)
+  const score = resourceScorer(query.slice(0, ActRuntimeTuning.routeInputChars))
+  // 多个宿主同时注册分支时，先给本轮命中或默认的技能和协作者分配展示空间。
+  const priorities = new Map<string, number>()
+  const liveBranchesOnly = branches
+    .filter((branch) => branch.live)
+    .map((branch) => {
+      const resources = branch.resources
+      if (
+        !resources?.length ||
+        !['velaros:features', 'velaros:agents'].includes(branch.use?.module ?? '')
+      )
+        return branch
+      const ranked = resources
+        .map((resource) => ({ resource, score: score(resource.id, resource.summary) }))
+        .sort(
+          (a, b) => b.score - a.score || Number(!!b.resource.default) - Number(!!a.resource.default)
+        )
+      const best = ranked[0]!
+      priorities.set(branch.id, best.score || (best.resource.default ? 0.5 : 0))
+      return { ...branch, resources: ranked.map((item) => item.resource) }
+    })
+    .sort((a, b) => (priorities.get(b.id) ?? 0) - (priorities.get(a.id) ?? 0))
   const capabilities = [...stable.capabilities]
   for (const item of deferred) {
     const operations = Object.fromEntries(
@@ -591,9 +625,17 @@ function fitInventory(
     for (const branch of branches.toReversed()) {
       if (fits()) break
       const resources = branch.resources ?? []
+      if (
+        resources.length &&
+        ['velaros:features', 'velaros:agents'].includes(branch.use?.module ?? '')
+      ) {
+        // 排序后的前缀包含任务直接命中项。先给其他分支保留位置。
+        fit(resources.length - 1, (count) => (branch.resources = resources.slice(0, count + 1)))
+        continue
+      }
       const optional = resources.filter((resource) => !resource.default).length
       const minimum = optional === resources.length && optional > 0 ? 1 : 0
-      if (optional <= minimum) continue
+      if (optional <= minimum && !resources.some((resource) => resource.default)) continue
       fit(optional - minimum, (count) => {
         let remaining = count + minimum
         branch.resources = resources.filter((resource) => {
@@ -602,6 +644,11 @@ function fitInventory(
           return remaining >= 0
         })
       })
+      // 大量偏好本身超出预算时，保留排序靠前的候选，避免整个分支被裁掉。
+      if (!fits() && branch.resources?.length) {
+        const prioritized = branch.resources
+        fit(prioritized.length, (count) => (branch.resources = prioritized.slice(0, count)))
+      }
     }
   }
   if (!fits()) fit(skills.length, (count) => (result.skills = skills.slice(0, count)))

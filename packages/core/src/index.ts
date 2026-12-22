@@ -17,6 +17,7 @@ export { clamp } from './utils/data/number.js'
 export { optionalWhen, optionalWhenLazy } from './utils/data/optionalWhen.js'
 export {
   clampToCodePointBoundary,
+  resourceScorer,
   isBlank,
   takeTail,
   textLineSpans,

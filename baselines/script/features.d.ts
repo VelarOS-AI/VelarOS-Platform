@@ -8,7 +8,11 @@ declare module 'velaros:features' {
    */
   export function list(): Promise<readonly FeatureSummary[]>
 
-  /** 按身份加载已安装能力的完整 Skill 说明和资源目录，不要求预先引用。id 最多 214 个字符。新 npm 包从下一次程序执行生效。
+  /** 按任务或名称搜索本轮可加载的能力、人员和项目技能。query 最多 512 个字符，limit 为 1 至 20 的整数，默认 5。返回摘要，按 id 调用 load。
+   */
+  export function search(input: FeatureSearchInput): Promise<readonly FeatureResource[]>
+
+  /** 按身份加载本轮可用的完整 Skill 说明和资源目录，不要求预先引用。id 最多 214 个字符。新 npm 包从下一次程序执行生效。
    */
   export function load(input: FeatureIdInput): Promise<FeatureLoaded>
 
@@ -16,7 +20,7 @@ declare module 'velaros:features' {
    */
   export function validate(input: FeaturePathInput): Promise<FeatureDefinition>
 
-  /** 安装或升级本机来源，path 最多 4096 个字符；发布前由宿主确认，依赖脚本默认关闭。
+  /** 安装或升级本机来源，下一轮可用。path 最多 4096 个字符；发布前由宿主确认，依赖脚本默认关闭。
    */
   export function install(input: FeatureInstallInput): Promise<FeatureSummary>
 
@@ -32,6 +36,20 @@ declare module 'velaros:features' {
     readonly installed: boolean
     readonly builtin: boolean
     readonly grants: readonly string[]
+  }
+
+  /** 在本轮可加载的能力和技能中搜索，结果按相关性排序。 */
+  interface FeatureSearchInput {
+    readonly query: string
+    readonly limit?: number
+  }
+
+  /** 按 id 加载的用途摘要，scope 表明资源来源。 */
+  interface FeatureResource {
+    readonly id: string
+    readonly summary: string
+    readonly scope: 'global' | 'person' | 'project'
+    readonly default?: boolean
   }
 
   /** 根据稳定身份选择能力。 */

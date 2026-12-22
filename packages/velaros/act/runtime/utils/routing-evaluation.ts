@@ -72,8 +72,10 @@ export function routingExecution(
   if (obs.redirected) return
   for (const row of rows) {
     if (
-      row.module === SystemPackageSpecifier &&
-      /^modules\.(?:list|describe|search)$/u.test(row.operation)
+      (row.module === SystemPackageSpecifier &&
+        /^modules\.(?:list|describe|search)$/u.test(row.operation)) ||
+      (row.module === 'velaros:features' &&
+        (row.operation === 'list' || row.operation === 'search'))
     )
       obs.discoveryCalls += row.calls
     if (!row.calls) continue
