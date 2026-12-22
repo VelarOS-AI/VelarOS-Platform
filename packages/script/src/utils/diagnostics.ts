@@ -2,8 +2,16 @@ import ts from 'typescript'
 
 import { CodeSurfaceTuning } from './tuning.js'
 
-/** 保留原始错误消息；具体脚本的返回形状由模型自己的代码决定。 */
-export function explainDevFailure(_source: string, message: string, _line: unknown): string {
+/** 只为没有解析到的裸包补充建议，其他 Node 异常保留原文。 */
+export function explainDevFailure(code: string, message: string): string {
+  if (
+    ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'].includes(code) &&
+    /^Cannot find (?:package|module) ['"][a-zA-Z0-9@_-][\w@./-]*['"]/u.test(message)
+  )
+    return (
+      message +
+      '\n请核对包名与 runtime.inventory.packages。可改用 Node 标准库或已安装的包，重试前核对已发生的写入。'
+    )
   return message
 }
 

@@ -25,6 +25,8 @@ export interface CodeRunRequest {
           readonly declarations: string
           /** 本模式可查询的操作。省略时沿用调用桥的清单。 */
           readonly operations?: readonly string[]
+          /** Python 同步方法的简短帮助，仅由当前可执行操作的合同生成。 */
+          readonly operationHelp?: Readonly<Record<string, string>>
         }
       >
     >

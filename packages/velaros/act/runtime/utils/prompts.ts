@@ -452,12 +452,12 @@ export const prompts = {
             en: 'Node.js ESM with top-level await.',
           },
           python: {
-            zh: '按需选 language。批量文件和表格可用 "python"（velaros_input、velaros_blobs、print），项目事务、JS 工具链可用 "node"。velaros: 导入和观察限 Node。',
-            en: 'Choose Python or Node per task. Set language to "python" or "node". Consider Python for batch files, tables and data analysis with velaros_input, velaros_blobs and print. Consider Node for project transactions and JS tooling. Only Node supports velaros: imports and observations.',
+            zh: '按需选 "python"（批量文件、表格；velaros_input、velaros_blobs、print）或 "node"（JS 工具链）。velaros: 导入和观察限 Node。',
+            en: 'Choose "python" for files/tables (velaros_input, velaros_blobs, print) or "node" for JS tooling as needed. Only Node supports velaros: imports and observations.',
           },
-          computer: {
-            zh: 'Python 入口可用 from velaros import computer，同步调用 {0} 的原方法名，传字典或关键字参数。dir(computer) 列方法。沿用桌面授权、暂停、停止和截图通道。',
-            en: 'In the Python entry use from velaros import computer. Call the original {0} methods synchronously with a dict or keyword arguments. dir(computer) lists methods. Desktop approval, pause, stop and screenshot delivery still apply.',
+          bindings: {
+            zh: 'Python 入口 from velaros import {0}，按需导入。原方法名，传字典或关键字。environment.has("包名") 查库。',
+            en: 'Python entry: from velaros import {0}. Import as needed. Same methods, dict or keywords. environment.has("pkg") checks imports.',
           },
           interpreters: {
             zh: 'language 可选 {0}。其他入口读 stdin JSON {input,blobs}。pipe:[{language,code}] 可追加 {1} 步，stdout→stdin，无能力桥。失败或中间输出超 {2} 字符即停，大数据用文件。',

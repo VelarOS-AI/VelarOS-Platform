@@ -1,4 +1,5 @@
 import {
+  PythonModuleBindings,
   CodeSurfaceLimits,
   NodeEnvironmentVariables,
   NodeExecutionLimits,
@@ -12,12 +13,23 @@ export function nodeRuntimeInstructions(
   promptLanguage?: 'en' | 'zh',
   python = false,
   interpreters?: readonly string[],
-  computer?: string
+  modules: readonly string[] = []
 ): string {
+  const members = python
+    ? [
+        ...Object.entries(PythonModuleBindings)
+          .filter(([, names]) => names.some((name) => modules.includes(name)))
+          .map(([member]) => member),
+        'environment',
+      ]
+    : []
+  if (members.includes('project')) members.push('files')
   return [
     prompt(promptLanguage, 'runtime.node.esm'),
     ...(python ? [prompt(promptLanguage, 'runtime.node.python')] : []),
-    ...(python && computer ? [prompt(promptLanguage, 'runtime.node.computer', computer)] : []),
+    ...(members.length
+      ? [prompt(promptLanguage, 'runtime.node.bindings', members.join(', '))]
+      : []),
     ...(interpreters
       ? [
           prompt(

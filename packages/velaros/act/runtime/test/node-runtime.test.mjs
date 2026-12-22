@@ -3787,7 +3787,7 @@ try:
 except RuntimeError as e:
     print(e.code)
 import __main__
-__main__.bridge["namespace"]="unrelated"
+__main__.bridge["bindings"][0]["namespace"]="unrelated"
 try:
     computer.click({"x":1})
 except RuntimeError as e:
@@ -3837,4 +3837,161 @@ test('single-file C compiles after approval, reads pipeline input and stops on c
   )
   assert.equal(bad.ok, false)
   assert.match(bad.process.stderr, /编译失败/)
+})
+
+test('Python and Node share one versioned store and reject stale or ungranted writes', async (t) => {
+  const f = await fixture(t)
+  if (!f.node.python) return t.skip('Python 3 not installed')
+  const runtime = await createRuntime({
+    node: f.node,
+    storage: await createTestStorage(join(f.root, 'cross-store')),
+    stores: (id) => ({ scope: 'shared-test', create: id === 'owner' }),
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('owner')
+  await session.context.append({ kind: 'user', body: 'Transfer a JSON record.' })
+  const put = await session.execute({
+    language: 'python',
+    source: `from velaros import store, environment
+assert "store" in environment.modules
+assert "baseRevision" in store.set.__doc__
+s=store.create(name="test")
+store.set(store=s["id"],key="rows",baseRevision=0,value=[{"列":7},None,False])
+print(s["id"])`,
+  })
+  assert.equal(put.result.failed, undefined, JSON.stringify(put.result))
+  const id = put.result.process.stdout.trim()
+  const js = await session.execute({
+    input: id,
+    source: `import {store} from 'velaros:system'
+import {input} from 'velaros:program'
+const query={store:input,key:"rows"}
+const item=await store.get(query)
+console.log(JSON.stringify(item.value))
+await store.set({...query,baseRevision:item.revision,value:{total:item.value[0]["列"]*6}})`,
+  })
+  assert.equal(js.result.failed, undefined, JSON.stringify(js.result))
+  assert.deepEqual(JSON.parse(js.result.process.stdout), [{ 列: 7 }, null, false])
+  const read = await session.execute({
+    language: 'python',
+    input: id,
+    source: `from velaros import store
+try:
+    store.set(store=velaros_input,key="rows",baseRevision=1,value="overwritten")
+except RuntimeError as e:
+    print(e.code)
+print(store.get(store=velaros_input,key="rows")["value"]["total"])`,
+  })
+  assert.match(read.result.process.stdout, /CONFLICT\s+42/, JSON.stringify(read.result))
+  const other = await runtime.openSession('other')
+  await other.context.append({ kind: 'user', body: 'Check isolation.' })
+  const denied = await other.execute({
+    language: 'python',
+    input: id,
+    source: `from velaros import store
+assert not hasattr(store,"set") and not hasattr(store,"create")
+try:
+    store.get(store=velaros_input,key="rows")
+except RuntimeError as e:
+    print(e.code)`,
+  })
+  assert.equal(denied.result.process.stdout.trim(), 'STORE_DENIED', JSON.stringify(denied.result))
+})
+
+test('Python files use project snapshots, checked commits and undo', async (t) => {
+  const f = await fixture(t)
+  if (!f.node.python) return t.skip('Python 3 not installed')
+  const runtime = await createRuntime(
+    await withProjectFixture(
+      {
+        node: f.node,
+        storage: await createTestStorage(join(f.root, 'py-files')),
+      },
+      { root: f.cwd }
+    )
+  )
+  t.after(() => runtime.close())
+  await writeFile(join(f.cwd, 'note.txt'), 'initial\n')
+  const session = await runtime.openSession('files')
+  await session.context.append({ kind: 'user', body: 'Edit note and undo.' })
+  const result = await session.execute({
+    language: 'python',
+    source: `from velaros import project,files
+original=files.read("note.txt")
+changed=files.write("note.txt","updated",before=original)
+assert files.read("note.txt")=="updated"
+try:
+    files.write("note.txt","lost",before=original)
+except RuntimeError as e:
+    print("blocked",e.code)
+assert files.read("note.txt")=="updated"
+print(project.undo(changeRef=changed["changeRef"])["status"])`,
+  })
+  assert.equal(result.result.failed, undefined, JSON.stringify(result.result))
+  assert.match(result.result.process.stdout, /blocked .+\s+rolled_back/)
+  assert.equal(await readFile(join(f.cwd, 'note.txt'), 'utf8'), 'initial\n')
+})
+
+test('Python only exposes mounted browser methods and local environment checks do not import packages', async (t) => {
+  const f = await fixture(t)
+  if (!f.node.python) return t.skip('Python 3 not installed')
+  const calls = []
+  const result = await createNodeCodeRunner(f.node).run(
+    {
+      ...request(
+        `from velaros import browser,environment
+import sys
+assert environment.has("fractions") and "fractions" not in sys.modules
+assert not environment.has("velaros_missing_fixture")
+assert not hasattr(browser,"click") and environment.modules==["browser"]
+assert "python" in environment.languages
+print(browser.open(url="https://example.test")["title"])`,
+        10000,
+        { 'velaros:browser': ['open'], 'velaros:cdp': ['send'] }
+      ),
+      language: 'python',
+    },
+    async (call) => {
+      calls.push(call)
+      return { value: { title: 'page' } }
+    },
+    () => {}
+  )
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(result.process.stdout.trim(), 'page')
+  assert.deepEqual(
+    calls.map(({ namespace, operation, input }) => [namespace, operation, input]),
+    [['velaros:browser', 'open', { url: 'https://example.test' }]]
+  )
+})
+
+test('Python errors retain evidence and suggest a local alternative without repeating effects', async (t) => {
+  const f = await fixture(t)
+  if (!f.node.python) return t.skip('Python 3 not installed')
+  const runner = createNodeCodeRunner(f.node)
+  const run = (source) => runner.run({ ...request(source), language: 'python' }, noCalls, () => {})
+  const bad = await run('open("counter","a").write("1")\nimport velaros_missing_fixture')
+  assert.match(bad.error.message, /ModuleNotFoundError.*已安装/)
+  assert.match(bad.process.stderr, /Traceback/)
+  assert.equal(await readFile(join(f.cwd, 'counter'), 'utf8'), '1')
+  assert.match((await run('from velaros import browser')).error.message, /environment.modules/)
+  assert.match((await run('open("missing.csv")')).error.message, /当前工作目录/)
+  const fallback = await runner.run(
+    { ...request('print(2)'), language: 'absent' },
+    noCalls,
+    () => {}
+  )
+  assert.match(fallback.error.message, /可用语言：node, python/)
+})
+
+test('Node missing packages suggest existing dependencies without masking relative import failures', async (t) => {
+  const f = await fixture(t)
+  const runner = createNodeCodeRunner(f.node)
+  const run = (source) => runner.run(request(source), noCalls, () => {})
+  const missing = await run("import 'velaros-nonexistent-dependency-probe'")
+  assert.equal(missing.error.code, 'ERR_MODULE_NOT_FOUND')
+  assert.match(missing.error.message, /runtime.inventory.packages/)
+  const relative = await run("import './missing-local.mjs'")
+  assert.equal(relative.error.code, 'ERR_MODULE_NOT_FOUND')
+  assert.doesNotMatch(relative.error.message, /runtime.inventory.packages/)
 })

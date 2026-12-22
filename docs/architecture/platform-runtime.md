@@ -116,11 +116,29 @@ Desktop 与 Workbench 在主会话接纳输入后开始记录。运行时通过 
 {"code":"print(sum(velaros_input))","options":{"language":"python","input":[1,2],"pipe":[{"language":"node","code":"import {readFileSync} from 'node:fs'; console.log(Number(readFileSync(0,'utf8')) * 2)"}]}}
 ```
 
-已挂载桌面能力时，Python 入口可以同步调用当前操作。Desktop 使用 `from velaros import computer` 和 `computer.list_windows({})`。在 `dir(computer)` 中核对当前方法，传字典或关键字参数。被拒时停止，截图随调用附件交付。
+Python 入口可以使用 `from velaros import environment`。通过 `environment.python`、`environment.languages` 和 `environment.modules` 查看版本、语言和本次可导入能力。`environment.has("PIL")` 按顶层导入名查找，不会导入目标库或安装依赖，找到模块不能保证原生依赖可用。
+
+按授权导入 `computer`、`browser`、`project` 和 `store`，沿用操作名，传字典或关键字参数。调用同步返回，`dir(browser)` 列出方法，`browser.open.__doc__` 提供摘要和参数名。被拒时停止，截图随调用附件交付。项目文本用 `files.read(path)`，创建用 `files.write(path,text)`，更新需带 `before=原文`。方法由项目的 snapshot 与 commit 分别授权，撤回使用 `project.undo(changeRef=回执["changeRef"])`。
+
+两次独立执行可以通过已有共享空间交接 JSON。下面的 Python 入口示例需要创建权限。把打印的空间 ID 作为下次 Node 执行的 `input`。更新已有键时使用刚读到的 revision，冲突后重新读取。数据按原有空间的授权和保留规则持久化，单值最多 256 KiB。一次性文本可以继续用管道，大文件直接用工作目录。
+
+```python
+from velaros import store
+space = store.create(name="summary")
+store.set(store=space["id"], key="items", baseRevision=0, value=[12, 30])
+print(space["id"])
+```
+
+```js
+import { store } from 'velaros:system'
+import { input } from 'velaros:program'
+const { value } = await store.get({ store: input, key: 'items' })
+console.log(value.reduce((sum, amount) => sum + amount, 0))
+```
 
 `exec` 与文本 `execute` 共用语言选择和程序串联。创建环境时只核对 PATH 绝对目录或宿主固定的可执行文件，不运行探测代码。可用名称裁剪原生 schema，也约束文本声明和源码重放。宿主可用 `interpreters` 登记接收文件参数的命令，或用 `compile` 声明接受 `source -o binary` 的编译器。每次使用独立目录，编译和执行均通过原有进程宿主。路径存在无法证明工具链完整，缺依赖或沙箱拒绝时保留真实错误。
 
-差量说明：以前模型需要先找解释器，独立执行块失败也可能继续。新增 `pipe` 把有依赖的程序放在一次执行中，正文随源码归档，最多追加八步。代价是逐步启动进程、缓存有界文本和少量语言提示。无新增常驻进程或模型请求。独立执行块仍保留原调度。Python 与 Node 由模型按任务选择，源码省略语言仍按 Node 处理。Python 的桌面调用复用当前 Kernel 绑定，后续步骤没有能力导入。协议对照见 `protocol-parity.test.mjs`，真实执行见 `node-runtime.test.mjs` 与 `execution-observability.test.mjs`。
+差量说明：以前模型需要先找解释器，独立执行块失败也可能继续。新增 `pipe` 把有依赖的程序放在一次执行中，正文随源码归档，最多追加八步。代价是逐步启动进程、缓存有界文本和少量语言提示。无新增常驻进程或模型请求。独立执行块仍保留原调度。Python 与 Node 由模型按任务选择，源码省略语言仍按 Node 处理。Python 直接用已有 Kernel 绑定，后续步骤没有能力导入。仅靠 stdout 传结构化数据时，调试文字混入或跨轮追问会丢失数据边界。复用已有 store 支持带版本的交接，无新增存储或自动重试。Python 入口按挂载增加一行模块提示，调用方需要时才看方法摘要。缺包只在失败时给建议。协议对照见 `protocol-parity.test.mjs`，真实执行见 `node-runtime.test.mjs` 与 `execution-observability.test.mjs`。
 
 模型直接提交源码。原生工具使用 `exec({code,options})`，文本传输使用 `execute(options)` 加源码段。执行控制统一走空源码与 `control`，保留 read、wait 和 stop。调用方不能在控制通道提交程序。移除模型层的 format 和 retain，宿主用 defaultRetain 管理普通结果。控制回执只在实际交付后消耗一轮，账本保留有限引用和计划所需的依赖证据。
 

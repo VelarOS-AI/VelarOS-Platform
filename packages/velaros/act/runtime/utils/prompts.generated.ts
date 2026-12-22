@@ -664,13 +664,13 @@ const messages = {
     "zh": "\n宿主应用指令：\n{0}",
     "en": "\nHost application instructions:\n{0}"
   },
+  "runtime.node.bindings": {
+    "zh": "Python 入口 from velaros import {0}，按需导入。原方法名，传字典或关键字。environment.has(\"包名\") 查库。",
+    "en": "Python entry: from velaros import {0}. Import as needed. Same methods, dict or keywords. environment.has(\"pkg\") checks imports."
+  },
   "runtime.node.capabilities": {
     "zh": "process.env.{0}/index.json 按 module/member 查 operationPaths[操作名] 或 documentationPath，skills 的 directory/instructions 查说明。",
     "en": "When declaration details are needed, use process.env.{0}/index.json to find operationPaths[operation] or the module documentationPath by module/member. Use packages for dependencies and skills directory/instructions for Skill instructions."
-  },
-  "runtime.node.computer": {
-    "zh": "Python 入口可用 from velaros import computer，同步调用 {0} 的原方法名，传字典或关键字参数。dir(computer) 列方法。沿用桌面授权、暂停、停止和截图通道。",
-    "en": "In the Python entry use from velaros import computer. Call the original {0} methods synchronously with a dict or keyword arguments. dir(computer) lists methods. Desktop approval, pause, stop and screenshot delivery still apply."
   },
   "runtime.node.esm": {
     "zh": "Node.js ESM，支持顶层 await。",
@@ -693,8 +693,8 @@ const messages = {
     "en": "See the current runtime.environment.cwd for the working directory. Use files or store for state across processes."
   },
   "runtime.node.python": {
-    "zh": "按需选 language。批量文件和表格可用 \"python\"（velaros_input、velaros_blobs、print），项目事务、JS 工具链可用 \"node\"。velaros: 导入和观察限 Node。",
-    "en": "Choose Python or Node per task. Set language to \"python\" or \"node\". Consider Python for batch files, tables and data analysis with velaros_input, velaros_blobs and print. Consider Node for project transactions and JS tooling. Only Node supports velaros: imports and observations."
+    "zh": "按需选 \"python\"（批量文件、表格；velaros_input、velaros_blobs、print）或 \"node\"（JS 工具链）。velaros: 导入和观察限 Node。",
+    "en": "Choose \"python\" for files/tables (velaros_input, velaros_blobs, print) or \"node\" for JS tooling as needed. Only Node supports velaros: imports and observations."
   },
   "runtime.node.session-scripts": {
     "zh": "会话脚本在工作树外持久化。index.json 的 standard 列 module、documentationPath 和 exports。runtime.environment.preloadedScripts.source 仅作代码。",

@@ -30,6 +30,7 @@ import { describeProgramOversize } from '../utils/result.js'
 import { codeProgramChecker } from './CodeProgramChecker.js'
 import { createCodeSurfaceSession } from './CodeSurfaceSession.js'
 import { KernelInvocationPort, type KernelInvocationPortApi } from './KernelInvocationPort.js'
+import { pythonBindings, pythonOperationHelp, unavailableLanguage } from '../utils/python.js'
 import { nodeProgramChecker } from './NodeProgramChecker.js'
 import { scriptPackageCompiler } from './ScriptPackageCompiler.js'
 
@@ -142,7 +143,7 @@ class KernelScriptSession implements KernelScriptSessionApi {
         name !== 'node' &&
         (!nativeNode || !(name === 'python' ? runner.python : runner.interpreters?.includes(name)))
       )
-        throw new AppError('UNAVAILABLE', `当前宿主未提供语言 ${name}`)
+        throw new AppError('UNAVAILABLE', unavailableLanguage(name, runner))
     }
     if (language !== 'node') return { ok: true }
     const port = this.invocationPort(nativeNode ? [] : readProgramModuleSpecifiers(program))
@@ -194,36 +195,52 @@ class KernelScriptSession implements KernelScriptSessionApi {
     )
     if (nativeNode) {
       const mode = this.options.mode ?? 'execute'
+      const language = program.language ?? 'node'
+      const visible =
+        language === 'python'
+          ? pythonBindings({ source: program.source, mode, operations: port.listOperations() }).map(
+              ({ namespace, operations }) => [namespace, operations] as const
+            )
+          : language === 'node'
+            ? Object.entries(port.listOperations())
+            : []
       const modules = Object.fromEntries(
-        ((program.language ?? 'node') !== 'node' ? [] : Object.entries(port.listOperations())).map(
-          ([namespace, available]) => {
-            const description = this.options.runtime.describe(namespace)
-            const operations = available.filter((name) => {
-              const operation = description.operations[name]!
-              return (
-                (operation.allowedModes?.includes(mode) ?? true) &&
-                (mode === 'execute' || operation.effects === 'none')
-              )
-            })
+        visible.map(([namespace, available]) => {
+          const description = this.options.runtime.describe(namespace)
+          const operations = available.filter((name) => {
+            const operation = description.operations[name]!
+            return (
+              (operation.allowedModes?.includes(mode) ?? true) &&
+              (mode === 'execute' || operation.effects === 'none')
+            )
+          })
+          if (language === 'python') {
+            const operationHelp = Object.fromEntries(
+              operations.map((name) => [name, pythonOperationHelp(description.operations[name]!)])
+            )
             return [
               namespace,
-              {
-                summary: description.summary,
-                operations,
-                declarations:
-                  operations.length === Object.keys(description.operations).length
-                    ? description.declarations
-                    : operations.length
-                      ? (scriptPackageCompiler.sliceExports(
-                          description.declarations,
-                          namespace,
-                          operations
-                        ).declarations ?? '')
-                      : '',
-              },
+              { summary: description.summary, operations, declarations: '', operationHelp },
             ]
           }
-        )
+          return [
+            namespace,
+            {
+              summary: description.summary,
+              operations,
+              declarations:
+                operations.length === Object.keys(description.operations).length
+                  ? description.declarations
+                  : operations.length
+                    ? (scriptPackageCompiler.sliceExports(
+                        description.declarations,
+                        namespace,
+                        operations
+                      ).declarations ?? '')
+                    : '',
+            },
+          ]
+        })
       )
       return createCodeSurfaceSession({
         checker: nodeProgramChecker,

@@ -819,7 +819,7 @@ export class RuntimeSession implements VelarosSession {
                 this.promptLanguage,
                 execute && this.executionRunner.python === true,
                 execute ? this.executionRunner.interpreters : undefined,
-                ['velaros:cua', 'velaros:computer'].find((name) => modules.includes(name))
+                modules
               )
             : runtimeInstructions({
                 modules,

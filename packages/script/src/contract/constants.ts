@@ -180,3 +180,15 @@ export const NodeDefaultPackages = Object.freeze([
   'globby',
   'diff',
 ] as const)
+
+/** Python 能力别名与可接受的公共绑定。按序选择当前授权的首个命名空间。 */
+export const PythonModuleBindings = Object.freeze({
+  computer: Object.freeze(['velaros:cua', 'velaros:computer']),
+  browser: Object.freeze(['velaros:browser']),
+  project: Object.freeze(['velaros:project']),
+  store: Object.freeze([
+    'velaros:system-store-read',
+    'velaros:system-store-write',
+    'velaros:system-store',
+  ]),
+})

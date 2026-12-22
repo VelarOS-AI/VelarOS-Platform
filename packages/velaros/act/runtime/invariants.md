@@ -319,4 +319,4 @@ INV-78、INV-83 随无生产注入方的领域验收器和报告框架退役；�
 
 ## 多语言执行
 
-文本与原生工具的语言集合一致，未提供的语言在派发前拒绝。重放按当前环境复核。串联独立进程不共享能力桥，编译或运行失败、超时、取消、输出截断均不得继续派发依赖步骤。Python 入口仅按授权获得桌面操作，拒绝其他命名空间。见 `test/protocol-parity.test.mjs`、`test/node-runtime.test.mjs` 和 `test/execution-observability.test.mjs`。
+文本与原生工具的语言集合一致，未提供的语言在派发前拒绝。重放按当前环境复核。串联独立进程不共享能力桥，编译或运行失败、超时、取消、输出截断均不得继续派发依赖步骤。Python 入口只公开当前授权的桌面、浏览器、项目和 store 操作。文件写入核对基线，跨语言共享复用同一空间权限与版本，缺包不得自动执行其他源码。见 `test/protocol-parity.test.mjs`、`test/node-runtime.test.mjs` 和 `test/execution-observability.test.mjs`。

@@ -124,16 +124,21 @@ export function stageFailure(
 }
 
 /** 源码和输入均从 stdin 解码。argv 只有固定脚本，避免命令转义和参数长度限制。 */
-export const PythonEntry = String.raw`import sys, json
-source, data, blobs, bridge = json.load(sys.stdin)
+export const PythonEntry = String.raw`import sys, json, types, importlib.util
+source, data, blobs, bridge, languages = json.load(sys.stdin)
+module = types.ModuleType("velaros")
+def has_package(name):
+    if not isinstance(name, str) or not name.isidentifier():
+        raise ValueError("Use a top-level import name, e.g. PIL")
+    return importlib.util.find_spec(name) is not None
 scope = {"__name__":"__main__", "velaros_input":data, "velaros_blobs":blobs}
 if bridge:
-    import http.client, socket, types
-    def call(name, payload=None, **fields):
+    import http.client, socket, functools
+    def call(binding, operation, payload=None, /, **fields):
         if payload is not None and fields:
             raise TypeError("Pass a dict or keyword arguments")
-        body = json.dumps({"namespace":bridge["namespace"], "operation":name,
-                           "input":fields or payload}, allow_nan=False).encode()
+        body = json.dumps({"namespace":binding["namespace"], "operation":operation,
+                           "input":fields if payload is None else payload}, allow_nan=False).encode()
         headers = ("POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
                    "Authorization: Bearer " + bridge["token"] + "\r\n"
                    "Content-Type: application/json\r\nContent-Length: " + str(len(body)) + "\r\n\r\n")
@@ -158,8 +163,31 @@ if bridge:
             error.code = result["error"]["code"]
             raise error
         return result.get("value")
-    import functools
-    module = types.ModuleType("velaros")
-    module.computer = types.SimpleNamespace(**{op:functools.partial(call,op) for op in bridge["operations"]})
-    sys.modules["velaros"] = module
+    for binding in bridge["bindings"]:
+        methods = {op:functools.partial(call,binding,op) for op in binding["operations"]}
+        for op, method in methods.items():
+            method.__doc__ = binding.get("help", {}).get(op, op + "(dict or keywords)")
+        setattr(module, binding["member"], types.SimpleNamespace(**methods))
+    if hasattr(module, "project"):
+        project = module.project
+        files = types.SimpleNamespace()
+        if hasattr(project, "snapshot"):
+            def read(path):
+                """Read text using the authorized project snapshot. Pass a project-relative path."""
+                snapshot = project.snapshot(files=[{"path":path, "key":"text", "purpose":"Read project text"}])
+                return snapshot["value"]["files"][0]["text"]
+            files.read = read
+        if hasattr(project, "commit"):
+            def write(path, text, *, before=None):
+                """Commit text. Pass before=prior_text for updates, or omit before to create only."""
+                if not isinstance(text, str) or (before is not None and not isinstance(before, str)):
+                    raise TypeError("Pass text and the exact prior text, or before=None to create")
+                return project.commit(changes=[{"path":path,"before":before,"after":text}])
+            files.write = write
+        if vars(files):
+            module.files = files
+module.environment = types.SimpleNamespace(
+    python=sys.version.split()[0], languages=languages, has=has_package,
+    modules=sorted(k for k in vars(module) if not k.startswith("_")))
+sys.modules["velaros"] = module
 exec(compile(source, "<velaros>", "exec"), scope)`

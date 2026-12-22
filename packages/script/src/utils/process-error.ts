@@ -40,3 +40,41 @@ export function describeChildExit(
     message: isEmpty(quoted) ? `隔离进程意外退出，${why}。` : `隔离进程意外退出，${why}：${quoted}`,
   }
 }
+
+/** 只解释明确的 Python 终止诊断。保留原退出码、调用效果和堆栈，不重试。 */
+export function pythonFailureHint(stderr: string): string {
+  const last = (stderr.trimEnd().split(/\r?\n/u).at(-1) ?? '').slice(
+    0,
+    CodeSurfaceTuning.stderrQuoteChars
+  )
+  const missing = /^ModuleNotFoundError: No module named '([a-zA-Z_][\w.]*)'/u.exec(last)
+  if (missing) {
+    const name = missing[1]!
+    const alternatives: Record<string, string> = {
+      pandas: 'csv、json',
+      numpy: 'math、statistics',
+      requests: 'urllib.request',
+      bs4: 'html.parser',
+    }
+    const alternative = Object.hasOwn(alternatives, name) ? alternatives[name] : undefined
+    return (
+      last +
+      '。' +
+      (alternative ? '可改用标准库 ' + alternative + '。' : '请核对导入名或改用已安装的库。') +
+      '重试前先核对已发生的写入。'
+    )
+  }
+  if (/^ImportError: cannot import name .+ from 'velaros'/u.test(last))
+    return (
+      last + '。用 from velaros import environment 查看 environment.modules；未授权能力不可调用。'
+    )
+  if (last.startsWith('FileNotFoundError:'))
+    return last + '。请核对当前工作目录、文件名和上一步输出路径。'
+  if (
+    /^(?:SyntaxError|IndentationError|TabError|NameError|TypeError|ValueError|KeyError|AttributeError|RuntimeError):/u.test(
+      last
+    )
+  )
+    return last
+  return ''
+}

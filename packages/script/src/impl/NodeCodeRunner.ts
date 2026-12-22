@@ -41,6 +41,7 @@ import {
   nodeCapabilityDocumentation,
 } from '../utils/node-client.js'
 import { explainDevFailure } from '../utils/diagnostics.js'
+import { pythonBindings, unavailableLanguage } from '../utils/python.js'
 import { nodeProgramSource } from '../utils/node-program.js'
 import { syncWorkspaceScripts as synchronize } from '../utils/workspace-scripts.js'
 import type { WorkspaceScriptEntry, WorkspaceScript } from '../types/environment.js'
@@ -55,7 +56,11 @@ export function syncWorkspaceScripts(
   return synchronize(cwd, signal, registered, includePreloadedSource)
 }
 import { createOutputCollector, validateOutputOptions } from '../utils/output-capture.js'
-import { describeChildExit, readChildProcessDiagnostic } from '../utils/process-error.js'
+import {
+  describeChildExit,
+  readChildProcessDiagnostic,
+  pythonFailureHint,
+} from '../utils/process-error.js'
 
 import { nodeRuntimePackages } from './NodeRuntimePackages.js'
 
@@ -154,11 +159,9 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     })
     const language = request.language ?? 'node'
     const external = language !== 'node'
-    // Python 仅绑定当前会话已授权的桌面模块，不能借桥访问其他模块或程序控制端口。
-    const computer =
-      language === 'python' && request.mode !== 'observe'
-        ? ['velaros:cua', 'velaros:computer'].find((name) => request.operations[name]?.length)
-        : undefined
+    // 入口和服务端使用同一份本次授权。后续 pipe 步骤不获得 socket 或凭证。
+    const bindings = language === 'python' ? pythonBindings(request) : undefined
+    const bridgeEnabled = !external || Boolean(bindings?.length)
     if (
       request.pipe &&
       (!this.interpreters ||
@@ -169,7 +172,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       return failure('VALIDATION', '当前执行不支持该 pipe')
     for (const name of [language, ...(request.pipe ?? []).map((step) => step.language)]) {
       if (name !== 'node' && !(name === 'python' ? this.python : this.interpreters?.includes(name)))
-        return failure('UNAVAILABLE', `当前宿主未提供语言 ${name}`)
+        return failure('UNAVAILABLE', unavailableLanguage(name, this))
     }
     if (
       external &&
@@ -408,11 +411,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               if (isPlainObject(input.error))
                 programError = {
                   code: String(input.error.code),
-                  message: explainDevFailure(
-                    request.source,
-                    String(input.error.message),
-                    input.error.line
-                  ),
+                  message: explainDevFailure(String(input.error.code), String(input.error.message)),
                   line: optionalWhen(
                     Number.isSafeInteger(input.error.line),
                     Number(input.error.line)
@@ -429,8 +428,13 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         if (
           !isPlainObject(input) ||
           !isString(input.namespace) ||
-          (external && input.namespace !== computer) ||
           !isString(input.operation) ||
+          (external &&
+            !bindings?.some(
+              (item) =>
+                item.namespace === input.namespace &&
+                item.operations.some((name) => name === input.operation)
+            )) ||
           !Object.hasOwn(request.operations, input.namespace) ||
           !request.operations[input.namespace]!.includes(input.operation)
         ) {
@@ -471,12 +475,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     const listener = pipeServer ?? server
     listener.maxConnections = 64
     try {
-      if (
-        (!external || computer) &&
-        process.platform === 'win32' &&
-        process.versions.bun &&
-        !pipeServer
-      )
+      if (bridgeEnabled && process.platform === 'win32' && process.versions.bun && !pipeServer)
         throw new AppError(
           'UNAVAILABLE',
           '当前 Bun 不支持通过本地命名管道处理 HTTP 连接；请使用 Node 宿主或支持此连接处理器的 Bun。'
@@ -502,7 +501,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       log = openSync(logPath, 'wx', 0o600)
       controller.signal.throwIfAborted()
       let socket = ''
-      if (!external || computer) {
+      if (bridgeEnabled) {
         socket =
           process.platform === 'win32'
             ? `\\\\.\\pipe\\velaros-node-${randomUUID()}`
@@ -524,7 +523,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       }
       let processRequest: NodeProcessRequest
       if (external) {
-        // 仅在有桌面授权时随 stdin 交付专用桥，凭据不进入后代环境。
+        // 只有授权入口能通过 stdin 收到能力桥，解释器信息不包含路径或环境变量。
         processRequest = {
           language,
           source: request.source,
@@ -532,21 +531,15 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           cwd: this.options.cwd,
           sessionId: request.host?.sessionId,
           executionId: request.host?.executionId,
-          environment: computer ? { VELAROS_HOST_SOCKET: socket } : {},
+          environment: bridgeEnabled ? { VELAROS_HOST_SOCKET: socket } : {},
           bootstrap:
             language === 'python'
               ? JSON.stringify([
                   request.source,
                   request.input ?? null,
                   request.blobs,
-                  computer
-                    ? {
-                        socket,
-                        token,
-                        namespace: computer,
-                        operations: request.operations[computer],
-                      }
-                    : null,
+                  bridgeEnabled ? { socket, token, bindings } : null,
+                  ['node', 'python', ...(this.interpreters ?? [])],
                 ])
               : JSON.stringify({ input: request.input ?? null, blobs: request.blobs }),
         }
@@ -799,7 +792,8 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           !programError)
       const diagnostic =
         !ok && code === 'PROGRAM_ERROR'
-          ? readChildProcessDiagnostic(result.stderr, result.stdout)
+          ? (language === 'python' && !request.pipe ? pythonFailureHint(result.stderr) : '') ||
+            readChildProcessDiagnostic(result.stderr, result.stdout)
           : ''
       const snapshot = output.snapshot()
       const captured = { ...snapshot, issues: [...snapshot.issues, ...outputIssues] }
