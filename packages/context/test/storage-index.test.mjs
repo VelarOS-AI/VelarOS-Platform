@@ -39,6 +39,25 @@ async function fixture(t) {
 }
 const empty = { version: 0, records: [], workingSet: { revision: 0, cursor: 0, items: [] } }
 
+test('reopening reads only the matching session and request prefix, late writers cannot replace it', async (t) => {
+  const files = await fixture(t)
+  const writer = files.open()
+  const sessionId = 's'
+  const context = createContextRuntime({ sessionId, storage: writer })
+  const append = () => context.append({ kind: 'audit', title: 'model-request', body: 'audit' })
+  const first = await append()
+  await writer.requestPrefix.write(sessionId, first.ref.id, 'old')
+  const second = await append()
+  const before = await writer.load(sessionId)
+  await writer.requestPrefix.write(sessionId, second.ref.id, 'current')
+  await writer.requestPrefix.write(sessionId, first.ref.id, 'late')
+  const reopened = files.open()
+  assert.equal(await reopened.requestPrefix.read(sessionId, first.ref.id), null)
+  assert.equal(await reopened.requestPrefix.read('other', second.ref.id), null)
+  assert.equal(await reopened.requestPrefix.read(sessionId, second.ref.id), 'current')
+  assert.deepEqual(await reopened.load(sessionId), before)
+})
+
 test('INV-12 SQLite append commits the reference, body and record together', async (t) => {
   const files = await fixture(t)
   const writer = files.open()

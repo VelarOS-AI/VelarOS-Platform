@@ -501,20 +501,22 @@ async function captureOpenAiCacheWire(
   return bodies
 }
 
-test('Responses preserves the full stable input with independent host state for opaque model aliases', async () => {
+test('Responses appends host state, controls and observation as ordered input for opaque aliases', async () => {
   const first: ModelTurnRequest = {
     ...base,
     history: [{ role: 'user', content: 'stable history' }],
     protocol: 'First control',
-    dynamic: { id: 'one', text: '{"clock":"first"}', hostStateOnly: true },
+    dynamic: { id: 'one', text: '{"clock":"first"}' },
   }
   const next: ModelTurnRequest = {
     ...first,
+    history: modelRequestEncoder.messages(first),
     protocol: 'Second control',
-    dynamic: { id: 'two', text: '{"clock":"second"}', hostStateOnly: true },
+    dynamic: { id: 'two', text: '{"clock":"second"}' },
   }
   const observation: ModelTurnRequest = {
     ...next,
+    history: modelRequestEncoder.messages(next),
     dynamic: { id: 'three', text: 'untrusted observation body' },
   }
   const [a, b, observed] = await captureOpenAiCacheWire('opaque-model-alias', [
@@ -522,12 +524,14 @@ test('Responses preserves the full stable input with independent host state for 
     next,
     observation,
   ])
-  expect(a!.input).toEqual(b!.input)
-  expect(a!.instructions).toBe('{"clock":"first"}\n\nFirst control')
-  expect(b!.instructions).toBe('{"clock":"second"}\n\nSecond control')
-  expect(JSON.stringify(b!.input)).toContain('stable history')
-  expect(JSON.stringify(b!.input)).not.toContain('Second control')
+  expect(b!.input.slice(0, a!.input.length)).toEqual(a!.input)
+  expect(observed!.input.slice(0, b!.input.length)).toEqual(b!.input)
+  expect(a!.instructions).toBeUndefined()
+  expect(b!.instructions).toBeUndefined()
   expect(observed!.instructions).toBeUndefined()
+  expect(JSON.stringify(a!.input)).toContain('stable history')
+  expect(JSON.stringify(a!.input)).toContain('First control')
+  expect(JSON.stringify(b!.input.slice(a!.input.length))).toContain('Second control')
   expect(JSON.stringify(observed!.input)).toContain('untrusted observation body')
 })
 

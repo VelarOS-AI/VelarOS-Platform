@@ -7,6 +7,7 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { expect, test } from 'bun:test'
 
+import { CustomModelProviderIds } from '../src/contract/constants.js'
 import { createAiSdkModelDriver, createModelRuntimeComposition } from '../src/index.js'
 import type { ChatProviderId } from '../src/types/model.js'
 
@@ -88,6 +89,87 @@ test.each([
     expect(serialized).not.toMatch(
       /prompt_cache_breakpoint|prompt_cache_options|promptCacheBreakpoint|velaros/u
     )
+  }
+)
+
+test.each(CustomModelProviderIds)(
+  '%s keeps prior wire input intact across tool and user turns',
+  async (provider) => {
+    const bodies: Record<string, unknown>[] = []
+    const capture: typeof globalThis.fetch = (async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json(
+        {
+          type: 'error',
+          error: {
+            type: 'invalid_request_error',
+            code: 400,
+            status: 'INVALID_ARGUMENT',
+            message: 'fixture stop',
+          },
+        },
+        { status: 400 }
+      )
+    }) as typeof globalThis.fetch
+    const composition = createModelRuntimeComposition({
+      fetch: capture,
+      providerScripts: { configPaths: [] },
+    })
+    const baseURL = 'https://wire.invalid/v1'
+    if (provider === 'velar-dev' || provider === 'velaros')
+      composition.velarCloudRuntime.registerProvider(provider, { baseURL, fetch: capture })
+    const model = composition.modelAdapterRegistry.createLanguageModelFactory({
+      provider,
+      baseURL,
+      apiKey: 'fixture',
+      ...(provider === 'custom' && {
+        adapter: {
+          source: `module.exports = {createLanguageModelFactory({config, helpers}) { return id => helpers.createAnthropic({baseURL: config.baseURL, apiKey: config.apiKey})(id) }}`,
+        },
+      }),
+    })(
+      provider === 'velaros'
+        ? 'velaros/auto'
+        : provider === 'velar-dev'
+          ? 'velar-dev/Z3B0LTUuNC1taW5p'
+          : 'opaque-alias'
+    ) as LanguageModelV3
+    const prompt = [...request.prompt]
+    await expect(model.doGenerate({ ...request, prompt })).rejects.toThrow('fixture stop')
+    prompt.push(
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'fixture_tool', input: {} }],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_1',
+            toolName: 'fixture_tool',
+            output: { type: 'text', value: 'receipt' },
+          },
+        ],
+      },
+      { role: 'user', content: [{ type: 'text', text: 'updated observation' }] }
+    )
+    await expect(model.doGenerate({ ...request, prompt })).rejects.toThrow('fixture stop')
+    prompt.push(
+      { role: 'assistant', content: [{ type: 'text', text: 'finished' }] },
+      { role: 'user', content: [{ type: 'text', text: 'next task' }] }
+    )
+    await expect(model.doGenerate({ ...request, prompt })).rejects.toThrow('fixture stop')
+    expect(bodies).toHaveLength(3)
+    const field = ['input', 'messages', 'contents'].find((key) => Array.isArray(bodies[0]![key]))!
+    for (const index of [1, 2]) {
+      const previous = bodies[index - 1]![field] as unknown[]
+      const current = bodies[index]![field] as unknown[]
+      expect(current.length).toBeGreaterThan(previous.length)
+      expect({ ...bodies[index], [field]: current.slice(0, previous.length) }).toEqual(
+        bodies[index - 1]!
+      )
+    }
   }
 )
 

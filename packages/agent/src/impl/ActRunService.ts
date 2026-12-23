@@ -1,5 +1,5 @@
 import { ContextLimits, createContextReference } from '@velaros-ai/context'
-import { isEmpty, isNull, isString, Log, waitWithSignal } from '@velaros-ai/core'
+import { isEmpty, isNull, isString, Log, sha256Hex, waitWithSignal } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import type { ModelTurnRequest } from '@velaros-ai/kernel'
 
@@ -12,7 +12,11 @@ import type {
   ActRunEvent,
   ActRunSnapshot,
 } from '../types/act.js'
-import type { ActPendingInteraction, ActRequestPrefix } from '../types/runtime.js'
+import type {
+  ActPendingInteraction,
+  ActRequestPrefix,
+  ActRequestTranscript,
+} from '../types/runtime.js'
 import { prompt } from '../utils/prompts.generated.js'
 import { AgentTuning } from '../utils/tuning.js'
 
@@ -52,6 +56,7 @@ export interface ActRunServiceApi {
 /** 同一会话的运行、输入和交互使用现有上下文存储记录真实生命周期。 */
 class ActRunService implements ActRunServiceApi {
   private loop?: ActLoopApi
+  private openedPrefix = false
   private readonly prefix: ActRequestPrefix = {}
   private active?: Promise<void>
   private controller?: AbortController
@@ -153,6 +158,10 @@ class ActRunService implements ActRunServiceApi {
                   if (event.type === 'input-applied') applied.add(event.ref.id)
                   if (event.type === 'input' && taskInputs.has(event.ref.id)) inputs.push(event)
                 }
+              if (!this.openedPrefix) {
+                this.openedPrefix = true
+                if (latest && accepted) await this.restoreRequestPrefix(latest.ref.id)
+              }
               if (latest && latest.sequence > startedSequence && accepted && usage) {
                 const body = await this.options.storage.get(this.options.sessionId, latest.objectId)
                 if (body) {
@@ -231,6 +240,7 @@ class ActRunService implements ActRunServiceApi {
         }
         // 只有执行、租约和帧收尾全部完成后，才向消费者提交终态。
         await this.retainInputs()
+        await this.saveRequestPrefix()
         if (terminal) await this.emit(terminal)
       } catch (error) {
         this.status = 'failed'
@@ -456,6 +466,41 @@ class ActRunService implements ActRunServiceApi {
     this.prefix.recovery = undefined
     await this.writes
   }
+  private async saveRequestPrefix(): Promise<void> {
+    const cache = this.options.storage.requestPrefix
+    const entry = this.prefix.transcript
+    if (!cache || !entry?.journal?.complete || entry.images.length) return
+    try {
+      const body = JSON.stringify(entry)
+      if (body.length > ContextLimits.objectChars) return
+      await cache.write(
+        this.options.sessionId,
+        entry.requestId,
+        `${await sha256Hex(body)}\n${body}`
+      )
+    } catch (error) {
+      Log.tag('ActRuntime').warn('未能保存已接纳的请求前缀', { error })
+    }
+  }
+
+  private async restoreRequestPrefix(requestId: string): Promise<void> {
+    try {
+      const saved = await this.options.storage.requestPrefix?.read(
+        this.options.sessionId,
+        requestId
+      )
+      if (!saved) return
+      const split = saved.indexOf('\n')
+      const body = saved.slice(split + 1)
+      if (split < 0 || (await sha256Hex(body)) !== saved.slice(0, split)) return
+      const entry: ActRequestTranscript = JSON.parse(body)
+      if (entry.requestId === requestId && entry.journal?.complete && !entry.images.length)
+        this.prefix.transcript = entry
+    } catch (error) {
+      Log.tag('ActRuntime').warn('请求前缀无法恢复，重新组帧', { error })
+    }
+  }
+
   private snapshot(): ActRunSnapshot {
     return {
       id: this.runId,

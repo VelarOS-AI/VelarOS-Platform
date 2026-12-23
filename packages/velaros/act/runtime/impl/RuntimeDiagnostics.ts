@@ -22,6 +22,7 @@ export class RuntimeDiagnostics implements RuntimeDiagnosticsApi {
     this.storage = receive
       ? {
           stores: storage.stores,
+          requestPrefix: storage.requestPrefix,
           leaseOwner: storage.leaseOwner,
           leaseOwnerActive: storage.leaseOwnerActive?.bind(storage),
           allocateReferenceId: (id) =>

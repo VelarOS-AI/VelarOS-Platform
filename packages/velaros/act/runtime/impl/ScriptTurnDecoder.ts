@@ -19,6 +19,8 @@ import { compileScriptRecords } from '../utils/script-records.js'
 
 /** 文本协议使用主循环规定的接收契约。 */
 export interface ScriptTurnDecoderApi {
+  /** 同一协议与输入合同的稳定身份，逐帧控制标记单独校验。 */
+  readonly appendScope: string
   /** 本帧控制身份与示例；固定语法由 Runtime 放入系统指令。 */
   readonly instructions: string
   /** 重置解析状态，保留标记和输入快照。 */
@@ -31,6 +33,7 @@ export interface ScriptTurnDecoderApi {
 
 /** 在同一文本流中分离 Markdown 与显式闭合的原文和程序。 */
 export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
+  public readonly appendScope: string
   public readonly instructions: string
   private readonly config
   private readonly inputs: Readonly<Record<string, unknown>>
@@ -65,6 +68,7 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
     )
       throw protocolFailure('帧标记无效')
     this.inputs = scriptInputCopy(inputs)
+    this.appendScope = protocolInstructions('@frame', options, this.inputs, this.promptLanguage)
     this.instructions = protocolInstructions(marker, options, this.inputs, this.promptLanguage)
   }
 

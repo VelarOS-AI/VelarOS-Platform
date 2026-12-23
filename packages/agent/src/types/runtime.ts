@@ -6,6 +6,7 @@ import type { ActImage, ActInteraction } from './act.js'
 
 /** 已接受出线的稳定前缀，含经宿主授权的状态事件；图片只在当前投影仍授权展示时复用。 */
 export interface ActRequestTranscript {
+  readonly requestId: string
   /** 即使当轮尾部不可留，历史中的事件也必须持续核对授权。 */
   readonly journal?: { scope: string; observationScope?: string; complete: boolean }
   readonly logical: readonly ModelHistoryMessage[]
@@ -20,7 +21,7 @@ import type { AgentJob } from './delegation.js'
 
 /** 打开的会话持有已接受请求的实际前缀，跨次提交仍逐条核对逻辑历史后复用。 */
 export interface ActRequestPrefix {
-  /** 容量重建时清除；关闭或重建会话时自然释放，不跨会话共享。 */
+  /** 容量重建时清除；宿主重开时按最后已接纳请求恢复，不能跨会话共享。 */
   transcript?: ActRequestTranscript
   /** 与纯文本基线分开保存；图片过期后可以退回文本基线，不保留失效图像。 */
   visualTranscript?: ActRequestTranscript

@@ -124,7 +124,6 @@ test('INV-57 同名查询只提示一次检索，不预编译各包声明，帧�
       partitions: { runtime: { environment: {}, toolRoutes }, observation: {} },
     })
   const { dynamic } = memoryFrameTail(frame(hints))
-  assert.equal(dynamic.hostStateOnly, undefined)
   assert.deepEqual(JSON.parse(dynamic.text).runtime.toolRoutes, JSON.parse(JSON.stringify(hints)))
   assert.equal(
     JSON.parse(memoryFrameTail(frame(), undefined, frame(hints)).dynamic.text).replace.toolRoutes,

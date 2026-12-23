@@ -1,5 +1,5 @@
 import type { ContextCompletionResult } from '@velaros-ai/context'
-import { isNull, optionalWhen, waitWithSignal } from '@velaros-ai/core'
+import { isNull, optionalWhen, sha256Hex, waitWithSignal } from '@velaros-ai/core'
 import { Log } from '@velaros-ai/core'
 import { isFalse, isUndefined } from '@velaros-ai/core'
 import { isEmpty, isObject, isString } from '@velaros-ai/core'
@@ -651,6 +651,7 @@ export class ActLoop implements ActLoopApi {
                   ? layout.messages
                   : layout.messages.slice(0, layout.retainablePrefixLength)
                 const transcript = {
+                  requestId: audit.ref.id,
                   journal:
                     journal && (complete || journal.inherited || journal.continued)
                       ? {
@@ -1353,20 +1354,25 @@ export class ActLoop implements ActLoopApi {
       const scope =
         state?.scope &&
         frames.fold &&
-        decoder.response?.type === 'tools' &&
+        (decoder.response?.type === 'tools' || decoder.appendScope) &&
         phase.phase === 'work' &&
         !reflection &&
         !completionRecovery
-          ? JSON.stringify([
-              model.id,
-              decoder.response,
-              this.options.promptLanguage,
-              frames.mode,
-              protocol,
-              projected.segment?.id,
-              projected.segment?.revision,
-              state.scope,
-            ])
+          ? await sha256Hex(
+              JSON.stringify([
+                model.id,
+                this.options.instructions,
+                decoder.response,
+                this.options.promptLanguage,
+                frames.mode,
+                decoder.appendScope ?? protocolInstructions,
+                phase.instructions,
+                outputTokens,
+                projected.segment?.id,
+                projected.segment?.revision,
+                state.scope,
+              ])
+            )
           : undefined
       const retained = retain
         ? this.retained(logical, projected.images, scope, state?.observationScope)
@@ -1403,7 +1409,7 @@ export class ActLoop implements ActLoopApi {
         },
         protocol,
         this.options.promptLanguage,
-        continued
+        continued && decoder.response?.type === 'tools'
       )
       const compiled = await this.compiler.compileModelTurn(
         request,
@@ -1819,7 +1825,7 @@ export class ActLoop implements ActLoopApi {
     return {
       frameRef: frameRef || undefined,
       promptIds: [
-        ...(current.journal?.continued
+        ...(current.journal?.continued && compiled.request.response.type === 'tools'
           ? []
           : [
               compiled.request.response.type === 'tools'

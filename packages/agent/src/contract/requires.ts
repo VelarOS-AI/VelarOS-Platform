@@ -29,6 +29,8 @@ import type {
 export interface ActTurnDecoder {
   /** 本帧在供应商侧声明的传输格式；缺省使用文本。 */
   readonly response?: ModelResponseFormat
+  /** 文本协议排除本帧随机标记后的说明，仍包含全部授权输入，仅用于判断历史是否可留。 */
+  readonly appendScope?: string
   /** 本帧固定的协议说明及标记，计入实际请求预算。 */
   readonly instructions: string
   /** 清空接收状态，修复时保留同一帧的协议与参数快照。 */

@@ -775,139 +775,174 @@ for (const mode of ['permissions', 'lease', 'handoff'])
     }
   })
 
-test('real Node requests keep an append-only prefix during automatic caching', async (t) => {
-  const owned = { runtime: null }
-  // 先关闭 SQLite 所有者，再由 fixture 删除目录；Windows 不允许删除打开的数据库。
-  t.after(() => owned.runtime?.close())
-  const f = await fixture(t)
-  const bodies = []
-  t.mock.method(globalThis, 'fetch', async (_url, init) => {
-    const index = bodies.push(JSON.parse(init.body))
-    assert(index <= 4)
-    const item = {
-      type: 'function_call',
-      id: `fc_node_${index}`,
-      call_id: `call_node_${index}`,
-      name: index % 2 === 1 ? 'exec' : 'done',
-      arguments: JSON.stringify(
-        index % 2 === 1 ? { code: "console.log('observed-native-output')" } : { message: 'Done.' }
-      ),
-      status: 'completed',
-    }
-    const chunks = [
-      {
-        type: 'response.created',
-        response: { id: `resp_${index}`, created_at: index, model: 'gpt-5.6-sol' },
-      },
-      { type: 'response.output_item.added', output_index: 0, item: { ...item, arguments: '' } },
-      { type: 'response.function_call_arguments.delta', item_id: item.id, delta: item.arguments },
-      { type: 'response.output_item.done', output_index: 0, item },
-      {
-        type: 'response.completed',
-        response: {
-          usage: {
-            input_tokens: 1000,
-            output_tokens: 20,
-            input_tokens_details: { cached_tokens: index === 1 ? 0 : 500 },
+for (const reopen of ['unchanged', 'permission-change', 'damaged-checkpoint'])
+  test(`Responses appends across host reopen: ${reopen}`, async (t) => {
+    const owned = { runtime: null }
+    // 先关闭 SQLite 所有者，再由 fixture 删除目录；Windows 不允许删除打开的数据库。
+    t.after(() => owned.runtime?.close())
+    const f = await fixture(t)
+    const bodies = []
+    t.mock.method(globalThis, 'fetch', async (_url, init) => {
+      const index = bodies.push(JSON.parse(init.body))
+      assert(index <= 4)
+      const item = {
+        type: 'function_call',
+        id: `fc_node_${index}`,
+        call_id: `call_node_${index}`,
+        name: index % 2 === 1 ? 'exec' : 'done',
+        arguments: JSON.stringify(
+          index % 2 === 1 ? { code: "console.log('observed-native-output')" } : { message: 'Done.' }
+        ),
+        status: 'completed',
+      }
+      const chunks = [
+        {
+          type: 'response.created',
+          response: { id: `resp_${index}`, created_at: index, model: 'gpt-5.6-sol' },
+        },
+        { type: 'response.output_item.added', output_index: 0, item: { ...item, arguments: '' } },
+        { type: 'response.function_call_arguments.delta', item_id: item.id, delta: item.arguments },
+        { type: 'response.output_item.done', output_index: 0, item },
+        {
+          type: 'response.completed',
+          response: {
+            usage: {
+              input_tokens: 1000,
+              output_tokens: 20,
+              input_tokens_details: { cached_tokens: index === 1 ? 0 : 500 },
+            },
           },
         },
-      },
-    ]
-    return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join(''), {
-      headers: { 'content-type': 'text/event-stream' },
+      ]
+      return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      })
     })
-  })
-  const composition = createModelRuntimeComposition({
-    environment: {},
-    providerScripts: { configPaths: [] },
-  })
-  const provider = composition.agentModelRuntime.createAgentProvider({
-    provider: 'openai',
-    apiKey: 'offline',
-    baseURL: 'https://offline.invalid/v1',
-  })
-  const model = createAiSdkModelDriver({
-    id: 'fixture',
-    model: provider('gpt-5.6-sol'),
-    limits: { contextTokens: 128000, inputTokens: 120000, outputTokens: 4000 },
-  })
-  let revision = 0
-  const runtime = await createRuntime({
-    node: f.node,
-    model,
-
-    context: { maintenance: false },
-    storage: localContextStorage({ path: join(f.root, 'prompt-cache.sqlite') }),
-    environment: () => ({ changingState: `revision-${++revision}` }),
-  })
-  owned.runtime = runtime
-  runtime.registerWorkflow('wire-test', () =>
-    bodies.length < 2
-      ? [{ id: 'review', stage: 'verify', when: `Review resource-${revision}` }]
-      : []
-  )
-  const session = await runtime.openSession('prompt-cache')
-  const events = []
-  for await (const event of session.submit('Print the requested result and finish.'))
-    events.push(event)
-  for await (const event of session.submit('Print the result once more and finish.'))
-    events.push(event)
-  assert.equal(events.at(-1).status, 'completed')
-  assert.equal(bodies.length, 4)
-  const [first, second] = bodies
-  assert.equal(first.prompt_cache_key, second.prompt_cache_key)
-  assert.match(first.prompt_cache_key, /^[a-f0-9]{32}$/u)
-  assert.deepEqual(first.tools, second.tools)
-  let previousPrefix
-  for (let index = 0; index < bodies.length; index++) {
-    const current = bodies[index]
-    assert.equal(current.prompt_cache_key, first.prompt_cache_key)
-    assert.deepEqual(current.tools, first.tools)
-    const liveIndex = current.input.findIndex((item) =>
-      JSON.stringify(item).includes('changingState')
+    const composition = createModelRuntimeComposition({
+      environment: {},
+      providerScripts: { configPaths: [] },
+    })
+    const provider = composition.agentModelRuntime.createAgentProvider({
+      provider: 'openai-responses',
+      apiKey: 'offline',
+      baseURL: 'https://offline.invalid/v1',
+    })
+    const model = createAiSdkModelDriver({
+      id: 'openai-responses:desktop-profile/gpt-5.6-sol',
+      model: provider('gpt-5.6-sol'),
+      limits: { contextTokens: 128000, inputTokens: 120000, outputTokens: 4000 },
+    })
+    let revision = 0
+    async function openHostSession(workspace) {
+      const runtime = await createRuntime({
+        node: f.node,
+        model,
+        context: { maintenance: false },
+        storage: localContextStorage({ path: join(f.root, 'prompt-cache.sqlite') }),
+        onMetric() {},
+        environment: () => ({ workspace, changingState: `revision-${++revision}` }),
+      })
+      owned.runtime = runtime
+      runtime.registerWorkflow('wire-test', () =>
+        bodies.length < 2
+          ? [{ id: 'review', stage: 'verify', when: `Review resource-${revision}` }]
+          : []
+      )
+      return runtime.openSession('prompt-cache')
+    }
+    let session = await openHostSession('project')
+    const events = []
+    for await (const event of session.submit('Print the requested result and finish.'))
+      events.push(event)
+    await owned.runtime.close()
+    if (reopen === 'damaged-checkpoint') {
+      const db = new DatabaseSync(join(f.root, 'prompt-cache.sqlite'))
+      try {
+        assert.equal(db.prepare("UPDATE request_prefixes SET body='truncated'").run().changes, 1)
+      } finally {
+        db.close()
+      }
+    }
+    session = await openHostSession(reopen === 'permission-change' ? 'readonly' : 'project')
+    for await (const event of session.submit('Print the result once more and finish.'))
+      events.push(event)
+    assert.equal(events.at(-1).status, 'completed')
+    assert.equal(bodies.length, 4)
+    const [first, second] = bodies
+    assert.equal(first.prompt_cache_key, second.prompt_cache_key)
+    assert.match(first.prompt_cache_key, /^[a-f0-9]{32}$/u)
+    assert.deepEqual(first.tools, second.tools)
+    for (const [index, current] of bodies.entries()) {
+      assert.equal(current.prompt_cache_key, first.prompt_cache_key)
+      assert.deepEqual(current.tools, first.tools)
+      const newBaseline = index === 2 && reopen !== 'unchanged'
+      if (newBaseline)
+        assert.notDeepEqual(current.input.slice(0, bodies[1].input.length), bodies[1].input)
+      const previous = newBaseline ? [] : (bodies[index - 1]?.input ?? [])
+      assert.deepEqual(
+        current.input.slice(0, previous.length),
+        previous,
+        `input prefix at request ${index + 1}`
+      )
+      const addition = current.input.slice(previous.length)
+      const updates = addition.flatMap((item) =>
+        item.role === 'user' && Array.isArray(item.content)
+          ? item.content
+              .filter(
+                (part) =>
+                  part.type === 'input_text' && part.text.startsWith('{"origin":"runtime-state')
+              )
+              .map((part) => JSON.parse(part.text))
+          : []
+      )
+      assert.equal(updates.length, 1, `runtime state in the addition at request ${index + 1}`)
+      assert.equal(current.instructions, undefined)
+      const [state] = updates
+      if (newBaseline) {
+        assert.equal(state.origin, 'runtime-state')
+        assert.equal(state.runtime.environment.changingState, 'revision-3')
+      } else if (index === 0) {
+        assert.equal(state.origin, 'runtime-state')
+        assert.equal(state.runtime.environment.changingState, 'revision-1')
+        assert.match(JSON.stringify(state.runtime.inventory), /resource-1/)
+        assert(state.runtime.executionTime)
+        assert(state.runtime.environment.localTime)
+      } else {
+        assert.equal(state.origin, 'runtime-state-delta')
+        assert.equal(state.update.environment.changingState, `revision-${index + 1}`)
+        if (index === 1) assert.match(JSON.stringify(state.replace.inventory), /resource-2/)
+        if (index === 2) assert.equal(state.replace.inventory, null)
+        if (index % 2 === 1)
+          assert(
+            addition.some(
+              (item) =>
+                item.type === 'function_call_output' && item.call_id === `call_node_${index}`
+            )
+          )
+      }
+    }
+    const system = JSON.stringify(
+      first.input.filter((item) => ['system', 'developer'].includes(item.role))
     )
-    const liveState =
-      liveIndex >= 0 ? JSON.stringify(current.input[liveIndex]) : current.instructions
-    assert.equal(typeof liveState, 'string')
-    assert.match(liveState, new RegExp(`revision-${index + 1}`))
-    assert.match(liveState, /executionTime|runWindowDeadline/)
-    assert.match(liveState, /localTime/)
-    if (index < 2) assert.match(liveState, new RegExp(`resource-${index + 1}`))
-    else assert.doesNotMatch(liveState, /wire-test\/review|resource-/)
-    assert.equal(
-      current.input.filter((item) => /changingState|wire-test\/review/.test(JSON.stringify(item)))
-        .length +
-        Number(
-          typeof current.instructions === 'string' && /changingState/.test(current.instructions)
-        ),
-      1
-    )
-    const prefix = liveIndex >= 0 ? current.input.slice(0, liveIndex) : current.input
-    if (previousPrefix) assert.deepEqual(prefix.slice(0, previousPrefix.length), previousPrefix)
-    previousPrefix = prefix
-  }
-  const system = JSON.stringify(
-    first.input.filter((item) => ['system', 'developer'].includes(item.role))
-  )
-  assert(system.includes('Node.js ESM'))
-  assert(system.includes(`默认 ${CodeSurfaceLimits.timeoutMs}ms`))
-  assert(system.includes('options.timeoutMs'))
-  assert.match(system, /有限任务用 async:true.*async:\\"service\\".*省略默认等完成/)
-  assert(system.includes('后台工作仍属于当前任务'))
-  assert(system.includes('完成声明不会停止或分离仍在运行的程序'))
-  assert(system.includes('execution'))
-  assert(!system.includes('revision-'))
-  assert(!system.includes('apply_patch'))
-  assert(!system.includes('declare module'))
-  const result = second.input.find((item) => item.type === 'function_call_output')
-  assert(JSON.stringify(result.output).includes('observed-native-output'))
-  assert.doesNotMatch(JSON.stringify(result.output), /prompt_cache_breakpoint/)
-  assert.doesNotMatch(JSON.stringify(second), /prompt_cache_breakpoint/)
-  assert(!JSON.stringify(second).includes('promptCacheBreakpoint'))
-  const usage = events.filter((event) => event.type === 'usage').at(-1)
-  assert.equal(usage.cacheReadTokens, 500)
-  assert.equal(usage.cacheWriteTokens, undefined)
-})
+    assert(system.includes('Node.js ESM'))
+    assert(system.includes(`默认 ${CodeSurfaceLimits.timeoutMs}ms`))
+    assert(system.includes('options.timeoutMs'))
+    assert.match(system, /有限任务用 async:true.*async:\\"service\\".*省略默认等完成/)
+    assert(system.includes('后台工作仍属于当前任务'))
+    assert(system.includes('完成声明不会停止或分离仍在运行的程序'))
+    assert(system.includes('execution'))
+    assert(!system.includes('revision-'))
+    assert(!system.includes('apply_patch'))
+    assert(!system.includes('declare module'))
+    const result = second.input.find((item) => item.type === 'function_call_output')
+    assert(JSON.stringify(result.output).includes('observed-native-output'))
+    assert.doesNotMatch(JSON.stringify(result.output), /prompt_cache_breakpoint/)
+    assert.doesNotMatch(JSON.stringify(second), /prompt_cache_breakpoint/)
+    assert(!JSON.stringify(second).includes('promptCacheBreakpoint'))
+    const usage = events.filter((event) => event.type === 'usage').at(-1)
+    assert.equal(usage.cacheReadTokens, 500)
+    assert.equal(usage.cacheWriteTokens, undefined)
+  })
 
 test('provider code-only stream failures retry through the real SDK without repeating native Node effects', async (t) => {
   const f = await fixture(t)
@@ -3120,7 +3155,13 @@ test('the model receives actual preloaded script source, including edits and del
       limits: { contextTokens: 100_000, inputTokens: 90_000, outputTokens: 2000 },
       estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
       async *stream(req) {
-        frames.push(JSON.parse(req.dynamic.text).runtime.environment)
+        const frame = JSON.parse(req.dynamic.text)
+        const environment = frame.runtime
+          ? frame.runtime.environment
+          : Object.hasOwn(frame.replace ?? {}, 'environment')
+            ? frame.replace.environment
+            : { ...frames.at(-1), ...frame.update?.environment }
+        frames.push(environment)
         const marker = req.protocol.match(/(@@s\w+) execute/)[1]
         yield { type: 'text', text: `${marker} done\nVerified.` }
         yield { type: 'finish', reason: 'stop' }
@@ -3130,7 +3171,9 @@ test('the model receives actual preloaded script source, including edits and del
   t.after(() => runtime.close())
   const session = await runtime.openSession('script-source')
   const send = async (message) => {
-    for await (const event of session.submit(message)) void event
+    let terminal
+    for await (const event of session.submit(message)) terminal = event
+    assert.equal(terminal.status, 'completed', JSON.stringify(terminal))
     const preloaded = frames.at(-1).preloadedScripts
     return preloaded ? JSON.parse(preloaded) : []
   }

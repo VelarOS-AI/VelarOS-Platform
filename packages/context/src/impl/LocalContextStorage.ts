@@ -85,6 +85,9 @@ export class LocalContextStorage implements ContextStorage {
       this.db.exec(
         'CREATE TABLE IF NOT EXISTS context_reference_ids(session TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(session,id))'
       )
+      this.db.exec(
+        'CREATE TABLE IF NOT EXISTS request_prefixes(session TEXT PRIMARY KEY, request TEXT NOT NULL, body TEXT NOT NULL)'
+      )
       this.objects = new LocalContextObjects(this.db)
       this.stores = new LocalStoreStorage(this.db, this.lifetime.signal)
     } catch (error) {
@@ -97,6 +100,27 @@ export class LocalContextStorage implements ContextStorage {
       }
       throw error
     }
+  }
+
+  public readonly requestPrefix: NonNullable<ContextStorage['requestPrefix']> = {
+    read: async (sessionId, requestId) => {
+      const row = this.recordQuery(
+        'SELECT body FROM request_prefixes WHERE session=? AND request=?'
+      ).get(sessionId, requestId)
+      return row ? String(row.body) : null
+    },
+    write: async (sessionId, requestId, body) => {
+      // 迟到的旧运行不得替换新请求的检查点。缓存不会改变权威记录目录与 CAS 版本。
+      this.recordQuery(`INSERT INTO request_prefixes(session,request,body) SELECT ?,?,?
+        WHERE ?=(SELECT id FROM context_records WHERE session=? AND title='model-request' ORDER BY sequence DESC LIMIT 1)
+        ON CONFLICT(session) DO UPDATE SET request=excluded.request,body=excluded.body`).run(
+        sessionId,
+        requestId,
+        body,
+        requestId,
+        sessionId
+      )
+    },
   }
 
   /** 按查询结构复用编译结果，分页位置、数量和会话身份由参数绑定。 */

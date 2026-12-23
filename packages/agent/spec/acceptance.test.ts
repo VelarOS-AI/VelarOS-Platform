@@ -1162,21 +1162,17 @@ test.each([
   'revoke',
   'observe',
   'protocol',
-  'other',
+  'no-host-opt-in',
   'budget',
   'lease',
   'transient',
   'access',
-] as const)('INV-48 gateway prefix across changing clocks: %s', async (mode) => {
+] as const)('INV-48 accepted prefix across changing clocks: %s', async (mode) => {
   const f = runFixture()
   const requests: ModelTurnRequest[] = []
   const logical: ModelHistoryMessage[] = []
   f.frame.delta = (body) => body
   f.options.frames.fold = async () => false
-  f.options.model = {
-    ...f.options.model,
-    id: mode === 'other' ? 'openai/fixture' : 'openai-compatible-gateway/fixture',
-  }
   f.options.frames.policy = { retainedFrameRatio: mode === 'budget' ? 0.01 : 1 }
   f.options.model.estimate = async (request) => ({
     tokens: 500 + JSON.stringify(request.history ?? []).length,
@@ -1197,7 +1193,7 @@ test.each([
     return {
       body: `frame ${n}`,
       appendState:
-        mode === 'other'
+        mode === 'no-host-opt-in'
           ? undefined
           : {
               scope: mode === 'revoke' && n > 0 ? 'reset' : 'task',

@@ -143,6 +143,25 @@ const assertDone = (events) =>
   assert.equal(events.at(-1).status, 'completed', JSON.stringify(events))
 const write = "import {write} from 'test:ops';await write('one');"
 
+test('text transport appends its complete input and issues a fresh control marker', async (t) => {
+  const requests = []
+  const f = await fixture(t, async function* (request) {
+    requests.push(request)
+    if (requests.length === 1) {
+      yield { type: 'text', text: block(request, 'execute', 'console.log(1)') }
+      yield finish
+    } else yield* done(request)
+  })
+  assertDone(await collect(f))
+  assert.equal(requests.length, 2)
+  const [first, second] = requests
+  const prior = modelRequestEncoder.messages(first).map(({ cacheBreakpoint, ...item }) => item)
+  const next = modelRequestEncoder.messages(second).map(({ cacheBreakpoint, ...item }) => item)
+  assert.deepEqual(next.slice(0, prior.length), prior)
+  assert.notEqual(marker(first), marker(second))
+  assert(second.protocol.includes(marker(second)))
+})
+
 test('INV-13 two identical execute blocks both run once, in order, with separate identities', async (t) => {
   const f = await fixture(t, async function* (request, f) {
     if (f.calls === 1) {

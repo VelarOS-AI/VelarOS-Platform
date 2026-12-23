@@ -1908,8 +1908,6 @@ export class RuntimeSession implements VelarosSession {
       receipts: dynamicState.receipts,
       previousVisible: dynamicState.previousVisible,
       environmentVersion,
-      incremental:
-        nativeTools && this.dependencies.model?.id.startsWith('openai-compatible-gateway/'),
       decisions: this.decisionFrame(),
       recalledMemory: await this.readConventions(signal),
       observationHistory: history,
@@ -1987,9 +1985,8 @@ export class RuntimeSession implements VelarosSession {
         if (!(await this.view.validate(view, currentSignal)))
           throw new AppError('STALE_VIEW', '发布前证据版本发生变化')
         if (
-          (stable.incremental || stable.selectionRef || stable.exchangeRefs.length) &&
-          (stable.observationScope !== (await this.observationScope(currentSignal)) ||
-            stable.pendingDynamicOwner !== (await this.programs.state()).pendingDynamicOwner)
+          stable.observationScope !== (await this.observationScope(currentSignal)) ||
+          stable.pendingDynamicOwner !== (await this.programs.state()).pendingDynamicOwner
         )
           throw new AppError('STALE_VIEW', '发布前历史观察授权已经变化')
         const ref = await memory.publish(body, currentSignal)
@@ -2214,31 +2211,31 @@ export class RuntimeSession implements VelarosSession {
         observation.text ||
         stable.exchangeRefs.length
     )
-    const appendState = stable.incremental
-      ? {
-          scope: scriptOutputs.hash([
-            this.id,
-            environment.cwd,
-            environment.projects,
-            projected.authorizationReset,
-          ]),
-          observationScope:
-            stable.observationScope && observation.sourceRef && stable.observationLease
-              ? scriptOutputs.hash([
-                  stable.observationScope,
-                  stable.observationLease.id,
-                  observation.sourceRef,
-                ])
-              : undefined,
-          observed,
-          transient: Boolean(
-            stable.selectionRef ||
-              observation.history ||
-              stable.exchangeRefs.length ||
-              (observed && !observation.snapshotId)
-          ),
-        }
-      : undefined
+    const appendState = {
+      scope: scriptOutputs.hash([
+        this.id,
+        environment.cwd,
+        environment.projects,
+        environment.workspace,
+        projected.authorizationReset,
+      ]),
+      observationScope:
+        stable.observationScope && observation.sourceRef && stable.observationLease
+          ? scriptOutputs.hash([
+              stable.observationScope,
+              stable.observationLease.id,
+              observation.sourceRef,
+            ])
+          : undefined,
+      observed,
+      transient: Boolean(
+        stable.selectionRef ||
+          observation.history ||
+          stable.exchangeRefs.length ||
+          (observed && !observation.snapshotId)
+      ),
+    }
+
     return {
       ...projected,
       body,

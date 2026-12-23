@@ -127,7 +127,7 @@ const ollamaBaseURL = modelCatalog.resolveOllamaBaseURL('http://localhost:11434'
 - `createProviderRequestCompiler` 返回的 `request` 只供当前 live 估算与发送；可持久化的 `requestAudit` 是 v3 固定元数据，保留真实内容指纹、准入计量、输出预算及消息/工具数量。模型名和计量依据按 `ModelRequestAuditLimits` 有界并显式标记截断，不保存完整指令、历史、材料、schema 或图片，也不提供历史请求重放。
 - 历史正文的 `toolResult` 标记将已展示文本直接绑定到前一条 assistant 的调用。标准驱动将原样正文放入对应工具回包，只发送一次；没有绑定正文的调用继续使用归档回执。逻辑历史、原文与容量编译仍由宿主维护。
 - OpenAI Responses 和兼容 Chat 线路使用供应商自动缓存。Responses 可用 `prompt_cache_key` 辅助路由，通用兼容 Chat 线路使用服务端默认的无键匹配。OpenRouter 使用 `session_id`。
-- Responses 请求使用顶层 `instructions` 交付当轮宿主状态和控制说明，稳定历史仍在 `input`，全部正文继续计入预算。观察正文、工具往返、用户输入和其他线路沿用各自的消息交付方式。
+- Responses 在 `input` 中按顺序交付宿主状态和控制说明，全部正文计入预算。观察正文、工具往返、用户输入和其他线路沿用各自的消息交付方式。
 - Claude Messages 和 OpenRouter 使用顶层 `cache_control` 启用自动缓存。兼容端点明确拒绝可选的自动缓存字段时，当前连接去掉该字段后重试一次。Google、DeepSeek、本地与托管线路使用各自协议的默认缓存行为。用平台 SDK 助手创建的自定义适配器沿用对应协议的自动缓存。
 - `ModelInputEstimate.composition` 给出估算编码文本的 UTF-8 字节分项：系统指令、工具、assistant 历史、user 历史、工具回执、当前材料和包装；各项相加等于 total。图片和不透明推理另外预留容量，费用继续使用供应商真实用量。
 - 已知 OpenAI Chat/Responses 型号按公开编码映射延迟加载 `gpt-tokenizer`。同一驱动收到无图请求的真实输入用量后，以 BPE 文本和最近 32 份样本校准后续请求：在已见输入长度范围内，比较覆盖全部样本的线性增长上界与最大固定开销，选择较小值且不低于 BPE 文本计数；范围外或趋势不可用时沿用固定开销，统一保留 10% 余量；校准和超窗重置按工作、自动历史、项目记忆、紧急整理分开。主线与借用工作驱动的业务子任务共用工作样本。冷启动、未知路由或未知型号沿用字节估算；供应商超窗后重置，旧代迟到响应不恢复旧校准。图片请求不参与取样，不透明状态独立预留，估算不充当账单。

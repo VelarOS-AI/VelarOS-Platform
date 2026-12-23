@@ -597,13 +597,6 @@ export function memoryFrameTail(
       dynamic: runtime && {
         id: frame.frameId,
         text: JSON.stringify({ origin: 'runtime-state', runtime }),
-        ...(liveInventory ||
-        toolRoutes ||
-        decisions ||
-        recalledMemory ||
-        environment?.preloadedScripts
-          ? {}
-          : { hostStateOnly: true as const }),
       },
       limited: false,
     }
@@ -685,29 +678,11 @@ export function memoryFrameTail(
     }
   }
   text = JSON.stringify(runtime ? { ...payload, runtime } : payload)
-  // 空观察的可用性和宿主状态可走独立指令后缀；观测证据和能力分支仍是普通材料。
-  const hostStateOnly =
-    !liveInventory &&
-    !toolRoutes &&
-    !decisions &&
-    !recalledMemory &&
-    !environment?.preloadedScripts &&
-    !observation.history &&
-    !observation.dynamicExchanges?.length &&
-    Object.entries(current).every(
-      ([key, value]) =>
-        key === 'availability' ||
-        value == null ||
-        value === false ||
-        value === 0 ||
-        (isArray(value) && isEmpty(value))
-    )
   return {
     dynamic: {
       id: frame.frameId,
       text,
       exchanges: observation.dynamicExchanges,
-      ...(hostStateOnly ? { hostStateOnly: true } : {}),
     },
     limited,
   }

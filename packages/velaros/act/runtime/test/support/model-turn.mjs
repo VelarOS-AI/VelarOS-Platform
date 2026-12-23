@@ -69,6 +69,7 @@ export function historyEntries(request) {
     } catch {
       continue
     }
+    if (!meta.ref?.id) continue
     const body = newline < 0 ? '' : message.content.slice(newline + 1)
     const marker = body.match(/(?:当次输出：|Execution output:)\n/u)?.[0] ?? '当次输出：\n'
     const sourceMarker = body.startsWith('Execution source:\n')

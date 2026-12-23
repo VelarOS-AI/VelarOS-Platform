@@ -2,7 +2,7 @@ import { APICallError } from '@ai-sdk/provider'
 import { jsonSchema, Output, streamText } from 'ai'
 
 import { Log, waitWithSignal } from '@velaros-ai/core'
-import { isEmpty, isString, isUndefined } from '@velaros-ai/core'
+import { isEmpty, isUndefined } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
 
@@ -61,41 +61,16 @@ class AiSdkModelDriver implements ModelDriver {
     return (await this.estimator(request).prepare(request, this.inputMessages(request))).estimate
   }
 
-  private inputMessages(request: ModelTurnRequest): ReturnType<
-    typeof restoreResponseContinuations
-  > & {
-    currentInstructions?: { text: string; messages: number }
-  } {
+  private inputMessages(
+    request: ModelTurnRequest
+  ): ReturnType<typeof restoreResponseContinuations> {
     const layout = modelRequestEncoder.layout(request)
-    const restored = restoreResponseContinuations(
+    return restoreResponseContinuations(
       layout.messages,
       this.options.model,
       this.id,
       layout.retainablePrefixLength - 1
     )
-    // GPT-6.2 将顶层 instructions 放在 input 之后，不占用输入历史的缓存查找边界。
-    const model = this.options.model
-    if (
-      request.dynamic?.hostStateOnly !== true ||
-      request.dynamic.exchanges?.length ||
-      isString(model) ||
-      !usesResponseContinuation(model)
-    )
-      return restored
-    const tail = layout.messages.slice(layout.retainablePrefixLength)
-    if (
-      isEmpty(tail) ||
-      !tail.every((message) => message.role === 'user' && isString(message.content))
-    )
-      return restored
-    // 估算仍计入完整消息表示。真正派发时只将宿主当轮后缀搬到独立字段。
-    return {
-      ...restored,
-      currentInstructions: {
-        text: tail.map((message) => message.content).join('\n\n'),
-        messages: tail.length,
-      },
-    }
   }
 
   public async *stream(
@@ -117,13 +92,9 @@ class AiSdkModelDriver implements ModelDriver {
       sample = await estimator.prepare(request, input)
       signal.throwIfAborted()
       const format = modelRequestEncoder.response(request)
-      const openaiOptions: Record<string, boolean | string> = {}
+      const openaiOptions: Record<string, boolean> = {}
       if (format.type === 'json') openaiOptions.strictJsonSchema = false
       if (usesResponseContinuation(this.options.model)) openaiOptions.store = false
-      const messages = input.currentInstructions
-        ? input.messages.slice(0, -input.currentInstructions.messages)
-        : input.messages
-      if (input.currentInstructions) openaiOptions.instructions = input.currentInstructions.text
       try {
         await beforeDispatch?.()
       } catch (error) {
@@ -134,7 +105,7 @@ class AiSdkModelDriver implements ModelDriver {
       const result = streamText({
         model: this.options.model,
         system: request.instructions,
-        messages,
+        messages: input.messages,
         maxOutputTokens: request.outputTokens,
         maxRetries: 0,
         tools:

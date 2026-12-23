@@ -40,6 +40,13 @@ import type {
 
 /** 数据库无关的唯一持久化端口；适配器负责事务、一致性、持久化和连接生命周期。 */
 export interface ContextStorage {
+  /** 私有的请求前缀缓存，每个会话最多一份，不进入模型可读的记录、检索或交接。 */
+  readonly requestPrefix?: {
+    /** 按会话及已接纳的请求身份读取匹配前缀。 */
+    read(sessionId: string, requestId: string): Promise<Nullable<string>>
+    /** 仅最新请求可以替换本会话的前缀，迟到的旧写入不生效。 */
+    write(sessionId: string, requestId: string, body: string): Promise<void>
+  }
   /** 本地适配器可登记本实例的进程所有者；其他存储沿用有限租约。 */
   readonly leaseOwner?: string
   /** 仅在同一宿主上能证明所有者已退出时返回 false；未知必须保留租约。 */
