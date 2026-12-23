@@ -440,6 +440,125 @@ test('plain replies enter completion validation, tool identities stay unique, an
   assert.equal(decoder.finish().message, 'Verified')
 })
 
+test('native completion requires a visible reply while internal deliveries may remain silent', () => {
+  const completion = 'The execution receipts confirm the requested work is complete.'
+  for (const message of [undefined, '', ' \n\t ']) {
+    const decoder = new NativeTurnDecoder()
+    decoder.acceptTool({
+      id: 'done',
+      name: 'done',
+      input: { completion, ...(message === undefined ? {} : { message }) },
+    })
+    assert.throws(() => decoder.finish(), {
+      code: 'SCRIPT_PROTOCOL',
+      message: /missing a user reply/,
+    })
+    decoder.reset()
+    decoder.acceptTool({
+      id: 'repaired',
+      name: 'done',
+      input: { completion, message: 'The UART example passed verification.' },
+    })
+    assert.equal(decoder.finish().message, 'The UART example passed verification.')
+  }
+  for (const textFirst of [true, false]) {
+    const decoder = new NativeTurnDecoder()
+    if (textFirst) decoder.push('Verified result.')
+    decoder.acceptTool({ id: 'done', name: 'done', input: { completion } })
+    if (!textFirst) decoder.push('Verified result.')
+    assert.equal(decoder.finish().message, 'Verified result.')
+  }
+  const internal = new NativeTurnDecoder({}, {}, () => true, false)
+  internal.acceptTool({ id: 'done', name: 'done', input: { completion } })
+  assert.equal(internal.finish().done, true)
+})
+
+test('native silent completion repairs the reply without replaying completed work', async (t) => {
+  const { createTestRuntime: createRuntime } = await import('./support/runtime-fixture.mjs')
+  const { localContextStorage } = await import('@velaros-ai/context/node')
+  const { modelText } = await import('./support/model-turn.mjs')
+  for (const repair of [true, false]) {
+    await t.test(repair ? 'reply repaired' : 'repair exhausted', async (t) => {
+      const storage = localContextStorage({ path: ':memory:' })
+      let writes = 0
+      let calls = 0
+      const runtime = await createRuntime({
+        storage,
+        context: { maintenance: false },
+        protocol: { transport: 'tools' },
+        modules: [
+          {
+            binding: {
+              moduleId: 'test:delivery',
+              instanceId: 'one',
+              generation: 1,
+              schemaRevision: '1',
+            },
+            summary: 'Delivery fixture',
+            operations: {
+              write: {
+                summary: 'Write once',
+                input: { type: 'null' },
+                output: { type: 'null' },
+                effects: 'write',
+                run: () => {
+                  writes++
+                  return null
+                },
+              },
+            },
+          },
+        ],
+        model: {
+          id: 'silent-completion',
+          nativeTools: true,
+          limits: { contextTokens: 128000, inputTokens: 100000, outputTokens: 4000 },
+          estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'fixture' }),
+          async *stream(request) {
+            calls++
+            if (calls > 2) assert.match(modelText(request), /完成声明缺少用户答复/)
+            if (calls === 1) yield { type: 'text', text: 'I will execute the requested work.' }
+            yield {
+              type: 'tool-call',
+              value:
+                calls === 1
+                  ? {
+                      id: 'write-once',
+                      name: 'exec',
+                      input: { code: "import {write} from 'test:delivery'; await write(null);" },
+                    }
+                  : {
+                      id: `done-${calls}`,
+                      name: 'done',
+                      input: {
+                        completion: 'The requested write succeeded.',
+                        ...(repair && calls > 2
+                          ? { message: 'The work is complete and verified.' }
+                          : {}),
+                      },
+                    },
+            }
+            yield { type: 'finish', reason: 'stop' }
+          },
+        },
+      })
+      t.after(async () => {
+        await runtime.close()
+        await storage.close()
+      })
+      const session = await runtime.openSession('root')
+      const events = await Array.fromAsync(session.submit('Write once, then report the result'))
+      assert.equal(writes, 1, JSON.stringify(events))
+      assert.equal(calls, repair ? 3 : 4)
+      assert.equal(events.at(-1).status, repair ? 'completed' : 'failed', JSON.stringify(events))
+      const accepted = events.filter((event) => event.type === 'accepted')
+      assert.equal(accepted.length, repair ? 2 : 1)
+      if (repair) assert.equal(accepted.at(-1).text, 'The work is complete and verified.')
+      assert.equal(events.filter((event) => event.type === 'completion').length, repair ? 1 : 0)
+    })
+  }
+})
+
 test('INV-88 real Node sessions observe, execute on separate turns, pair receipts and switch transports', {
   skip:
     process.platform !== 'darwin' && process.platform !== 'linux'

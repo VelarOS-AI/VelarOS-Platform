@@ -275,6 +275,9 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
   public finish(): ActDecodedTurn {
     this.consume(0)
     this.ended = true
+    // 验收依据不会展示给用户；完整响应缺少答复时先修复，不能静默完成任务。
+    if (this.done && this.allowPlainReply && !this.text.trim())
+      throw protocolFailure(prompt(this.promptLanguage, 'protocol.native-validation.final-reply'))
     const submission = compileScriptRecords(
       this.records,
       this.config,

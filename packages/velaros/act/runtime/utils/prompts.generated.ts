@@ -413,8 +413,8 @@ const messages = {
     "en": "Read-only source is unavailable: {0}. Only history (default {1}, max {2} items, default {3}, max {4} chars) and clear are available."
   },
   "protocol.native-tools.plain": {
-    "zh": "文字答复直接写正文；需要动手时照常调用 {1}，不要只用文字描述计划；完成目标用 {0} 提交依据。",
-    "en": "Answer in prose directly; when work is needed, call {1} as usual instead of only describing it in text; to complete an active goal, submit evidence with {0}."
+    "zh": "文字答复直接写正文；需要动手时照常调用 {1}，不要只用文字描述计划；完成目标用 {0} 提交依据。调用 {0} 时，必须在同一响应正文或 message 中给出用户答复；completion 只用于内部验收，不会展示给用户。",
+    "en": "Answer in prose directly; when work is needed, call {1} as usual instead of only describing it in text; to complete an active goal, submit evidence with {0}. When calling {0}, include a user reply in the same response text or message. completion is internal acceptance evidence and is not shown to the user."
   },
   "protocol.native-tools.python-source": {
     "zh": "按任务选 options.language=\"python\" 或 \"node\" 等可用语言，code 直接传对应源码，不嵌套工具。",
@@ -427,6 +427,10 @@ const messages = {
   "protocol.native-validation.completion-evidence": {
     "zh": "completion 必须为 1 到 {0} 字符。",
     "en": "completion must be 1 to {0} characters."
+  },
+  "protocol.native-validation.final-reply": {
+    "zh": "完成声明缺少用户答复。请在同一响应正文或 message 中补充最终结果；completion 只用于内部验收，不会展示给用户。已完成的执行无需重复。",
+    "en": "The completion declaration is missing a user reply. Provide the final result in the same response text or message; completion is internal acceptance evidence and is not shown to the user. Do not repeat completed executions."
   },
   "protocol.native-validation.options-budget": {
     "zh": "程序 options 超过字符预算。",
