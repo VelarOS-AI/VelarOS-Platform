@@ -1,4 +1,10 @@
 export { FeatureContributionPoints } from './contract/constants.js'
+export {
+  assertBilingualFeature,
+  featureLocalizationFields,
+  resolveFeatureText,
+  validateFeatureText,
+} from './contract/provides.js'
 export type { FeatureManifestSdkApi } from './contract/provides.js'
 export { featureManifestSdk } from './impl/FeatureManifestSdk.js'
 export type {
@@ -20,7 +26,9 @@ export type {
   FeatureServiceStart,
   FeatureSnapshotOptions,
   FeatureSnapshotValidation,
+  FeatureText,
   FeatureWhen,
+  LocalizedFeatureText,
 } from './types/manifest.js'
 export type {
   FeatureDefinition,

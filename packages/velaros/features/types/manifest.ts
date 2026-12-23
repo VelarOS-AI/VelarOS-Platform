@@ -1,5 +1,17 @@
 import type { FeatureContributionPoints } from '../contract/constants.js'
 
+/** @AgentView 同一语种的展示名称和对外说明。 */
+export interface FeatureText {
+  readonly name: string
+  readonly description: string
+}
+
+/** @AgentView 原文及其他语言的完整文案。语言标签遵循 BCP 47。 */
+export interface LocalizedFeatureText extends FeatureText {
+  readonly defaultLocale?: string
+  readonly translations?: Readonly<Record<string, FeatureText>>
+}
+
 /** 注册键的资源种类与宿主发布的显示位置。 */
 export type FeatureContributionKind = (typeof FeatureContributionPoints.kinds)[number]
 export type FeaturePageSlot = (typeof FeatureContributionPoints.pageSlots)[number]
@@ -77,11 +89,9 @@ export interface FeatureManifestRuntime {
 }
 
 /** 作者的 feature.json v2。交付来源、启用状态和安装代次由宿主另行持有。 */
-export interface FeatureManifestV2 {
+export interface FeatureManifestV2 extends LocalizedFeatureText {
   readonly schemaVersion: 2
   readonly id: string
-  readonly name: string
-  readonly description: string
   readonly version: string
   readonly hostApi: string
   readonly prompt?: string

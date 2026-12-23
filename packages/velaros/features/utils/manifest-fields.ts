@@ -104,3 +104,30 @@ export function satisfiesFeatureVersion(version: string, range: string): boolean
     satisfies(version, range)
   )
 }
+
+/** 把解析器的数组下标和字段名转换为作者可定位的清单路径。 */
+function fieldPath(parts: readonly PropertyKey[]): string {
+  return (
+    parts.reduce<string>(
+      (path, part) =>
+        typeof part === 'number'
+          ? `${path}[${part}]`
+          : path
+            ? `${path}.${String(part)}`
+            : String(part),
+      ''
+    ) || 'feature.json'
+  )
+}
+
+/** 统一作者清单与本地化字段的错误路径与 Feature 身份。 */
+export function parseFeatureFields<T>(schema: z.ZodType<T>, input: unknown): T {
+  const parsed = schema.safeParse(input)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    const path = issue.code === 'unrecognized_keys' ? [...issue.path, issue.keys[0]] : issue.path
+    const id = input !== null && typeof input === 'object' && 'id' in input ? input.id : undefined
+    throw manifestError('VALIDATION', fieldPath(path), issue.message, FeatureId.safeParse(id).data)
+  }
+  return parsed.data
+}

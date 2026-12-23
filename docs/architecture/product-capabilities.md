@@ -12,6 +12,12 @@ Features 向模型提供产品能力发现和按需加载。`list` 读取宿主�
 
 `featureManifestSdk.parse` 接收已解码的 `feature.json`，返回可移植的 `FeatureManifestV2`。`id` 沿用小写 npm 风格，可带 scope。`schemaVersion: 2` 选择作者格式，`version` 是包的完整语义版本，`hostApi` 是宿主 API 的 npm semver 范围。`runtime.modules` 沿用 `{ module, entry, contract }`，纯工具包可以省略 `instructions`。`packages`、`hostCapabilities`、`sdkCapabilities` 和 `permissions` 分别声明包、模型能力、宿主 SDK 能力与权限请求。v1 `FeatureDefinition`、`FeatureSummary` 和 `features.load` 继续描述本轮宿主投影。
 
+v1 投影与 v2 作者清单共享 `LocalizedFeatureText`。国内与海外使用同一插件身份和调用接口。顶层 `name` 和 `description` 保留原文，使用者通过 `resolveFeatureText` 按请求语言选取整对文案。新增语种通过可选的 `translations` 记录表达，`defaultLocale` 可标注原文的 BCP 47 标签。现有单语清单维持安装合同。官方发布或内置装配依据宿主核实的分发来源调用 `assertBilingualFeature`，要求中文、英文各有完整名称和说明。任何作者都可以提供多语文案；显示名称、品牌、语言与包 ID 前缀均不构成来源凭据或授权。
+
+`resolveFeatureText(feature, locale)` 返回独立的一对文案。它用 `Intl.getCanonicalLocales` 归一语言标签后精确匹配。没有精确匹配时，优先使用同主语言的原文，再查同主语言的译文。通用语言标签优先，其余依规范化标签的字典序选取。请求标签无效或没有匹配时回退到原文。未标注语种的原文可用于回退，双语覆盖仅计算显式标签。
+
+宿主的 v1 与远端数据边界可将 `...featureLocalizationFields` 展开到自身的 Zod schema，再对含本地化字段的记录调用 `validateFeatureText`。v2 解析器执行相同检查。相同规范标签的多个键及其与原文标签的碰撞报 `CONFLICT`，非法标签和缺失、空白文案报 `VALIDATION`。这些入口接收已解码对象；逐字相同的 JSON 成员名只能在解码保留各成员时查重。
+
 | 贡献点（hostApi 1.x） | 字段、激活与退出 |
 | --- | --- |
 | `contributes.pages` | `{ id, label, slot, view, when? }`。`sidebar`、`settings` 可容纳多个页面。首次打开时宿主按代次隔离加载归档内 HTML，停用时移除入口、视图和句柄。 |
@@ -27,7 +33,7 @@ Features 向模型提供产品能力发现和按需加载。`list` 读取宿主�
 
 清单对路径执行跨平台词法校验，拒绝绝对路径、URL、空段、点段、百分号编码、查询、片段及 Windows 设备名等含义不确定的写法。宿主持有来源、经核实的发布者、启停状态和授权，并在安装或访问资源时核验归档条目、真实文件边界和代次。只有预检成功后才由宿主提交候选快照、交接独占服务。
 
-`features/contracts` 供主进程及浏览器构建共用。锁定 Runtime 的宿主可把同一提交的 `baselines/features/manifest-v2.mjs` 和 `manifest-v2.d.mts` 复制到同一目录，从 `.mjs` 导入 `featureManifestSdk` 和类型。运行时复用宿主安装的 `zod` 4、`semver` 7 和统一包的 `@velaros-ai/velaros/core/error`，以便消费者按同一 `AppError` 构造器识别错误。两个文件的首行标注合同源码 SHA256。`bun run generate:feature-contract` 重建快照，`bun run check:feature-contract --against <副本目录>` 在对应 Platform 提交上验证来源。清单验收覆盖选区统计、周报侧栏和可选定时服务等作者场景。[公开用法](../../packages/velaros/features/README.md) · [合同验收](../../packages/velaros/features/spec/manifest.test.ts)
+`features/contracts` 供主进程及浏览器构建共用。锁定 Runtime 的宿主可把同一提交的 `baselines/features/manifest-v2.mjs` 和 `manifest-v2.d.mts` 复制到同一目录，从 `.mjs` 导入 `featureManifestSdk`、本地化字段、文案函数及类型。运行时复用宿主安装的 `zod` 4、`semver` 7 和统一包的 `@velaros-ai/velaros/core/error`，以便消费者按同一 `AppError` 构造器识别错误。两个文件的首行标注合同源码 SHA256。`bun run generate:feature-contract` 重建快照，`bun run check:feature-contract --against <副本目录>` 在对应 Platform 提交上验证来源。清单验收覆盖选区统计、周报侧栏和可选定时服务等作者场景。[公开用法](../../packages/velaros/features/README.md) · [合同验收](../../packages/velaros/features/spec/manifest.test.ts)
 
 ## Skills
 

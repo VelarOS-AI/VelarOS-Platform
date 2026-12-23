@@ -1,11 +1,18 @@
 import { expect, test } from 'bun:test'
+import { z } from 'zod'
+
+import browserFeature from '../../skills/resources/browser/feature.json'
 
 import {
+  assertBilingualFeature,
   FeatureContributionPoints,
+  featureLocalizationFields,
   featureManifestSdk as sdk,
   type FeatureActionContribution,
   type FeatureManifestV2,
   type FeatureSnapshotOptions,
+  resolveFeatureText,
+  validateFeatureText,
 } from '../contracts.js'
 
 const metrics = {
@@ -334,4 +341,119 @@ test('INV-5 动作只引用已核实的公开操作，缺席或不兼容的可�
   expect(sdk.validateSnapshot([viaAlias], host).unavailableActionKeys).toEqual([
     'project-report:action:count',
   ])
+})
+
+const english = { name: 'Velar', description: 'View reports.' }
+const chinese = { name: 'Velar', description: '查看报告。' }
+const french = { name: 'Rapports', description: 'Consulter les rapports.' }
+const localized = {
+  ...report,
+  ...chinese,
+  defaultLocale: 'zh-Hans-CN',
+  translations: { 'en-US': english, fr: french },
+}
+
+test('INV-7 官方与内置按声明的中文和英文发布；单语第三方与多语种共用接口和身份', () => {
+  expect(assertBilingualFeature(browserFeature)).toBeUndefined()
+  expect(resolveFeatureText(browserFeature, 'en-GB')).toEqual(browserFeature.translations.en)
+  const parsed = sdk.parse(localized)
+  expect(assertBilingualFeature(parsed)).toBeUndefined()
+  expect(parsed.translations?.['en-US']).not.toBe(english)
+  expect(validateFeatureText(report)).toBeUndefined()
+  expectFieldError(() => assertBilingualFeature(report), 'VALIDATION', 'translations')
+  expectFieldError(
+    () => assertBilingualFeature({ ...chinese, translations: { en: english } }),
+    'VALIDATION',
+    'translations'
+  )
+  expect(
+    assertBilingualFeature({ ...french, translations: { zh: chinese, en: english } })
+  ).toBeUndefined()
+  const single = { ...report, id: '@velaros-ai/third-party' }
+  expect(sdk.validateSnapshot([single], host)).toEqual({ unavailableActionKeys: [] })
+  expect(resolveFeatureText(single, 'en')).toEqual({
+    name: report.name,
+    description: report.description,
+  })
+  expect(resolveFeatureText(sdk.parse({ ...single, description: '' }), 'zh')).toEqual({
+    name: report.name,
+    description: '',
+  })
+})
+
+test('INV-7 语言按整对文案匹配，先精确命中，再选同语种原文或译文，最后取原文', () => {
+  const traditional = { name: '報告', description: '檢視報告。' }
+  const british = { name: 'UK reports', description: 'View UK reports.' }
+  const translations = { ...localized.translations, 'zh-Hant': traditional, 'en-GB': british }
+  const feature = { ...localized, translations }
+  expect(resolveFeatureText(feature, 'zH-hANT')).toEqual(traditional)
+  expect(resolveFeatureText(feature, 'zh-HK')).toEqual(chinese)
+  expect(resolveFeatureText(feature, 'en-us')).toEqual(english)
+  expect(resolveFeatureText(feature, 'fr-CA')).toEqual(french)
+  expect(resolveFeatureText(feature, 'de')).toEqual(chinese)
+  expect(resolveFeatureText(feature, 'zh_CN')).toEqual(chinese)
+  // 同语种有多份地区译文时，选择与对象的枚举顺序无关。
+  for (const entries of [Object.entries(translations), Object.entries(translations).reverse()]) {
+    expect(
+      resolveFeatureText({ ...feature, translations: Object.fromEntries(entries) }, 'en-AU')
+    ).toEqual(british)
+  }
+  expect(
+    resolveFeatureText({ ...feature, translations: { ...translations, en: english } }, 'en-AU')
+  ).toEqual(english)
+})
+
+test('INV-7 v1、目录记录和 v2 在边界复用字段规则与规范语言码查重', () => {
+  const catalog = z.strictObject({
+    name: z.string(),
+    description: z.string(),
+    ...featureLocalizationFields,
+  })
+  expect(catalog.parse(english)).toEqual(english)
+  for (const [fields, code, path] of [
+    [{ defaultLocale: 'en_US' }, 'VALIDATION', 'defaultLocale'],
+    [{ defaultLocale: '' }, 'VALIDATION', 'defaultLocale'],
+    [{ translations: { '': english } }, 'VALIDATION', 'translations.'],
+    [{ translations: { 'en US': english } }, 'VALIDATION', 'translations.en US'],
+    [{ translations: { en: { name: ' ' } } }, 'VALIDATION', 'translations.en.name'],
+    [{ translations: { en: { name: 'Velar' } } }, 'VALIDATION', 'translations.en.description'],
+    [
+      { translations: { en: { ...english, description: ' \t' } } },
+      'VALIDATION',
+      'translations.en.description',
+    ],
+    [
+      { translations: { en: { ...english, grants: ['admin'] } } },
+      'VALIDATION',
+      'translations.en.grants',
+    ],
+    [{ translations: null }, 'VALIDATION', 'translations'],
+    [{ translations: [] }, 'VALIDATION', 'translations'],
+    [{ translations: JSON.parse('{"__proto__":{}}') }, 'VALIDATION', 'translations'],
+    [
+      { defaultLocale: 'ZH-hans', translations: { 'zh-Hans': chinese } },
+      'CONFLICT',
+      'translations.zh-Hans',
+    ],
+    [{ translations: { 'en-US': english, 'en-us': english } }, 'CONFLICT', 'translations.en-us'],
+    [{ translations: { he: english, iw: french } }, 'CONFLICT', 'translations.iw'],
+    [{ name: ' ', translations: { fr: french } }, 'VALIDATION', 'name'],
+    [{ description: '', translations: { fr: french } }, 'VALIDATION', 'description'],
+  ] as const) {
+    const text = { ...chinese, defaultLocale: 'zh-CN', ...fields }
+    expectFieldError(() => sdk.parse({ ...report, ...text }), code, path)
+    expectFieldError(() => validateFeatureText(text), code, path)
+    expectFieldError(() => assertBilingualFeature(text), code, path)
+  }
+  const declared = catalog.parse({
+    ...english,
+    defaultLocale: 'en-US',
+    translations: { 'en-us': english },
+  })
+  expectFieldError(() => validateFeatureText(declared), 'CONFLICT', 'translations.en-us')
+  expectFieldError(
+    () => assertBilingualFeature({ description: 'English', translations: { zh: chinese } }),
+    'VALIDATION',
+    'name'
+  )
 })

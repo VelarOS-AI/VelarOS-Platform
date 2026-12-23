@@ -70,11 +70,9 @@ declare module 'velaros:features' {
   }
 
   /** 用户可安装、管理和选择的能力定义；Skill 正文和运行代码分别引用。 */
-  interface FeatureDefinition {
+  interface FeatureDefinition extends LocalizedFeatureText {
     readonly schemaVersion: 1
     readonly id: string
-    readonly name: string
-    readonly description: string
     readonly version: string
     readonly prompt: string
     readonly instructions?: string
@@ -88,5 +86,17 @@ declare module 'velaros:features' {
   /** 安装或升级本机能力；依赖脚本缺省关闭。 */
   interface FeatureInstallInput extends FeaturePathInput {
     readonly allowDependencyScripts?: boolean
+  }
+
+  /** 原文及其他语言的完整文案。语言标签遵循 BCP 47。 */
+  interface LocalizedFeatureText extends FeatureText {
+    readonly defaultLocale?: string
+    readonly translations?: Readonly<Record<string, FeatureText>>
+  }
+
+  /** 同一语种的展示名称和对外说明。 */
+  interface FeatureText {
+    readonly name: string
+    readonly description: string
   }
 }

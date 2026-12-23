@@ -12,8 +12,11 @@ import {
   LocalId,
   manifestError,
   OperationName,
+  parseFeatureFields,
   When,
 } from './manifest-fields.js'
+
+import { featureLocalizationFields, validateParsedFeatureText } from './feature-text.js'
 
 const Label = z.string().refine((value) => value.trim().length > 0, '需要非空的展示名称')
 const Page = z.strictObject({
@@ -67,6 +70,7 @@ const Manifest = z.strictObject({
   id: FeatureId,
   name: Label,
   description: z.string(),
+  ...featureLocalizationFields,
   version: FeatureVersion,
   hostApi: FeatureVersionRange,
   prompt: z.string().optional(),
@@ -101,31 +105,11 @@ function checkUnique(values: readonly string[] | undefined, path: string, id: st
   }
 }
 
-/** 把解析器的数组下标和字段名转换为作者可定位的清单路径。 */
-function fieldPath(parts: readonly PropertyKey[]): string {
-  return (
-    parts.reduce<string>(
-      (path, part) =>
-        typeof part === 'number'
-          ? `${path}[${part}]`
-          : path
-            ? `${path}.${String(part)}`
-            : String(part),
-      ''
-    ) || 'feature.json'
-  )
-}
-
 /** 只接受作者字段；信任与安装状态必须由宿主提供。 */
 export function parseFeatureManifest(input: unknown): FeatureManifestV2 {
-  const parsed = Manifest.safeParse(input)
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0]
-    const path = issue.code === 'unrecognized_keys' ? [...issue.path, issue.keys[0]] : issue.path
-    const id = input !== null && typeof input === 'object' && 'id' in input ? input.id : undefined
-    throw manifestError('VALIDATION', fieldPath(path), issue.message, FeatureId.safeParse(id).data)
-  }
-  const manifest = parsed.data
+  const manifest = parseFeatureFields(Manifest, input)
+  if (manifest.defaultLocale !== undefined || manifest.translations !== undefined)
+    validateParsedFeatureText(manifest, manifest.id)
   const { id, contributes, runtime, featureDependencies } = manifest
   checkUnique(
     contributes?.pages?.map((item) => item.id),

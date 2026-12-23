@@ -1,8 +1,15 @@
 {
   "schemaVersion": 1,
   "id": "@velaros-ai/skill-browser",
-  "name": "Browser",
+  "name": "浏览器",
   "description": "通用网页操作、开发者工具与 CDP，适用于各类工作区。",
+  "defaultLocale": "zh-CN",
+  "translations": {
+    "en": {
+      "name": "Browser",
+      "description": "Browse websites and use developer tools and the Chrome DevTools Protocol in any workspace."
+    }
+  },
   "version": "0.1.0",
   "instructions": "SKILL.md",
   "source": "native",
