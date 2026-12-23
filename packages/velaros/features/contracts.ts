@@ -1,3 +1,27 @@
+export { FeatureContributionPoints } from './contract/constants.js'
+export type { FeatureManifestSdkApi } from './contract/provides.js'
+export { featureManifestSdk } from './impl/FeatureManifestSdk.js'
+export type {
+  FeatureActionContribution,
+  FeatureActionInputSource,
+  FeatureActionResult,
+  FeatureActionSlot,
+  FeatureContributionKind,
+  FeatureContributions,
+  FeatureDependency,
+  FeatureExportedOperation,
+  FeatureManifestRuntime,
+  FeatureManifestV2,
+  FeatureOperationReference,
+  FeaturePageContribution,
+  FeaturePageSlot,
+  FeatureRuntimeModule,
+  FeatureServiceContribution,
+  FeatureServiceStart,
+  FeatureSnapshotOptions,
+  FeatureSnapshotValidation,
+  FeatureWhen,
+} from './types/manifest.js'
 export type {
   FeatureDefinition,
   FeatureIdInput,

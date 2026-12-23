@@ -8,6 +8,27 @@ Features 向模型提供产品能力发现和按需加载。`list` 读取宿主�
 
 分发来源和安装成本由宿主决定。扩展目录时应验证取消后的迟到结果、初始上下文和显式加载使用同一身份。
 
+### v2 作者清单与注册
+
+`featureManifestSdk.parse` 接收已解码的 `feature.json`，返回可移植的 `FeatureManifestV2`。`id` 沿用小写 npm 风格，可带 scope。`schemaVersion: 2` 选择作者格式，`version` 是包的完整语义版本，`hostApi` 是宿主 API 的 npm semver 范围。`runtime.modules` 沿用 `{ module, entry, contract }`，纯工具包可以省略 `instructions`。`packages`、`hostCapabilities`、`sdkCapabilities` 和 `permissions` 分别声明包、模型能力、宿主 SDK 能力与权限请求。v1 `FeatureDefinition`、`FeatureSummary` 和 `features.load` 继续描述本轮宿主投影。
+
+| 贡献点（hostApi 1.x） | 字段、激活与退出 |
+| --- | --- |
+| `contributes.pages` | `{ id, label, slot, view, when? }`。`sidebar`、`settings` 可容纳多个页面。首次打开时宿主按代次隔离加载归档内 HTML，停用时移除入口、视图和句柄。 |
+| `contributes.actions` | `{ id, label, slot, call, input?, result?, when? }`。`call` 指定 `{ module, operation, featureId? }`。用户触发时 `text-selection` 提供 `selection.text`，`chat` 提供 `chat.input`。每个输入字段声明 `{ from }`。`result` 可选 `inline` 或 `none`。宿主依据目标操作合同校验实际参数，并以原调用者的身份和权限执行。 |
+| `contributes.services` | `{ id, entry, start: 'onEnable', exclusiveKey? }`。宿主在启用后取得该代次的启动和停止句柄，同一 `exclusiveKey` 只能由一项服务持有。切换前预检冲突，停用后释放。 |
+| `featureDependencies` | `{ id, version, optional? }[]`，缺省为必需。兼容且启用的依赖参与环检测。缺少必需项或版本不符会阻止快照提交。可选项缺席或不兼容时，检查器返回应撤下的动作键。 |
+
+文件预览器的扩展名、媒体类型匹配和默认提供者选择仍在设计阶段。本版解析器会将 `contributes.previews` 报为未知字段。
+
+注册键由 `contributionKey(featureId, kind, localId)` 生成，例如 `@team/reports:page:overview`。`page`、`action` 和 `service` 各有局部命名空间。宿主可用完整键保存状态或编码成路由段，在同一位置以键稳定排序。`when` 接受 `project.bound` 或 `dependency.<已声明的 Feature ID>.enabled`。同包操作默认属于本包，`feature:<依赖 ID>` 可直接指向该依赖的同名模块，跨包使用别名模块时在 `call.featureId` 中明确提供者。
+
+`validateSnapshot(manifests, { hostApiVersion, operations, reservedFeatureIds, reservedContributionKeys })` 接收拟启用的完整集合。后三个字段均可省略。`operations` 为宿主从候选代次实际操作合同核实的 `{ featureId, module, operation }[]`，省略时公开操作集为空。返回的 `unavailableActionKeys` 按稳定键排序。错误提供 `context.path`，并在已知时提供 `context.featureId`。字段及未公开调用返回 `VALIDATION`，版本或必需依赖不可用返回 `UNAVAILABLE`，重复键、独占和依赖环返回 `CONFLICT`。
+
+清单对路径执行跨平台词法校验，拒绝绝对路径、URL、空段、点段、百分号编码、查询、片段及 Windows 设备名等含义不确定的写法。宿主持有来源、经核实的发布者、启停状态和授权，并在安装或访问资源时核验归档条目、真实文件边界和代次。只有预检成功后才由宿主提交候选快照、交接独占服务。
+
+`features/contracts` 供主进程及浏览器构建共用。锁定 Runtime 的宿主可把同一提交的 `baselines/features/manifest-v2.mjs` 和 `manifest-v2.d.mts` 复制到同一目录，从 `.mjs` 导入 `featureManifestSdk` 和类型。运行时复用宿主安装的 `zod` 4、`semver` 7 和统一包的 `@velaros-ai/velaros/core/error`，以便消费者按同一 `AppError` 构造器识别错误。两个文件的首行标注合同源码 SHA256。`bun run generate:feature-contract` 重建快照，`bun run check:feature-contract --against <副本目录>` 在对应 Platform 提交上验证来源。清单验收覆盖选区统计、周报侧栏和可选定时服务等作者场景。[公开用法](../../packages/velaros/features/README.md) · [合同验收](../../packages/velaros/features/spec/manifest.test.ts)
+
 ## Skills
 
 Skills 从安装目录登记包及其依赖，按会话激活，按程序租约固定依赖视图。同一注册处按模块名和完整声明文本复用冻结的静态合同，各会话的活动选择、授权和 Node 环境保持独立。减少重复包读取和环境写入时，需保住安装代次、取消及关闭后的失效语义。[Skill 运行](skill-runtime.md) · [Skills 不变量](../../packages/velaros/skills/spec/invariants.md)

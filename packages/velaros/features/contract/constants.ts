@@ -12,3 +12,13 @@ export const FeatureLimits = Object.freeze({
   /** 本机来源路径最多字符数。 */
   pathChars: 4096,
 })
+
+/** hostApi 1.x 的声明式贡献词汇；作者类型与清单校验共用。 */
+export const FeatureContributionPoints = Object.freeze({
+  kinds: Object.freeze(['page', 'action', 'service'] as const),
+  pageSlots: Object.freeze(['sidebar', 'settings'] as const),
+  actionSlots: Object.freeze(['text-selection', 'chat'] as const),
+  actionInputs: Object.freeze({ 'text-selection': 'selection.text', chat: 'chat.input' } as const),
+  actionResults: Object.freeze(['inline', 'none'] as const),
+  serviceStarts: Object.freeze(['onEnable'] as const),
+})

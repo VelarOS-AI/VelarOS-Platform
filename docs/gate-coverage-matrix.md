@@ -24,6 +24,7 @@ The merge workflow runs the fast gate with a five-minute job limit. It checks fo
 | Agent | `check:agent-browser` | Browser-facing Agent contracts |
 | Agent | `check:conversation-semantics` | Conversation state semantics |
 | Capabilities | `check:capabilities-arch` | Capability unit contracts, host boundaries, and retired package ownership |
+| Features | `check:feature-contract` | Rebuilds the browser ESM and standalone declarations from the public v2 entry and verifies the baseline or a consumer's copied files |
 | Ownership | `check:module-ownership` | Unified contract/types/impl/utils for every registered module; product API registration and documented injection contracts; class APIs beside implementations; data-only types and portable boundaries; registered implementation layers and tuning; operation-definition locations and generated surfaces; interface-controlled exports; registered environment variables and bounded lazy imports; browser-safe value chains; package entry mapping, module cards and executable invariant registries. See [module ownership](architecture/module-ownership.md). |
 | Model | `check:model-arch` | Model package boundaries and publication metadata |
 | Project | `check:project-arch` | Package shape and host/capability boundaries |

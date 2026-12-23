@@ -52,7 +52,7 @@ export const GovernedModules = [
     types: 'features/types',
     impl: 'features/impl',
     utils: 'features/utils',
-    layers: [['FeaturesOperations.ts']],
+    layers: [['FeaturesOperations.ts', 'FeatureManifestSdk.ts']],
     browserSafeEntries: ['contracts.ts'],
     surfaceFile: 'features/impl/FeaturesOperations.ts',
     hostPort: 'FeatureHost',
