@@ -12,6 +12,7 @@ export type {
   FeatureActionInputSource,
   FeatureActionResult,
   FeatureActionSlot,
+  FeatureApiContribution,
   FeatureContributionKind,
   FeatureContributions,
   FeatureDependency,

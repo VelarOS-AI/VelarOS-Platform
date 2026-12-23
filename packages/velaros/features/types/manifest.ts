@@ -59,8 +59,16 @@ export interface FeatureServiceContribution {
   readonly exclusiveKey?: string
 }
 
+/** 作者显式对外提供的本包操作。路由、应用授权与调用者身份由宿主持有。 */
+export interface FeatureApiContribution {
+  readonly id: string
+  readonly label: string
+  readonly call: Pick<FeatureOperationReference, 'module' | 'operation'>
+}
+
 /** 同一位置可挂载多项贡献，由宿主依注册键稳定排序。 */
 export interface FeatureContributions {
+  readonly api?: readonly FeatureApiContribution[]
   readonly pages?: readonly FeaturePageContribution[]
   readonly actions?: readonly FeatureActionContribution[]
   readonly services?: readonly FeatureServiceContribution[]

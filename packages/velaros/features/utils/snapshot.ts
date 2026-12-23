@@ -112,6 +112,7 @@ function checkContributionKeys(
   for (const { id, contributes } of manifests.values()) {
     for (const [group, kind] of [
       ['pages', 'page'],
+      ['api', 'api'],
       ['actions', 'action'],
       ['services', 'service'],
     ] as const) {
@@ -167,6 +168,10 @@ export function validateFeatureSnapshot(
   const exports = exportedOperations(manifests, options)
   const unavailable: string[] = []
   for (const { id, contributes, featureDependencies } of manifests.values()) {
+    for (const [index, api] of (contributes?.api ?? []).entries()) {
+      if (!exports.has(`${id}:${api.call.module}:${api.call.operation}`))
+        throw manifestError('VALIDATION', `contributes.api[${index}].call`, '本包未公开该操作', id)
+    }
     const available = dependencies.get(id)
     for (const [index, action] of (contributes?.actions ?? []).entries()) {
       const { module, operation } = action.call

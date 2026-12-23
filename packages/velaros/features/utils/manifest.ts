@@ -49,6 +49,11 @@ const Action = z.strictObject({
   result: z.enum(FeatureContributionPoints.actionResults).optional(),
   when: When.optional(),
 })
+const Api = z.strictObject({
+  id: LocalId,
+  label: Label,
+  call: z.strictObject({ module: FeatureModuleName, operation: OperationName }),
+})
 const Service = z.strictObject({
   id: LocalId,
   entry: ArchivePath,
@@ -80,6 +85,7 @@ const Manifest = z.strictObject({
   contributes: z
     .strictObject({
       pages: z.array(Page).optional(),
+      api: z.array(Api).optional(),
       actions: z.array(Action).optional(),
       services: z.array(Service).optional(),
     })
@@ -131,6 +137,11 @@ export function parseFeatureManifest(input: unknown): FeatureManifestV2 {
     'runtime.modules',
     id
   )
+  checkUnique(contributes?.api?.map((item) => item.id), 'contributes.api', id)
+  for (const [index, item] of (contributes?.api ?? []).entries()) {
+    if (!runtime?.modules?.some((module) => module.module === item.call.module))
+      throw manifestError('VALIDATION', `contributes.api[${index}].call.module`, '需要本包声明的模块', id)
+  }
   checkUnique(runtime?.packages, 'runtime.packages', id)
   checkUnique(runtime?.hostCapabilities, 'runtime.hostCapabilities', id)
   checkUnique(runtime?.sdkCapabilities, 'runtime.sdkCapabilities', id)

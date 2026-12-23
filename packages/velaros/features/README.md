@@ -62,3 +62,5 @@ function readCatalogText(input: unknown) {
 作者在 `feature.json` 中声明 `pages`、`actions`、`services` 和 `featureDependencies`。文件预览器的匹配与默认选择仍在设计阶段。宿主在候选启用快照中提供已核实的操作。校验失败可读取 `AppError.code`、`context.path` 和 `message`。[贡献、版本和冲突规则](../../../docs/architecture/product-capabilities.md#features)
 
 锁定 Runtime 的宿主可从同一 Platform 提交复制以下两个文件到同一目录。Node 构建脚本和 Electron/Vite 通过 `.mjs` 导入同名 SDK、文案函数与 Zod shape，TypeScript 使用 `import type { FeatureManifestV2 } from './manifest-v2.mjs'`。运行时共享宿主的 `zod`、`semver` 和 `@velaros-ai/velaros/core/error`。在源提交运行 `bun run generate:feature-contract` 可重建产物，`bun run check:feature-contract --against <副本目录>` 可逐字节核验消费方的两份文件。[ESM 快照](../../../baselines/features/manifest-v2.mjs) · [类型声明](../../../baselines/features/manifest-v2.d.mts)
+
+`contributes.api` 可按 `{id, label, call: {module, operation}}` 声明允许宿主对外提供的本包操作。SDK 核验同包的真实导出和重复 ID，宿主核验来源、效果及每个应用的授权。

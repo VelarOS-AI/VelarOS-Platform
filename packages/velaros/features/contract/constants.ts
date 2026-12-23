@@ -15,7 +15,7 @@ export const FeatureLimits = Object.freeze({
 
 /** hostApi 1.x 的声明式贡献词汇；作者类型与清单校验共用。 */
 export const FeatureContributionPoints = Object.freeze({
-  kinds: Object.freeze(['page', 'action', 'service'] as const),
+  kinds: Object.freeze(['page', 'action', 'service', 'api'] as const),
   pageSlots: Object.freeze(['sidebar', 'settings'] as const),
   actionSlots: Object.freeze(['text-selection', 'chat'] as const),
   actionInputs: Object.freeze({ 'text-selection': 'selection.text', chat: 'chat.input' } as const),
