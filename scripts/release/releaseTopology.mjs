@@ -121,7 +121,10 @@ const orderByDependencies = (packages) => {
  * 读仓根 manifest + bun.lock,核对发布集合与版本,返回按依赖拓扑排好序的待发布包。
  * 任何不变量不成立都抛错——调用方不需要再自己校验。
  */
-export async function collectReleasePackages(root, { includeDistributions = true } = {}) {
+export async function collectReleasePackages(
+  root,
+  { includeDistributions = true, releaseTag } = {}
+) {
   const rootManifest = await readJson(path.join(root, 'package.json'))
   const platformGeneration = rootManifest.velaros?.platform
   if (!platformGeneration) {
@@ -226,7 +229,16 @@ export async function collectReleasePackages(root, { includeDistributions = true
   const velaros = packages.find((item) => item.manifest.name === '@velaros-ai/velaros')
   if (velaros && includeDistributions)
     packages.push(capabilityDistributionItem(velaros, rootManifest))
-  return { rootManifest, platformGeneration, ordered: orderByDependencies(packages) }
+  // 宿主包独立锁定依赖和版本。只有它自己的单包标签才能选择它。
+  const ordered = orderByDependencies(packages)
+  if (releaseTag?.startsWith('host-runtime@')) {
+    const directory = path.join(root, 'host-runtime')
+    const manifest = JSON.parse(await readFile(path.join(directory, 'package.json'), 'utf8'))
+    if (manifest.name !== '@velaros-ai/host-runtime' || !/^\d+\.\d+\.\d+$/u.test(manifest.version))
+      throw new Error('Invalid standalone host runtime identity')
+    ordered.push({ directoryName: 'host-runtime', directory, manifest })
+  }
+  return { rootManifest, platformGeneration, ordered }
 }
 
 /**

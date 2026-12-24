@@ -3,7 +3,7 @@ import { type TimerLease, TimerScope } from '@velaros-ai/velaros/core/utils/Time
 import {
   ConversationThinkingMaxChars,
   type ConversationThinkingProjection,
-} from './ThinkingContract'
+} from './ConversationContracts.js'
 
 /** 同一次运行里两次思考快照至少隔多久，毫秒。 */
 const ThinkingPublishIntervalMs = 150

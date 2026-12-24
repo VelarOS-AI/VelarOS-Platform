@@ -38,7 +38,7 @@ The merge workflow runs the fast gate with a five-minute job limit. It checks fo
 | `lint` | Runs the Biome correctness checks listed in `biome.json` |
 | `check:package-pack-boundary` / `check:package-pack-safety` | Enforces isolated temporary pack directories and verifies safe packing |
 | `check:host-contract-consumer` | Verifies consumers of the published host contracts |
-| `check:release-source` | Validates local release identity, archive boundaries and Desktop and ADE snapshot generation, shared revision, product markers, file digests and drift detection |
+| `check:release-source` | Validates release identity, archive boundaries, standalone host selection, isolated installation, exports, native product identities and runtime behavior |
 | `check:readme-examples` | Checks module README examples against actual public TypeScript contracts |
 | `check:lockfile-consistency` | Keeps workspace declarations and lockfile metadata aligned |
 | `check:error-construction` | Enforces Core-owned runtime errors |

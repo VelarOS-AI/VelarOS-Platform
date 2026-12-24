@@ -6,7 +6,7 @@ import type {
 } from '@velaros-ai/velaros/model'
 import { modelRequestDispatcher } from '@velaros-ai/velaros/model'
 
-import type { ConversationContextCapacity } from './ConversationContextCapacity'
+import type { ConversationContextCapacity } from './ConversationContextCapacity.js'
 
 /** 宿主的容量试探策略；请求编码和超限后的上下文重组由 Platform 负责。 */
 export class ConversationModelDriver implements ModelDriver {

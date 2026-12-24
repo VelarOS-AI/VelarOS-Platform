@@ -30,7 +30,9 @@ const runForOutput = (command, args, cwd) => {
   return result.stdout.trim()
 }
 
-const { rootManifest, platformGeneration, ordered } = await collectReleasePackages(repoRoot)
+const { rootManifest, platformGeneration, ordered } = await collectReleasePackages(repoRoot, {
+  releaseTag: localTag,
+})
 const selection = resolveReleaseSelection(rootManifest, ordered, localTag)
 if (selection.kind === 'unknown') {
   throw new Error(`Unknown local release tag ${localTag}: ${selection.reason}`)

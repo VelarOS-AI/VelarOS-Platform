@@ -1,6 +1,6 @@
 import { t as inspect, x as extract } from 'tar'
 import { AppError } from '@velaros-ai/velaros/core/error'
-import { PluginLimits, isPortableFeaturePath } from './FeatureArchivePolicy'
+import { PluginLimits, isPortableFeaturePath } from './FeatureArchivePolicy.js'
 
 /** 调用方校验归档摘要，提供独占空目录，并在失败后清理。 */
 export async function extractOfficialFeature(

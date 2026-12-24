@@ -10,8 +10,8 @@ import { writeTextFileAtomically } from '@velaros-ai/velaros/core/utils/FilePers
 import { Log, readErrnoCode } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 
-import type { CoreUpdateReuseEntry } from './CoreUpdateReuse'
-import { assembleCoreUpdate, writeUpdateChunk } from './CoreUpdateAssembly'
+import type { CoreUpdateReuseEntry } from './CoreUpdateReuse.js'
+import { assembleCoreUpdate, writeUpdateChunk } from './CoreUpdateAssembly.js'
 
 // 产品侧先核对发布渠道、签名和适用规格，缓存只接收已准入的产物。
 interface DownloadArtifact {

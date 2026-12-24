@@ -2,9 +2,12 @@ import type { ActAgentSummary, ActTurnTrace } from '@velaros-ai/velaros/contract
 import { isNull } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 
-import type { ConversationAgentStatus } from './AgentContract'
-import { ConversationAgentTextMaxChars } from './AgentContract'
-import type { ConversationWorkspaceHandle } from './ConversationTypes'
+import type { ActTracePage, ActTraceQuery } from '@velaros-ai/velaros'
+import {
+  type Nullable,
+  type ConversationAgentStatus,
+  ConversationAgentTextMaxChars,
+} from './ConversationContracts.js'
 
 const StatusBySummary = {
   running: 'running',
@@ -18,7 +21,20 @@ const StatusBySummary = {
 export function* agentCards(
   trace: ActTurnTrace,
   anchorOf: (executionId: string) => Nullable<string>
-) {
+): Generator<{
+  agent: ActTurnTrace['agents'][number]
+  content: {
+    id: string
+    agentId: string
+    anchorId: Nullable<string>
+    title?: string
+    task: string
+    profile: ActAgentSummary['profile']
+    status: ConversationAgentStatus
+    answer: string
+    error: ActAgentSummary['error']
+  }
+}> {
   const seen = new Map<string, number>()
   for (const agent of trace.agents) {
     const key = `${agent.executionId}:${agent.id}`
@@ -59,7 +75,7 @@ export function pendingAgentTurns(threads: Iterable<AgentCursor>): string[] {
   return [...turns]
 }
 
-type ReadTrace = NonNullable<ConversationWorkspaceHandle['trace']>
+type ReadTrace = (query?: ActTraceQuery) => Promise<ActTracePage>
 
 /** 保留最后一轮及最早的未完成执行，下一次从这里重读。 */
 async function readPages(

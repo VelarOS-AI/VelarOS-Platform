@@ -2,11 +2,11 @@ import type { ActTurnTrace } from '@velaros-ai/velaros/contracts'
 import { toNullable } from '@velaros-ai/velaros/core'
 import { type TimerLease, TimerScope } from '@velaros-ai/velaros/core/utils/TimerScope'
 import type { NodeExecutionOutput } from '@velaros-ai/velaros/node'
-
 import {
+  type Nullable,
   ConversationCommandOutputMaxChars,
   type ConversationCommandOutputProjection,
-} from './CommandOutputContract'
+} from './ConversationContracts.js'
 
 /** 一段执行此刻在跑的那次调用，和它吐出的末尾一段。 */
 interface RunningOutput {

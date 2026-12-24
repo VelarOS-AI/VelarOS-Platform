@@ -1,11 +1,12 @@
+import type { Nullable } from './ConversationContracts.js'
 import type { ProgressInfo } from 'electron-updater'
 
 import { Log } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 import { TimerScope } from '@velaros-ai/velaros/core/utils/TimerScope'
 
-import type { CoreUpdateReuseEntry } from './CoreUpdateReuse'
-import type { UpdateDownloadCache } from './UpdateDownloadCache'
+import type { CoreUpdateReuseEntry } from './CoreUpdateReuse.js'
+import type { UpdateDownloadCache } from './UpdateDownloadCache.js'
 
 const DownloadRetryLimit = 3
 const DownloadRetryDelayMs = 1000

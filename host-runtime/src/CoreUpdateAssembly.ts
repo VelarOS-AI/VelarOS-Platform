@@ -1,3 +1,4 @@
+import type { Nullable } from './ConversationContracts.js'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -11,7 +12,7 @@ import { Log } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 import { openPromise } from 'yauzl'
 
-import type { CoreUpdateReuseEntry } from './CoreUpdateReuse'
+import type { CoreUpdateReuseEntry } from './CoreUpdateReuse.js'
 
 const zipSingleFile = promisify(execFile)
 const log = Log.tag('CoreUpdateAssembly')

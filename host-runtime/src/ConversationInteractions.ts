@@ -11,14 +11,11 @@ import {
   isString,
   isTrue,
 } from '@velaros-ai/velaros/core'
-
 import {
   ConversationInteractionLimits,
   type ConversationInteractionProjection,
-} from './InteractionContract'
-import type { ConversationSessionEvent } from './ConversationTypes'
-
-import { capabilityDetailsPurpose } from './ConversationPresentation'
+  type ConversationSessionEvent,
+} from './ConversationContracts.js'
 
 type InteractionKind = ConversationInteractionProjection['kind']
 type InteractionAnswer = NonNullable<ConversationInteractionProjection['answer']>
@@ -50,10 +47,11 @@ export function interactionKind(request: Interaction): InteractionKind {
 /** 请求投影成交互卡；说明保留原文与换行，选项、表单与危险命令的操作原样带上。卡上只写说明，不摊开模型附带的补充。 */
 export function interactionView(
   runId: string,
-  request: Interaction
+  request: Interaction,
+  capabilityDetailsPurpose?: string
 ): ConversationInteractionProjection {
   const kind = interactionKind(request)
-  const view: ConversationInteractionProjection & { showDetails?: boolean } = {
+  const view: ConversationInteractionProjection = {
     id: request.id,
     runId,
     kind,
@@ -139,11 +137,12 @@ export class ConversationInteractionBoard {
   private readonly cards = new Map<string, ConversationInteractionProjection>()
 
   public constructor(
-    private readonly emit: (projection: ConversationInteractionProjection) => void
+    private readonly emit: (projection: ConversationInteractionProjection) => void,
+    private readonly capabilityDetailsPurpose?: string
   ) {}
 
   public open(runId: string, request: Interaction): void {
-    const view = interactionView(runId, request)
+    const view = interactionView(runId, request, this.capabilityDetailsPurpose)
     this.cards.set(view.id, view)
     this.emit(view)
   }

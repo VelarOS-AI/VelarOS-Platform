@@ -8,7 +8,7 @@
 
 ## Desktop 和 ADE 的公共宿主实现
 
-两个产品独立构建。共用的归档、更新和 Agent 运行时实现维护在 [host-resources](../../scripts/release/host-resources)，通过[同步脚本](../../scripts/release/host-resources.mjs)交付。生成器只写明列的宿主文件和资源清单，按目标目录连接各自的类型合同。两个产品不互相导入，也不要求用户同时安装。
+[@velaros-ai/host-runtime](../../host-runtime/package.json) 以独立标签和 GitHub Release 交付。Desktop 与 ADE 通过公开子路径导入模块，打包时按产品名解析 Windows 资源。宿主继续固定各自的基础包与 electron-updater，运行时通过 peer 共享同一份实例。
 
 | 职责 | 共享范围 | 由产品决定 |
 | --- | --- | --- |
@@ -20,18 +20,10 @@
 | Agent 执行 | Python 环境隔离、执行前复核安装代次、管道撤销、租约释放 | Desktop 受管会话和授权，ADE 项目与安装指针。终端、调试和语言服务独立选择解释器 |
 | Agent 会话 | 模型容量试探、脚本状态和输出、交互确认、正文与思考预览、子任务分页与追踪 | IPC 类型、失败正文保留或撤回、整次运行的用量追补 |
 
-从 Platform 仓执行以下命令。写入前检查两个工作区的差异，避免覆盖正在修改的快照。两个环境变量指向各自仓库根目录。
+### 升级与回退
 
-```sh
-node scripts/release/host-resources.mjs --write "$DESKTOP_ROOT" "$ADE_ROOT"
-node scripts/release/host-resources.mjs --check "$DESKTOP_ROOT" "$ADE_ROOT"
-bun run check:release-source
-```
+首次迁移到 `host-runtime@1.0.0` 时移除两端生成的源码、脚本和摘要清单。Desktop 保持基础包 1.0.17，ADE 保持 1.0.16。两端使用相同的宿主包 URL 和锁文件完整性值。ADE 在主会话和子任务显式启用脚本语言，在确认卡提供详情用途。Desktop 使用默认设置。
 
-`--check` 只读，比较实际宿主与当前 Platform 源码。`check:release-source` 在临时目录测试生成器和差异检测，不要求检出宿主。发布前另在两端执行类型检查、官方归档安装、错误摘要、暂停续传和本地组装回归。宿主提交记录同步所用的 Platform 提交。旧产品仍使用各自已提交的实现。
+在 Platform 执行 `bun run check:release-source`，检查隔离安装、公开入口、两组 Windows 产品标识、网络响应和 Python 管道授权。在两端更新依赖与锁文件后执行冻结安装、类型检查、官方归档安装、暂停续传、会话投影和本地组装回归。回退时一并恢复产品的依赖、锁文件和适配代码。
 
-### 验证与回退
-
-两个宿主的 `resources/host-runtime.json` 记录同一份源文件摘要 `revision` 和每个本地文件的 SHA-256。用 `revision` 核对两端是否使用同一批源文件。路径、类型导入和 Windows 产品标识会随宿主改变，单个产物摘要可以不同。宿主各自的 `HostRuntime.test.ts` 在未检出 Platform 时也能发现本地快照被单独修改，并复测元数据、Range、旧连接取消和 Python 管道授权。清单用于检查源码同步，发布签名仍由产品负责。
-
-Windows 任务的 `jobId` 同时命名辅助目录、工作目录和就绪回执。控制文件和完成回执必须匹配这一任务。仅清理已确认退出的任务，回滚失败保留备份。验证安装、取消、篡改、回滚和重启时保留数据。从较早版本回退开发改动时，使用对应宿主提交中的整套快照、适配代码和清单。已发布的产品不随 Platform 主干变化。
+Windows 任务的 `jobId` 同时命名辅助目录、工作目录和就绪回执。控制文件和完成回执必须匹配这一任务。仅清理已确认退出的任务，回滚失败保留备份。验证安装、取消、篡改、回滚和重启时保留数据。

@@ -1,7 +1,5 @@
 import type { ModelTurnDelta } from '@velaros-ai/velaros/model'
 
-import type { ConversationModelLimits } from './ConversationTypes'
-
 /** 未声明容量时的试探预算；真实超限后按服务商反馈收紧，不冒充模型规格。 */
 const ProvisionalContextTokens = 1_000_000
 const MaximumOutputTokens = 32_000
@@ -9,7 +7,7 @@ const SafetyTokens = 4_096
 const RejectedInputRatio = 0.9
 
 /** 同一模型路由的容量状态；保持对象身份，让运行时恢复与用量投影读到同一份最新上限。 */
-export class ConversationContextCapacity implements ConversationModelLimits {
+export class ConversationContextCapacity {
   public contextTokens: number
   public outputTokens: number
   public inputTokens: number

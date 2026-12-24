@@ -1,23 +1,15 @@
+import { readFile } from 'node:fs/promises'
+import { findPackageJSON } from 'node:module'
+import { ConversationScriptBoard } from '@velaros-ai/host-runtime/ConversationScripts'
+import { interactionView } from '@velaros-ai/host-runtime/ConversationInteractions'
+
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 
-import { conversationExecution } from './ConversationExecution'
-import { HostReleaseFeedServer } from './HostReleaseFeedServer'
-import { ReleaseUpdateEvents } from './ReleaseUpdateEvents'
-
-void test('the checked-in host runtime matches the local Platform snapshot', async () => {
-  const manifest = JSON.parse(await readFile('resources/host-runtime.json', 'utf8'))
-  const { name } = JSON.parse(await readFile('package.json', 'utf8'))
-  assert.equal(manifest.consumer, name)
-  assert.equal(manifest.schema, 1)
-  assert.ok(Object.keys(manifest.files).length > 0)
-  for (const [path, digest] of Object.entries(manifest.files)) {
-    const source = (await readFile(path, 'utf8')).replaceAll('\r\n', '\n')
-    assert.equal(createHash('sha256').update(source).digest('hex'), digest, path)
-  }
-})
+import { conversationExecution } from '@velaros-ai/host-runtime/ConversationExecution'
+import { HostReleaseFeedServer } from '@velaros-ai/host-runtime/HostReleaseFeedServer'
+import { ReleaseUpdateEvents } from '@velaros-ai/host-runtime/ReleaseUpdateEvents'
 
 void test('metadata HEAD and GET use the verified transformation and bypass package cache', async () => {
   const raw = 'version: 2'
@@ -202,4 +194,51 @@ void test('a Python pipe rechecks its generation after admission and releases th
   assert.equal(available(), false)
   await assert.rejects(execute(), /Python Feature is unavailable/u)
   assert.equal(released, 1)
+})
+
+test('published subpaths load with the consumer Platform instance', async () => {
+  const base = '@velaros-ai/velaros'
+  const host = import.meta.resolve('@velaros-ai/host-runtime/ConversationExecution')
+  assert.equal(findPackageJSON(base, host), findPackageJSON(base, import.meta.url))
+  const pkg = JSON.parse(
+    await readFile(new URL(import.meta.resolve('@velaros-ai/host-runtime/package.json')), 'utf8')
+  )
+  for (const key of Object.keys(pkg.exports)) {
+    const specifier = pkg.name + key.slice(1)
+    if (key !== './package.json' && !key.endsWith('.ps1') && !key.endsWith('.cjs'))
+      await import(specifier)
+  }
+})
+
+test('both native helpers have the correct product identity', async () => {
+  for (const product of ['desktop', 'workbench']) {
+    const prefix = '@velaros-ai/host-runtime/' + product + '/'
+    const read = async (file) => readFile(new URL(import.meta.resolve(prefix + file)), 'utf8')
+    const ps = await read('windows-maintenance.ps1')
+    const worker = await read('windows-update.cjs')
+    assert(!ps.includes('__PRODUCT__') && !worker.includes('__PRODUCT__'))
+    assert(ps.includes('com.velaros.' + product + ':data:1'))
+    assert(worker.includes("const desktop = '" + product + "' === 'desktop'"))
+  }
+})
+
+test('script language and approval detail remain scoped to each host', () => {
+  const event = { kind: 'shell', phase: 'start', runId: 'run', index: 1 }
+  const request = {
+    id: 'request',
+    kind: 'confirmation',
+    message: 'Allow?',
+    detail: { purpose: 'capability' },
+  }
+  for (const enabled of [true, false]) {
+    const events = []
+    new ConversationScriptBoard((value) => events.push(value), {
+      showScriptLanguage: enabled,
+    }).program('turn', event)
+    assert.equal(events[0]?.language, enabled ? 'shell' : undefined)
+    assert.equal(
+      interactionView('run', request, enabled ? 'capability' : undefined).showDetails,
+      enabled || undefined
+    )
+  }
 })

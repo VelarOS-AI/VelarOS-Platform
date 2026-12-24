@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import { AppUpdater } from 'electron-updater'
-import type { DownloadUpdateOptions } from 'electron-updater/out/AppUpdater'
+import type { DownloadUpdateOptions } from 'electron-updater/out/AppUpdater.js'
 import { ElectronHttpExecutor } from 'electron-updater/out/electronHttpExecutor.js'
 
 import { isBoolean, isNumber, isPlainObject, isString } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 import { writeTextFileAtomicallySync } from '@velaros-ai/velaros/core/utils/FilePersistence'
 
-import { updateFiles } from './WindowsUpdateStorage'
+import { updateFiles } from './WindowsUpdateStorage.js'
 
 export interface WindowsUpdateTask {
   readonly schema: 1

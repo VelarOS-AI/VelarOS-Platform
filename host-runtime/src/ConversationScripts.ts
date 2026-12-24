@@ -13,20 +13,19 @@ import {
   isFiniteNumber,
   toNullable,
 } from '@velaros-ai/velaros/core'
-
 import {
+  type Nullable,
   type ConversationScriptKind,
   type ConversationScriptProjection,
   ConversationScriptSourceMaxChars,
-} from './ScriptContract'
-import type { ConversationSessionEvent } from './ConversationTypes'
-
-import { scriptPreview, showScriptLanguage } from './ConversationPresentation'
+  type ConversationSessionEvent,
+  ConversationScriptPreviewLimits as scriptPreview,
+} from './ConversationContracts.js'
 
 type ProgramEvent = Extract<ConversationSessionEvent, { type: 'program' }>
 
 interface ScriptCard {
-  projection: ConversationScriptProjection & { language?: 'node' | 'python' | 'shell' }
+  projection: ConversationScriptProjection
   /** program 事件的有界源码预览；多留一个字符用于判断截断。 */
   body: string
   /** 上次发出的内容指纹，内容不变不重复发。 */
@@ -63,7 +62,7 @@ export class ConversationScriptBoard {
 
   public constructor(
     private readonly emit: (projection: ConversationScriptProjection) => void,
-    private readonly now: () => number = Date.now
+    private readonly options: { showScriptLanguage?: boolean; now?: () => number } = {}
   ) {}
 
   /** start 建卡（编写中）；delta 只累积不发；end 转为待调度并带上完整源码。 */
@@ -71,7 +70,7 @@ export class ConversationScriptBoard {
     if (
       event.kind !== 'execute' &&
       event.kind !== 'observe' &&
-      (event.kind !== 'shell' || !showScriptLanguage) &&
+      (event.kind !== 'shell' || !this.options.showScriptLanguage) &&
       event.kind !== 'blobs'
     )
       return
@@ -182,7 +181,7 @@ export class ConversationScriptBoard {
         .filter((invocation) => invocation.executionId === execution.executionId)
         .map((invocation) => invocation.summary)
       this.update(id, {
-        ...(showScriptLanguage &&
+        ...(this.options.showScriptLanguage &&
         'language' in execution &&
         (execution.language === 'python' || execution.language === 'shell')
           ? { language: execution.language }
@@ -306,7 +305,7 @@ export class ConversationScriptBoard {
         runId,
         turnId,
         status,
-        ...(showScriptLanguage ? { language: 'node' as const } : {}),
+        ...(this.options.showScriptLanguage ? { language: 'node' as const } : {}),
         source: '',
         sourceTruncated: false,
         calls: [],
@@ -326,7 +325,7 @@ export class ConversationScriptBoard {
     card.projection = {
       ...card.projection,
       ...patch,
-      ...(started ? { startedAt: this.now(), durationMs: null } : {}),
+      ...(started ? { startedAt: this.options.now?.() ?? Date.now(), durationMs: null } : {}),
     }
     this.publish(id)
   }

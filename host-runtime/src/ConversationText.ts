@@ -1,6 +1,6 @@
 import { type TimerLease, TimerScope } from '@velaros-ai/velaros/core/utils/TimerScope'
 
-import type { ConversationTextProjection } from './TextContract'
+import type { ConversationTextProjection } from './ConversationContracts.js'
 
 /** 同一次运行里两次正文预览至少隔多久，毫秒；与思考同一个节奏。 */
 const PreviewPublishIntervalMs = 150

@@ -63,6 +63,7 @@ import {
   resolveReleaseSelection,
   selectReleasedPackages,
 } from './releaseTopology.mjs'
+import { buildHostRuntime, validateHostRuntime } from './host-runtime.mjs'
 import { safePackPackage } from './safe-package-pack.mjs'
 import { normalizeTarEntryPaths } from './tar-entry-paths.mjs'
 import {
@@ -163,7 +164,9 @@ const assertRegistryManifest = (item, tarballPath, workspaceVersions) => {
 }
 
 // 全量校验先跑完(声明集 ↔ 磁盘、版本 ↔ bun.lock、平台代、拓扑序),再谈这趟发几节车厢。
-const { rootManifest, platformGeneration, ordered } = await collectReleasePackages(root)
+const { rootManifest, platformGeneration, ordered } = await collectReleasePackages(root, {
+  releaseTag: localTag,
+})
 const workspaceVersions = new Map(
   ordered.map((item) => [item.manifest.name, item.manifest.version])
 )
@@ -187,6 +190,11 @@ const releaseTag = tagSelection.tag
 const basePackage = selected.find((item) => item.manifest.name === '@velaros-ai/velaros')
 const capabilityPackage = selected.find((item) => item.manifest.name === '@velaros-ai/capabilities')
 const platformPair = Boolean(capabilityPackage)
+const hostRuntime = selected.find((item) => item.manifest.name === '@velaros-ai/host-runtime')
+if (hostRuntime) {
+  assert.equal(selected.length, 1)
+  assert(githubRelease, 'Host runtime requires a dedicated GitHub release')
+}
 if (platformPair) {
   assert(basePackage, 'Capabilities cannot publish without the same candidate base')
   assert.equal(capabilityPackage.manifest.version, basePackage.manifest.version)
@@ -238,7 +246,7 @@ console.info(`validated ${ordered.length} declared packages; publishing ${select
 console.info(`publish order (${selected.length} packages, dependencies first):`)
 selected.forEach((item, index) => {
   console.info(
-    `  ${String(index + 1).padStart(2, ' ')}. ${item.manifest.name}@${item.manifest.version}  (packages/${item.directoryName}, access=${item.manifest.publishConfig.access})`
+    `  ${String(index + 1).padStart(2, ' ')}. ${item.manifest.name}@${item.manifest.version}  (${path.relative(root, item.directory)}, access=${item.manifest.publishConfig.access})`
   )
 })
 // 收窄了就得说清收窄掉什么、以及被谁收窄:静默的范围缩减看起来和「全都发了」一模一样。
@@ -273,6 +281,7 @@ if (dryRun && !skipBuild) {
 }
 if (!dryRun) assertLocalIdentity()
 
+if (hostRuntime) buildHostRuntime(hostRuntime.directory)
 const artifacts = []
 // 每次发布持有独占候选目录，包字节和本地收据留存；out 已由 workspace 忽略。
 const candidateRoot = path.join(root, 'out', 'release-candidates')
@@ -400,7 +409,9 @@ if (githubRelease) {
       '--title',
       `Platform ${releaseTag}`,
       '--notes',
-      `Release source: ${sourceSha}; tag: ${releaseTag}. The exact base archive must pass isolated JavaScript and strict declaration consumption. Platform pairs become a non-latest prerelease candidate so canonical URLs can be consumed without overrides; stable promotion requires ordinary pair installation and Project validation. Package hashes and validation results are recorded in release-manifest.json and release-validation.json.`,
+      hostRuntime
+        ? `Desktop and ADE host runtime. Source commit ${sourceSha}. See release-manifest.json for package hashes.`
+        : `Release source: ${sourceSha}; tag: ${releaseTag}. The exact base archive must pass isolated JavaScript and strict declaration consumption. Platform pairs become a non-latest prerelease candidate so canonical URLs can be consumed without overrides; stable promotion requires ordinary pair installation and Project validation. Package hashes and validation results are recorded in release-manifest.json and release-validation.json.`,
     ],
     root
   )
@@ -449,6 +460,7 @@ for (const item of selected) {
     // 这道门检查真正将要发布的 tarball，防止有人绕过 bun 的 workspace 重写或换回目录发布，
     // 造出 registry 接受、消费者却因 EUNSUPPORTEDPROTOCOL 无法安装的永久坏版本。
     assertRegistryManifest(item, tarballPath, workspaceVersions)
+    if (hostRuntime) await validateHostRuntime(hostRuntime, tarballPath)
     if (outDirectory) {
       await mkdir(outDirectory, { recursive: true })
       const savedName = `${item.manifest.name.replace('@', '').replace('/', '-')}-${item.manifest.version}.tgz`
@@ -614,6 +626,8 @@ if (githubRelease) {
     )
     if (platformPair) {
       run('gh', ['release', 'edit', releaseTag, '--prerelease=false', '--latest'], root)
+    } else if (hostRuntime) {
+      run('gh', ['release', 'edit', releaseTag, '--draft=false', '--latest=false'], root)
     } else run('gh', ['release', 'edit', releaseTag, '--draft=false'], root)
   } catch (error) {
     if (publicPairCandidate) {

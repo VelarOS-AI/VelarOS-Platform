@@ -1,3 +1,4 @@
+import type { Nullable } from './ConversationContracts.js'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
@@ -7,7 +8,7 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { isString, Log } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 
-import { expectedUpdateFiles } from './UpdateFormats'
+import { expectedUpdateFiles } from './UpdateFormats.js'
 
 const LoopbackHost = '127.0.0.1'
 
