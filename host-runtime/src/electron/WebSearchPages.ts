@@ -1,5 +1,5 @@
 import type { BrowserWindow, Session, WebContents, Net } from 'electron'
-import type { Nullable } from './ConversationContracts.js'
+import type { Nullable } from '../contracts/Common.js'
 import { numberOrNull } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 import { TimerScope } from '@velaros-ai/velaros/core/utils/TimerScope'

@@ -15,7 +15,7 @@ import { AppError } from '@velaros-ai/velaros/core/error'
 import { writeFileAtomically } from '@velaros-ai/velaros/core/utils/FilePersistence'
 import { createFileSecretBox } from '@velaros-ai/velaros/core/utils/FileSecretBox'
 import { TimerScope } from '@velaros-ai/velaros/core/utils/TimerScope'
-import type { Nullable } from './ConversationContracts.js'
+import type { Nullable } from '../contracts/Common.js'
 
 interface SecureStorageApi {
   encryptString(value: string): Buffer

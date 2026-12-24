@@ -130,6 +130,89 @@ for (const [name, load] of [
   ['desktop', desktop],
   ['ade', ade],
 ]) {
+  test(
+    name + ' binds console identity to the host, records effects and respects revoked permission',
+    async () => {
+      const { createConsoleModule } = await load('ConsoleModule')
+      const calls = [],
+        effects = []
+      const controller = new AbortController()
+      const call = {
+        invocation: { sessionId: 'child' },
+        signal: controller.signal,
+        recordEffect: (e) => effects.push(e),
+      }
+      const owner = name === 'desktop' ? 'invocation' : 'workspace'
+      const expected = owner === 'workspace' ? 'parent' : 'child'
+      const host = {
+        sessionId: 'parent',
+        owner,
+        start: async (session, command) => {
+          calls.push(session)
+          return { task: { id: 'task', command, status: 'running' } }
+        },
+        list: async (session) => {
+          calls.push(session)
+          return []
+        },
+        read: async (session, id, cursor) => {
+          calls.push(session)
+          return { cursor, text: 'text', status: 'running', droppedChars: 3 }
+        },
+        stop: async (session) => {
+          calls.push(session)
+          return { terminated: true, statusAfter: 'stopped', message: 'ok' }
+        },
+      }
+      const { operations } = createConsoleModule(host)
+      const input = { command: 'hello', taskId: 'task', sessionId: 'other', cursor: 7 }
+      assert.equal((await operations.start.run(input, call)).taskId, 'task')
+      await operations.list.run(undefined, call)
+      assert.equal((await operations.read.run(input, call)).droppedChars, 3)
+      assert.equal((await operations.stop.run(input, call)).status, 'stopped')
+      assert.deepEqual(calls, Array(4).fill(expected))
+      assert.deepEqual(effects, ['unknown', 'committed', 'none', 'none', 'unknown', 'committed'])
+      const revoked = createConsoleModule({ ...host, confirm: async () => controller.abort() })
+      await assert.rejects(revoked.operations.start.run(input, call))
+      assert.equal(calls.length, 4)
+    }
+  )
+
+  test(name + ' maps commit paths under the binding and shares omitted patch budgets', async () => {
+    const { ProjectChanges, projectCommitTime } = await load('ProjectChanges')
+    const changes = new ProjectChanges()
+    const receipt = {
+      newRevisions: { a: '1' },
+      oldRevisions: {},
+      fileStats: { a: { additions: 1, deletions: 1 } },
+    }
+    changes.add(
+      'r',
+      'web/',
+      ['a', '../b', 'C:/hidden', '/outside'],
+      '--- a/a\n+++ b/a\n@@ -1 +1 @@\n-before\n+after\n',
+      receipt
+    )
+    const [file] = changes.files.values()
+    assert.equal(changes.files.size, 1)
+    assert.equal(file.status, 'added')
+    assert.match(file.patches[0], /b\/web\/a/)
+    changes.add('r', 'web/', ['a'], '', {
+      ...receipt,
+      fileStats: { a: { additions: 4001, deletions: 0 } },
+    })
+    assert.equal(file.status, 'modified')
+    assert.equal(file.patchOmitted, true)
+    assert.equal(file.additions, 4002)
+    assert.equal(file.patches.length, 0)
+    assert.equal(
+      projectCommitTime({
+        body: JSON.stringify({ receipt: { lifecycle: { settledAt: '2026-01-01T00:00:00.000Z' } } }),
+      }),
+      Date.UTC(2026, 0, 1)
+    )
+  })
+
   test(name + ' invalidates all route facts on expiry even when refresh fails', async () => {
     const { CloudEndpointResolver } = await load('CloudRouting')
     let now = 1000

@@ -1,4 +1,4 @@
-import type { Nullable } from './ConversationContracts.js'
+import type { Nullable } from '../contracts/Common.js'
 /** 当前安装平台要求的更新元数据与包格式。 */
 export function expectedUpdateFiles(platform: string): Nullable<{
   readonly metadata: string

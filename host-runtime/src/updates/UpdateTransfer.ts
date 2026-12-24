@@ -1,4 +1,4 @@
-import type { Nullable } from './ConversationContracts.js'
+import type { Nullable } from '../contracts/Common.js'
 import type { ProgressInfo } from 'electron-updater'
 
 import { Log } from '@velaros-ai/velaros/core'

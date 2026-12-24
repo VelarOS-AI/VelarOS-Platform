@@ -19,8 +19,10 @@ export async function validateHostRuntime({ directory, manifest }, archive) {
   const base = '@velaros-ai/velaros'
   try {
     for (const [product, version, electron] of [
-      ['ade', '1.0.16', '41.10.3'],
-      ['desktop', '1.0.17', '44.0.0'],
+      ['minimum', '1.0.16', '41.10.3'],
+      ['previous', '1.0.17', '44.0.0'],
+      ['ade', '1.0.18', '41.10.3'],
+      ['desktop', '1.0.18', '44.0.0'],
     ]) {
       const cwd = path.join(root, product)
       await mkdir(cwd)
@@ -64,7 +66,8 @@ export async function validateHostRuntime({ directory, manifest }, archive) {
         'NodeNext',
         '--target',
         'es2023',
-        '--skipLibCheck',
+        '--lib',
+        'ES2023,DOM,DOM.Iterable',
         'consumer.ts'
       )
       await copyFile(path.join(directory, 'runtime.test.ts'), path.join(cwd, 'runtime.test.ts'))

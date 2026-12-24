@@ -8,7 +8,7 @@ import type {
 import { gt, valid, prerelease } from 'semver'
 import { Log, optionalWhen } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
-import type { Nullable } from './ConversationContracts.js'
+import type { Nullable } from '../contracts/Common.js'
 import type { CoreUpdateReuseEntry } from './CoreUpdateReuse.js'
 import { expectedUpdateFiles } from './UpdateFormats.js'
 import { downloadReleaseArtifact } from './UpdateTransfer.js'

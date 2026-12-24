@@ -20,7 +20,7 @@ import {
   ConversationScriptSourceMaxChars,
   type ConversationSessionEvent,
   ConversationScriptPreviewLimits as scriptPreview,
-} from './ConversationContracts.js'
+} from '../contracts/ConversationContracts.js'
 
 type ProgramEvent = Extract<ConversationSessionEvent, { type: 'program' }>
 

@@ -2,7 +2,7 @@ import type { ActRunEvent } from '@velaros-ai/velaros/agent'
 import type { ActTurnTrace } from '@velaros-ai/velaros/contracts'
 import { isPlainObject, isString, Log } from '@velaros-ai/velaros/core'
 
-import type { ConversationAgentProjection } from './ConversationContracts.js'
+import type { ConversationAgentProjection } from '../contracts/ConversationContracts.js'
 
 import { ConversationScriptBoard } from './ConversationScripts.js'
 import { ConversationTextBoard } from './ConversationText.js'

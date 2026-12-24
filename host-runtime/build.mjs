@@ -7,11 +7,11 @@ await rm('dist', { recursive: true, force: true })
 execFileSync(process.execPath, [fileURLToPath(import.meta.resolve('typescript/bin/tsc'))], {
   stdio: 'inherit',
 })
-await copyFile('src/macCoreUpdateReuse.mjs', 'dist/macCoreUpdateReuse.mjs')
+await copyFile('src/updates/macCoreUpdateReuse.mjs', 'dist/macCoreUpdateReuse.mjs')
 for (const product of ['desktop', 'workbench']) {
   await mkdir('dist/' + product)
   for (const file of ['windows-maintenance.ps1', 'windows-update.cjs']) {
-    const template = await readFile('src/' + file, 'utf8')
+    const template = await readFile('src/updates/' + file, 'utf8')
     await writeFile('dist/' + product + '/' + file, template.replaceAll('__PRODUCT__', product))
   }
 }

@@ -1,6 +1,7 @@
 import type { VelarosSession } from '@velaros-ai/velaros'
 import type { ActInvocationSummary } from '@velaros-ai/velaros/contracts'
-export type Nullable<T> = T | null
+import type { Nullable } from './Common.js'
+export type { Nullable }
 export type ConversationSessionEvent = Awaited<
   ReturnType<VelarosSession['events']>
 >[number]['event']

@@ -7,7 +7,7 @@ import {
   type Nullable,
   type ConversationAgentStatus,
   ConversationAgentTextMaxChars,
-} from './ConversationContracts.js'
+} from '../contracts/ConversationContracts.js'
 
 const StatusBySummary = {
   running: 'running',

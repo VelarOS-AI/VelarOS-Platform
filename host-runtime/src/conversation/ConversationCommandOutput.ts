@@ -6,7 +6,7 @@ import {
   type Nullable,
   ConversationCommandOutputMaxChars,
   type ConversationCommandOutputProjection,
-} from './ConversationContracts.js'
+} from '../contracts/ConversationContracts.js'
 
 /** 一段执行此刻在跑的那次调用，和它吐出的末尾一段。 */
 interface RunningOutput {

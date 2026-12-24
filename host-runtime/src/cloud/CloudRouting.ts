@@ -16,8 +16,11 @@ import { logRuntime } from '@velaros-ai/velaros/core/logger'
 import { fetchWithTimeout } from '@velaros-ai/velaros/core/utils/fetchWithTimeout'
 import { writeJsonFileAtomically } from '@velaros-ai/velaros/core/utils/FilePersistence'
 
-import type { Nullable } from './ConversationContracts.js'
-import { resolveVelarOSWebsiteOrigin, type VelarOSWebsiteMarket } from './OfficialWebsite.js'
+import type { Nullable } from '../contracts/Common.js'
+import {
+  resolveVelarOSWebsiteOrigin,
+  type VelarOSWebsiteMarket,
+} from '../contracts/OfficialWebsite.js'
 
 export type CloudMarket = VelarOSWebsiteMarket
 

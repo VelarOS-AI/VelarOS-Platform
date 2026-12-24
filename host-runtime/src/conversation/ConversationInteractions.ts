@@ -15,7 +15,7 @@ import {
   ConversationInteractionLimits,
   type ConversationInteractionProjection,
   type ConversationSessionEvent,
-} from './ConversationContracts.js'
+} from '../contracts/ConversationContracts.js'
 
 type InteractionKind = ConversationInteractionProjection['kind']
 type InteractionAnswer = NonNullable<ConversationInteractionProjection['answer']>
