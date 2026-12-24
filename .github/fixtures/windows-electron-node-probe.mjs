@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { cp, link, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { FuseVersion, FuseV1Options, flipFuses } from '@electron/fuses'
+import { createNpmSkillInstaller } from '@velaros-ai/capabilities/skills'
+import { createLocalShellHost } from '@velaros-ai/velaros/execution/local'
+import { createNodeExecutionEnvironment } from '@velaros-ai/velaros/node'
+import { createNodeCodeRunner } from '@velaros-ai/velaros/script'
+
+const require = createRequire(import.meta.url)
+const root = await mkdtemp(join(tmpdir(), 'electron win compatibility '))
+const application = join(root, 'Electron host')
+const runtime = join(application, 'node.exe')
+const npmCli = join(dirname(require.resolve('npm/package.json')), 'bin', 'npm-cli.js')
+const environment = {
+  ELECTRON_RUN_AS_NODE: '1',
+  PATH: application + delimiter + process.env.PATH,
+}
+const signal = new AbortController().signal
+
+before(async () => {
+  const original = require('electron')
+  await cp(dirname(original), application, { recursive: true, verbatimSymlinks: true })
+  const copy = join(application, 'electron.exe')
+  await flipFuses(copy, {
+    version: FuseVersion.V1,
+    [FuseV1Options.RunAsNode]: true,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: true,
+  })
+  // This public probe uses an executable alias to test Windows PATH and subprocess behavior.
+  await link(copy, runtime)
+})
+
+after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
+
+test('Windows script subprocesses retain their authorized capability preloads', { timeout: 30_000 }, async () => {
+  const cwd = join(root, 'capability project')
+  const directory = join(root, 'script runs')
+  await mkdir(cwd)
+  await mkdir(directory)
+  const host = createLocalShellHost({ cwd, processConfinement: { mode: 'danger-full-access' } })
+  try {
+    const runtimeEnvironment = createNodeExecutionEnvironment({
+      cwd, directory, executable: runtime, environment, host,
+    })
+    const runner = createNodeCodeRunner({
+      cwd, directory, execute: (...args) => runtimeEnvironment.execute(...args),
+    })
+    await writeFile(join(cwd, 'child.mjs'), `
+      import { read } from 'probe:capability'
+      const data = await read()
+      if (process.send) process.send(data)
+      else console.log(data)
+    `)
+    const result = await runner.run({
+      source: `
+        import { execFileSync, fork } from 'node:child_process'
+        const direct = Number(execFileSync(process.execPath, ['child.mjs'], { encoding: 'utf8' }).trim())
+        const forked = await new Promise((resolve, reject) => {
+          const child = fork('child.mjs')
+          child.on('message', resolve)
+          child.on('error', reject)
+          child.on('exit', code => { if (code) reject(new Error(String(code))) })
+        })
+        console.log(JSON.stringify({ direct, forked }))
+      `,
+      timeoutMs: 15_000,
+      operations: { 'probe:capability': ['read'] },
+      modules: {},
+      blobs: {},
+      input: undefined,
+    }, async () => 42, () => {}, signal)
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.deepEqual(JSON.parse(result.process.stdout.trim()), { direct: 42, forked: 42 })
+    assert.notEqual(result.process.cleanupIncomplete, true)
+    console.log('WINDOWS_CHILD_CAPABILITY_PASS')
+  } finally { await host.dispose() }
+})
+
+test('Windows npm postinstall resolves node and runs the Electron executable', { timeout: 30_000 }, async () => {
+  const cwd = join(root, 'npm project')
+  const vendor = join(cwd, 'dependency')
+  await mkdir(vendor, { recursive: true })
+  await writeFile(join(cwd, 'package.json'), JSON.stringify({
+    name: 'probe-consumer', version: '1.0.0', dependencies: { 'lifecycle-dependency': 'file:./dependency' },
+  }))
+  await writeFile(join(vendor, 'package.json'), JSON.stringify({
+    name: 'lifecycle-dependency', version: '1.0.0',
+    scripts: { postinstall: 'node verify.cjs "two words"' },
+  }))
+  await writeFile(join(vendor, 'verify.cjs'), `
+    require('node:fs').writeFileSync('proof.json',
+      JSON.stringify({ executable: process.execPath, node: process.versions.node, argv: process.argv[2] }))
+  `)
+  const host = createLocalShellHost({ cwd, processConfinement: { mode: 'danger-full-access' } })
+  try {
+    const installer = createNpmSkillInstaller({
+      executable: runtime, npmCli, cacheDirectory: join(root, 'cache'), host, environment,
+    })
+    await installer.install(cwd, true, signal)
+    const proof = JSON.parse(await readFile(join(cwd, 'node_modules/lifecycle-dependency/proof.json'), 'utf8'))
+    assert.equal(proof.argv, 'two words')
+    assert.equal(proof.node, execFileSync(runtime, ['-p', 'process.versions.node'], {
+      cwd, env: { ...process.env, ...environment }, encoding: 'utf8',
+    }).trim())
+    assert.equal((await stat(proof.executable, { bigint: true })).ino, (await stat(runtime, { bigint: true })).ino)
+    console.log('WINDOWS_NPM_LIFECYCLE_PASS')
+  } finally { await host.dispose() }
+})

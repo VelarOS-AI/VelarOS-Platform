@@ -1,0 +1,54 @@
+name: Public Windows Electron Node probe
+
+on:
+  push:
+    branches:
+      - ci/windows-public-electron-node-probe
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.0'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.3'
+      - name: Install pinned public packages in an isolated directory
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP 'electron-node-compat'
+          New-Item -Type Directory -Path $probe | Out-Null
+          Copy-Item .github/fixtures/windows-electron-node-probe.mjs $probe
+          @'
+          {
+            "name": "public-windows-electron-node-probe",
+            "private": true,
+            "trustedDependencies": ["electron"],
+            "dependencies": {
+              "@electron/fuses": "1.8.0",
+              "@velaros-ai/velaros": "https://github.com/VelarOS-AI/VelarOS-Platform/releases/download/v1.0.16/velaros-ai-velaros-1.0.16.tgz",
+              "@velaros-ai/capabilities": "https://github.com/VelarOS-AI/VelarOS-Platform/releases/download/v1.0.16/velaros-ai-capabilities-1.0.16.tgz",
+              "electron": "44.0.0",
+              "npm": "12.2.0"
+            }
+          }
+          '@ | Set-Content -LiteralPath (Join-Path $probe 'package.json') -Encoding utf8NoBOM
+          Set-Location $probe
+          bun install --no-progress
+      - name: Verify inherited capability imports and npm postinstall
+        shell: pwsh
+        run: |
+          Set-Location (Join-Path $env:RUNNER_TEMP 'electron-node-compat')
+          node --test windows-electron-node-probe.mjs
