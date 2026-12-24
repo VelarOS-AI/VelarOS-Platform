@@ -18,7 +18,7 @@ function github(endpoint, asset = false) {
   return asset ? data : JSON.parse(data)
 }
 export async function readRelease(ref, request = github) {
-  const match = /^(v|host-runtime@|host-build@|ui@)(\d+\.\d+\.\d+)$/u.exec(ref)
+  const match = /^(v|host-runtime@|host-build@|engineering@|ui@)(\d+\.\d+\.\d+)$/u.exec(ref)
   assert(match, 'Expected a stable Platform, host or UI tag')
   const [, prefix, version] = match
   const key = prefix === 'v' ? 'platform' : prefix.slice(0, -1)
@@ -172,7 +172,12 @@ export async function syncRelease(root, release, { validateOnly = false, parseLo
         'optionalDependencies',
         'peerDependencies',
       ].filter((k) => Object.hasOwn(manifest[k] ?? {}, entry.name))
-      if (!dir && !fields.length && release.key.startsWith('host-')) fields.push('devDependencies')
+      if (
+        !dir &&
+        !fields.length &&
+        (release.key.startsWith('host-') || release.key === 'engineering')
+      )
+        fields.push('devDependencies')
       if (!dir) assert(fields.length, 'Missing ' + entry.name)
       for (const field of fields) (manifest[field] ??= {})[entry.name] = url
     }

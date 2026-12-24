@@ -32,12 +32,13 @@ for (const scenario of [
         process.platform === 'win32' ? 'junction' : 'dir'
       )
       put('package.json', JSON.stringify({ type: 'module' }))
-      for (const name of ['check-module-ownership.mjs', 'test-entrypoints.mjs']) {
-        mkdirSync(join(root, 'scripts/ownership'), { recursive: true })
-        copyFileSync(
-          join(repository, 'scripts/ownership', name),
-          join(root, 'scripts/ownership', name)
-        )
+      for (const name of [
+        'scripts/ownership/check-module-ownership.mjs',
+        'engineering/lib/ownership.mjs',
+        'engineering/lib/test-entrypoints.mjs',
+      ]) {
+        mkdirSync(dirname(join(root, name)), { recursive: true })
+        copyFileSync(join(repository, name), join(root, name))
       }
       const lazyImports = ['static', 'unregistered'].includes(scenario)
         ? []

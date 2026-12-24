@@ -60,7 +60,19 @@ export async function verifyInstalledPlatformPackages(
   }
   if (createRequire(capabilityFile).resolve(base + '/package.json') !== baseFile)
     throw new Error('Capabilities and host must load the same Platform instance')
+  const engineering = '@velaros-ai/engineering'
   const entries = [
+    ...(snapshot.packages.some((item) => item.name === engineering)
+      ? [
+          'typecheck',
+          'tests',
+          'quality',
+          'processLifecycle',
+          'archGuard',
+          'boundaries',
+          'hostContracts',
+        ].map((key) => [engineering, './' + key])
+      : []),
     [base, '.'],
     [capabilities, './project'],
     [HostRuntime, './ProjectChanges'],
@@ -98,7 +110,9 @@ export async function verifyInstalledPlatformPackages(
     if (name === HostRuntime && createRequire(file).resolve(base + '/package.json') !== baseFile)
       throw new Error('Host runtime must share the application Platform instance')
     if (
-      !target?.startsWith(name === '@velaros-ai/host-build' ? './lib/' : './dist/') ||
+      !target?.startsWith(
+        name === '@velaros-ai/host-build' || name === engineering ? './lib/' : './dist/'
+      ) ||
       target.includes('..') ||
       target.includes('\\')
     )

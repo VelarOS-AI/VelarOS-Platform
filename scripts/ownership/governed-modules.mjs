@@ -8,7 +8,6 @@
 //   packageEntry    能力单元承载包的根入口；仍按该单元源码目录执行完整治理
 //   name            包名
 //   toolsFile       工具文件（相对包根，没有工具的包不填）：全部工具定义都在这一个文件里，外加它们的分组与挂载。人最先看的地方，改了要在差量报告里点名；
-//                   execute 只放简单的一两步，语句多了就交给 impl 里的类
 //   contract        对外合同目录：provides/requires/constants（代码面能力另有生成的 surface.ts）——provides.ts 产品面（交出去的整件能力；类实现的 API 定义在类上方，这里 re-export 登记，
 //                   没有类的公开接口直接声明在这里）、requires.ts 注入面（宿主要塞进来的东西）、constants.ts 约定的常量表（工具身份、错误码、
 //                   环境变量表、公开上限）。改这三个文件等于改对外契约

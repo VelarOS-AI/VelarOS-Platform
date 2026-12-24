@@ -192,8 +192,10 @@ const basePackage = selected.find((item) => item.manifest.name === '@velaros-ai/
 const capabilityPackage = selected.find((item) => item.manifest.name === '@velaros-ai/capabilities')
 const platformPair = Boolean(capabilityPackage)
 const hostRuntime = selected.find((item) => item.manifest.name === '@velaros-ai/host-runtime')
-const hostBuild = selected.find((item) => item.manifest.name === '@velaros-ai/host-build')
-if (hostRuntime || hostBuild) {
+const tooling = selected.find((item) =>
+  ['@velaros-ai/host-build', '@velaros-ai/engineering'].includes(item.manifest.name)
+)
+if (hostRuntime || tooling) {
   assert.equal(selected.length, 1)
   assert(githubRelease, 'Host runtime requires a dedicated GitHub release')
 }
@@ -411,8 +413,8 @@ if (githubRelease) {
       '--title',
       `Platform ${releaseTag}`,
       '--notes',
-      hostRuntime || hostBuild
-        ? `Desktop and ADE ${hostBuild ? 'build utilities' : 'host runtime'}. Source commit ${sourceSha}. See release-manifest.json for package hashes.`
+      hostRuntime || tooling
+        ? `${tooling ? tooling.manifest.name : 'Desktop and ADE host runtime'}. Source commit ${sourceSha}. See release-manifest.json for package hashes.`
         : `Release source: ${sourceSha}; tag: ${releaseTag}. The exact base archive must pass isolated JavaScript and strict declaration consumption. Platform pairs become a non-latest prerelease candidate so canonical URLs can be consumed without overrides; stable promotion requires ordinary pair installation and Project validation. Package hashes and validation results are recorded in release-manifest.json and release-validation.json.`,
     ],
     root
@@ -462,7 +464,7 @@ for (const item of selected) {
     // 这道门检查真正将要发布的 tarball，防止有人绕过 bun 的 workspace 重写或换回目录发布，
     // 造出 registry 接受、消费者却因 EUNSUPPORTEDPROTOCOL 无法安装的永久坏版本。
     assertRegistryManifest(item, tarballPath, workspaceVersions)
-    if (hostBuild) await validateHostBuild(hostBuild, tarballPath)
+    if (tooling) await validateHostBuild(tooling, tarballPath)
     if (hostRuntime) await validateHostRuntime(hostRuntime, tarballPath)
     if (outDirectory) {
       await mkdir(outDirectory, { recursive: true })
@@ -629,7 +631,7 @@ if (githubRelease) {
     )
     if (platformPair) {
       run('gh', ['release', 'edit', releaseTag, '--prerelease=false', '--latest'], root)
-    } else if (hostRuntime || hostBuild) {
+    } else if (hostRuntime || tooling) {
       run('gh', ['release', 'edit', releaseTag, '--draft=false', '--latest=false'], root)
     } else run('gh', ['release', 'edit', releaseTag, '--draft=false'], root)
   } catch (error) {

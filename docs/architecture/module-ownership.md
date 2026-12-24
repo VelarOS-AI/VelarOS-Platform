@@ -1,5 +1,7 @@
 # 模块结构与所有权
 
+Platform 和 UI 共享 `@velaros-ai/engineering/ownership` 的语法分析与规则。两仓各自登记模块、扫描目录和例外，Platform 从本仓工程包加载，UI 使用固定版本的发行归档。
+
 模块登记在 `scripts/ownership/governed-modules.mjs`。该表决定源码根、布局、模型能力入口、实现层级、运行环境、资产、验收位置和现行设计章节；包清单决定真实宿主导出。`check-module-ownership.mjs` 对全部登记模块执行同一套结构、分层与合同检查。新增或修改模块时，先读该模块登记与 README.md，再修改其责任范围。
 
 ## 源码根与统一布局

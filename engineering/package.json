@@ -1,0 +1,30 @@
+{
+  "name": "@velaros-ai/engineering",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Quality checks, isolated test runners and packaging for VelarOS repositories",
+  "files": [
+    "lib"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    "./hostContracts": {
+      "types": "./lib/hostContracts.d.mts",
+      "import": "./lib/hostContracts.mjs"
+    },
+    "./ownership": "./lib/ownership.mjs",
+    "./packagePack": "./lib/packagePack.mjs",
+    "./typecheck": "./lib/typecheck.mjs",
+    "./processLifecycle": "./lib/processLifecycle.mjs",
+    "./quality": "./lib/quality.mjs",
+    "./tests": "./lib/tests.mjs",
+    "./boundaries": "./lib/boundaries.mjs",
+    "./archGuard": "./lib/archGuard.mjs"
+  },
+  "dependencies": {
+    "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

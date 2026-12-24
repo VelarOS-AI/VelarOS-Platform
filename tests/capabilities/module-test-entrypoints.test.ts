@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 
 import { afterEach, expect, test } from 'bun:test'
 
-import { testScriptRunsFile } from '../../scripts/ownership/test-entrypoints.mjs'
+import { testScriptRunsFile } from '../../engineering/lib/test-entrypoints.mjs'
 
 const roots: string[] = []
 afterEach(() => {

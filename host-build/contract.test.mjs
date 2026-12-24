@@ -25,6 +25,13 @@ test('build entry points have no Electron runtime dependency', async () => {
   assert.equal(archivedOfficeFile('office/vendor/x'), true)
   await assert.rejects(verifyArchive(file, { sizeBytes: 1 }), /integrity/)
   await assert.rejects(readRelease('../invalid'), /stable/)
+  await assert.rejects(
+    readRelease('engineering@1.0.0', async (path) => {
+      assert.equal(path, 'repos/VelarOS-AI/VelarOS-Platform/releases/tags/engineering@1.0.0')
+      throw new Error('engineering lookup')
+    }),
+    /engineering lookup/u
+  )
 })
 test('rejects unpublished tags and mismatched GitHub asset digests before unpacking', async () => {
   const release = {

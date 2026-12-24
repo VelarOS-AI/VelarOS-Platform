@@ -48,8 +48,10 @@ Project 的 Node 入口提供选址、候选、文件发现与依赖声明解析
 
 ### 1.1.0 构建工具
 
-`@velaros-ai/host-build` 由 `host-build@1.1.0` 独立发布，只放在产品开发依赖。归档包含外置 ESM、Node 资源闭包、Windows 启动器和更新探针。产品提供应用标识、依赖清单和回执要求。宿主启动和渲染代码不加载构建工具。
+`@velaros-ai/engineering` 独立发布，首版为 `engineering@1.0.0`。ADE、Desktop 和 UI 仅将它列为开发依赖。公共包维护模块归属、进程边界、检查调度、类型分区、测试隔离、宿主行为合同和安全打包。各仓声明规则与例外、应用专属策略、分区和测试入口。消费仓固定同一 arch-guard 提交，升级时先在两个宿主运行真实适配器合同，再核验归档。通用规则在工程包测试，产品策略在对应仓测试，避免重复维护引擎源码和检查实现文本的测试。
 
-在 Platform 执行 `bun scripts/release/sync-platform-consumer.mjs --consumer /path/to/product --release-ref host-build@1.1.0`。按相同方式分别指定 `v1.0.18`、`host-runtime@1.2.0` 或 UI 版本。工具按产品已有的快照格式更新来源、工作区清单和冻结锁。追加 `--validate-only` 只校验。随后在产品目录冻结安装，验证入口与归档字节一致。安装前的下载与完整性校验由产品自行引导，不依赖尚未安装的包。
+`@velaros-ai/host-build` 由 `host-build@1.2.0` 独立发布，只放在产品开发依赖。归档包含外置 ESM、Node 资源闭包、Windows 启动器和更新探针。产品提供应用标识、依赖清单和回执要求。宿主启动和渲染代码不加载构建工具。
+
+在 Platform 执行 `bun scripts/release/sync-platform-consumer.mjs --consumer /path/to/product --release-ref host-build@1.2.0`。按相同方式分别指定 `v1.0.18`、`host-runtime@1.2.0`、`engineering@1.0.0` 或 UI 版本。工具按产品已有的快照格式更新来源、工作区清单和冻结锁。追加 `--validate-only` 只校验。随后在产品目录冻结安装，验证入口与归档字节一致。安装前的下载与完整性校验由产品自行引导，不依赖尚未安装的包。
 
 `@velaros-ai/host-build/bundleSizes` 统一报告主进程入口、主进程脚本、首屏依赖、渲染脚本、样式和最大资源大小。两端分别传入 `index.mjs` 和 `index.js`。代码大小不影响构建结果，缺少入口或 HTML 引用的本地启动文件仍会失败。

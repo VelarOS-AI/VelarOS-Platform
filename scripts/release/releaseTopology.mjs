@@ -231,7 +231,7 @@ export async function collectReleasePackages(
     packages.push(capabilityDistributionItem(velaros, rootManifest))
   // 宿主包独立锁定依赖和版本。只有它自己的单包标签才能选择它。
   const ordered = orderByDependencies(packages)
-  const standalone = /^(host-runtime|host-build)@/u.exec(releaseTag ?? '')?.[1]
+  const standalone = /^(host-runtime|host-build|engineering)@/u.exec(releaseTag ?? '')?.[1]
   if (standalone) {
     const directory = path.join(root, standalone)
     const manifest = JSON.parse(await readFile(path.join(directory, 'package.json'), 'utf8'))
