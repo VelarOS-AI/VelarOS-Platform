@@ -48,7 +48,8 @@ jobs:
           Set-Location $probe
           bun install --no-progress
       - name: Verify inherited capability imports and npm postinstall
+        timeout-minutes: 3
         shell: pwsh
         run: |
           Set-Location (Join-Path $env:RUNNER_TEMP 'electron-node-compat')
-          node --test windows-electron-node-probe.mjs
+          node --test --test-force-exit windows-electron-node-probe.mjs

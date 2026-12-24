@@ -33,6 +33,12 @@ before(async () => {
   })
   // This public probe uses an executable alias to test Windows PATH and subprocess behavior.
   await link(copy, runtime)
+  const version = execFileSync(runtime, ['-p', 'process.versions.node'], {
+    env: { ...process.env, ...environment }, encoding: 'utf8', timeout: 15_000,
+    windowsHide: true,
+  }).trim()
+  assert.match(version, /^24\./)
+  console.log('WINDOWS_ELECTRON_NODE_READY', version)
 })
 
 after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
@@ -56,6 +62,7 @@ test('Windows script subprocesses retain their authorized capability preloads', 
       if (process.send) process.send(data)
       else console.log(data)
     `)
+    console.log('WINDOWS_CHILD_CAPABILITY_START')
     const result = await runner.run({
       source: `
         import { execFileSync, fork } from 'node:child_process'
@@ -73,7 +80,7 @@ test('Windows script subprocesses retain their authorized capability preloads', 
       modules: {},
       blobs: {},
       input: undefined,
-    }, async () => 42, () => {}, signal)
+    }, async () => ({ value: 42 }), () => {}, signal)
     assert.equal(result.ok, true, JSON.stringify(result))
     assert.deepEqual(JSON.parse(result.process.stdout.trim()), { direct: 42, forked: 42 })
     assert.notEqual(result.process.cleanupIncomplete, true)
@@ -101,11 +108,12 @@ test('Windows npm postinstall resolves node and runs the Electron executable', {
     const installer = createNpmSkillInstaller({
       executable: runtime, npmCli, cacheDirectory: join(root, 'cache'), host, environment,
     })
-    await installer.install(cwd, true, signal)
+    console.log('WINDOWS_NPM_LIFECYCLE_START')
+    await installer.install(cwd, true, AbortSignal.timeout(25_000))
     const proof = JSON.parse(await readFile(join(cwd, 'node_modules/lifecycle-dependency/proof.json'), 'utf8'))
     assert.equal(proof.argv, 'two words')
     assert.equal(proof.node, execFileSync(runtime, ['-p', 'process.versions.node'], {
-      cwd, env: { ...process.env, ...environment }, encoding: 'utf8',
+      cwd, env: { ...process.env, ...environment }, encoding: 'utf8', timeout: 10_000, windowsHide: true,
     }).trim())
     assert.equal((await stat(proof.executable, { bigint: true })).ino, (await stat(runtime, { bigint: true })).ino)
     console.log('WINDOWS_NPM_LIFECYCLE_PASS')
