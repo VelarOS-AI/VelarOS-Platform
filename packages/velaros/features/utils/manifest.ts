@@ -137,10 +137,19 @@ export function parseFeatureManifest(input: unknown): FeatureManifestV2 {
     'runtime.modules',
     id
   )
-  checkUnique(contributes?.api?.map((item) => item.id), 'contributes.api', id)
+  checkUnique(
+    contributes?.api?.map((item) => item.id),
+    'contributes.api',
+    id
+  )
   for (const [index, item] of (contributes?.api ?? []).entries()) {
     if (!runtime?.modules?.some((module) => module.module === item.call.module))
-      throw manifestError('VALIDATION', `contributes.api[${index}].call.module`, '需要本包声明的模块', id)
+      throw manifestError(
+        'VALIDATION',
+        `contributes.api[${index}].call.module`,
+        '需要本包声明的模块',
+        id
+      )
   }
   checkUnique(runtime?.packages, 'runtime.packages', id)
   checkUnique(runtime?.hostCapabilities, 'runtime.hostCapabilities', id)

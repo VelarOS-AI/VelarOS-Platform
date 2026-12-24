@@ -458,14 +458,26 @@ test('INV-7 v1、目录记录和 v2 在边界复用字段规则与规范语言�
   )
 })
 
-
 test('INV-8 对外 API 只能显式引用本包真实导出的操作，合同拒绝任意路由及跨包转授', () => {
-  const api = { id: 'count', label: 'Count', call: { module: 'feature:text-metrics', operation: 'count' } }
+  const api = {
+    id: 'count',
+    label: 'Count',
+    call: { module: 'feature:text-metrics', operation: 'count' },
+  }
   const manifest = { ...metrics, contributes: { api: [api] } }
   const options = { hostApiVersion: '1.0.0', operations: [{ featureId: metrics.id, ...api.call }] }
   expect(sdk.validateSnapshot([manifest], options).unavailableActionKeys).toEqual([])
-  expect(() => sdk.validateSnapshot([manifest], { ...options, operations: [] })).toThrow('contributes.api')
+  expect(() => sdk.validateSnapshot([manifest], { ...options, operations: [] })).toThrow(
+    'contributes.api'
+  )
   expect(() => sdk.parse({ ...manifest, contributes: { api: [api, api] } })).toThrow('重复声明')
-  expect(() => sdk.parse({ ...manifest, contributes: { api: [{ ...api, path: '/v1/global' }] } })).toThrow('path')
-  expect(() => sdk.parse({ ...manifest, contributes: { api: [{ ...api, call: { ...api.call, module: 'feature:other' } }] } })).toThrow('本包')
+  expect(() =>
+    sdk.parse({ ...manifest, contributes: { api: [{ ...api, path: '/v1/global' }] } })
+  ).toThrow('path')
+  expect(() =>
+    sdk.parse({
+      ...manifest,
+      contributes: { api: [{ ...api, call: { ...api.call, module: 'feature:other' } }] },
+    })
+  ).toThrow('本包')
 })
