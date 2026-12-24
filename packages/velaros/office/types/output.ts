@@ -5,4 +5,6 @@ export interface OfficePreparedOutput {
   rootPath: string
   target: string
   overwrite: boolean
+  /** 获取宿主当前保护的路径，发布前重新读取。 */
+  getProtectedPaths?: () => readonly string[]
 }

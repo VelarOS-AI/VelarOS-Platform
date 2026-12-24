@@ -8,7 +8,11 @@ import ts from 'typescript'
 
 import { isEmpty, isNotNull, isNull, isString, isUndefined } from '@velaros-ai/core'
 
-import { CodeSurfaceDiagnosticCodes, NodeRuntimePackagePrefix } from '../contract/constants.js'
+import {
+  CodeSurfaceDiagnosticCodes,
+  CodeSurfaceLimits,
+  NodeRuntimePackagePrefix,
+} from '../contract/constants.js'
 import type {
   CodeProgramCheckResult,
   CodeProgramDiagnostic,
@@ -18,7 +22,8 @@ import type {
 import { rejectWithDiagnostics } from './budget.js'
 import { renderDiagnosticFrame } from './diagnostics.js'
 import { readModuleReferences } from './module-form.js'
-import { readCapabilityNamespace } from './program.js'
+import { missingNestedArgumentFields, nestedArgumentHint } from './nested-arguments.js'
+import { normalizeNodeCapabilityImport, readCapabilityNamespace } from './program.js'
 import { isRelativeSpecifier, resolveLibraryImport } from './refs.js'
 import { CodeSurfaceTuning } from './tuning.js'
 
@@ -58,12 +63,21 @@ export function checkedProgramFile(path: Optional<string>, typescript: boolean):
 
 /**
  * 声明里提供了哪些模块、各自导出哪些名字（`declare module 'velaros:project' { export function read… }`）。
- * names 用来核对 import 的名字：声明里出现过的都算，类型也算——import 一个类型名跑起来只是 undefined，不值得拦；
- * listed 是说给模型听的那份，只列值（函数、常量、转出的命名空间）。含 `export * from` 的模块说不全自己有什么，open 为真、不核对名字。
+ * names 含声明类型，values 核对原生 JS 真能导入的值，listed 给模型展示具名值导出。
+ * 含 `export * from` 的模块说不全自己有什么，open 为真、不核对名字。
  */
-export function declaredModules(
-  declarations: string
-): Map<string, { names: Set<string>; listed: string[]; open: boolean }> {
+export function declaredModules(declarations: string): Map<
+  string,
+  {
+    names: Set<string>
+    values: Set<string>
+    listed: string[]
+    namespaces: Map<string, string>
+    open: boolean
+    source: ts.SourceFile
+    body: readonly ts.Statement[]
+  }
+> {
   const file = ts.createSourceFile(
     DeclarationFileName,
     declarations,
@@ -71,25 +85,41 @@ export function declaredModules(
     false,
     ts.ScriptKind.TS
   )
-  const modules = new Map<string, { names: Set<string>; listed: string[]; open: boolean }>()
+  const modules: ReturnType<typeof declaredModules> = new Map()
   for (const statement of file.statements) {
     if (!ts.isModuleDeclaration(statement) || !ts.isStringLiteral(statement.name)) continue
+    const body = statement.body && ts.isModuleBlock(statement.body) ? statement.body.statements : []
     const module = {
       names: new Set<string>(),
+      values: new Set<string>(),
       listed: [] as string[],
+      namespaces: new Map<string, string>(),
       open: false,
+      source: file,
+      body,
     }
     const add = (name: string, value: boolean): void => {
-      if (value && name !== 'default' && !module.names.has(name)) module.listed.push(name)
       module.names.add(name)
+      if (value && !module.values.has(name)) {
+        module.values.add(name)
+        if (name !== 'default') module.listed.push(name)
+      }
     }
-    const body = statement.body && ts.isModuleBlock(statement.body) ? statement.body.statements : []
     for (const member of body) {
       if (ts.isExportDeclaration(member)) {
         const clause = member.exportClause
-        if (!clause) module.open = true
-        else if (ts.isNamespaceExport(clause)) add(clause.name.text, true)
-        else for (const element of clause.elements) add(element.name.text, true)
+        if (!clause) module.open ||= !member.isTypeOnly
+        else if (ts.isNamespaceExport(clause)) {
+          add(clause.name.text, !member.isTypeOnly)
+          if (
+            !member.isTypeOnly &&
+            member.moduleSpecifier &&
+            ts.isStringLiteral(member.moduleSpecifier)
+          )
+            module.namespaces.set(clause.name.text, member.moduleSpecifier.text)
+        } else
+          for (const element of clause.elements)
+            add(element.name.text, !member.isTypeOnly && !element.isTypeOnly)
         continue
       }
       if (ts.isExportAssignment(member)) {
@@ -240,7 +270,7 @@ export function diagnoseSyntax(
   },
   typescript: boolean
 ): CodeProgramDiagnostic[] {
-  const { mainFile, files, problems } = readProgramFiles(input, typescript)
+  const { mainFile, files, problems, systemDirectory } = readProgramFiles(input, typescript)
   const byName = new Map(files.map((file) => [file.fileName, file]))
   const host: ts.CompilerHost = {
     getSourceFile: (name) => byName.get(name),
@@ -270,9 +300,13 @@ export function diagnoseSyntax(
     ...files.flatMap((file) =>
       program.getSyntacticDiagnostics(file).map((diagnostic) => toDiagnostic(diagnostic, mainFile))
     ),
-    ...problems.map(({ file, node, code, message }) =>
-      located(file, node.getStart(file), code, message, mainFile)
-    ),
+    ...problems.map(({ file, node, code, message, repair }, index) => {
+      const detail =
+        repair && index < CodeSurfaceLimits.diagnostics
+          ? importCallUsage(repair, file, program.getTypeChecker(), message.length, systemDirectory)
+          : ''
+      return located(file, node.getStart(file), code, message + detail, mainFile)
+    }),
   ]
   if (syntax.length || !input.nativeImports || typescript) return syntax
   return files.flatMap((file) => {
@@ -606,12 +640,19 @@ export function diagnoseCapabilityCalls(
   const parsed = readProgramFiles(input, typescript)
   if (
     !parsed.files.some((file) =>
-      readModuleReferences(file).some(({ specifier }) => capabilityModules.has(specifier.text))
+      readModuleReferences(file).some(({ specifier }) =>
+        capabilityModules.has(parsed.aliases.get(specifier.text) ?? specifier.text)
+      )
     )
   )
     return []
+  // 别名交给原导出的类型符号核对，源码及诊断行列保持原状。
+  const aliases = [...parsed.aliases].map(
+    ([alias, target]) =>
+      `declare module ${JSON.stringify(alias)} { export * from ${JSON.stringify(target)} }`
+  )
   const files = new Map([
-    [DeclarationFileName, input.declarations],
+    [DeclarationFileName, [input.declarations, ...aliases].join('\n')],
     ...parsed.files.map((file) => [file.fileName, file.text] as const),
   ])
   // 不开 strict：null/undefined 随处可给，参数检查只盯形状，不替模型挑空值。
@@ -667,7 +708,13 @@ export function diagnoseCapabilityCalls(
           const declaration = capabilityDeclaration(node, checker, capabilityModules)
           if (declaration) calls.push({ node, declaration })
           else {
-            const problem = missingOperation(node, checker, catalog, parsed.mainFile)
+            const problem = missingOperation(
+              node,
+              checker,
+              catalog,
+              parsed.mainFile,
+              parsed.aliases
+            )
             if (problem) diagnostics.push(problem)
           }
         }
@@ -697,12 +744,29 @@ export function diagnoseCapabilityCalls(
         const message = ts
           .flattenDiagnosticMessageText(diagnostic.messageText, ' ')
           .replace(/[.。]\s*$/u, '')
+        let scope: ts.Node | undefined = owner.declaration.parent
+        while (scope && !ts.isModuleBlock(scope)) scope = scope.parent
+        const overloads = checker.getTypeAtLocation(owner.node.expression).getCallSignatures()
+        const declared = overloads.flatMap(({ declaration }) =>
+          declaration &&
+          !ts.isJSDocSignature(declaration) &&
+          declaration.getSourceFile() === owner.declaration.getSourceFile()
+            ? [declaration]
+            : []
+        )
+        const detail =
+          scope && declared.length === overloads.length
+            ? nestedArgumentHint(
+                missingNestedArgumentFields(owner.node, declared, scope.statements),
+                CodeSurfaceTuning.nestedArgumentChars
+              )
+            : ''
         diagnostics.push(
           located(
             file,
             start,
             diagnostic.code,
-            `能力调用的参数不对：${message}。${capabilityUsage(owner.declaration, checker)}`,
+            `能力调用的参数不对：${detail}${message}。${capabilityUsage(owner.declaration, checker)}`,
             parsed.mainFile
           )
         )
@@ -786,7 +850,8 @@ function missingOperation(
   call: ts.CallExpression,
   checker: ts.TypeChecker,
   catalog: ReturnType<typeof declaredModules>,
-  mainFile: string
+  mainFile: string,
+  aliases: ReadonlyMap<string, string>
 ) {
   const member = call.expression
   if (
@@ -812,14 +877,15 @@ function missingOperation(
       ? owner.name.text
       : importedNamespace(member.expression, checker)
   if (!specifier) return
-  const info = catalog.get(specifier)
-  if (!info || info.open || info.names.has(name)) return
+  const target = aliases.get(specifier) ?? specifier
+  const info = catalog.get(target)
+  if (!info || info.open || info.values.has(name)) return
   const file = call.getSourceFile()
   return located(
     file,
     key.getStart(file),
     CodeSurfaceDiagnosticCodes.missingExport,
-    missingExportMessage(specifier, name, info.listed),
+    missingExportMessage(target, name, info.listed),
     mainFile
   )
 }
@@ -1113,26 +1179,32 @@ function readProgramFiles(
     node: ts.Node
     code: number
     message: string
+    repair?: Parameters<typeof importCallUsage>[0]
   }>
   missing: string[]
+  aliases: Map<string, string>
+  systemDirectory: boolean
 } {
   const declared = declaredModules(input.declarations)
+  const systemDirectory = declared.get('velaros:system')?.values.has('modules') ?? false
   const modules = input.modules ?? {}
   const mainFile = checkedProgramFile(input.path, typescript)
   const files: ts.SourceFile[] = []
-  const problems: Array<{
-    file: ts.SourceFile
-    node: ts.Node
-    code: number
-    message: string
-  }> = []
+  const problems: ReturnType<typeof readProgramFiles>['problems'] = []
   const missing: string[] = []
-  const unresolved = (file: ts.SourceFile, node: ts.Node, message: string): void => {
+  const aliases = new Map<string, string>()
+  const unresolved = (
+    file: ts.SourceFile,
+    node: ts.Node,
+    message: string,
+    repair?: Parameters<typeof importCallUsage>[0]
+  ): void => {
     problems.push({
       file,
       node,
       code: CodeSurfaceDiagnosticCodes.unresolvedModule,
       message,
+      repair,
     })
   }
   const seen = new Set(isUndefined(input.path) ? [] : [input.path])
@@ -1141,23 +1213,51 @@ function readProgramFiles(
     const { path, file } = next
     files.push(file)
     for (const { node: statement, specifier } of readModuleReferences(file)) {
+      if (
+        (ts.isImportDeclaration(statement) && statement.importClause?.isTypeOnly) ||
+        (ts.isExportDeclaration(statement) && statement.isTypeOnly)
+      )
+        continue
       if (!isRelativeSpecifier(specifier.text)) {
-        const namespace = readCapabilityNamespace(specifier.text)
-        const module =
-          declared.get(specifier.text) ??
-          (input.nativeImports && !isNull(namespace) && !namespace.includes(':')
-            ? declared.get(namespace)
-            : undefined)
+        const names = ts.isCallExpression(statement) ? [] : importedNames(statement)
+        const target = input.nativeImports
+          ? normalizeNodeCapabilityImport(specifier.text)
+          : specifier.text
+        const namespace = readCapabilityNamespace(target)
+        const candidates = [specifier.text, target]
+        if (input.nativeImports && !isNull(namespace) && !namespace.includes(':'))
+          candidates.push(namespace)
+        const resolved = candidates.find((candidate) => declared.has(candidate)) ?? target
+        const module = declared.get(resolved)
         if (module) {
-          const names = ts.isCallExpression(statement) ? [] : importedNames(statement)
-          for (const [node, name] of names)
-            if (!module.open && !module.names.has(name))
-              problems.push({
-                file,
-                node,
-                code: CodeSurfaceDiagnosticCodes.missingExport,
-                message: missingExportMessage(specifier.text, name, module.listed),
-              })
+          if (resolved !== specifier.text) aliases.set(specifier.text, resolved)
+          for (const [node, name] of names) {
+            if (module.open || (input.nativeImports ? module.values : module.names).has(name))
+              continue
+            const typeOnly = module.names.has(name) && !module.values.has(name)
+            let repair: Optional<Parameters<typeof importCallUsage>[0]>
+            if (input.nativeImports && !typeOnly) {
+              if (ts.isImportSpecifier(node))
+                repair = nativeImportCorrection(declared, target, name, node.name)
+              else if (name === 'default' && ts.isIdentifier(node))
+                repair = { binding: node, module: target, surface: module }
+            }
+            problems.push({
+              file,
+              node,
+              code: CodeSurfaceDiagnosticCodes.missingExport,
+              repair,
+              message: typeOnly
+                ? `'${specifier.text}' 中的 ${name} 只用于类型。可用的具名值导出：${module.listed.join('、')}。`
+                : missingExportMessage(
+                    target,
+                    name,
+                    module.listed,
+                    ts.isIdentifier(node) ? node.text : undefined,
+                    repair?.advice
+                  ),
+            })
+          }
           continue
         }
         if (
@@ -1167,7 +1267,24 @@ function readProgramFiles(
             specifier.text.startsWith(NodeRuntimePackagePrefix))
         )
           continue
-        unresolved(file, specifier, unresolvedMessage(specifier.text, null))
+        let message = unresolvedMessage(specifier.text, null)
+        let repair: Optional<Parameters<typeof importCallUsage>[0]>
+        if (input.nativeImports) {
+          const name = names.find(([, name]) => name !== 'default')?.[1]
+          const [node] = names.length === 1 ? names[0]! : []
+          repair =
+            name && node && ts.isImportSpecifier(node)
+              ? nativeImportCorrection(declared, target, name, node.name)
+              : undefined
+          const lookup = name
+            ? `modules.search({query: ${JSON.stringify(name)}})`
+            : 'modules.list()'
+          const direction = systemDirectory
+            ? `从 'velaros:system' 导入 modules，用 ${lookup} 核对真实模块名。`
+            : '核对 VELAROS_HOST_DIR/index.json 中的已授权模块。'
+          message = `找不到模块 '${specifier.text}'。${repair?.advice ?? direction}`
+        }
+        unresolved(file, specifier, message, repair)
         if (isNotNull(namespace) && !missing.includes(namespace)) missing.push(namespace)
         continue
       }
@@ -1185,7 +1302,196 @@ function readProgramFiles(
       })
     }
   }
-  return { mainFile, files, problems, missing }
+  return { mainFile, files, problems, missing, aliases, systemDirectory }
+}
+
+/** 从本轮声明选择唯一的公开导入写法，保留调用方绑定及真实系统成员。 */
+function nativeImportCorrection(
+  modules: ReturnType<typeof declaredModules>,
+  from: string,
+  name: string,
+  binding: ts.Identifier
+): Optional<Parameters<typeof importCallUsage>[0]> {
+  if (name === 'default' || !/^[a-zA-Z_$][\w$]*$/u.test(name)) return undefined
+  const backing = new Set([...modules.values()].flatMap((info) => [...info.namespaces.values()]))
+  const scoped: Array<Parameters<typeof importCallUsage>[0]> = []
+  const candidates: typeof scoped = []
+  const memberName = readCapabilityNamespace(from)
+  const local = binding.text
+  const alias = local === name ? name : `${name} as ${local}`
+  for (const [specifier, info] of modules) {
+    if (backing.has(specifier)) continue
+    if (specifier !== from && info.values.has(name)) {
+      const namespace = info.namespaces.get(name)
+      candidates.push({
+        binding,
+        module: specifier,
+        surface: namespace ? modules.get(namespace) : info,
+        member: namespace ? name : undefined,
+        operation: namespace ? undefined : name,
+        advice: `用 import { ${alias} } from ${JSON.stringify(specifier)}。`,
+      })
+    }
+    if (readCapabilityNamespace(specifier) === name && !info.values.has(name))
+      candidates.push({
+        binding,
+        module: specifier,
+        surface: info,
+        advice: `用 import * as ${local} from ${JSON.stringify(specifier)}。`,
+      })
+    if (memberName) {
+      const target = modules.get(info.namespaces.get(memberName) ?? '')
+      if (target?.values.has(name))
+        scoped.push({
+          binding,
+          module: specifier,
+          surface: target,
+          member: memberName,
+          operation: name,
+          advice: `用 import { ${memberName} } from ${JSON.stringify(specifier)}，再调用 ${memberName}.${name}。`,
+        })
+    }
+  }
+  const options = isEmpty(scoped) ? candidates : scoped
+  return options.length === 1 ? options[0] : undefined
+}
+
+/** 用静态绑定找到调用，只从纠错指向的声明提取参数形状。 */
+function importCallUsage(
+  repair: {
+    binding: ts.Identifier
+    module: string
+    surface?: { source: ts.SourceFile; body: readonly ts.Statement[] }
+    member?: string
+    operation?: string
+    advice?: string
+  },
+  file: ts.SourceFile,
+  checker: ts.TypeChecker,
+  messageChars: number,
+  systemDirectory: boolean
+): string {
+  const budget = Math.min(
+    CodeSurfaceTuning.usageChars,
+    CodeSurfaceTuning.diagnosticMessageChars - messageChars
+  )
+  const { binding, operation, member, surface } = repair
+  if (!surface || budget <= 0) return ''
+  const symbol = checker.getSymbolAtLocation(binding)
+  if (!symbol) return ''
+  const unwrap = (expression: ts.Expression): ts.Expression => {
+    while (ts.isParenthesizedExpression(expression)) expression = expression.expression
+    return expression
+  }
+  const called = new Map<string, ts.CallExpression>()
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const callee = unwrap(node.expression)
+      if (operation) {
+        if (ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee) === symbol)
+          called.set(operation, called.get(operation) ?? node)
+      } else if (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) {
+        const receiver = unwrap(callee.expression)
+        if (ts.isIdentifier(receiver) && checker.getSymbolAtLocation(receiver) === symbol) {
+          const name = ts.isPropertyAccessExpression(callee)
+            ? callee.name.text
+            : ts.isStringLiteralLike(callee.argumentExpression)
+              ? callee.argumentExpression.text
+              : undefined
+          if (name !== undefined && !called.has(name)) called.set(name, node)
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  if (!called.size) return ''
+  const exports = new Set<string>()
+  const signatures: Array<{
+    operation: string
+    name: string
+    declaration: ts.SignatureDeclaration
+  }> = []
+  const add = (name: string, declaration: ts.SignatureDeclaration): void => {
+    if (!called.has(name)) return
+    exports.add(member ? `${member}.${name}` : name)
+    signatures.push({
+      operation: name,
+      name: operation ? (member ? `${member}.${name}` : binding.text) : `${binding.text}.${name}`,
+      declaration,
+    })
+  }
+  for (const statement of surface.body) {
+    if (ts.isFunctionDeclaration(statement) && statement.name) add(statement.name.text, statement)
+    if (ts.isVariableStatement(statement))
+      for (const { name, type } of statement.declarationList.declarations)
+        if (ts.isIdentifier(name) && type && ts.isFunctionTypeNode(type)) add(name.text, type)
+  }
+  if (isEmpty(signatures)) return ''
+  const detail = nestedArgumentHint(
+    [...called].flatMap(([name, call]) =>
+      missingNestedArgumentFields(
+        call,
+        signatures
+          .filter((signature) => signature.operation === name)
+          .map((signature) => signature.declaration),
+        surface.body
+      )
+    ),
+    budget
+  )
+  const remaining = budget - detail.length
+  const render = (expand: boolean): string => {
+    const formatted = signatures.map(({ name, declaration }) => {
+      const generics = declaration.typeParameters?.map((type) => type.getText(surface.source))
+      const head = isUndefined(generics) ? name : `${name}<${generics.join(', ')}>`
+      const args = declaration.parameters.map((parameter) =>
+        importParameterText(parameter, surface, expand)
+      )
+      return `${head}(${args.join(', ')})`
+    })
+    return ` 调用签名：${formatted.join('；')}。`
+  }
+  const expanded = render(true)
+  if (expanded.length <= remaining) return detail + expanded
+  const lookup = systemDirectory
+    ? ` 按需读取 modules.describe(${JSON.stringify({ module: repair.module, exports: [...exports] })})。`
+    : ' 按需核对 VELAROS_HOST_DIR/index.json 中的已授权合同。'
+  const compact = render(false)
+  if (compact.length + lookup.length <= remaining) return detail + compact + lookup
+  if (compact.length <= remaining) return detail + compact
+  return lookup.length <= remaining ? detail + lookup : detail
+}
+
+/** 展开同一份声明里简单的一层对象入参；复杂、继承或合并类型保留原有名称。 */
+function importParameterText(
+  parameter: ts.ParameterDeclaration,
+  { source, body }: { source: ts.SourceFile; body: readonly ts.Statement[] },
+  expand: boolean
+): string {
+  const type = parameter.type
+  if (!expand || !type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName))
+    return parameter.getText(source)
+  const name = type.typeName.text
+  const definitions = body.filter(
+    (entry): entry is ts.InterfaceDeclaration | ts.TypeAliasDeclaration =>
+      (ts.isInterfaceDeclaration(entry) || ts.isTypeAliasDeclaration(entry)) &&
+      entry.name.text === name
+  )
+  const definition = definitions.length === 1 ? definitions[0] : undefined
+  let members
+  if (definition && !definition.typeParameters && !type.typeArguments) {
+    if (ts.isInterfaceDeclaration(definition) && !definition.heritageClauses)
+      members = definition.members
+    else if (ts.isTypeAliasDeclaration(definition) && ts.isTypeLiteralNode(definition.type))
+      members = definition.type.members
+  }
+  if (!members || !members.every(ts.isPropertySignature)) return parameter.getText(source)
+  const head = parameter
+    .getText(source)
+    .slice(0, type.getStart(source) - parameter.getStart(source))
+  const fields = members.map((field) => field.getText(source).replace(/[;,]$/u, ''))
+  return `${head}{ ${fields.join('; ')} }`
 }
 
 /** import 或 re-export 从模块里要了哪些名字，连同写在哪；默认导入要的是 default，`* as` 什么都不要。 */
@@ -1194,16 +1500,15 @@ function importedNames(
 ): Array<[ts.Node, string]> {
   if (ts.isExportDeclaration(statement))
     return statement.exportClause && ts.isNamedExports(statement.exportClause)
-      ? statement.exportClause.elements.map((element) => [
-          element,
-          (element.propertyName ?? element.name).text,
-        ])
+      ? statement.exportClause.elements
+          .filter((element) => !element.isTypeOnly)
+          .map((element) => [element, (element.propertyName ?? element.name).text])
       : []
   const clause = statement.importClause
   const names: Array<[ts.Node, string]> = clause?.name ? [[clause.name, 'default']] : []
   if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings))
     for (const element of clause.namedBindings.elements)
-      names.push([element, (element.propertyName ?? element.name).text])
+      if (!element.isTypeOnly) names.push([element, (element.propertyName ?? element.name).text])
   return names
 }
 
@@ -1250,9 +1555,16 @@ function unresolvedMessage(specifier: string, target: Nullable<string>): string 
 }
 
 /** 模块在、名字不在时说给模型的那句：连同它实际导出了什么。 */
-function missingExportMessage(specifier: string, name: string, listed: readonly string[]): string {
+function missingExportMessage(
+  specifier: string,
+  name: string,
+  listed: readonly string[],
+  local = 'api',
+  correction?: string
+): string {
   if (name === 'default')
-    return `'${specifier}' 没有默认导出：用 import { 名字 } from '${specifier}' 或 import * as 名字 from '${specifier}'。`
+    return `'${specifier}' 没有默认导出。用 import * as ${local} from '${specifier}'，或按需导入具名成员${listed.length ? ` ${listed.join('、')}` : ''}。`
+  if (correction) return `'${specifier}' 没有导出 ${name}。${correction}`
   const catalog =
     specifier.startsWith('velaros:') && ['help', 'describe', 'list', 'search'].includes(name)
       ? ' 查询能力请从 velaros:system 导入 modules，再调用 modules.search({query}) 或 modules.describe({module,exports})。'

@@ -139,7 +139,12 @@ export async function assertBytesOnDisk(
 export async function replaceFileAtomically(
   path: string,
   prepare: (target: string, exists: boolean) => Uint8Array | Promise<Uint8Array>,
-  options: { mode?: number; expected?: ExpectedBytes; signal?: AbortSignal }
+  options: {
+    mode?: number
+    expected?: ExpectedBytes
+    signal?: AbortSignal
+    beforePublish?: () => Promise<void>
+  }
 ): Promise<void> {
   options.signal?.throwIfAborted()
   if (isPresent(options.mode) && !isPermissionBits(options.mode))
@@ -177,6 +182,7 @@ export async function replaceFileAtomically(
     await handle.writeFile(bytes)
     await handle.sync()
     await handle.close()
+    if (options.beforePublish) await options.beforePublish()
     if (options.expected) await assertBytesOnDisk(target, options.expected, WriteMismatchMessage)
     // 全部异步准备（包括最后一次版本核对）已经完成，紧贴真正提交再检查取消。
     options.signal?.throwIfAborted()

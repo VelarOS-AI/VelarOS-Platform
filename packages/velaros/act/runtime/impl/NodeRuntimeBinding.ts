@@ -31,6 +31,7 @@ class NodeRuntimeBinding implements NodeRuntimeBindingApi {
     if (!(await stat(cwd)).isDirectory()) throw new AppError('VALIDATION', 'cwd 必须是已有目录')
     const executable = options.executable ?? nodeExecutable.resolve()
     if (!executable) throw new AppError('UNAVAILABLE', '需要真实 Node.js 可执行文件')
+    const physicalExecutable = await realpath(executable)
     const user = userInfo()
     return {
       executionIdentity: createHash('sha256')
@@ -39,7 +40,9 @@ class NodeRuntimeBinding implements NodeRuntimeBindingApi {
             identity: options.binding.executionIdentity,
             cwd,
             user: { name: user.username, uid: user.uid, gid: user.gid },
-            executable: await realpath(executable),
+            executable: isNonBlankString(options.executableIdentity)
+              ? { identity: options.executableIdentity }
+              : physicalExecutable,
           })
         )
         .digest('hex'),

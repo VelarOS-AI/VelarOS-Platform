@@ -2,8 +2,6 @@ import { cp, lstat, realpath, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, relative, resolve, sep } from 'node:path'
 
-import { satisfies } from 'semver'
-
 import { isString, readErrnoCode, stringifyPretty } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { scriptContractCompiler } from '@velaros-ai/script'
@@ -21,8 +19,8 @@ import {
 export interface SkillPackageFilesApi {
   /** 将来源的发布文件复制到新目录，隔离现有依赖和版本库。 */
   copy(source: string, destination: string, signal?: AbortSignal): Promise<void>
-  /** 读取标准清单或适配纯说明目录，并核验资源入口与 Node 版本。 */
-  manifest(directory: string, nodeVersion: string, materialize?: boolean): Promise<SkillManifest>
+  /** 读取标准清单或适配纯说明目录，并核验资源入口。 */
+  manifest(directory: string, materialize?: boolean): Promise<SkillManifest>
   /** 为安装后的全部文件生成内容散列。 */
   receipt(directory: string, manifest: SkillManifest, signal?: AbortSignal): Promise<SkillReceipt>
   /** 当前内容必须逐项匹配安装收据。 */
@@ -59,11 +57,7 @@ export class SkillPackageFiles implements SkillPackageFilesApi {
     })
   }
 
-  public async manifest(
-    directory: string,
-    nodeVersion: string,
-    materialize = false
-  ): Promise<SkillManifest> {
+  public async manifest(directory: string, materialize = false): Promise<SkillManifest> {
     let value: unknown
     try {
       value = JSON.parse(await readSkillText(join(directory, 'package.json')))
@@ -77,11 +71,6 @@ export class SkillPackageFiles implements SkillPackageFilesApi {
         })
     }
     const manifest = parseSkillManifest(value)
-    if (manifest.node && !satisfies(nodeVersion, manifest.node))
-      throw new AppError(
-        'UNAVAILABLE',
-        `${manifest.name} 需要 Node ${manifest.node}，当前为 ${nodeVersion}`
-      )
     const files = [
       manifest.contribution.instructions,
       ...manifest.contribution.capabilities.flatMap((item) => [item.entry, item.contract]),

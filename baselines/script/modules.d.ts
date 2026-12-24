@@ -7,7 +7,7 @@ declare module 'velaros:modules' {
    */
   export function list(input?: SystemModuleQuery): Promise<SystemModulePage>
 
-  /** 按 query 查操作。精确方法名可跨包读取 inputGuide，module 可选。limit 默认 5、最多 20。
+  /** 按方法名或描述关键词查操作。精确方法名可跨包读取 inputGuide，module 可选。limit 默认 5、最多 20。
    */
   export function search(input: SystemOperationQuery): Promise<SystemOperationPage>
 

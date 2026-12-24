@@ -23,7 +23,7 @@ import { OfficeErrorCodes } from '../contract/constants.js'
 import type { OfficeWordInput, OfficeWritten } from '../types/office.js'
 import type { OfficePreparedOutput } from '../types/output.js'
 
-import { officeError } from './errors.js'
+import { officeError, officeOutputExistsError } from './errors.js'
 
 /**
  * 真实路径意义上的「在不在根里」。
@@ -101,64 +101,78 @@ export async function prepareOfficeOutputPath(
   rootPath: string,
   outputPath: string,
   extension: string,
-  overwrite?: boolean
+  overwrite?: boolean,
+  getProtectedPaths?: OfficePreparedOutput['getProtectedPaths']
 ): Promise<OfficePreparedOutput> {
-  const resolvedPath = await normalizeExtensionPath(rootPath, outputPath, extension)
-  const existing = await getFileStats(resolvedPath)
-  // 目标存在但不是普通文件时拒绝，避免覆盖目录或特殊文件。
-  if (existing && !existing.isFile()) {
-    throw officeError('VALIDATION', `目标路径不是文件：${outputPath}`)
-  }
-  // 覆盖必须显式声明。
-  if (existing && !overwrite) {
-    throw officeError(
-      OfficeErrorCodes.outputExists,
-      `文件已经在了，要覆盖就传 overwrite: true：${outputPath}`
-    )
-  }
-  // 父目录不存在时自动创建。
-  await mkdir(dirname(resolvedPath), { recursive: true })
-  return {
-    path: resolvedPath,
-    created: !existing,
+  const { location, exists } = await prepareOfficeOutputLocation(
     rootPath,
-    target: await resolveRealPath(resolvedPath),
-    overwrite: !!overwrite,
-  }
+    outputPath,
+    extension,
+    getProtectedPaths
+  )
+  // 覆盖必须显式声明。
+  if (exists && !overwrite) throw officeOutputExistsError(outputPath)
+  await mkdir(dirname(location.target), { recursive: true })
+  return { ...location, created: !exists, overwrite: !!overwrite }
 }
 
 /** 准备 Word 输出路径；appendMode 可在已有 docx 后追加内容，此时不要求 overwrite。 */
 export async function prepareWordDocumentOutputPath(
   rootPath: string,
-  input: Pick<OfficeWordInput, 'outputPath' | 'overwrite' | 'appendMode'>
+  input: Pick<OfficeWordInput, 'outputPath' | 'overwrite' | 'appendMode'>,
+  getProtectedPaths?: OfficePreparedOutput['getProtectedPaths']
 ): Promise<OfficePreparedOutput & { append: boolean }> {
-  const resolvedPath = await normalizeExtensionPath(rootPath, input.outputPath, '.docx')
-  const existing = await getFileStats(resolvedPath)
-  if (existing && !existing.isFile())
-    throw officeError('VALIDATION', `目标路径不是文件：${input.outputPath}`)
-  await mkdir(dirname(resolvedPath), { recursive: true })
-  // appendMode 只在目标文件已存在时生效。
-  if (input.appendMode && existing)
-    return {
-      path: resolvedPath,
-      created: false,
-      append: true,
-      rootPath,
-      target: await resolveRealPath(resolvedPath),
-      overwrite: true,
-    }
-  if (existing && !input.overwrite)
-    throw officeError(
-      OfficeErrorCodes.outputExists,
-      `文件已经在了，要覆盖就传 overwrite: true，要接在后面就传 appendMode: true：${input.outputPath}`
-    )
-  return {
-    path: resolvedPath,
-    created: !existing,
-    append: false,
+  const { location, exists } = await prepareOfficeOutputLocation(
     rootPath,
-    target: await resolveRealPath(resolvedPath),
-    overwrite: !!input.overwrite,
+    input.outputPath,
+    '.docx',
+    getProtectedPaths
+  )
+  const append = exists && !!input.appendMode
+  if (exists && !append && !input.overwrite) throw officeOutputExistsError(input.outputPath)
+  await mkdir(dirname(location.target), { recursive: true })
+  return { ...location, created: !exists, append, overwrite: append || !!input.overwrite }
+}
+
+/** 在建目录或读取待追加内容前固定真实写入目标，并核对宿主保护。 */
+async function prepareOfficeOutputLocation(
+  rootPath: string,
+  outputPath: string,
+  extension: string,
+  getProtectedPaths?: OfficePreparedOutput['getProtectedPaths']
+) {
+  const path = await normalizeExtensionPath(rootPath, outputPath, extension)
+  const target = await resolveRealPath(path)
+  await assertOfficePathInsideProject(rootPath, target, outputPath)
+  const location = { rootPath, path, target, getProtectedPaths }
+  await assertOfficeOutputAllowed(location)
+  const existing = await getFileStats(target)
+  if (existing && !existing.isFile())
+    throw officeError('VALIDATION', `目标路径不是文件：${outputPath}`)
+  return { location, exists: !!existing }
+}
+
+/** 同时核对原路径和真实目标，让目录保护覆盖子路径、符号链接和大小写别名。 */
+async function assertOfficeOutputAllowed(
+  location: Pick<OfficePreparedOutput, 'rootPath' | 'path' | 'target' | 'getProtectedPaths'>
+): Promise<void> {
+  const paths = location.getProtectedPaths?.() ?? []
+  for (const entry of paths) {
+    const protectedPath = resolve(location.rootPath, entry)
+    const options = { caseSensitive: process.platform !== 'darwin' && process.platform !== 'win32' }
+    if (
+      currentPlatform.isPathTextInside(location.path, protectedPath, options) ||
+      currentPlatform.isPathTextInside(
+        location.target,
+        await resolveRealPath(protectedPath),
+        options
+      )
+    ) {
+      throw officeError(
+        OfficeErrorCodes.outputProtected,
+        `宿主保护此路径，写入未执行。保留原件并报告受保护的目标；只有用户允许另存时才选其他路径。目标：${JSON.stringify(location.path)}`
+      )
+    }
   }
 }
 
@@ -207,6 +221,17 @@ export async function getFileStats(
   }
 }
 
+/** 阻止输出路径换目标，以及准备后才被宿主保护的写入。 */
+async function assertOfficeOutputCurrent(prepared: OfficePreparedOutput): Promise<void> {
+  await assertOfficePathInsideProject(prepared.rootPath, prepared.path, prepared.path)
+  if ((await resolveRealPath(prepared.path)) !== prepared.target)
+    throw officeError(
+      OfficeErrorCodes.pathOutsideProject,
+      `输出路径的真实目标已改变：${prepared.path}`
+    )
+  await assertOfficeOutputAllowed(prepared)
+}
+
 /** 完整产物先写同目录临时文件，取消与路径复核通过后再原子发布。 */
 async function publishOfficeOutput(
   prepared: OfficePreparedOutput,
@@ -214,28 +239,18 @@ async function publishOfficeOutput(
   signal?: AbortSignal
 ): Promise<OfficeWritten> {
   signal?.throwIfAborted()
-  await assertOfficePathInsideProject(prepared.rootPath, prepared.path, prepared.path)
-  if ((await resolveRealPath(prepared.path)) !== prepared.target)
-    throw officeError(
-      OfficeErrorCodes.pathOutsideProject,
-      `输出路径的真实目标已改变：${prepared.path}`
-    )
+  await assertOfficeOutputCurrent(prepared)
   signal?.throwIfAborted()
   const directory = await mkdtemp(join(dirname(prepared.target), '.velaros-office-'))
   const staged = join(directory, 'output')
   try {
     await stageContent(staged)
     const bytes = (await stat(staged)).size
-    await assertOfficePathInsideProject(prepared.rootPath, prepared.path, prepared.path)
-    if ((await resolveRealPath(prepared.path)) !== prepared.target)
-      throw officeError(
-        OfficeErrorCodes.pathOutsideProject,
-        `输出路径的真实目标已改变：${prepared.path}`
-      )
     const existing = await getFileStats(prepared.target)
     if (existing && !existing.isFile())
       throw officeError('VALIDATION', `目标路径不是文件：${prepared.path}`)
     if (prepared.overwrite && existing) await chmod(staged, Number(existing.mode) & 0o777)
+    await assertOfficeOutputCurrent(prepared)
     signal?.throwIfAborted()
     // link 是原子排他发布：准备之后出现同名文件也不能覆盖。rename 只用于明确授权覆盖的输出。
     if (prepared.overwrite) await rename(staged, prepared.target)
@@ -243,11 +258,7 @@ async function publishOfficeOutput(
       try {
         await link(staged, prepared.target)
       } catch (error) {
-        if (readErrnoCode(error) === 'EEXIST')
-          throw officeError(
-            OfficeErrorCodes.outputExists,
-            `文件已经在了，要覆盖就传 overwrite: true：${prepared.path}`
-          )
+        if (readErrnoCode(error) === 'EEXIST') throw officeOutputExistsError(prepared.path)
         throw error
       }
     }
@@ -269,15 +280,16 @@ export async function writeOfficeFile(
 ): Promise<OfficeWritten> {
   if (expected) {
     signal?.throwIfAborted()
-    await assertOfficePathInsideProject(prepared.rootPath, prepared.path, prepared.path)
-    if ((await resolveRealPath(prepared.path)) !== prepared.target)
-      throw officeError(
-        OfficeErrorCodes.pathOutsideProject,
-        `输出路径的真实目标已改变：${prepared.path}`
-      )
+    await assertOfficeOutputCurrent(prepared)
     const bytes = typeof data === 'string' ? Buffer.from(data) : data
     // 追加是读改写：复用 Core 的两次原字节核对、权限保留与原子替换，不把旧读取覆盖到新内容上。
-    await textFileIo.writeBytes(prepared.target, bytes, { expected, signal })
+    await textFileIo.writeBytes(prepared.target, bytes, {
+      expected,
+      signal,
+      beforePublish: prepared.getProtectedPaths
+        ? () => assertOfficeOutputCurrent(prepared)
+        : undefined,
+    })
     return { path: prepared.path, bytes: bytes.byteLength, created: false }
   }
   return publishOfficeOutput(prepared, (path) => writeFile(path, data), signal)

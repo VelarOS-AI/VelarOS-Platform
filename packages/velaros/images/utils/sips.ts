@@ -3,17 +3,22 @@
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { AppError } from '@velaros-ai/core/error'
 
 import type { ImageResizeRequest, ImageResizeResult } from '../types/space.js'
 
+import { detectMediaType, readImageSize } from './image.js'
+import { verifyPngRaster } from './png-integrity.js'
 import { ImageTuning } from './tuning.js'
 
 /** 跑一次 sips，返回 stdout；超时、退出码非零都报 PLATFORM 错误。 */
-async function runSips(args: string[]): Promise<{ stdout: string }> {
+async function runSips(
+  operation: '读取尺寸' | '裁切' | '缩放' | '转换',
+  args: string[]
+): Promise<{ stdout: string }> {
   try {
     return await promisify(execFile)('sips', args, {
       env: process.env,
@@ -23,7 +28,9 @@ async function runSips(args: string[]): Promise<{ stdout: string }> {
       windowsHide: true,
     })
   } catch (error) {
-    throw new AppError('PLATFORM', '平台命令执行失败：sips', error)
+    const exitCode = error instanceof Error && 'code' in error ? error.code : undefined
+    const detail = typeof exitCode === 'number' ? `（退出码 ${exitCode}）` : ''
+    throw new AppError('PLATFORM', `macOS sips ${operation}失败${detail}`, error)
   }
 }
 
@@ -40,12 +47,50 @@ function sipsOutputOf(mediaType: string): {
 
 /** 让 sips 报一张图的像素尺寸（`-g pixelWidth -g pixelHeight`）；读不出来就报错。 */
 async function sipsPixelSize(path: string): Promise<{ width: number; height: number }> {
-  const { stdout } = await runSips(['-g', 'pixelWidth', '-g', 'pixelHeight', path])
+  const { stdout } = await runSips('读取尺寸', ['-g', 'pixelWidth', '-g', 'pixelHeight', path])
   const width = Number(/pixelWidth:\s*(\d+)/u.exec(stdout)?.[1])
   const height = Number(/pixelHeight:\s*(\d+)/u.exec(stdout)?.[1])
-  if (!width || !height)
-    throw new AppError('PLATFORM', `sips 读不出这张图的尺寸：${stdout.trim().slice(0, 200)}`)
+  if (!width || !height) throw new AppError('PLATFORM', 'macOS sips 读不出原图尺寸')
   return { width, height }
+}
+
+/** 从 sips 生成的文件读取实际尺寸，回执和交付使用同一份图片。 */
+async function readSipsImage(path: string, mediaType: string): Promise<ImageResizeResult> {
+  const data = await readFile(path).catch((error) => {
+    throw new AppError('PLATFORM', 'macOS sips 输出的图片无法读取', error)
+  })
+  const size = detectMediaType(data)?.mediaType === mediaType && readImageSize(data, mediaType)
+  if (!size) throw new AppError('PLATFORM', 'macOS sips 输出的图片尺寸无法核验')
+  if (mediaType === 'image/png')
+    await verifyPngRaster(data).catch((error: unknown) => {
+      throw new AppError(
+        'PLATFORM',
+        `macOS sips 输出图片核验失败（${AppError.from(error).message}）`,
+        error
+      )
+    })
+  return { data, mediaType, ...size }
+}
+
+/** CLI 的双零偏移会居中裁切。先做原生格式转换，再用 sips 的画布指定像素原点。 */
+async function cropFromOrigin(
+  source: string,
+  target: string,
+  { width, height }: NonNullable<ImageResizeRequest['region']>,
+  format: string
+): Promise<void> {
+  const directory = dirname(target)
+  const decoded = join(directory, 'decoded.png')
+  const script = join(directory, 'crop.js')
+  await runSips('裁切', ['-s', 'format', 'png', source, '--out', decoded])
+  await writeFile(
+    script,
+    `const [width, height] = ${JSON.stringify([width, height])};
+const context = new Canvas(width, height).getContext('2d');
+context.drawImage(sips.images[0], 0, 0, width, height, 0, 0, width, height);
+new Output(context, ${JSON.stringify(basename(target))}, ${JSON.stringify(format)}).addToQueue();`
+  )
+  await runSips('裁切', ['-j', script, decoded, '--out', directory])
 }
 
 /**
@@ -57,56 +102,54 @@ async function sipsPixelSize(path: string): Promise<{ width: number; height: num
  * 中间文件放在自己建的临时目录里，用完连目录一起删——删的只是这里 mkdtemp 出来的那一个。
  */
 export async function resizeImageWithSips(request: ImageResizeRequest): Promise<ImageResizeResult> {
+  if (request.mediaType === 'image/png') await verifyPngRaster(request.data)
   const output = sipsOutputOf(request.mediaType)
   const directory = await mkdtemp(join(tmpdir(), 'velaros-image-'))
   try {
     let current = join(directory, 'source')
     await writeFile(current, request.data)
-    let size = request.region
-      ? { width: request.region.width, height: request.region.height }
-      : await sipsPixelSize(current)
+    const size = request.region ?? (await sipsPixelSize(current))
+    const oversized = Math.max(size.width, size.height) > request.longEdge
 
     if (request.region) {
       const cropped = join(directory, `cropped.${output.extension}`)
       const { x, y, width, height } = request.region
-      await runSips([
-        '-s',
-        'format',
-        output.format,
-        '-c',
-        String(height),
-        String(width),
-        '--cropOffset',
-        String(y),
-        String(x),
-        current,
-        '--out',
-        cropped,
-      ])
+      if (x === 0 && y === 0) await cropFromOrigin(current, cropped, request.region, output.format)
+      else
+        await runSips('裁切', [
+          '-s',
+          'format',
+          output.format,
+          '-c',
+          String(height),
+          String(width),
+          '--cropOffset',
+          String(y),
+          String(x),
+          current,
+          '--out',
+          cropped,
+        ])
+      const image = await readSipsImage(cropped, output.mediaType)
+      if (image.width !== width || image.height !== height)
+        throw new AppError(
+          'PLATFORM',
+          `macOS sips 裁切输出 ${image.width}×${image.height}，预期 ${width}×${height}`
+        )
+      if (!oversized) return image
       current = cropped
     }
-    const oversized = Math.max(size.width, size.height) > request.longEdge
-    if (oversized || !request.region) {
-      const resized = join(directory, `resized.${output.extension}`)
-      await runSips([
-        '-s',
-        'format',
-        output.format,
-        ...(oversized ? ['-Z', String(request.longEdge)] : []),
-        current,
-        '--out',
-        resized,
-      ])
-      current = resized
-      size = await sipsPixelSize(current)
-    }
-
-    return {
-      data: await readFile(current),
-      mediaType: output.mediaType,
-      width: size.width,
-      height: size.height,
-    }
+    const resized = join(directory, `resized.${output.extension}`)
+    await runSips(oversized ? '缩放' : '转换', [
+      '-s',
+      'format',
+      output.format,
+      ...(oversized ? ['-Z', String(request.longEdge)] : []),
+      current,
+      '--out',
+      resized,
+    ])
+    return await readSipsImage(resized, output.mediaType)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

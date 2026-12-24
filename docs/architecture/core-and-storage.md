@@ -20,6 +20,8 @@ Platform 将平台标识和显式环境投影为路径、shell 和命令规格�
 
 Text Files 管理文本编码、BOM、换行与有界读取，写入以原字节和显式编码为准，不能把无法严格解码的文件静默当 UTF-8。近期优化了 UTF-8 检测，改变扫描或写入策略时应覆盖编码边界、原文件内容与写入失败后的状态。见 [Text Files 不变量](../../packages/core/src/text-files/spec/invariants.md)。
 
+`writeBytes` 接受可选的宿主授权复核。临时文件写完后执行复核，再按原有规则核对预期字节和取消状态。复核失败时保留原件并清理暂存文件。
+
 ## Core Path Rules
 
 Path Rules 集中处理 glob 与 gitignore 匹配，让目录遍历、查询和筛选共享规则。匹配结果只参与选取候选，实际授权和真实路径校验由领域处理。扩展路径规则时先验证分隔符、忽略规则优先级和目录剪枝。见 [Path Rules 不变量](../../packages/core/src/path-rules/spec/invariants.md)。

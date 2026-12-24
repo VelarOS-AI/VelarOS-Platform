@@ -35,8 +35,8 @@ import {
 /**
  * @AgentView
  * 办公文档：生成 Word、PowerPoint、Excel，读 PDF 的文字、编辑 PDF，Word 转 PDF、LaTeX 编译成 PDF，预览 Office 文档。
- * 路径怎么写、能到哪儿由当前空间决定（环境报告里写着），出了空间的根一律拒绝；目标文件已经在时要传 overwrite: true 才覆盖。
- * 失败抛的错误带 code：OFFICE_OUTPUT_EXISTS 文件已在、OFFICE_INPUT_MISSING 输入文件不在、OFFICE_PATH_OUTSIDE_PROJECT 出了工作区根、
+ * 路径受当前空间约束。宿主保护的路径不可写。修改其他已有文件须用户明确授权。
+ * 失败抛的错误带 code：OFFICE_OUTPUT_EXISTS 原文件已保留，允许时另存、OFFICE_INPUT_MISSING 输入文件不在、OFFICE_PATH_OUTSIDE_PROJECT 出了工作区根、
  * OFFICE_CONVERTER_MISSING 本机缺 LibreOffice 或 LaTeX 编译器（照 message 告诉用户，不要自己去装）、
  * OFFICE_CONVERSION_FAILED 外部转换失败（message 里有命令输出的结尾，LaTeX 就照着改源码再编）。
  * 要把 PDF 变成 Word：readPdf 读出文字，再用 createWord 按页写成标题与段落。
@@ -56,7 +56,7 @@ export interface OfficeOperationsApi
 
 /**
  * @AgentView
- * 生成和预览 Word、PowerPoint、Excel，读取和编辑 PDF。路径受当前工作区约束，覆盖文件需显式 overwrite。
+ * 生成和预览 Word、PowerPoint、Excel，读取和编辑 PDF。路径受当前工作区约束，用户明确允许覆盖时才传 overwrite。
  */
 export interface OfficeOperationsDocumentsApi {
   /** @AgentView 生成 Word 文档（.docx），或把新内容接在已有文档末尾。
@@ -85,7 +85,7 @@ export interface OfficeOperationsDocumentsApi {
    * @OperationEffect write
    */
   editPdf(input: OfficeEditPdfInput, ctx: OfficeOperationContext): Promise<OfficeWritten>
-  /** @AgentView 预览 Word、PowerPoint、Excel 文档的实际结构与正文；生成之后按产物路径调用可核对能否解析及实际数量。summary 是整份计数，条目受 maxItems 限制、正文另看 contentTruncated；结构解析不等于布局与全部业务内容通过。不给 outputPath 只读，也可以写出 HTML 或 PNG 预览给人看。
+  /** @AgentView 预览 Word、PowerPoint、Excel 文档的实际结构与正文。核验新产物用写入回执的 path；核验失败保留写入回执、报告失败原因，已有原件保持原样。summary 是整份计数，条目受 maxItems 限制、正文另看 contentTruncated；结构解析不等于布局与全部业务内容通过。不给 outputPath 只读，也可以写出 HTML 或 PNG 预览给人看。
    * @OperationEffect write
    */
   preview(input: OfficePreviewInput, ctx: OfficeOperationContext): Promise<OfficePreview>

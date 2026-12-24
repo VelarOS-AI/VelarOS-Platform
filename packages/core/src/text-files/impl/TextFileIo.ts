@@ -34,12 +34,18 @@ export interface TextFileIoApi {
    * 原子写入文件的全部字节。路径是符号链接时写到它指向的普通文件。新文件用 mode 并精确设上，不给就由 umask 定；已有文件精确恢复权限位。
    * 经同一个实例写同一真实路径时串行。expected 要求目标不存在时，以硬链接独占发布。expected 指定旧字节时在准备前和替换前核对；外部进程仍可能在最后一次核对之后写入。
    * signal 在开始准备及最终发布前核对；发布完成后新内容已经可见，随后目录 fsync 或资源收尾失败仍原样抛错，事务调用方应核对实际内容。Windows 不做目录 fsync。
+   * beforePublish 可在临时文件写完后复核宿主授权；它抛错时不发布，原目标保持不变。
    * 已有的不是普通文件或有多个硬链接抛 notRegular；mode 不在 0–0777 抛 invalidMode；上级目录不存在、没有权限这类文件系统错误原样抛出。
    */
   writeBytes(
     path: string,
     bytes: Uint8Array,
-    options?: { mode?: number; expected?: ExpectedBytes; signal?: AbortSignal }
+    options?: {
+      mode?: number
+      expected?: ExpectedBytes
+      signal?: AbortSignal
+      beforePublish?: () => Promise<void>
+    }
   ): Promise<void>
   /**
    * 原子写一段正文：已有文件按它自己的编码（连同 BOM）写，认不出它的编码时抛 notText、不动它；新文件用 fallbackEncoding，缺省 utf8。
@@ -78,7 +84,12 @@ export class TextFileIo implements TextFileIoApi {
   public async writeBytes(
     path: string,
     bytes: Uint8Array,
-    options: { mode?: number; expected?: ExpectedBytes; signal?: AbortSignal } = {}
+    options: {
+      mode?: number
+      expected?: ExpectedBytes
+      signal?: AbortSignal
+      beforePublish?: () => Promise<void>
+    } = {}
   ): Promise<void> {
     options.signal?.throwIfAborted()
     await this.writes.run(await resolveRealPath(path), () =>

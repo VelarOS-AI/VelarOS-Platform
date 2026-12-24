@@ -74,7 +74,7 @@ class SkillRegistry implements SkillRegistryApi {
   public constructor(private readonly options: SkillRegistryOptions) {
     if (!isAbsolute(options.directory)) throw new AppError('VALIDATION', 'Skill 存储需要绝对目录')
     this.root = resolve(options.directory)
-    this.builtins = new BuiltinSkills(options.builtins ?? [], options.nodeVersion)
+    this.builtins = new BuiltinSkills(options.builtins ?? [])
   }
 
   public async list(): Promise<readonly SkillRecord[]> {
@@ -92,7 +92,7 @@ class SkillRegistry implements SkillRegistryApi {
   public async validate(directory: string, signal: AbortSignal): Promise<SkillManifest> {
     signal.throwIfAborted()
     await validateSkillSource(directory, signal)
-    const manifest = await this.files.manifest(directory, this.options.nodeVersion)
+    const manifest = await this.files.manifest(directory)
     signal.throwIfAborted()
     return manifest
   }
@@ -114,7 +114,7 @@ class SkillRegistry implements SkillRegistryApi {
     try {
       const directory = join(staging, 'package')
       await this.files.copy(request.directory, directory, signal)
-      const manifest = await this.files.manifest(directory, this.options.nodeVersion, true)
+      const manifest = await this.files.manifest(directory, true)
       if ((await this.builtins.list()).some((item) => item.manifest.name === manifest.name))
         throw new AppError('PERMISSION', '此 Skill 由所属产品管理')
       if (!isEmpty(Object.keys(manifest.dependencies)))
@@ -124,10 +124,7 @@ class SkillRegistry implements SkillRegistryApi {
           signal
         )
       signal.throwIfAborted()
-      if (
-        JSON.stringify(await this.files.manifest(directory, this.options.nodeVersion)) !==
-        JSON.stringify(manifest)
-      )
+      if (JSON.stringify(await this.files.manifest(directory)) !== JSON.stringify(manifest))
         throw new AppError('CONFLICT', '安装过程修改了 Skill 贡献清单')
       for (const name of manifest.contribution.packages)
         await this.files.packagePath(directory, name)

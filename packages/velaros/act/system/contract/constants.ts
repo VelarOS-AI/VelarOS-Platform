@@ -128,6 +128,8 @@ export const SystemCatalogLimits = Object.freeze({
   maxSearchPage: 20,
   /** 搜索摘要的字符上限。 */
   searchSummaryChars: 180,
+  /** 词项相关度只分析这一段查询，原有完整词组匹配仍使用全文。 */
+  searchTermChars: 512,
   /** 精确查询单项参数指南最多展示的字符数，超出时先折叠嵌套类型。 */
   searchInputChars: 2400,
   /** 帧尾只展开本次匹配的输入声明。 */

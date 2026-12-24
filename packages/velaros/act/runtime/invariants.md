@@ -32,7 +32,7 @@
 | INV-28 | 完成拒绝按恢复类别有界推进；效果不明的操作（包括子任务的）不挡写入、完成与任务切换；上次中断的执行在下一轮开始前自动按日志收拾，不重跑脚本                                                                                                   | 测试     | `test/completion-recovery.test.mjs`、`test/act-children.test.mjs`                                                        |
 | INV-29 | 搜索、子任务、整理使用统一交付清单；共享材料保留原始指纹，Node 子任务派发正文携带共享预算内的父输入原文摘录，按输入顺序保留补充，标明缺口并保持 Unicode 完整，全文与附件按普通文件读取；续跑更新且收束清理；源码复用经过调用者自身校验与权限 | 测试     | `test/advanced-search.test.mjs`、`test/model-tools.test.mjs`、`test/context-maintenance.test.mjs`、`test/child-task-materials.test.mjs`             |
 
-| INV-30 | 显式 Runtime 与 Node 环境复用唯一主干；路径与单一资源 owner 在执行前校验；关闭重开与初始化重试恢复持久状态 | 测试 | `test/runtime.test.mjs` |
+| INV-30 | 显式 Runtime 与 Node 环境复用唯一主干；路径与单一资源 owner 在执行前校验；关闭重开与初始化重试恢复持久状态。宿主明确提供同一逻辑运行时身份时可在实际可执行文件迁移路径后重开，执行继续使用当前真实文件。 | 测试 | `test/runtime.test.mjs`、`test/node-runtime.test.mjs` |
 | INV-31 | 同一轮分类可推荐已有会话或派一名 worker。目录按权限限量读取，建议不触发跨会话投递，子任务无权冒用主会话。新任务最多自动派发一项调查，复用分类仍需重新鉴权。主线首帧可见分工，收束后附有界回答与原始引用。改向、预算不足、停用或无效协议不自动派发。支线按自身压力独立整理历史并受祖先预算约束，主线收尾前检查生成期间的子任务交付。支线关闭后仍可分页读取真实请求及回执；跨根归属拒绝，正文截断明确 | 测试 | `test/act-children.test.mjs` |
 | INV-32 | 连续 80 次真实状态推进与 82 次模型回合保持观察正确、请求有界、磁盘可恢复 | 测试 | `test/runtime.test.mjs` |
 | INV-33 | 搜索已读证据目录不依赖执行结果租约；遵守预算并在新请求前移除失效版本 | 测试 | `test/advanced-search.test.mjs` |
@@ -230,6 +230,8 @@ HTTP 429 即使带零等待也暂停同池辅助请求，前台仍可调度。�
 模型预检的单轮标点修正不放宽原检查；宿主、观察、历史程序不自动改写。需确认的建议仍是未执行的拒绝草稿，有其他拒绝时整批零执行。`test/text-runtime.test.mjs` 验证原文谱系、局部编辑、歧义拒绝与追踪计量。
 
 模型可在 `exec` 或 `observe` 传入 `options` 对象。生成的工具 Schema 在 `options` 字段直接声明对象类型。若服务端返回一层 JSON 字符串，运行时只解码该字段一次，再执行原有的形状、选项组合、预算和授权校验。模型响应原文保留收到的参数。
+
+模型用 `sourceRef` 和 `edits` 修订执行时，附带的完整源码是对主程序的核对声明。仅用引用复用程序时，源码留空。先按本会话授权解析归档、应用合法编辑，再比较完整源码。Node 比较允许末尾空白差异；其他语言按原文比较。两份源码一致时执行引用所得程序一次。不同、引用失效或编辑失败时整批不执行，失败回执引导选择完整代码或引用编辑。观察和执行控制维持各自的空源码约束。验证见 `test/node-runtime.test.mjs` 与 `test/protocol-parity.test.mjs`。
 
 主会话默认开放 execute、observe、blobs、done，两种传输按同一 allowed 许可裁剪。`protocol.transport` 可显式选择 tools 或 text；缺省使用公开默认值，不支持工具的驱动回落文本，显式 tools 不受支持时拒绝激活。原生 exec/observe 的 code/options、blobs 的 name/text、done 的 message/completion 由正式 TS 类型生成 JSON schema，文本声明与原生调用共用参数、原文、宿主输入、引用/编辑、快照、租约和异步校验。程序观察不可用时，正式控制 Schema 只允许空 code 配 history 或 clear；它们与程序登记、替换和刷新不同，不需要 Node 采集进程。原生、文本和宿主均可原子提交观察与执行，分别交付动态观察与普通执行结果。普通文本无需控制调用即可接纳；无后台工作时与 done 一样进入完成校验，但不会凭正文自动生成目标完成依据。两边都经过同一目标与领域验收。
 

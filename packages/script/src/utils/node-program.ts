@@ -18,6 +18,7 @@ import type { NodeRuntimeEnvironment } from '../types/environment.js'
 import type { CodeRunRequest } from '../types/runner.js'
 
 import { createOutputCollector, validateOutputOptions } from './output-capture.js'
+import { normalizeNodeCapabilityImport } from './program.js'
 
 /** 默认 npm 包拥有整个导入命名空间，子路径仍由 Node 的 exports 规则核对。 */
 function isDefaultPackage(specifier: string): boolean {
@@ -252,6 +253,7 @@ import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 const specifiers = JSON.parse(${JSON.stringify(JSON.stringify(specifiers))});
 const packages = JSON.parse(${JSON.stringify(JSON.stringify(packageParents))});
+const normalizeNodeCapabilityImport = (${normalizeNodeCapabilityImport.toString()});
 export function resolve(specifier, context, nextResolve) {
   if (specifier.startsWith(${JSON.stringify(NodeRuntimePackagePrefix)})) {
     const requested = specifier.slice(${NodeRuntimePackagePrefix.length});
@@ -261,6 +263,8 @@ export function resolve(specifier, context, nextResolve) {
     return nextResolve(requested, {...context, parentURL:packages[name]});
   }
   if (Object.hasOwn(specifiers, specifier)) return {url:specifiers[specifier], shortCircuit:true};
+  const canonical = normalizeNodeCapabilityImport(specifier);
+  if (Object.hasOwn(specifiers, canonical)) return {url:specifiers[canonical], shortCircuit:true};
   if ((specifier.startsWith('velaros:') || specifier.startsWith('skill:'))) throw Object.assign(new Error('当前会话未授权包 '+specifier), {code:'PERMISSION'});
   try { return nextResolve(specifier, context); }
   catch (error) {
@@ -292,12 +296,18 @@ export function resolve(specifier, context, nextResolve) {
   const programLoader = join(catalog, 'program-loader.mjs')
   await writeFile(
     programLoader,
-    `
+    `import {isAbsolute} from 'node:path';
+import {pathToFileURL} from 'node:url';
 const sources = JSON.parse(${JSON.stringify(JSON.stringify(sources))});
 const scriptImports = new Map(${JSON.stringify((scripts ?? []).map((script) => [new URL(script.module, entry).href, url(script.documentationPath)]))});
+let nativeCommonJs = false;
+export function useNativeCommonJs() { nativeCommonJs = true; }
 export function resolve(specifier, context, nextResolve) {
-  if (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('file:')) {
-    const target = new URL(specifier, context.parentURL).href;
+  const target = specifier.startsWith('file:') ? specifier
+    : isAbsolute(specifier) ? pathToFileURL(specifier).href
+    : specifier.startsWith('.') && context.parentURL ? new URL(specifier, context.parentURL).href
+    : undefined;
+  if (target) {
     if (Object.hasOwn(sources, target)) return {url:target, shortCircuit:true};
     const script = scriptImports.get(target);
     if (script) return nextResolve(script, context);
@@ -306,14 +316,21 @@ export function resolve(specifier, context, nextResolve) {
 }
 export function load(url, context, nextLoad) {
   if (Object.hasOwn(sources, url)) return {format:'module', source:sources[url], shortCircuit:true};
-  return nextLoad(url, context);
+  const result = nextLoad(url, context);
+  if (nativeCommonJs && url.startsWith('file:') && result.format === 'commonjs')
+    return {...result, format:'commonjs-sync'};
+  return result;
 }
 `,
     { mode: 0o600 }
   )
   const wrapper = join(catalog, 'entry.mjs')
   const packageCatalog = join(catalog, 'packages.mjs')
+  const commonJsProbe = join(catalog, 'commonjs-probe.cjs')
   await writeFile(packageCatalog, packageCatalogModule(), { mode: 0o600 })
+  await writeFile(commonJsProbe, "module.exports = typeof require.resolve.paths === 'function';", {
+    mode: 0o600,
+  })
   await writeFile(wrapper, `import * as exports from ${JSON.stringify(entry)}; export {exports};`, {
     mode: 0o600,
   })
@@ -321,9 +338,11 @@ export function load(url, context, nextLoad) {
 import {discoverPackages,discoverExecution} from ${JSON.stringify(url(packageCatalog))};
 import ${JSON.stringify(preload)};
 import {send,releaseCalls} from ${JSON.stringify(url(join(catalog, 'bridge.mjs')))};
-import {resolve,load} from ${JSON.stringify(url(programLoader))};
+import {resolve,load,useNativeCommonJs} from ${JSON.stringify(url(programLoader))};
 registerHooks({resolve,load});
 try {
+  // Some Node 24 builds route CommonJS through the reduced ESM require when a load hook is present.
+  if (!(await import(${JSON.stringify(url(commonJsProbe))})).default) useNativeCommonJs();
   await send('/packages',{packages:discoverPackages(${JSON.stringify(join(catalog, 'index.json'))},${JSON.stringify(entry)}),execution:discoverExecution()});
   const {exports} = await import(${JSON.stringify(url(wrapper))});
   const {finishObservation}=await import(${JSON.stringify(url(join(catalog, 'output.mjs')))});

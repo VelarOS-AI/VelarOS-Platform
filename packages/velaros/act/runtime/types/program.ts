@@ -20,6 +20,8 @@ export interface ScriptProtocolSubmission {
     readonly async?: boolean | 'service'
     /** 仅共用编译器验证结构化控制后签发，不能由程序载荷设置。 */
     readonly control?: NativeExecutionControl
+    /** 模型引用并编辑程序时附带的源码只用于复核编辑后的主程序。 */
+    readonly sourceAssertion?: string
   }>
 }
 

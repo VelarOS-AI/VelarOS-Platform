@@ -329,6 +329,14 @@ test('INV-40 Node 显式预检核对当前能力及可达附属模块，原生�
     )
     expect(invalid.ok).toBe(false)
     if (!invalid.ok) expect(invalid.diagnostics.some((d) => d.code === 2554)).toBe(true)
+    expect(check("import {read} from 'velaros:/proof'; await read();")).toEqual({ ok: true })
+    const aliased = check("import {read} from 'velaros://proof'; await read(1, 2);")
+    expect(aliased).toMatchObject({ ok: false, diagnostics: [{ code: 2554 }] })
+    expect(check("import * as proof from 'velaros://proof'; await proof.raed();")).toMatchObject({
+      ok: false,
+      diagnostics: [{ code: 2305 }],
+    })
+    expect(check("import {read} from 'velaros:/proof';", {}, []).ok).toBe(false)
     expect(check('enum Mode { Read, Write }').ok).toBe(false)
     expect(
       check("import './step.js'; const n: number = 1;", { 'step.js': 'const n: number = 1;' }).ok
@@ -401,16 +409,24 @@ it('INV-40 动态字面量能力进入统一绑定，计算模块名不扩大授
     journal,
   })
   try {
-    const run = (source: string, allowedModules = ['velaros:proof']) =>
+    const session = (allowedModules = ['velaros:proof']) =>
       createKernelScriptSession({
         runtime,
         runner: nodeSubprocessCodeRunner,
         sessionId: 'dynamic-session',
         executionId: `dynamic-${calls}-${allowedModules.length}`,
         allowedModules,
-      }).run({ source })
+      })
+    const run = (source: string, allowedModules = ['velaros:proof']) =>
+      session(allowedModules).run({ source })
+    const aliased = "import * as proof from 'velaros:/proof'"
+    expect(
+      session()
+        .dependencies({ source: aliased })
+        .map((binding) => binding.moduleId)
+    ).toEqual(['velaros:proof'])
     const result = await run(
-      "const first=await import(`velaros:proof`); const target='velaros:'+'proof'; const second=await import(target); export default [first===second,await second.read()]"
+      `${aliased}; const first=await import('velaros:proof'); const target='velaros://'+'proof'; const second=await import(target); export default [first===proof && proof===second,await second.read()]`
     )
     expect(result.checked).toBe(true)
     if (!result.checked) throw new Error('动态字面量应通过预检')
@@ -426,13 +442,13 @@ it('INV-40 动态字面量能力进入统一绑定，计算模块名不扩大授
     expect(denied.result.failed).toBeDefined()
     expect(calls).toBe(1)
     const computed = await run(
-      "const target='velaros:'+'proof'; let message=''; try {await import(target)} catch(error){message=error.message}; export default message",
+      "const target='velaros://'+'proof'; let message=''; try {await import(target)} catch(error){message=error.message}; export default message",
       []
     )
     expect(computed.checked).toBe(true)
     if (!computed.checked) throw new Error('计算目标在运行时核对')
     expect(computed.result.failed).toBeUndefined()
-    expect(computed.rawValue).toContain('velaros:proof')
+    expect(computed.rawValue).toContain('当前会话未授权包 velaros://proof')
     expect(calls).toBe(1)
   } finally {
     await runtime.dispose()

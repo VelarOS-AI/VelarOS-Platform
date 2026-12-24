@@ -126,7 +126,11 @@ test.each(['write', 'copy'])(
     await writeFile(source, 'replacement')
     await expect(
       kind === 'write' ? writeOfficeFile(output, 'replacement') : copyOfficeOutput(output, source)
-    ).rejects.toBeDefined()
+    ).rejects.toMatchObject({
+      code: 'OFFICE_OUTPUT_EXISTS',
+      message: expect.stringContaining('原文件已保留'),
+      context: { executionOutcome: 'not-applied' },
+    })
     expect(await readFile(output.path, 'utf8')).toBe('other writer')
     expect((await readdir(root)).filter((name) => name.startsWith('.velaros-office-'))).toEqual([])
   }
@@ -146,6 +150,35 @@ test('explicit overwrite publishes complete output while keeping the output iden
   expect(result).toEqual({ path, bytes: 8, created: false })
   expect(await readFile(path, 'utf8')).toBe('complete')
 })
+
+test.each(['write', 'copy', 'append'])(
+  '%s rechecks host protection after staging and leaves the target intact',
+  async (kind) => {
+    const path = join(root, 'report.docx')
+    const original = Buffer.from('previous')
+    await writeFile(path, original)
+    let checks = 0
+    const output = await prepareOfficeOutputPath(root, 'report.docx', '.docx', true, () =>
+      ++checks >= 3 ? [path] : []
+    )
+    const perform = async () => {
+      if (kind === 'append')
+        return writeOfficeFile(output, 'replacement', undefined, { exists: true, bytes: original })
+      if (kind === 'copy') {
+        const input = join(root, 'input')
+        await writeFile(input, 'replacement')
+        return copyOfficeOutput(output, input)
+      }
+      return writeOfficeFile(output, 'replacement')
+    }
+    await expect(perform()).rejects.toMatchObject({
+      code: 'OFFICE_OUTPUT_PROTECTED',
+      context: { executionOutcome: 'not-applied' },
+    })
+    expect(await readFile(path)).toEqual(original)
+    expect((await readdir(root)).filter((name) => name.startsWith('.velaros-'))).toEqual([])
+  }
+)
 
 test('read-modify-write refuses to publish over changed source bytes', async () => {
   const path = join(root, 'report.docx')

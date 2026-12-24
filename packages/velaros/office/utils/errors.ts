@@ -4,7 +4,7 @@
  * message 是写给模型看的：缺什么、为什么要它、命令输出的结尾——程序只看得到 code 与 message，要它知道的都写在这里。
  */
 
-import { isNonBlankString } from '@velaros-ai/core'
+import { isNonBlankString, truncate } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
 import { type OfficeErrorCode, OfficeErrorCodes } from '../contract/constants.js'
@@ -18,6 +18,25 @@ import { OfficeTuning } from './tuning.js'
  */
 export function officeError(code: OfficeErrorCode | 'VALIDATION', message: string): AppError {
   return new AppError(code, message, undefined, { executionOutcome: 'not-applied' })
+}
+
+/** 目标冲突只报告事实和受用户授权约束的恢复选择。 */
+export function officeOutputExistsError(path: string): AppError {
+  return officeError(
+    OfficeErrorCodes.outputExists,
+    `目标已存在，原文件已保留。只有用户明确授权后才能修改这个已有文件。可另存时选择未占用路径，否则报告冲突并询问。目标：${JSON.stringify(path)}`
+  )
+}
+
+/** 预览解析失败只代表未完成核验，保留原因和原文件。 */
+export function officePreviewReadError(path: string, cause: unknown): AppError {
+  const error = AppError.from(cause, 'OPERATION_FAILED')
+  return new AppError(
+    error.code,
+    `无法核验此文件，预览未修改原件。请如实报告核验失败；只有用户明确要求修复时才处理原件。路径：${JSON.stringify(truncate(path, 180))}。原因：${truncate(error.message, 360)}`,
+    error,
+    { ...error.context, executionOutcome: 'not-applied' }
+  )
 }
 
 /** 本机缺某个外部命令：说清缺哪个、为什么要它，并请模型如实告诉用户，不要自己去装。 */

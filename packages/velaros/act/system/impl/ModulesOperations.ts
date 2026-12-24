@@ -23,7 +23,7 @@ export interface ModulesOperationsApi {
    * @OperationEffect none
    */
   list(input: Optional<SystemModuleQuery>, ctx: ModulesOperationContext): Promise<SystemModulePage>
-  /** @AgentView 按 query 查操作。精确方法名可跨包读取 inputGuide，module 可选。limit 默认 5、最多 20。
+  /** @AgentView 按方法名或描述关键词查操作。精确方法名可跨包读取 inputGuide，module 可选。limit 默认 5、最多 20。
    * @OperationEffect none
    */
   search(input: SystemOperationQuery, ctx: ModulesOperationContext): Promise<SystemOperationPage>

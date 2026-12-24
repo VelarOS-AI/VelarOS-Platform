@@ -4,7 +4,7 @@
  * 用例名以 INV-<编号> 开头，`check:module-ownership` 按这个前缀核对登记表与实现对得上。
  * 大多经真的能力端口像模型的程序那样调，入参与回执都过一遍 JSON；落盘在临时工作区里，外部命令由空间端口替身接住。
  */
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -263,13 +263,13 @@ describe('办公文档不变量验收', () => {
     await office.call('createSpreadsheet', { outputPath: 'book.xlsx', content: 'a,b\n1,2' })
     const before = await readFile(join(harness.root, 'book.xlsx'))
 
-    expect(
-      await failureOf(
-        office.call('createSpreadsheet', { outputPath: 'book.xlsx', content: 'a,b\n3,4' })
-      )
-    ).toMatchObject({
-      code: OfficeErrorCodes.outputExists,
-    })
+    const conflict = await failureOf(
+      office.call('createSpreadsheet', { outputPath: 'book.xlsx', content: 'a,b\n3,4' })
+    )
+    expect(conflict.code).toBe(OfficeErrorCodes.outputExists)
+    expect(conflict.message).toContain('原文件已保留')
+    expect(conflict.message).toContain('明确授权')
+    expect(conflict.message).not.toContain('overwrite: true')
     expect(await readFile(join(harness.root, 'book.xlsx'))).toEqual(before)
     expect(
       await office.call('createSpreadsheet', {
@@ -280,6 +280,14 @@ describe('办公文档不变量验收', () => {
     ).toMatchObject({ created: false })
 
     await office.call('createWord', { outputPath: 'notes.docx', content: '第一段' })
+    const wordBefore = await readFile(join(harness.root, 'notes.docx'))
+    const wordConflict = await failureOf(
+      office.call('createWord', { outputPath: 'notes.docx', content: '未授权的替换' })
+    )
+    expect(wordConflict.code).toBe(OfficeErrorCodes.outputExists)
+    expect(wordConflict.message).toContain('原文件已保留')
+    expect(wordConflict.message).not.toContain('appendMode: true')
+    expect(await readFile(join(harness.root, 'notes.docx'))).toEqual(wordBefore)
     expect(
       await office.call('createWord', {
         outputPath: 'notes.docx',
@@ -287,6 +295,93 @@ describe('办公文档不变量验收', () => {
         appendMode: true,
       })
     ).toMatchObject({ created: false })
+  })
+
+  test('INV-22 宿主保护优先于覆盖和追加，也保护尚未创建的路径', async () => {
+    const { harness, office } = await workspace()
+    await office.call('createSpreadsheet', { outputPath: 'original.xlsx', content: 'a,b\n1,2' })
+    await office.call('createWord', { outputPath: 'handbook.docx', content: '原文' })
+    const spreadsheet = join(harness.root, 'original.xlsx')
+    const word = join(harness.root, 'handbook.docx')
+    const previous = await readFile(spreadsheet)
+    const previousWord = await readFile(word)
+    harness.context.office.getProtectedPaths = () => [spreadsheet, 'handbook.docx', 'reserved']
+    const protectedOutput = {
+      code: OfficeErrorCodes.outputProtected,
+      message: expect.stringContaining('写入未执行'),
+    }
+    for (const outputPath of ['./original', spreadsheet, 'reserved/sub/book.xlsx'])
+      expect(
+        await failureOf(
+          office.call('createSpreadsheet', {
+            outputPath,
+            content: 'a,b\n3,4',
+            overwrite: true,
+          })
+        )
+      ).toMatchObject(protectedOutput)
+    expect(
+      await failureOf(
+        office.call('createWord', {
+          outputPath: 'handbook.docx',
+          content: '新段落',
+          appendMode: true,
+        })
+      )
+    ).toMatchObject(protectedOutput)
+    expect(await readFile(spreadsheet)).toEqual(previous)
+    expect(await readFile(word)).toEqual(previousWord)
+    await expect(stat(join(harness.root, 'reserved'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await office.call('preview', { inputPath: 'original.xlsx' })).toMatchObject({
+      kind: 'xlsx',
+    })
+    expect(
+      await office.call('createSpreadsheet', {
+        outputPath: 'reserved-copy/book.xlsx',
+        content: 'a,b\n1,2',
+      })
+    ).toMatchObject({ created: true })
+  })
+
+  it('INV-22 真实目录和配置路径的符号链接都不能绕过宿主保护', async () => {
+    const { harness, office } = await workspace()
+    const original = await putFile(harness.root, 'records/book.xlsx', 'original')
+    const alias = join(harness.root, 'alias')
+    await symlink('records', alias, 'dir')
+    for (const [protectedPath, outputPath] of [
+      ['records', 'alias/book.xlsx'],
+      ['alias', 'records/book.xlsx'],
+    ]) {
+      harness.context.office.getProtectedPaths = () => [protectedPath]
+      expect(
+        await failureOf(
+          office.call('createSpreadsheet', {
+            outputPath,
+            overwrite: true,
+            content: 'a,b\n1,2',
+          })
+        )
+      ).toMatchObject({ code: OfficeErrorCodes.outputProtected })
+    }
+    expect(await readFile(original, 'utf8')).toBe('original')
+  })
+
+  test('INV-23 预览解析失败如实报告且不修改原件或发布预览', async () => {
+    const { harness, office } = await workspace()
+    const original = await putFile(harness.root, 'unreadable.xlsx', 'prior document bytes')
+    const existingPreview = await putFile(harness.root, 'preview.html', 'prior preview bytes')
+    const failure = await failureOf(
+      office.call('preview', {
+        inputPath: 'unreadable.xlsx',
+        outputPath: 'preview.html',
+        overwrite: true,
+      })
+    )
+    expect(failure.message).toContain('无法核验')
+    expect(failure.message).toContain('预览未修改原件')
+    expect(failure.message).toContain('如实报告核验失败')
+    expect(await readFile(original, 'utf8')).toBe('prior document bytes')
+    expect(await readFile(existingPreview, 'utf8')).toBe('prior preview bytes')
   })
 
   test('INV-5 外部转换器只经空间端口按原生 argv 执行', async () => {

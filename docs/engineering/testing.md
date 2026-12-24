@@ -6,7 +6,7 @@ Platform 的生产程序在宿主提供的 Node.js 中执行；Bun 用于包管�
 
 - 发布必须使用根 package.json 固定的 Bun 版本；日常验证报告同时记录实际 Bun 与 Node 版本。
 - 隔离验收在 Linux 使用 bubblewrap，在 macOS 使用 Seatbelt。项目搜索验收使用真实 rg，缺失时的回退结果单独记录。参见 [Sandbox](../architecture/workspace-execution.md#sandbox)。
-- 完整工作区要求 Node.js 24.22.0 或更新版本。SQLite 适配器单独要求 Node.js 22.13 或更新版本。
+- 完整开发工作区要求 Node.js 24.22.0 或更新版本。Platform 发布的两份运行包以 Node.js 24 为最低主版本。SQLite 适配器单独要求 Node.js 22.13 或更新版本。
 - 先执行 `bun install --frozen-lockfile`。根开发依赖提供浏览器合同检查所用的 Vite；Velaros 开发依赖提供 React 和 Electron，产品消费者按公开 peer 合同提供自己的宿主。
 - `bun run format` 统一源码格式。`bun run check` 是 CI 的快速门禁。`bun run check:full` 运行构建、类型检查、lint、完整测试与发布门禁。
 - `bun run test` 是全量测试入口。它按包运行各自声明的 Node/Bun 测试命令；检查第一处失败后仍需区分其他包的独立结果。

@@ -6,10 +6,12 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { mkdir, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, truncate, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { crc32 } from 'node:zlib'
 
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { AppError } from '@velaros-ai/core/error'
@@ -930,6 +932,91 @@ describe('本机看图端口', () => {
     ).toBe('PLATFORM')
     expect(space.attached).toEqual([])
   })
+
+  test.skipIf(process.platform !== 'darwin')(
+    'INV-15 macOS 从原点裁切时交付左上角像素',
+    async () => {
+      await writeFile(join(root, 'striped.png'), solidPng(64, 48))
+      const space = localImageSpace('darwin')
+      const result = await imageOperations.view(
+        { files: [{ path: 'striped.png', region: { x: 0, y: 0, width: 17, height: 13 } }] },
+        space.context
+      )
+      expect(result.files).toMatchObject([
+        { width: 64, height: 48, sent: { width: 17, height: 13 } },
+      ])
+      const image = await loadImage(Buffer.from(space.attached[0]!.data, 'base64'))
+      expect({ width: image.width, height: image.height }).toEqual({ width: 17, height: 13 })
+      const context = createCanvas(image.width, image.height).getContext('2d')
+      context.drawImage(image, 0, 0)
+      // 红蓝分界在原图 x=32，居中裁切会把蓝色交进来。
+      const [red, green, blue, alpha] = context.getImageData(16, 12, 1, 1).data
+      expect(red).toBeGreaterThan(245)
+      expect(green).toBeLessThan(10)
+      expect(blue).toBeLessThan(10)
+      expect(alpha).toBe(255)
+    }
+  )
+
+  test.skipIf(process.platform !== 'darwin')(
+    'INV-1、INV-15 损坏的 PNG 在裁切和整图查看时都报错，正常黑图仍交付',
+    async () => {
+      const original = solidPng(64, 48)
+      await writeFile(join(root, 'missing.png'), original.subarray(0, 33))
+      const brokenStream = Buffer.from(original)
+      const idatType = 37
+      const idatEnd = idatType + 4 + brokenStream.readUInt32BE(idatType - 4)
+      brokenStream[idatType + 4] = brokenStream.readUInt8(idatType + 4) ^ 0xff
+      await writeFile(join(root, 'wrong-crc.png'), brokenStream)
+      brokenStream.writeUInt32BE(crc32(brokenStream.subarray(idatType, idatEnd)), idatEnd)
+      await writeFile(join(root, 'wrong-stream.png'), brokenStream)
+
+      const canvas = createCanvas(64, 48)
+      const context = canvas.getContext('2d')
+      context.fillStyle = '#000000'
+      context.fillRect(0, 0, 64, 48)
+      const black = canvas.toBuffer('image/png')
+      await writeFile(join(root, 'black.png'), black)
+
+      const region = { x: 37, y: 11, width: 17, height: 13 }
+      const space = localImageSpace('darwin')
+      for (const [path, message] of [
+        ['missing.png', 'PNG 缺少完整的结束块'],
+        ['wrong-crc.png', 'PNG 数据块校验值不匹配'],
+        ['wrong-stream.png', 'PNG 像素压缩流无法完整解码'],
+      ] as const) {
+        for (const item of [{ path, region }, { path }]) {
+          const failure = await failureOf(imageOperations.view({ files: [item] }, space.context))
+          expect(failure).toMatchObject({ code: 'VALIDATION', message })
+        }
+      }
+      expect(space.attached).toEqual([])
+
+      const batch = await imageOperations.view(
+        {
+          files: [
+            { path: 'wrong-stream.png', region },
+            { path: 'black.png', region },
+          ],
+        },
+        space.context
+      )
+      expect(batch.files).toMatchObject([
+        { path: 'wrong-stream.png', error: { code: 'VALIDATION' } },
+        { width: 64, height: 48, sent: { width: 17, height: 13 } },
+      ])
+      expect(space.attached).toHaveLength(1)
+      expect(pngSizeOf(space.attached[0]!)).toEqual({ width: 17, height: 13 })
+      const cropped = await loadImage(Buffer.from(space.attached[0]!.data, 'base64'))
+      const pixels = createCanvas(17, 13).getContext('2d')
+      pixels.drawImage(cropped, 0, 0)
+      expect([...pixels.getImageData(16, 12, 1, 1).data]).toEqual([0, 0, 0, 255])
+
+      await imageOperations.view({ files: [{ path: 'black.png' }] }, space.context)
+      expect(Buffer.from(space.attached[1]!.data, 'base64')).toEqual(black)
+      expect(await readFile(join(root, 'wrong-stream.png'))).toEqual(brokenStream)
+    }
+  )
 
   test.skipIf(process.platform !== 'darwin')(
     'INV-15 macOS 上用 sips 真压、真裁：超长边的图压到上限以内，裁出来的一块不被放大，又裁又缩的先裁后缩',

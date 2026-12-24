@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -25,6 +34,7 @@ import { runtimeBootstrap } from '../../../dist/act/runtime/impl/RuntimeBootstra
 import {
   createNodeExecutionEnvironment,
   createNodeRuntime,
+  resolveNodeRuntimeBinding,
 } from '../../../dist/act/runtime/node.js'
 import { memoryFrameTail, memoryPrompt } from '../../../dist/act/runtime/utils/context-memory.js'
 import { platformWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
@@ -113,6 +123,109 @@ const nativeDone = (message) => ({
 const noCalls = async () => {
   throw Error('unexpected host call')
 }
+
+test('a trusted logical Node identity preserves the session across executable relocations', async (t) => {
+  const f = await fixture(t)
+  const relocated = join(f.root, process.platform === 'win32' ? 'relocated.exe' : 'relocated-node')
+  await copyFile(process.execPath, relocated)
+  const common = {
+    cwd: f.cwd,
+    binding: { executionIdentity: 'test-host', authorizationScope: 'test-scope' },
+    stateDirectory: join(f.root, 'state'),
+    host: f.shell,
+  }
+  assert.notEqual(
+    (await resolveNodeRuntimeBinding({ ...common, executable: process.execPath }))
+      .executionIdentity,
+    (await resolveNodeRuntimeBinding({ ...common, executable: relocated })).executionIdentity
+  )
+  const open = (executable, executableIdentity = 'trusted-test-node') =>
+    createNodeRuntime({ ...common, executableIdentity, execution: { executable } })
+  for (const executable of [process.execPath, relocated]) {
+    const runtime = await open(executable)
+    try {
+      const session = await runtime.openSession('relocation')
+      await session.context.append({ kind: 'user', body: '核对当前脚本运行路径' })
+      const result = await session.execute({ source: 'export default process.execPath' })
+      assert.equal(result.result.failed, undefined, JSON.stringify(result))
+      assert.equal(await realpath(result.rawValue), await realpath(executable))
+    } finally {
+      await runtime.close()
+    }
+  }
+  const changed = await open(relocated, 'different-test-node')
+  try {
+    await assert.rejects(changed.openSession('relocation'), { code: 'CONFLICT' })
+  } finally {
+    await changed.close()
+  }
+  await assert.rejects(open(join(f.root, 'missing-node')), { code: 'ENOENT' })
+})
+
+test('mixed native repair checks the archived edit before dispatching any writes', async (t) => {
+  const f = await fixture(t)
+  const log = join(f.cwd, 'mixed.txt')
+  const original = "import {appendFileSync} from 'node:fs';appendFileSync('mixed.txt','once'))"
+  const fixed = original.slice(0, -1)
+  const edits = [{ oldText: "'once'))", newText: "'once')" }]
+  let round = 0
+  let sourceRef
+  let runtime
+  runtime = await createRuntime({
+    node: f.node,
+    storage: localContextStorage({ path: join(f.root, 'mixed.sqlite') }),
+    context: { maintenance: false },
+    model: {
+      id: 'mixed-repair',
+      nativeTools: true,
+      limits: { contextTokens: 32768, inputTokens: 26000, outputTokens: 1500 },
+      estimate: async () => ({ tokens: 1000, precision: 'exact', basis: 'test' }),
+      async *stream() {
+        round++
+        const exec = (code, options = {}) => ({
+          type: 'tool-call',
+          value: { id: `call-${round}`, name: 'exec', input: { code, options } },
+        })
+        if (round === 1) yield exec(original)
+        else if (round === 2) {
+          const trace = await runtime.trace('mixed')
+          sourceRef = trace.turns[0].executions[0].preflight.draftRef
+          assert.ok(sourceRef)
+          yield exec(fixed.replace('once', 'wrong'), { sourceRef, edits })
+          yield {
+            type: 'tool-call',
+            value: {
+              id: 'sibling',
+              name: 'exec',
+              input: {
+                code: "import {appendFileSync} from 'node:fs';appendFileSync('mixed.txt','sibling')",
+              },
+            },
+          }
+        } else if (round === 3) {
+          await assert.rejects(readFile(log), { code: 'ENOENT' })
+          yield exec(fixed, { sourceRef: 'missing-proof', edits })
+        } else if (round === 4) {
+          await assert.rejects(readFile(log), { code: 'ENOENT' })
+          yield exec(fixed + '\n', { sourceRef, edits })
+        } else yield nativeDone('已根据草稿准确执行一次。')
+        yield { type: 'finish', reason: 'stop' }
+      },
+    },
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('mixed')
+  const events = []
+  for await (const event of session.submit('修复草稿再执行。')) events.push(event)
+  assert.equal(events.at(-1).status, 'completed', JSON.stringify(events).slice(-2000))
+  assert.equal(await readFile(log, 'utf8'), 'once')
+  const trace = await runtime.trace('mixed', { fullContent: true })
+  assert.ok(
+    trace.turns
+      .flatMap((turn) => turn.records)
+      .some((record) => record.body?.includes('附带的完整代码与引用解析后的源码不同'))
+  )
+})
 
 for (const mode of ['handoff', 'finish', 'batch'])
   test('execution-local ' + mode, async (t) => {
@@ -3258,7 +3371,7 @@ test('host project bindings compose independently with selected Skills', async (
     const f = await fixture(t, { selectedSkills: names })
     await writeFile(join(f.cwd, 'answer.ts'), 'export const answer: number = "wrong";')
     const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII=',
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
       'base64'
     )
     await writeFile(join(f.cwd, 'tiny.png'), png)
@@ -3939,6 +4052,34 @@ except RuntimeError as e:
     print(e.code)`,
   })
   assert.equal(denied.result.process.stdout.trim(), 'STORE_DENIED', JSON.stringify(denied.result))
+})
+
+test('Node project imports and dynamic commit input use the authorized operation contract', async (t) => {
+  const f = await fixture(t)
+  const runtime = await createRuntime(
+    await withProjectFixture(
+      { node: f.node, storage: await createTestStorage(join(f.root, 'node-commit')) },
+      { root: f.cwd }
+    )
+  )
+  t.after(() => runtime.close())
+  await writeFile(join(f.cwd, 'note.txt'), 'initial\n')
+  const session = await runtime.openSession('files')
+  await session.context.append({ kind: 'user', body: 'Edit note.' })
+  const invalid = await session.execute({
+    source: `import {commit} from 'velaros:/project';
+try { await commit(JSON.parse('{"edits":[]}')) }
+catch (error) { console.log(error.code, error.message) }`,
+  })
+  assert.equal(invalid.result.failed, undefined)
+  assert.match(invalid.result.process.stdout, /INPUT_SCHEMA.*缺少必填字段 changes/u)
+  assert.equal(await readFile(join(f.cwd, 'note.txt'), 'utf8'), 'initial\n')
+  const valid = await session.execute({
+    source: `import {commit} from 'velaros://project';
+await commit({changes:[{path:'note.txt',oldText:'initial',newText:'updated'}]})`,
+  })
+  assert.equal(valid.result.failed, undefined, JSON.stringify(valid.result))
+  assert.equal(await readFile(join(f.cwd, 'note.txt'), 'utf8'), 'updated\n')
 })
 
 test('Python files use project snapshots, checked commits and undo', async (t) => {

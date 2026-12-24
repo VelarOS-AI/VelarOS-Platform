@@ -31,6 +31,7 @@ class NodeRuntime implements NodeRuntimeApi {
       localHost,
       storage: injectedStorage,
       execution,
+      executableIdentity,
       model: inputModel,
       ...runtimeOptions
     } = options
@@ -96,6 +97,7 @@ class NodeRuntime implements NodeRuntimeApi {
       cwd,
       binding: options.binding,
       executable,
+      executableIdentity,
       processConfinement: localHost?.processConfinement,
     })
     const ownedHost = host ? undefined : createLocalShellHost({ ...localHost, cwd })

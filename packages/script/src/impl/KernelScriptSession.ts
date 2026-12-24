@@ -25,6 +25,7 @@ import {
 } from '../utils/compiler.js'
 import { applyProgramEdits } from '../utils/edit.js'
 import { readModuleSpecifiers, readProgramModuleSpecifiers } from '../utils/module-form.js'
+import { normalizeNodeCapabilityImport } from '../utils/program.js'
 import { describeProgramOversize } from '../utils/result.js'
 
 import { codeProgramChecker } from './CodeProgramChecker.js'
@@ -176,7 +177,10 @@ class KernelScriptSession implements KernelScriptSessionApi {
 
   public dependencies(program: CodeProgramRequest): readonly ModuleBinding[] {
     if ((program.language ?? 'node') !== 'node') return []
-    return this.invocationPort(readProgramModuleSpecifiers(program)).dependencies()
+    const specifiers = readProgramModuleSpecifiers(program)
+    if (this.options.runner.environment === 'node')
+      specifiers.push(...specifiers.map(normalizeNodeCapabilityImport))
+    return this.invocationPort(specifiers).dependencies()
   }
 
   public run(program: CodeProgramRequest, signal?: AbortSignal): Promise<CodeSurfaceOutcome> {

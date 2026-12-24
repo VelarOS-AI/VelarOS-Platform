@@ -2786,7 +2786,8 @@ export class RuntimeSession implements VelarosSession {
     signal: AbortSignal,
     execute: boolean,
     historyOwner?: string,
-    modelExecution?: 'single' | 'batch'
+    modelExecution?: 'single' | 'batch',
+    sourceAssertion?: string
   ): Promise<PreparedScript> {
     if ('history' in requested) {
       if (execute) throw new AppError('VALIDATION', '观察历史只能通过 observe 选择')
@@ -2885,6 +2886,16 @@ export class RuntimeSession implements VelarosSession {
         }
         candidate = edited.program
       }
+      if (
+        !isUndefined(sourceAssertion) &&
+        sourceAssertion !== candidate.source &&
+        ((candidate.language ?? 'node') !== 'node' ||
+          sourceAssertion.trimEnd() !== candidate.source.trimEnd())
+      )
+        throw new AppError(
+          'SCRIPT_CONFLICT',
+          '附带的完整代码与引用解析后的源码不同，本批未执行。请只提交完整 code（移除 sourceRef、edits），或保留引用和 edits、将 code 留空。'
+        )
       let check = script.check(candidate)
       let original: PreparedScript['original']
       let preflight: ScriptControlReceipt['preflight']
@@ -2943,7 +2954,7 @@ export class RuntimeSession implements VelarosSession {
           executed: false,
           code: execute ? 'SCRIPT_CHECK' : 'OBSERVATION_CHECK',
           message: modelExecution
-            ? '未执行。以 draftRef 为 sourceRef 核对并提交最小 edits；同批其他段均未执行。'
+            ? '未执行。使用 draftRef 作 sourceRef 加 edits 时将 code 留空；重发完整 code 时移除 sourceRef 和 edits。同批其他段均未执行。'
             : '候选代码检查失败；使用 draftRef 继续修复',
           preflight,
           suggestedEdits,
@@ -4009,7 +4020,8 @@ export class RuntimeSession implements VelarosSession {
             ? undefined
             : input.executions.length === 1 && isUndefined(input.observe)
               ? 'single'
-              : 'batch'
+              : 'batch',
+          input.executions[index].sourceAssertion
         )
         executions.push({ ...prepared, receipt: { ...prepared.receipt, executionId: child.id } })
       }

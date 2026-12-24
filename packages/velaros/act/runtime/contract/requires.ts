@@ -557,6 +557,8 @@ export interface NodeRuntimeBindingOptions {
   readonly binding: RuntimeSessionBinding
   /** 与原装配相同的 Node 可执行文件；省略时按标准发现。 */
   readonly executable?: string
+  /** 宿主维护并核验的逻辑运行时身份。只在同一受信执行环境迁移路径时复用。 */
+  readonly executableIdentity?: string
   /** 自持本机 Host 的原策略；借用外部 Host 时由 binding.authorizationScope 表达其策略。 */
   readonly processConfinement?: LocalShellHostOptions['processConfinement']
 }
@@ -576,6 +578,8 @@ export interface NodeRuntimeOptions
   readonly storage?: ContextStorage
   /** Node 可执行文件、依赖环境和审批；不能改变 cwd、日志目录或另造 Host。 */
   readonly execution?: Omit<NodeExecutionEnvironmentOptions, 'cwd' | 'directory' | 'host'>
+  /** 宿主维护并核验的逻辑运行时身份，与独立解析入口的语义相同。 */
+  readonly executableIdentity?: string
   /** 已解析模型或明确的 Provider 配置。 */
   readonly model?: ModelDriver | RuntimeModelConfiguration
 }

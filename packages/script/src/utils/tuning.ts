@@ -3,6 +3,12 @@
 export const CodeSurfaceTuning = Object.freeze({
   /** 用法提示的字符上限。 */
   usageChars: 400,
+  /** 每次判断嵌套遗漏最多访问的声明及实参对应节点数。 */
+  nestedArgumentNodes: 96,
+  /** 实参对象与数组最多向下检查的层数。 */
+  nestedArgumentDepth: 6,
+  /** 一条嵌套字段提示占用的最大字符数。 */
+  nestedArgumentChars: 180,
   /** 进程已停后等待在途宿主调用的最长时间；逾期保留未决身份而不交接。 */
   handoffDrainMs: 5000,
   /** 单次输出来源证明最多访问多少节点；超过时保留运行时校验，不新增程序拒绝条件。 */

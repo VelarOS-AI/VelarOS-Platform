@@ -48,10 +48,20 @@ describe('normalizeOperationInput', () => {
 })
 
 describe('operationUsage', () => {
-  test('includes a minimal runnable example for required fields', () => {
+  test('describes required fields using the declared schema', () => {
     const usage = operationUsage('search', search)
     expect(usage).toContain('正确写法：search(input:')
-    expect(usage).toContain('示例：await search({ "query": "…" })')
+    expect(usage).toContain('"query": string')
+  })
+
+  test('does not present an empty array as a valid commit argument', () => {
+    const usage = operationUsage('commit', {
+      type: 'object',
+      required: ['changes'],
+      properties: { changes: { type: 'array', items: { type: 'object' } } },
+    })
+    expect(usage).toContain('"changes": Array<')
+    expect(usage).not.toContain('await commit(')
   })
 
   test('explains parameterless operations without an example call', () => {

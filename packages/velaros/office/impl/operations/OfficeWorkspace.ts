@@ -16,7 +16,7 @@ import {
 
 /**
  * 工作区操作：回答「当前工作区根在哪」「这条路径能不能读写」，并把输出路径准备好（补扩展名、挡覆盖、建父目录）。
- * 写盘不问人（ADR 0009）：出了根一律拒绝，这就是全部边界。
+ * 既有空间授权由根与宿主声明的保护路径共同决定，无需交互确认。
  */
 export interface OfficeWorkspaceApi {
   /** 当前工作区根的绝对路径；空间没有可用根时抛错。 */
@@ -65,7 +65,8 @@ export class OfficeWorkspace implements OfficeWorkspaceApi {
       this.rootPath(ctx),
       this.userPath(ctx, outputPath),
       extension,
-      overwrite
+      overwrite,
+      ctx.office.getProtectedPaths?.bind(ctx.office)
     )
   }
 
@@ -73,10 +74,11 @@ export class OfficeWorkspace implements OfficeWorkspaceApi {
     ctx: OfficeOperationContext,
     input: Pick<OfficeWordInput, 'outputPath' | 'overwrite' | 'appendMode'>
   ): Promise<OfficePreparedOutput & { append: boolean }> {
-    return prepareWordDocumentOutputPath(this.rootPath(ctx), {
-      ...input,
-      outputPath: this.userPath(ctx, input.outputPath),
-    })
+    return prepareWordDocumentOutputPath(
+      this.rootPath(ctx),
+      { ...input, outputPath: this.userPath(ctx, input.outputPath) },
+      ctx.office.getProtectedPaths?.bind(ctx.office)
+    )
   }
 
   public async resolveInput(

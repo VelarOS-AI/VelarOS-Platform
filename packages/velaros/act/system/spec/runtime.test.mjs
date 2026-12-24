@@ -14,6 +14,8 @@ import {
 } from '@velaros-ai/script'
 
 import { ContextMaintenanceState } from '../../../dist/act/system/impl/ContextMaintenanceState.js'
+import { AppError } from '@velaros-ai/core/error'
+import { ProgramsModuleId, StoreReadModuleId } from '../../../dist/act/system/contract/constants.js'
 import { SystemCatalog } from '../../../dist/act/system/impl/SystemCatalog.js'
 import { SystemMemoryOperations } from '../../../dist/act/system/impl/SystemMemoryOperations.js'
 import { done, turn } from '../../runtime/test/support/model-turn.mjs'
@@ -312,6 +314,104 @@ test('INV-7 精确命中按页分配参数预算，换页不沿用上一页的�
     catalog.search('s', { query: 'read', offset: 2 }).items[0].inputGuide,
     /function read/
   )
+})
+
+test('INV-7 自然语言按操作和模块词项检索，精确名称仍优先', () => {
+  const cards = [
+    [
+      'fixture:records',
+      '档案归档与版本',
+      { restoreEntry: '恢复档案条目', inspect: '查看档案摘要' },
+    ],
+    ['fixture:dispatch', '配送与确认', { restoreEntry: '恢复暂停的配送批次' }],
+    ['fixture:private', '恢复档案条目', { restoreEntry: '历史版本恢复' }],
+    [
+      'fixture:spectrometry',
+      '光谱与观测',
+      { alignOffset: '校准波长偏移并记录新的测量结果', observe: '只查看光谱' },
+    ],
+    [
+      'fixture:observatory',
+      '波长偏移重新校准、光谱和观测的工作区',
+      { display: '显示测量批次', archive: '归档观测的附件', profiles: '枚举档案' },
+    ],
+    ['fixture:transfer', 'Exchange data between teams', { handoffFile: 'Hand over a document' }],
+  ].map(([id, summary, operations]) => ({
+    binding: { moduleId: id },
+    summary,
+    operations: Object.keys(operations),
+    description: {
+      binding: { moduleId: id },
+      declarations: `declare module '${id}' { ${Object.keys(operations)
+        .map((name) => `export function ${name}(): void;`)
+        .join(' ')} }`,
+      operations: Object.fromEntries(
+        Object.entries(operations).map(([name, summary]) => [
+          name,
+          { summary, input: { type: 'null' }, effects: 'none' },
+        ])
+      ),
+    },
+  }))
+  const catalog = new SystemCatalog({
+    kernel: () => ({
+      list: () => ({ items: cards, nextOffset: null }),
+      describe: (id) => cards.find((card) => card.binding.moduleId === id).description,
+    }),
+    allows: (_session, id) => id !== 'fixture:private',
+  })
+  const search = (query, options) => catalog.search('s', { query, ...options })
+  assert.deepEqual(
+    search('restoreEntry').items.map(({ module, operation, inputGuide }) => [
+      module,
+      operation,
+      !!inputGuide,
+    ]),
+    [
+      ['fixture:dispatch', 'restoreEntry', true],
+      ['fixture:records', 'restoreEntry', true],
+    ]
+  )
+  for (const query of ['records restore entry version', '请找回档案条目并核对版本']) {
+    const [first] = search(query).items
+    assert.equal(first.module, 'fixture:records')
+    assert.equal(first.operation, 'restoreEntry')
+    assert.equal(first.inputGuide, undefined)
+  }
+  assert.deepEqual(search('quasar tungsten archive', { module: 'fixture:dispatch' }).items, [])
+  assert.deepEqual(search('配送 restore entry', { module: 'fixture:private' }).items, [])
+  assert.equal(search('restore entry records', { limit: 1 }).nextOffset, 1)
+  assert.equal(search('请重新校准光谱的波长偏移', { limit: 1 }).items[0].operation, 'alignOffset')
+  assert.deepEqual(
+    search('quartz file handoff').items.map(({ operation }) => operation),
+    ['handoffFile']
+  )
+})
+
+test('INV-7 错误系统包名只引导查询当前授权的公开成员', () => {
+  const catalog = new SystemCatalog({
+    kernel: () => ({
+      list: () => ({
+        items: [StoreReadModuleId, ProgramsModuleId].map((moduleId) => ({ binding: { moduleId } })),
+        nextOffset: null,
+      }),
+      describe: () => {
+        throw new AppError('NOT_FOUND', '未挂载模块')
+      },
+    }),
+    allows: (_session, id) => id !== ProgramsModuleId,
+  })
+  const describe = (module) => catalog.describe('s', { module })
+  for (const name of ['store', 'velaros:store', StoreReadModuleId])
+    assert.throws(() => describe(name), {
+      message: /modules\.describe\(\{"module":"velaros:system","exports":\["store"\]\}\)/,
+      code: name === StoreReadModuleId ? 'CAPABILITY_DENIED' : 'NOT_FOUND',
+    })
+  assert.throws(() => describe('programs'), { message: '未挂载模块', code: 'NOT_FOUND' })
+  assert.throws(() => describe(ProgramsModuleId), {
+    message: '当前会话没有此能力',
+    code: 'CAPABILITY_DENIED',
+  })
 })
 
 test('INV-7 过滤授权后分页，不出现空页跳过可见能力', async () => {

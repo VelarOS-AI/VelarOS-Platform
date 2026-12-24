@@ -1,5 +1,5 @@
 // velaros:office 的代码模版：日常最常用的几种写法，一段一个函数。只是示例——按你的需要改写、只取其中几行都行，不必照着写。
-// 路径相对当前空间的工作区根；目标文件已经在时要传 overwrite: true 才覆盖。
+// 路径相对空间根，宿主保护的路径不可写。修改其他已有文件前核对用户是否明确授权。
 import { createPresentation, createSpreadsheet, createWord, editPdf, latexToPdf, preview, readPdf, wordToPdf } from 'velaros:office'
 
 // 写报告后用真实文件做结构解析：生成回执与结构检查分别交付；解析成功只证明能读到这些结构，布局仍需查看预览。
@@ -8,7 +8,6 @@ async function report(outputPath = 'reports/weekly.docx') {
     outputPath,
     title: '周报',
     content: '# 本周进展\n\n- 完成登录改版\n- 推进支付接入\n\n| 指标 | 数值 |\n| --- | --- |\n| 日活 | 1200 |',
-    overwrite: true,
   })
   return { written, structure: await check(written.path) }
 }
@@ -23,7 +22,6 @@ async function structuredWord(outputPath = 'docs/spec.docx') {
       { kind: 'table', header: true, rows: [[{ text: '字段' }, { text: '类型' }], [{ text: 'id' }, { text: 'string' }]] },
       { kind: 'pageBreak' },
     ],
-    overwrite: true,
   })
 }
 
@@ -38,7 +36,6 @@ async function deck(outputPath = 'slides/review.pptx') {
     outputPath,
     template: 'consulting',
     content: '# 季度回顾\n收入环比增长 12%\n---\n# 下季度计划\n- 拓展渠道 A\n- 上线会员体系',
-    overwrite: true,
   })
 }
 
@@ -60,7 +57,6 @@ async function spreadsheetFromRows(rows = [['华北', 1200], ['华南', 980]], o
         freezeRows: 1,
       },
     ],
-    overwrite: true,
   })
   return { written, structure: await check(written.path) }
 }
@@ -81,7 +77,6 @@ async function pdfToWord(inputPath = 'papers/paper.pdf', outputPath = 'papers/pa
       { kind: 'heading', text: `第 ${page.page} 页`, level: 2 },
       { kind: 'paragraph', text: page.text || '（这页没有可提取的文字）' },
     ]),
-    overwrite: true,
   })
   return { written, source: { path: inputPath, pageCount: pdf.pageCount, convertedPages: pdf.pages.map((page) => page.page), hasMore: pdf.hasMore }, structure: await check(written.path) }
 }
@@ -89,7 +84,7 @@ async function pdfToWord(inputPath = 'papers/paper.pdf', outputPath = 'papers/pa
 // Word 转 PDF：本机没装 LibreOffice 时抛 OFFICE_CONVERTER_MISSING，照 message 告诉用户。
 async function exportPdf(inputPath = 'reports/weekly.docx') {
   try {
-    return await wordToPdf({ inputPath, outputPath: 'reports/weekly.pdf', overwrite: true })
+    return await wordToPdf({ inputPath, outputPath: 'reports/weekly.pdf' })
   } catch (error) {
     if (error.code === 'OFFICE_CONVERTER_MISSING') return { needsInstall: error.message }
     throw error
@@ -99,7 +94,7 @@ async function exportPdf(inputPath = 'reports/weekly.docx') {
 // LaTeX 编成 PDF：编译失败时抛 OFFICE_CONVERSION_FAILED，message 里有编译日志的结尾，照着改源码再编。
 async function compileLatex(outputPath = 'papers/formula.pdf') {
   const latexSource = '\\documentclass{article}\n\\begin{document}\nEnergy: $E = mc^2$\n\\end{document}\n'
-  const compiled = await latexToPdf({ outputPath, latexSource, overwrite: true })
+  const compiled = await latexToPdf({ outputPath, latexSource })
   return { pdf: compiled.path, tex: compiled.sourcePath, compiler: compiled.compiler }
 }
 
@@ -111,14 +106,17 @@ async function excerptPdf(inputPath = 'papers/paper.pdf', outputPath = 'papers/e
     pageSelection: [1, 2],
     rotatePages: [{ page: 1, degrees: 90 }],
     textStamps: [{ text: 'INTERNAL', allPages: true, opacity: 0.3 }],
-    overwrite: true,
   })
 }
 
 // 读取实际产物：summary 是整份数量，outline/slides/sheets 只是 maxItems 范围的摘录，正文截断独立标记。
-// 不给 outputPath 时 preview 不写盘；结构可解析不代表视觉布局或所有业务内容已验收。
+// 核验失败也交回已有写入回执与失败原因。预览使用产物路径，保持原件不变。
 async function check(inputPath = 'slides/review.pptx', maxItems = 10) {
-  const result = await preview({ inputPath, maxItems })
-  return { path: result.path, kind: result.kind, title: result.title, summary: result.summary,
-    outline: result.outline, slides: result.slides, sheets: result.sheets, maxItems, contentTruncated: result.contentTruncated }
+  try {
+    const result = await preview({ inputPath, maxItems })
+    return { status: 'parsed', path: result.path, kind: result.kind, title: result.title, summary: result.summary,
+      outline: result.outline, slides: result.slides, sheets: result.sheets, maxItems, contentTruncated: result.contentTruncated }
+  } catch (error) {
+    return { status: 'failed', path: inputPath, code: error.code, message: error.message }
+  }
 }

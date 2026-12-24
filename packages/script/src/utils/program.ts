@@ -15,6 +15,11 @@ export const ProgramFileName = '/program.js'
 /** 能力模块的统一前缀：`import { read } from 'velaros:project'`。 */
 export const CapabilityModulePrefix = 'velaros:'
 
+/** 原生 Node 支持保留前缀内的 URL 写法，调用方仍须用当前授权目录核对目标。 */
+export function normalizeNodeCapabilityImport(specifier: string): string {
+  return specifier.replace(/^velaros:\/{1,2}([a-z][a-z0-9-]*)$/u, 'velaros:$1')
+}
+
 /** 从模块名取命名空间：`velaros:project` → `files`。不是能力模块就返回 null。 */
 export function readCapabilityNamespace(moduleSpecifier: string): Nullable<string> {
   return moduleSpecifier.startsWith(CapabilityModulePrefix)

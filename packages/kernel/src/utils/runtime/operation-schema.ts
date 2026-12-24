@@ -248,11 +248,8 @@ function isNumberOrBoolean(value: unknown): value is number | boolean {
   return typeof value === 'number' || typeof value === 'boolean'
 }
 
-/** 签名里类型过长时只留开头，完整声明另由模块描述给出。 */
-
 /**
- * 操作的正确写法，附在入参错误后面：模型不用另查声明，照抄就能改对。
- * 无参操作写成 `list() 不需要参数：await list()`；其余写成 `ask(input: { ... })`。
+ * 在入参错误后附上有界签名。schema 只覆盖可验证的形状，实际取值以操作合同为准。
  */
 export function operationUsage(name: string, schema: OperationSchema): string {
   if (isParameterlessOperation(schema)) return `${name}() 不需要参数：await ${name}()`
@@ -262,54 +259,7 @@ export function operationUsage(name: string, schema: OperationSchema): string {
     type.length > KernelTuning.usageTypeChars
       ? `${type.slice(0, KernelTuning.usageTypeChars)}…`
       : type
-  const example = operationExample(schema)
-  const sample = example === undefined ? '' : `；示例：await ${name}(${example})`
-  return `正确写法：${name}(input${optional}: ${shown})${sample}`
-}
-
-/** 生成最小可运行入参示例：只填必填字段，值按类型占位。 */
-function operationExample(schema: OperationSchema): Optional<string> {
-  const definitions = schema.definitions ?? {}
-  const sample = (child: OperationSchema, depth: number): string => {
-    if (depth > 4) return '…'
-    const current = resolveSchema(child, definitions)
-    if (current.anyOf) {
-      const branch = current.anyOf.find((item) => item.type !== 'null') ?? current.anyOf[0]
-      return branch ? sample(branch, depth + 1) : 'null'
-    }
-    if (current.const !== undefined) return JSON.stringify(current.const)
-    if (current.enum?.length) return JSON.stringify(current.enum[0])
-    switch (current.type) {
-      case 'string':
-        return '"…"'
-      case 'number':
-      case 'integer':
-        return '0'
-      case 'boolean':
-        return 'true'
-      case 'null':
-        return 'null'
-      case 'array': {
-        const items = isArray(current.items)
-          ? undefined
-          : (current.items as OperationSchema | undefined)
-        return items && (current.minItems ?? 0) > 0 ? `[${sample(items, depth + 1)}]` : '[]'
-      }
-      case 'object': {
-        const properties = current.properties ?? {}
-        const required = current.required ?? []
-        const keys = required.length ? required : Object.keys(properties).slice(0, 1)
-        const body = keys
-          .map((key) => `${JSON.stringify(key)}: ${sample(properties[key] ?? {}, depth + 1)}`)
-          .join(', ')
-        return body ? `{ ${body} }` : '{}'
-      }
-      default:
-        return 'undefined'
-    }
-  }
-  if (isParameterlessOperation(schema)) return undefined
-  return sample(schema, 0)
+  return `正确写法：${name}(input${optional}: ${shown})`
 }
 
 /**

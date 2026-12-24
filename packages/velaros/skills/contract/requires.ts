@@ -25,8 +25,8 @@ export interface SkillDependencyInstaller {
 export interface SkillRegistryOptions {
   /** 应用用户数据下的绝对安装目录。 */
   readonly directory: string
-  /** 实际执行 Agent 程序的 Node 版本。 */
-  readonly nodeVersion: string
+  /** 兼容已有宿主的版本信息。Skill 按实际环境执行。 */
+  readonly nodeVersion?: string
   /** 宿主提供的标准依赖安装器。 */
   readonly installer: SkillDependencyInstaller
   /** 独立 SQLite 连接承担跨进程发布互斥。 */

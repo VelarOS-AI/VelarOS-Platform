@@ -17,7 +17,7 @@ import type {
   OfficePreviewWritten,
 } from '../../types/office.js'
 import type { OfficePreviewKind, ParsedOfficePreview } from '../../types/preview.js'
-import { converterMissingError, officeError } from '../../utils/errors.js'
+import { converterMissingError, officeError, officePreviewReadError } from '../../utils/errors.js'
 import { writeOfficeFile } from '../../utils/paths.js'
 import { OfficeTuning } from '../../utils/tuning.js'
 import type { OfficeDocumentRendererApi } from '../runtime/OfficeDocumentRenderer.js'
@@ -61,11 +61,16 @@ export class OfficePreviewOperations implements OfficePreviewOperationsApi {
 
     try {
       // 条目数超过上限时静默收窄；summary 仍是整份计数，不受影响。
-      const parsed = await this.renderer.parsePreview(
-        normalized.path,
-        normalized.kind,
-        Math.min(input.maxItems ?? OfficeTuning.preview.items, OfficePreviewLimits.maxItems)
-      )
+      const parsed = await this.renderer
+        .parsePreview(
+          normalized.path,
+          normalized.kind,
+          Math.min(input.maxItems ?? OfficeTuning.preview.items, OfficePreviewLimits.maxItems)
+        )
+        .catch((error: unknown) => {
+          ctx.abortSignal.throwIfAborted()
+          throw officePreviewReadError(input.inputPath, error)
+        })
       const html = this.renderer.buildPreviewHtml({
         parsed,
         inputPath,

@@ -17,6 +17,7 @@ import { createMarkItDownLocator, type OfficeResourcePort } from '@velaros-ai/ve
 
 // 宿主给：工作区根，与探测命令、按原生 argv 跑命令的那一份（LibreOffice、LaTeX、MarkItDown 都经它起进程）
 declare const workspaceRoot: string
+declare const getProtectedPaths: NonNullable<OfficeSpacePort['getProtectedPaths']>
 declare const commands: Pick<OfficeSpacePort, 'inspectEnvironment' | 'runCommand'>
 // 插件登记表：额外的资源根与用户在设置里的停用开关
 declare const plugins: OfficeResourcePort
@@ -24,6 +25,7 @@ declare const plugins: OfficeResourcePort
 const markItDown = createMarkItDownLocator({ resources: plugins })
 const office: OfficeSpacePort = {
   getRootPath: () => workspaceRoot,
+  getProtectedPaths,
   inspectEnvironment: (names) => commands.inspectEnvironment(names),
   runCommand: (command, options, signal) => commands.runCommand(command, options, signal),
   locateMarkItDown: () => markItDown.resolve(),
@@ -73,7 +75,7 @@ console.log(page.width, page.height, page.pageCount, page.buffer.byteLength)
 
 ## 约定
 
-- 路径相对端口给的 `getRootPath()`，也可以写根里面的绝对路径；端口给了 `resolvePath` 就先经它换成绝对路径（比如系统空间把 `~` 展开到家目录、相对路径按系统工作区算）。按解开符号链接后的真实路径判断，出了根抛 `OFFICE_PATH_OUTSIDE_PROJECT`，不读不写。写盘不问人，这就是全部边界。
+- 路径相对端口给的 `getRootPath()`，也可以写根里面的绝对路径；端口给了 `resolvePath` 就先经它换成绝对路径。真实路径越界时返回 `OFFICE_PATH_OUTSIDE_PROJECT`。可选的 `getProtectedPaths` 提供已保护的文件或目录，命中写入时返回 `OFFICE_OUTPUT_PROTECTED`，空间内读取仍可用。
 - 目标已在又没传 `overwrite: true` 抛 `OFFICE_OUTPUT_EXISTS`，原文件一个字节不动；只有 `createWord` 的 `appendMode` 例外。
 - 同一执行实例内，Word 按真实输出目标串行创建与追加；追加在发布前核对读取的原字节，发现外部改写就拒绝。它不提供与不合作外部进程之间的原子比较交换。
 - 入参在做事之前整份核对，不对抛 `VALIDATION`（message 点名字段），端口一次都不调；正文 `content` 与结构化的 `blocks`、`slides`、`sheets` 只能给一样。

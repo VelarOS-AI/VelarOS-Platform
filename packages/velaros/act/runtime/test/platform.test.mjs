@@ -543,7 +543,7 @@ test('INV-56 a workspace project can also mount velaros:code and velaros:images 
     'export function greet(name: string) {\n  return `hi ${name}`\n}\n'
   )
   const png =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII='
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
   await writeFile(join(workspace, 'tiny.png'), Buffer.from(png, 'base64'))
   await writeFile(join(f.root, 'outside.png'), Buffer.from(png, 'base64'))
   const runtime = await createRuntime(
@@ -597,7 +597,7 @@ test('INV-7 real image capability persists attachments and sends them as images 
   const { imageOperations, VelarImagesModule } = await import('../../../dist/images/index.js')
   const f = await storageFixture(t)
   const data =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII='
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
   await writeFile(join(f.root, 'tiny.png'), Buffer.from(data, 'base64'))
   const module = createCapabilityModule({
     surface: VelarImagesModule,
@@ -676,7 +676,7 @@ for (const scenario of [
     const { imageOperations, VelarImagesModule } = await import('../../../dist/images/index.js')
     const f = await storageFixture(t)
     const pixel =
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII='
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
     const original = Buffer.from(pixel, 'base64')
     const data = scenario.bytes
       ? Buffer.concat([original, Buffer.alloc(scenario.bytes - original.length)])

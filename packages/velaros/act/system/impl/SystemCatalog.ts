@@ -5,7 +5,11 @@ import type { ScriptModuleIndex } from '@velaros-ai/script'
 import { scriptPackageCompiler } from '@velaros-ai/script'
 import { scriptOutputs } from '@velaros-ai/script'
 
-import { SystemCatalogLimits, SystemPackageSpecifier } from '../contract/constants.js'
+import {
+  SystemCatalogLimits,
+  SystemMembers,
+  SystemPackageSpecifier,
+} from '../contract/constants.js'
 import type { ModulesHost } from '../contract/requires.js'
 import type {
   SystemModuleCard,
@@ -23,6 +27,7 @@ import {
   moduleMetadata,
   selectModuleExports,
 } from '../utils/module-declaration.js'
+import { rankOperationTerms } from '../utils/operation-search.js'
 
 /** 当前会话的规范包目录。 */
 export interface SystemCatalogApi {
@@ -92,62 +97,85 @@ export class SystemCatalog implements SystemCatalogApi {
   }
 
   public search(sessionId: string, query: SystemOperationQuery): SystemOperationPage {
-    const keyword = query.query.trim().toLowerCase()
+    const text = query.query.trim()
+    const keyword = text.normalize('NFKC').toLowerCase()
     if (!keyword) throw new AppError('VALIDATION', '搜索操作需要非空关键词')
     const available = this.available(sessionId)
     const ids = new Set(available.map((item) => item.binding.moduleId))
     const members = new Map(systemMembers((id) => ids.has(id)).map(([member, id]) => [id, member]))
+    const operations = available.flatMap((card) => {
+      const id = card.binding.moduleId
+      const member = members.get(id)
+      if (!member && isSystemMember(id)) return []
+      if ((query.space === 'system' && !member) || (query.space === 'capability' && member))
+        return []
+      const module = member ? SystemPackageSpecifier : id
+      if (query.module !== undefined && module !== query.module) return []
+      const moduleMatches = `${module} ${card.summary}`.toLowerCase().includes(keyword)
+      const description = this.host.kernel().describe(id)
+      return card.operations.map((name) => ({
+        name,
+        operation: member ? `${member}.${name}` : name,
+        packageName: member ?? id.slice(id.indexOf(':') + 1),
+        packageId: id,
+        packageSummary: card.summary,
+        module,
+        moduleMatches,
+        description,
+        summary: description.operations[name].summary,
+      }))
+    })
+    const scores = /^[a-z0-9_.:@/-]+$/u.test(keyword)
+      ? []
+      : rankOperationTerms(text.slice(0, SystemCatalogLimits.searchTermChars), operations)
     const matches: Array<{
       rank: number
+      relevance: number
       item: SystemOperationMatch
       description: ModuleDescription
       name: string
     }> = []
-    for (const card of available) {
-      const id = card.binding.moduleId
-      const member = members.get(id)
-      if (!member && isSystemMember(id)) continue
-      if ((query.space === 'system' && !member) || (query.space === 'capability' && member))
-        continue
-      const module = member ? SystemPackageSpecifier : id
-      if (query.module !== undefined && module !== query.module) continue
-      const moduleMatches = `${module} ${card.summary}`.toLowerCase().includes(keyword)
-      const description = this.host.kernel().describe(id)
-      for (const name of card.operations) {
-        const operation = member ? `${member}.${name}` : name
-        const { summary, input, effects, allowedModes } = description.operations[name]
-        const label = operation.toLowerCase()
-        // 完整方法或导出名先于说明命中，避免按包检索时淹没精确结果。
-        let rank: number
-        if (label === keyword) rank = 0
-        else if (name.toLowerCase() === keyword) rank = 1
-        else if (label.includes(keyword)) rank = 2
-        else if (summary.toLowerCase().includes(keyword)) rank = 3
-        else if (moduleMatches) rank = 4
-        else continue
-        const schema = input.$ref?.startsWith('#/definitions/')
-          ? input.definitions?.[input.$ref.slice('#/definitions/'.length)]
-          : input
-        matches.push({
-          rank,
-          description,
-          name,
-          item: {
-            module,
-            operation,
-            summary: summary.slice(0, SystemCatalogLimits.searchSummaryChars),
-            effects,
-            ...(allowedModes ? { allowedModes } : {}),
-            ...(schema?.type === 'object' && !schema.anyOf && schema.required?.length
-              ? { required: schema.required }
-              : {}),
-          },
-        })
+    for (const [index, entry] of operations.entries()) {
+      const { module, moduleMatches, description, name, operation, summary } = entry
+      const { input, effects, allowedModes } = description.operations[name]
+      const label = operation.toLowerCase()
+      // 完整方法或导出名先于说明命中，避免按包检索时淹没精确结果。
+      let rank: number
+      let relevance = 0
+      if (label === keyword) rank = 0
+      else if (name.toLowerCase() === keyword) rank = 1
+      else if (label.includes(keyword)) rank = 2
+      else if (summary.toLowerCase().includes(keyword)) rank = 3
+      else if (moduleMatches) rank = 4
+      else {
+        relevance = scores[index] ?? 0
+        if (!relevance) continue
+        rank = 5
       }
+      const schema = input.$ref?.startsWith('#/definitions/')
+        ? input.definitions?.[input.$ref.slice('#/definitions/'.length)]
+        : input
+      matches.push({
+        rank,
+        relevance,
+        description,
+        name,
+        item: {
+          module,
+          operation,
+          summary: summary.slice(0, SystemCatalogLimits.searchSummaryChars),
+          effects,
+          ...(allowedModes ? { allowedModes } : {}),
+          ...(schema?.type === 'object' && !schema.anyOf && schema.required?.length
+            ? { required: schema.required }
+            : {}),
+        },
+      })
     }
     matches.sort(
       (a, b) =>
         a.rank - b.rank ||
+        b.relevance - a.relevance ||
         a.item.module.localeCompare(b.item.module) ||
         a.item.operation.localeCompare(b.item.operation)
     )
@@ -185,9 +213,7 @@ export class SystemCatalog implements SystemCatalogApi {
       )
     const includeTemplate = input.template === true
     if (module !== SystemPackageSpecifier) {
-      if (isSystemMember(module) || !this.host.allows(sessionId, module))
-        throw new AppError('CAPABILITY_DENIED', '当前会话没有此能力')
-      const full = this.describeCapability(module)
+      const full = this.describePublicCapability(sessionId, module)
       const description = selectModuleExports(full, selectedNames)
       // 外部接入的模块（MCP）没有用法示例，交回空字符串，模型不必为它另写分支
       const template = description.template ?? ''
@@ -272,6 +298,30 @@ export class SystemCatalog implements SystemCatalogApi {
     )
     this.indexes.set(description, index)
     return index
+  }
+
+  private describePublicCapability(sessionId: string, module: string): ModuleDescription {
+    try {
+      if (isSystemMember(module) || !this.host.allows(sessionId, module))
+        throw new AppError('CAPABILITY_DENIED', '当前会话没有此能力')
+      return this.describeCapability(module)
+    } catch (error) {
+      if (!(error instanceof AppError) || !['NOT_FOUND', 'CAPABILITY_DENIED'].includes(error.code))
+        throw error
+      const member = Object.entries(SystemMembers).find(
+        ([name, ids]) => module === name || module === `velaros:${name}` || ids.includes(module)
+      )
+      if (!member) throw error
+      const [name, ids] = member
+      if (!this.available(sessionId).some((item) => ids.includes(item.binding.moduleId)))
+        throw error
+      const query = JSON.stringify({ module: SystemPackageSpecifier, exports: [name] })
+      throw new AppError(
+        error.code,
+        `请用 modules.describe(${query}) 查看已授权的系统成员。`,
+        error
+      )
+    }
   }
 
   private describeCapability(module: string): ModuleDescription {

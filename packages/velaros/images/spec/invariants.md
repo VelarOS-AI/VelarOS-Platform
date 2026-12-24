@@ -11,7 +11,7 @@ system 原来的 INV-31（系统空间的操作表与模块清单）、INV-35（
 
 | 编号 | 不变量 | 检验方式 | 检验器 |
 | --- | --- | --- | --- |
-| INV-1 | 看图只做模型做不了的事，大多数图不用动：在上限以内（长边不超过 2000 px、base64 之后不超过 4 MB，都以 `ImageLimits` 为准，正好压线的也算以内）又没要 `region` 的图**原样交出、一个字节不动、不碰空间的缩放器** | 测试 | `spec/acceptance.test.ts` |
+| INV-1 | 看图只做模型做不了的事，大多数图不用动：在上限以内（长边不超过 2000 px、base64 之后不超过 4 MB，都以 `ImageLimits` 为准，正好压线的也算以内）又没要 `region` 的图**原样交出、一个字节不动、不碰空间的缩放器**。原样交付 PNG 前核验默认图像像素流，失败报 `VALIDATION` | 测试 | `spec/acceptance.test.ts` |
 | INV-2 | 按路径查看时长边或 Base64 超限才缩图；按附件 ID 取原图时，仅 Base64 超限触发缩图，就请空间的 `resizeImage` 把原字节缩到长边 2000；交回的 base64 仍超就把长边再收一截重请，有限次数，压不进去报 `VALIDATION` 并指向换更小的 `region`。条目里的 `width`、`height` 是原图的，`sent` 与格式以空间实际交回的为准 | 测试 | `spec/acceptance.test.ts` |
 | INV-3 | 要了 `region` 才请空间裁（在上限以内的图也照裁）：region 按原图像素算，超出图的部分先收进图里再交给空间；整块在图外直接拒（`VALIDATION`），不请空间 | 测试 | `spec/acceptance.test.ts` |
 | INV-4 | 结果里只有尺寸、没有像素：成功的条目只有 `path`、`mediaType`、原图 `width`/`height` 与实际给出的 `sent`；图经调用上下文的 `attachImage` 交出（base64，已在上限以内），按批里的顺序、每张前面一行说明（第几张、哪个文件、原图多大、要了哪一块、给出多大），失败的那张不交 | 测试 | `spec/acceptance.test.ts` |
@@ -25,5 +25,5 @@ system 原来的 INV-31（系统空间的操作表与模块清单）、INV-35（
 | INV-12 | 代码模版（`template.js`）是日常用法的示例程序（只是示例，模型按需要改写、不要求照着写），import 只写一次；它**整份照生成的真实声明过类型检查**，不嵌进声明，随模型面发布、按需读（`velaros:system` 的 modules.describe）。写错的模版会原样教出去，所以不许漂；在真的空间里把每个函数跑一遍、看交回的是不是它说的样子，由仓库层的 `tests/capabilities/capability-templates.test.ts` 核对 | 测试 | `spec/acceptance.test.ts` |
 | INV-13 | 模型面与常量表一致：声明里写的张数、长边、base64 体积上限都与 `ImageLimits` 对得上，带单位的数字一处都不漂；view 与 read 在模型面上各只有一个入参，空间端口、调用上下文、缩图与交图的口子都不进模型面 | 测试 | `spec/acceptance.test.ts` |
 | INV-14 | 分工与对外边界不塌：合同、类型、实现、工具函数各在其位，空间端口的每个方法都有操作在调；`./contracts` 入口整条引用链不碰 Node 内置模块，渲染进程可以直接加载；本机看图端口的值只在只给 Node 的 `./local` 入口 | 门禁 | `check:module-ownership` |
-| INV-15 | 本机看图端口的缩图裁图在 macOS 上用系统自带的 `sips`，**裁与缩分两次调**（它不管参数顺序都先缩后裁），又裁又缩的先在原图上裁、再缩；超长边的图压到上限以内，裁出来的一块不被放大，交出的图真是报的那个尺寸；别的平台不给这个口子，超限的图照 INV-5 明说做不了 | 测试 | `spec/acceptance.test.ts` |
+| INV-15 | 本机看图端口的缩图裁图在 macOS 上用系统自带的 `sips`，**裁与缩分两次调**（它不管参数顺序都先缩后裁），又裁又缩的先在原图上裁、再缩。原点裁切明确从左上角取像素。超长边的图压到上限以内，裁出来的一块不被放大。回执尺寸读自生成文件，裁切文件尺寸与裁切范围不符时拒绝交付。PNG 原件与生成文件的默认图像像素流分别核验，失败分别报 `VALIDATION` 或 `PLATFORM`。命令失败回执标明阶段。别的平台不给缩图口子，超限的图照 INV-5 明说做不了 | 测试 | `spec/acceptance.test.ts` |
 | INV-16 | read 仅通过当前任务的上传端口取得原图，返回完整的 base64 与媒体类型给脚本，超过材料单页仍可解码。禁止文件路径回退，不触发展示。缺 ID、缺端口或取消时拒绝读取 | 测试 | `spec/acceptance.test.ts` |

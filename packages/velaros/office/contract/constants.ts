@@ -17,6 +17,8 @@ export const OfficeErrorCodes = Object.freeze({
   pathOutsideProject: 'OFFICE_PATH_OUTSIDE_PROJECT',
   /** 目标文件已存在且没有显式传 overwrite。 */
   outputExists: 'OFFICE_OUTPUT_EXISTS',
+  /** 目标处于宿主声明的路径保护范围。 */
+  outputProtected: 'OFFICE_OUTPUT_PROTECTED',
   /** 输入或输出路径的扩展名不是这个操作接受的那几种。 */
   invalidExtension: 'OFFICE_INVALID_EXTENSION',
   /** 输入文件不存在，或存在但不是普通文件。 */

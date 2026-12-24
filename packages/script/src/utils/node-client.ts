@@ -41,13 +41,20 @@ export function nodeCapabilityClient(namespace: string, operations: readonly str
   const projectCommit = namespace === 'velaros:project' && operations.includes('commit')
   const prepare = projectCommit
     ? `import {createHash, randomUUID} from 'node:crypto';
-const commitFiles = async input => {
-  const request = {...input, requestId:input.requestId ?? randomUUID(), changes:input.changes.map(change => {
+const encodeChange = change => {
+  if (change === null || typeof change !== 'object' || Array.isArray(change)) return change;
   const result = {...change};
   if (change.before instanceof Uint8Array) result.before = {sha256:createHash('sha256').update(change.before).digest('hex')};
   if (change.after instanceof Uint8Array) result.after = {base64:Buffer.from(change.after).toString('base64')};
   return result;
-  })};
+};
+const commitFiles = async input => {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    return await invoke('velaros:project', 'commit', input);
+  }
+  const changes = input.changes;
+  const request = {...input, requestId:input.requestId ?? randomUUID(),
+    changes:Array.isArray(changes) ? changes.map(encodeChange) : encodeChange(changes)};
   try { return await invoke('velaros:project', 'commit', request); }
   catch (error) {
     if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') throw error;

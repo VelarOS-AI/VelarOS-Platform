@@ -10,7 +10,7 @@ import {
   isUndefined,
 } from '@velaros-ai/core'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
-import type { CodeRunnerApi } from '@velaros-ai/script'
+import { CodeSurfaceLimits, type CodeRunnerApi } from '@velaros-ai/script'
 
 import { ExecutionsModuleId, ExecutionWaitLimits } from '../../system/contract/constants.js'
 import { ExecutionObservabilityLimits, ObservationLimits } from '../contract/constants.js'
@@ -263,8 +263,21 @@ export function compileScriptRecords(
     if ('source' in fields || 'retainTurns' in fields || 'retain' in fields || 'format' in fields)
       throw protocolFailure('源码只通过 code 或正文提交，保留策略由宿主管理', record.line)
     const reference = 'sourceRef' in fields || 'edits' in fields || 'snapshot' in fields
-    if (reference && !isEmpty(record.body))
+    const sourceAssertion =
+      record.kind === 'execute' &&
+      'sourceRef' in fields &&
+      'edits' in fields &&
+      !('snapshot' in fields) &&
+      !isEmpty(record.body)
+        ? record.body
+        : undefined
+    if (reference && !isEmpty(record.body) && isUndefined(sourceAssertion))
       throw protocolFailure('引用或编辑模式必须使用空源码', record.line)
+    if (sourceAssertion && sourceAssertion.length > CodeSurfaceLimits.sourceChars)
+      throw protocolFailure(
+        `用于核对的完整源码最多 ${CodeSurfaceLimits.sourceChars} 字符`,
+        record.line
+      )
     const languages = executionLanguages(config)
     if (
       !isUndefined(fields.language) &&
@@ -305,7 +318,12 @@ export function compileScriptRecords(
       throw protocolFailure(error instanceof Error ? error.message : String(error), record.line)
     }
     if (record.kind === 'observe') observe = parsed.observe
-    else executions.push({ program: parsed.execute!, async: background })
+    else
+      executions.push({
+        program: parsed.execute!,
+        async: background,
+        ...(isUndefined(sourceAssertion) ? {} : { sourceAssertion }),
+      })
   }
   if (planOnly && (!isEmpty(executions) || !isUndefined(observe)))
     throw protocolFailure('独立更新计划时只提交一个空源码声明')

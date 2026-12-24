@@ -157,7 +157,8 @@ test('INV-10 Feature 模块通过宿主 SDK 经 Kernel 派生调用，未声明�
 
 async function fixture(
   installer: SkillDependencyInstaller = { install: async () => {} },
-  builtins = false
+  builtins = false,
+  nodeVersion = '24.15.0'
 ) {
   const root = await mkdtemp(join(tmpdir(), 'velaros-skills-'))
   roots.push(root)
@@ -166,7 +167,7 @@ async function fixture(
   const create = () =>
     createSkillRegistry({
       directory: store,
-      nodeVersion: '24.15.0',
+      nodeVersion,
       builtins: builtins ? builtinSkillDirectories() : undefined,
       installer,
       lock: createExclusiveSqliteLock(() => new Database(join(store, 'lock.sqlite'))),
@@ -513,7 +514,7 @@ test('INV-1 依赖安装失败与取消都保留原来的安装版本', async ()
   expect((await f.registry.list())[0]!.manifest.version).toBe('1.0.0')
 })
 
-test('INV-1 标准 npm 首装与锁文件恢复复制 file: 依赖，暂存发布后仍可独立读取', async () => {
+test('INV-1 npm 兼容安装和锁文件恢复保留可执行依赖', async () => {
   const root = await mkdtemp(join(tmpdir(), 'velaros-skills-local-dependencies-'))
   roots.push(root)
   const store = join(root, 'store')
@@ -534,6 +535,7 @@ test('INV-1 标准 npm 首装与锁文件恢复复制 file: 依赖，暂存发�
     const manifestPath = join(directory, 'package.json')
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
     manifest.dependencies = { 'local-proof': 'file:vendor/local-proof' }
+    manifest.engines = { node: '>=100' }
     await writeFile(manifestPath, JSON.stringify(manifest))
     await mkdir(join(directory, 'vendor/local-proof'), { recursive: true })
     await writeFile(
@@ -542,6 +544,7 @@ test('INV-1 标准 npm 首装与锁文件恢复复制 file: 依赖，暂存发�
         name: 'local-proof',
         version: '1.0.0',
         main: 'index.cjs',
+        engines: { node: '>=100' },
       })
     )
     await writeFile(join(directory, 'vendor/local-proof/index.cjs'), 'module.exports = 42;')
@@ -654,7 +657,7 @@ test('INV-3 安装不激活 Skill，会话选择与能力授权互不影响，�
   await Promise.all([empty.release(), readonly.release(), authorized.release()])
 })
 
-test('INV-4 越界链接、无效 Node 版本和安装后篡改都明确失败', async () => {
+test('INV-4 越界链接和安装后篡改都明确失败', async () => {
   const f = await fixture()
   const directory = await source(f.root, 'example')
   await writeFile(join(f.root, 'outside.txt'), 'outside')
@@ -666,20 +669,27 @@ test('INV-4 越界链接、无效 Node 版本和安装后篡改都明确失败',
     '越过安装目录'
   )
   await rm(join(directory, 'outside'))
-  const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
-  manifest.engines = { node: '>=100' }
-  await writeFile(join(directory, 'package.json'), JSON.stringify(manifest))
-  await expect(f.registry.install({ directory }, new AbortController().signal)).rejects.toThrow(
-    '需要 Node'
-  )
-  delete manifest.engines
-  await writeFile(join(directory, 'package.json'), JSON.stringify(manifest))
   const installed = await f.registry.install({ directory }, new AbortController().signal)
   const installedEntry = join(installed.directory, 'index.mjs')
   const contents = await readFile(installedEntry)
   contents[0] = contents[0]! ^ 1
   await writeFile(installedEntry, contents)
   await expect(f.registry.acquire(await selectAll(f.registry))).rejects.toThrow('安装收据不符')
+})
+
+test('INV-4 Node 版本声明作为包元数据保留并允许实际执行', async () => {
+  const f = await fixture(undefined, false, '24.18.1')
+  const signal = new AbortController().signal
+  const directory = await source(f.root, 'compatible')
+  const path = join(directory, 'package.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8'))
+  for (const requirement of ['>=24.22.0', '24.22.0', '<24.18.1', '>=25']) {
+    await writeFile(path, JSON.stringify({ ...manifest, engines: { node: requirement } }))
+    expect((await f.registry.validate(directory, signal)).node).toBe(requirement)
+    expect((await f.registry.install({ directory }, signal)).manifest.node).toBe(requirement)
+  }
+  const lease = await f.registry.acquire(await selectAll(f.registry))
+  await lease.release()
 })
 
 test('INV-5 公开包冲突不会覆盖另一个 Skill 的版本', async () => {

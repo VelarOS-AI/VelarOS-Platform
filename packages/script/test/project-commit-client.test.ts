@@ -30,4 +30,11 @@ test('the generated Node client retries a lost connection with the same id and e
       after: { base64: 'YWJj' },
     },
   ])
+  await commit({ edits: [] })
+  expect(calls[2].input.edits).toEqual([])
+  expect(calls[2].input.changes).toBeUndefined()
+  await commit({ changes: [{ path: 'x', before: bytes, after: bytes }, null] })
+  expect(calls[3].input.changes).toEqual([...calls[0].input.changes, null])
+  await commit(null)
+  expect(calls[4].input).toBeNull()
 })

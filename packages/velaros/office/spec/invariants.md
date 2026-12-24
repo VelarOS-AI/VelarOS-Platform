@@ -16,7 +16,7 @@
 文字档在模块卡片的健康栏里显示为「未验证」，不算通过。编号只增不重排。
 
 INV-1 到 INV-12 是原 `@velaros-ai/office` 的登记，编号照旧。整包并进本单元、十个工具换成代码面的 `velaros:office` 之后，三条作废、编号不复用：
-INV-3（写盘前向宿主申请授权，被拒一个字节都不写）随 ADR 0009 拆掉——写盘不问人，出了工作区根一律拒绝就是全部边界；
+INV-3（写盘前向宿主申请用户确认）随 ADR 0009 拆掉。当前宿主可声明既有保护，见 INV-22；
 INV-6（缺转换器返回结构化跳过回执）改成抛带专属码的错误，程序只看得到 code 与 message，新承诺是 INV-13；
 INV-12（工具 schema 由源码生成）随工具面一起作废，模型面的承诺是 INV-15 起的几条。
 
@@ -24,7 +24,7 @@ INV-12（工具 schema 由源码生成）随工具面一起作废，模型面的
 | --- | --- | --- | --- |
 | INV-1 | 读写目标按解开符号链接后的真实路径都在空间给的工作区根内，越界一律拒绝（`OFFICE_PATH_OUTSIDE_PROJECT`），不写、不读；空间给的路径换算（`resolvePath`）只决定路径怎么解析，换出来的照样按根判 | 测试 | `spec/acceptance.test.ts` |
 | INV-2 | 九个操作的入参里没有换执行目录的字段：路径只相对空间给的工作区根，多给 cwd 这类字段当场拒绝 | 测试 | `spec/acceptance.test.ts` |
-| INV-4 | 目标已存在时不带 `overwrite` 不覆盖（`OFFICE_OUTPUT_EXISTS`），原文件一个字节不动；只有 Word 的 appendMode 追加是例外 | 测试 | `spec/acceptance.test.ts` |
+| INV-4 | 默认写入遇已有目标时返回 `OFFICE_OUTPUT_EXISTS`，原文件一个字节不动，错误引导按用户允许的方式另存或报告；未受保护的目标仍支持显式 `overwrite`，Word 支持显式 `appendMode` | 测试 | `spec/acceptance.test.ts` |
 | INV-5 | 外部转换器只经空间端口按原生 argv 执行，本单元不拼 shell 串、不自己起进程 | 测试 | `spec/acceptance.test.ts` |
 | INV-7 | 预览 HTML 经 parse5 白名单净化，脚本与事件属性一律不落进产物 | 测试 | `spec/acceptance.test.ts` |
 | INV-8 | 预览缺省不往用户的 HTML 里写自动刷新脚本，只有显式传 `autoRefresh: true` 才写 | 测试 | `spec/acceptance.test.ts` |
@@ -40,3 +40,5 @@ INV-12（工具 schema 由源码生成）随工具面一起作废，模型面的
 | INV-19 | preview 与 toMarkdown 声明为写，但不给 outputPath 时只是读：调用上下文给了 `recordEffect` 就登记成没有效果（入参核对之后、做事之前），运行时不把它们算成写入；给了 outputPath 照声明记成写入 | 测试 | `spec/acceptance.test.ts` |
 | INV-20 | 报告与表格模板把原始数据直接交给生成 API，再按真实产物路径解析；输出分别保留写入回执、实际结构计数、条目范围和正文截断，不将结构可解析声明成布局或全部内容验收通过 | 测试 | `spec/acceptance.test.ts` |
 | INV-21 | PDF 文字抽取与原页渲染共用随包 CMap。保留英文词界与换行，合并中文断字。默认不交图，文字稀少或可疑时提示核对。显式 render 只接受指定页码，最多 3 项，沿用工作区授权、页码检查与取消信号，去重后按序交付图片，回执不含像素 | 测试 | `spec/acceptance.test.ts` |
+| INV-22 | 宿主声明的文件或目录受写入保护，准备与发布前按路径及真实目标复核，覆盖、追加和新建均不能越过保护；命中时返回 `OFFICE_OUTPUT_PROTECTED`，没有写入效果，空间内只读核验仍可用 | 测试 | `spec/acceptance.test.ts` |
+| INV-23 | 预览解析失败以原错误码和可读原因报告核验未完成，原件字节和既有预览保持不变；核验模板保留已有写入回执 | 测试 | `spec/acceptance.test.ts` |

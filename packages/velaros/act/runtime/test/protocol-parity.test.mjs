@@ -102,6 +102,22 @@ test('native text does not legitimize an orphan blob call', () => {
   assert.throws(() => decoder.finish(), { code: 'SCRIPT_PROTOCOL', message: /options\.blobs/ })
 })
 
+test('both transports keep duplicate execution code as a reference assertion', () => {
+  const code = 'console.log(2)'
+  const options = { sourceRef: 'draft-2', edits: [{ oldText: '1', newText: '2' }] }
+  for (const mode of ['text', 'tools']) {
+    const { submission } = decode(mode, [{ kind: 'execute', code, options }])
+    assert.deepEqual(submission.executions[0], {
+      program: { ...options, retainTurns: protocolConfig({}).defaultRetain },
+      async: undefined,
+      sourceAssertion: code,
+    })
+    assert.throws(() => decode(mode, [{ kind: 'observe', code, options }]), {
+      code: 'SCRIPT_PROTOCOL',
+    })
+  }
+})
+
 test('internal model tools require a delivery even when the response contains ordinary text', () => {
   for (const decoder of [
     new NativeTurnDecoder({}, {}, () => true, false),

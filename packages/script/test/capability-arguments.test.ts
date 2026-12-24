@@ -11,9 +11,169 @@ const capabilities = `declare module 'velaros:sessions' {
 const check = (source: string) =>
   diagnoseCapabilityCalls({ source, declarations: capabilities, capabilities }, false)
 
+test('native imports distinguish callable exports from declaration-only types', () => {
+  const preflight = (source: string, typescript = false) =>
+    diagnoseSyntax({ source, declarations: capabilities, nativeImports: true }, typescript)
+  const result = preflight("import { SessionAskInput } from 'velaros:sessions'")
+  expect(result).toMatchObject([{ code: 2305, message: expect.stringContaining('只用于类型') }])
+  expect(preflight("import type { SessionAskInput } from 'velaros:sessions'", true)).toEqual([])
+  expect(preflight("import { ask, type SessionAskInput } from 'velaros:sessions'", true)).toEqual(
+    []
+  )
+  expect(preflight("import api from 'velaros:sessions'")[0]?.message).toContain(
+    "import * as api from 'velaros:sessions'"
+  )
+})
+
+test('unknown capability imports point to the current directory and preserve the requested export name', () => {
+  const source = "import { ask as dispatch } from 'velaros:session'"
+  const preflight = (declarations: string) =>
+    diagnoseSyntax({ source, declarations, nativeImports: true }, false)[0]?.message
+  const ambiguous =
+    capabilities + "\ndeclare module 'velaros:agents' { export function ask(): void }"
+  expect(preflight(ambiguous)).toContain('VELAROS_HOST_DIR/index.json')
+  expect(
+    preflight(ambiguous + "\ndeclare module 'velaros:system' { export const modules: object }")
+  ).toContain('modules.search({query: "ask"})')
+})
+
+test('native import repairs use authorized public exports and preserve the local binding', () => {
+  const declarations = `
+    declare module 'velaros' { export function output(value: unknown): void }
+    declare module 'velaros:system' {
+      export * as records from 'velaros:system-records'
+      export * as modules from 'velaros:modules'
+    }
+    declare module 'velaros:system-records' { export function restore(): void }
+    declare module 'velaros:modules' { export function search(): void }
+    declare module 'feature:archive' { export function download(): void }
+    declare module 'velaros:viewer' { export function open(): void; export function click(): void }
+    declare module 'velaros:desk' { export function click(): void }
+  `
+  const missing = (source: string, granted = declarations) =>
+    diagnoseSyntax({ source, declarations: granted, nativeImports: true }, false)[0]?.message
+  expect(missing("import {records as r} from 'velaros'")).toContain(
+    'import { records as r } from "velaros:system"'
+  )
+  expect(missing("import {restore} from 'velaros:records'")).toContain('records.restore')
+  expect(missing("import {viewer as v} from 'velaros:viewer'")).toContain(
+    'import * as v from "velaros:viewer"'
+  )
+  expect(missing("import {download as get} from 'velaros:program'")).toContain(
+    'import { download as get } from "feature:archive"'
+  )
+  expect(missing("import {click} from 'velaros'")).not.toContain('import { click } from')
+  expect(
+    missing(
+      "import {records} from 'velaros'",
+      declarations.replace("export * as records from 'velaros:system-records'", '')
+    )
+  ).not.toContain('import { records } from')
+})
+
+test('import recovery includes bounded call signatures from the actual binding', () => {
+  const declarations = `
+    declare module 'velaros' { export function output(value: unknown): void }
+    declare module 'velaros:system' {
+      export * as records from 'velaros:system-records'
+      export const modules: object
+    }
+    declare module 'velaros:system-records' {
+      export function restore(input: {revision: number}): void
+      export function restore(input: {name: string}): void
+    }
+    declare module 'feature:geo' {
+      export const locate: (input: Coordinates) => void
+      interface Coordinates { lat: number; lng: number; description?: string }
+    }
+    declare module 'velaros:labels' {
+      export function read(input: { ids: string[] }): void
+      export function unrelated(input: { privateOption: boolean }): void
+    }
+  `
+  const message = (source: string, granted = declarations) =>
+    diagnoseSyntax({ source, declarations: granted, nativeImports: true }, false)[0]?.message
+  expect(message("import {locate as point} from 'velaros:map'; point({long: 2})")).toContain(
+    'point(input: { lat: number; lng: number; description?: string })'
+  )
+  const overloads = message("import {records as r} from 'velaros'; r['restore']({})")
+  expect(overloads).toContain('r.restore(input: {revision: number})')
+  expect(overloads).toContain('r.restore(input: {name: string})')
+  expect(message("import {restore as undo} from 'velaros:records'; undo({})")).toContain(
+    'records.restore(input: {revision: number})'
+  )
+  const defaultImport = message("import l from 'velaros:labels'; l.read({})")
+  expect(defaultImport).toContain('l.read(input: { ids: string[] })')
+  expect(defaultImport).not.toContain('privateOption')
+  expect(
+    message("import {labels as l} from 'velaros:labels'; const key = 'read'; l[key]({})")
+  ).not.toContain('调用签名')
+  expect(
+    message("import {labels as l} from 'velaros:labels'; function nested(l) { l.read({}) }")
+  ).not.toContain('调用签名')
+  expect(
+    message(
+      "import {locate as point} from 'velaros:map'; point({})",
+      declarations +
+        `
+      declare module 'feature:survey' { export function locate(input: {map: string}): void }
+    `
+    )
+  ).not.toContain('调用签名')
+  const manyFields = Array.from({ length: 60 }, (_, index) => `field${index}: string;`).join(' ')
+  const compact = message(
+    "import {locate as point} from 'velaros:map'; point({})",
+    declarations.replace('lat: number; lng: number; description?: string', manyFields)
+  )
+  expect(compact).toContain('point(input: Coordinates)')
+  expect(compact).toContain('modules.describe({"module":"feature:geo","exports":["locate"]})')
+  expect(compact).not.toContain('field0')
+})
+
 test('parameterless capability calls accept the lenient spellings shared with the runtime', () => {
   for (const call of ['list()', 'list({})', 'list(null)', 'list(undefined)'])
     expect(check(`import { list } from 'velaros:sessions'\nawait ${call}`)).toEqual([])
+})
+
+test('argument errors carry only provably missing nested fields from the authorized declaration', () => {
+  const declarations = `
+    declare module 'feature:records' {
+      export function collect(input: Input): void
+      interface Input {
+        rows: readonly Row[]
+        settings?: { region: string }
+        target?: { id: string; preset: string } | { id: string; path: string }
+      }
+      interface Row { path: string; key: string; purpose: string }
+    }
+  `
+  const wrongImport = (argument: string) =>
+    diagnoseSyntax(
+      {
+        source: `import {collect as take} from 'velaros:archive';take(${argument})`,
+        declarations,
+        nativeImports: true,
+      },
+      false
+    )[0]?.message
+  expect(wrongImport("{rows:[{path:'a'}], target:{}}")).toContain(
+    '嵌套参数缺少必填字段：rows[0].key、rows[0].purpose、target.id'
+  )
+  expect(wrongImport("{rows:[{path:'a'}], target:{}}")).not.toMatch(
+    /settings\.region|target\.preset|target\.path/
+  )
+  expect(wrongImport('{rows:[{...fromInput}], settings:fromInput}')).not.toContain('嵌套参数缺少')
+  expect(wrongImport("{rows:[{path:'a',key:'x',purpose:'read'}]}")).not.toContain('嵌套参数缺少')
+  const calls = diagnoseCapabilityCalls(
+    {
+      source:
+        "import {collect} from 'feature:records';collect({rows:[{path:'one', key:'x', extra:true}, {path:'two'}]})",
+      declarations,
+      capabilities: declarations,
+    },
+    false
+  )
+  expect(calls[0]?.message).toContain('rows[0].purpose、rows[1].key、rows[1].purpose')
 })
 
 test('capability calls with the declared shape pass, including values the checker cannot see', () => {

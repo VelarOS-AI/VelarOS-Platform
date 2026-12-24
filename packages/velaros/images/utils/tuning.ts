@@ -9,6 +9,8 @@ export const ImageTuning = Object.freeze({
   shrinkAttempts: 4,
   /** 每次重试把长边收到上一次的多少。 */
   shrinkFactor: 0.7,
+  /** PNG 像素流校验允许解压的总字节数，覆盖 8K UHD 16 位 RGBA。 */
+  pngRasterCheckBytes: 256 * 1024 * 1024,
   /** 本机看图端口在 macOS 上调系统自带的 sips 裁图缩图（LocalImagePort）。 */
   sips: Object.freeze({
     /** 一次 sips 调用的超时毫秒数。 */

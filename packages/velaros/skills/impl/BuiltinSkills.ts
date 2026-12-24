@@ -19,10 +19,7 @@ export interface BuiltinSkillsApi {
 /** 内置 Skill 的清单和 npm 依赖照常解析，来源信任由宿主持有。 */
 export class BuiltinSkills implements BuiltinSkillsApi {
   private records?: Promise<readonly SkillRecord[]>
-  public constructor(
-    private readonly directories: readonly string[],
-    private readonly nodeVersion: string
-  ) {}
+  public constructor(private readonly directories: readonly string[]) {}
   public list(): Promise<readonly SkillRecord[]> {
     return (this.records ??= this.read())
   }
@@ -30,7 +27,7 @@ export class BuiltinSkills implements BuiltinSkillsApi {
     const files = new SkillPackageFiles()
     const records: SkillRecord[] = []
     for (const directory of this.directories) {
-      const manifest = await files.manifest(directory, this.nodeVersion)
+      const manifest = await files.manifest(directory)
       const hash = createHash('sha256')
         .update(JSON.stringify({ manifest, files: await skillInventory(directory, true) }))
         .digest('hex')

@@ -27,6 +27,7 @@ import {
   shrinkImageToLimits,
 } from '../utils/image.js'
 import { viewItems } from '../utils/input.js'
+import { verifyPngRaster } from '../utils/png-integrity.js'
 
 const log = Log.tag('ImageOperations')
 
@@ -157,6 +158,7 @@ export class ImageOperations implements ImageOperationsApi {
       (item.attachmentId || Math.max(size.width, size.height) <= ImageLimits.edge) &&
       base64Length(buffer.byteLength) <= ImageLimits.base64Bytes
     if (fits) {
+      if (media.mediaType === 'image/png') await verifyPngRaster(buffer, signal)
       const entry = {
         path: shown,
         mediaType: media.mediaType,
