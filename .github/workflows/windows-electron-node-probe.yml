@@ -47,8 +47,8 @@ jobs:
           '@ | Set-Content -LiteralPath (Join-Path $probe 'package.json') -Encoding utf8NoBOM
           Set-Location $probe
           bun install --no-progress
-      - name: Verify inherited capability imports and npm postinstall
-        timeout-minutes: 3
+      - name: Verify inherited capabilities, npm postinstall and native compilation
+        timeout-minutes: 5
         shell: pwsh
         run: |
           Set-Location (Join-Path $env:RUNNER_TEMP 'electron-node-compat')

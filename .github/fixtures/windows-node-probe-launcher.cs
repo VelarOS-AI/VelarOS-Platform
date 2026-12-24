@@ -29,6 +29,15 @@ static class ProbeLauncher
             UseShellExecute = false
         };
         start.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1";
+        if (arguments.Length > 0 && Path.GetFileName(arguments[0]) == "npm-cli.js")
+        {
+            var version = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "electron-version.txt")).Trim();
+            start.EnvironmentVariables["npm_config_runtime"] = "electron";
+            start.EnvironmentVariables["npm_config_target"] = version;
+            start.EnvironmentVariables["npm_config_disturl"] = "https://electronjs.org/headers";
+            start.EnvironmentVariables["npm_package_config_node_gyp_target"] = version;
+            start.EnvironmentVariables["npm_package_config_node_gyp_dist_url"] = "https://electronjs.org/headers";
+        }
         using (var process = Process.Start(start))
         {
             process.WaitForExit();

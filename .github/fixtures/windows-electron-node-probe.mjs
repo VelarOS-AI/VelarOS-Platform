@@ -35,6 +35,7 @@ before(async () => {
   // This public probe uses an executable alias to test Windows PATH and subprocess behavior.
   await link(copy, runtime)
   await mkdir(dirname(npmLauncher))
+  await writeFile(join(dirname(npmLauncher), 'electron-version.txt'), require('electron/package.json').version)
   // The npm adapter owns its environment. The node command must enable Node mode itself.
   execFileSync(join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'), [
     '/nologo', '/target:exe', '/platform:x64', `/out:${npmLauncher}`,
@@ -124,5 +125,46 @@ test('Windows npm postinstall resolves node and runs the Electron executable', {
     }).trim())
     assert.equal((await stat(proof.executable, { bigint: true })).ino, (await stat(runtime, { bigint: true })).ino)
     console.log('WINDOWS_NPM_LIFECYCLE_PASS')
+  } finally { await host.dispose() }
+})
+
+test('Windows npm can compile and load a V8 native addon for Electron', { timeout: 175_000 }, async () => {
+  const cwd = join(root, 'native npm project')
+  const vendor = join(cwd, 'native-addon')
+  const pkgName = 'electron-native-probe'
+  const nodeGyp = join(dirname(npmCli), '../node_modules/node-gyp/bin/node-gyp.js').replaceAll('\\', '/')
+  await mkdir(vendor, { recursive: true })
+  await writeFile(join(cwd, 'package.json'), JSON.stringify({
+    name: 'native-probe-consumer', version: '1.0.0', dependencies: { [pkgName]: 'file:./native-addon' },
+  }))
+  await writeFile(join(vendor, 'package.json'), JSON.stringify({
+    name: pkgName, version: '1.0.0', gypfile: true,
+    scripts: { install: `node "${nodeGyp}" rebuild` },
+  }))
+  await writeFile(join(vendor, 'binding.gyp'), '{ "targets": [{ "target_name": "probe", "sources": ["probe.cc"], "win_delay_load_hook": "true" }] }')
+  await writeFile(join(vendor, 'probe.cc'), `
+#include <node.h>
+static void Initialize(v8::Local<v8::Object> exports) {
+  auto* isolate = exports->GetIsolate();
+  exports->Set(isolate->GetCurrentContext(), v8::String::NewFromUtf8Literal(isolate, "value"),
+               v8::Integer::New(isolate, 42)).Check();
+}
+NODE_MODULE(NODE_GYP_MODULE_NAME, Initialize)
+`)
+  const host = createLocalShellHost({ cwd, processConfinement: { mode: 'danger-full-access' } })
+  try {
+    const installer = createNpmSkillInstaller({
+      executable: npmLauncher, npmCli, cacheDirectory: join(root, 'native-cache'), host,
+    })
+    console.log('WINDOWS_NATIVE_ADDON_START')
+    await installer.install(cwd, true, AbortSignal.timeout(155_000))
+    const addon = join(cwd, 'node_modules', pkgName, 'build/Release/probe.node')
+    const result = execFileSync(npmLauncher, [
+      '-p', 'JSON.stringify({ value: require(process.argv[1]).value, abi: process.versions.modules })', addon,
+    ], { cwd, encoding: 'utf8', timeout: 15_000, windowsHide: true })
+    const proof = JSON.parse(result)
+    assert.equal(proof.value, 42)
+    assert.notEqual(proof.abi, process.versions.modules)
+    console.log('WINDOWS_ELECTRON_NATIVE_ADDON_PASS', proof)
   } finally { await host.dispose() }
 })
