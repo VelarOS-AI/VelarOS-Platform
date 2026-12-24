@@ -8,7 +8,7 @@
 
 ## Desktop 和 ADE 的公共宿主实现
 
-[@velaros-ai/host-runtime](../../host-runtime/package.json) 以独立标签和 GitHub Release 交付。Desktop 与 ADE 通过公开子路径导入模块，打包时按产品名解析 Windows 资源。宿主继续固定各自的基础包与 electron-updater，运行时通过 peer 共享同一份实例。
+[@velaros-ai/host-runtime](../../host-runtime/package.json) 以独立标签和 GitHub Release 交付。Desktop 与 ADE 通过公开子路径导入模块，打包时按产品名解析 Windows 资源。宿主继续固定各自的基础包与 electron-updater，运行时通过 peer 共享同一份实例。基础包只从 GitHub Releases 获取，宿主必须直接声明它。将其标记为可选 peer 可阻止包管理器向 npm 自动索取；隔离消费测试会实际导入并检查实例。
 
 | 职责 | 共享范围 | 由产品决定 |
 | --- | --- | --- |
@@ -22,7 +22,7 @@
 
 ### 升级与回退
 
-首次迁移到 `host-runtime@1.0.0` 时移除两端生成的源码、脚本和摘要清单。Desktop 保持基础包 1.0.17，ADE 保持 1.0.16。两端使用相同的宿主包 URL 和锁文件完整性值。ADE 在主会话和子任务显式启用脚本语言，在确认卡提供详情用途。Desktop 使用默认设置。
+首次迁移到 `host-runtime@1.0.1` 时移除两端生成的源码、脚本和摘要清单。Desktop 保持基础包 1.0.17，ADE 保持 1.0.16。两端使用相同的宿主包 URL 和锁文件完整性值。ADE 在主会话和子任务显式启用脚本语言，在确认卡提供详情用途。Desktop 使用默认设置。
 
 在 Platform 执行 `bun run check:release-source`，检查隔离安装、公开入口、两组 Windows 产品标识、网络响应和 Python 管道授权。在两端更新依赖与锁文件后执行冻结安装、类型检查、官方归档安装、暂停续传、会话投影和本地组装回归。回退时一并恢复产品的依赖、锁文件和适配代码。
 

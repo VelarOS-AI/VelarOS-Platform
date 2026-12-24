@@ -13,6 +13,13 @@ test('standalone host release installs from the exact packed archive', async () 
   const train = await collectReleasePackages(root)
   assert(!train.ordered.some((item) => item.manifest.name === name))
   const manifest = JSON.parse(await readFile(path.join(root, 'host-runtime/package.json'), 'utf8'))
+  // Bun 1.4.3 会尝试从 npm 补装未标为 optional 的 peer，即使宿主已固定官方 URL。
+  const base = '@velaros-ai/velaros'
+  assert.equal(manifest.peerDependenciesMeta[base].optional, true)
+  assert.match(
+    manifest.devDependencies[base],
+    /^https:\/\/github\.com\/VelarOS-AI\/VelarOS-Platform\/releases\/download\//u
+  )
   const releaseTag = 'host-runtime@' + manifest.version
   const { ordered, rootManifest } = await collectReleasePackages(root, { releaseTag })
   assert.throws(() => selectReleasedPackages(rootManifest, ordered, 'host-runtime@0.0.0'))
