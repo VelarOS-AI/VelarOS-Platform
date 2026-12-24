@@ -68,7 +68,7 @@ class NpmClient implements NpmClientApi {
         '--save-exact',
         '--package-lock=true',
         '--bin-links=true',
-        '--engine-strict=false',
+        `--engine-strict=${this.options.engineStrict ?? false}`,
         '--install-strategy=nested',
         `--ignore-scripts=${!allowScripts}`,
         ...(allowScripts ? ['--dangerously-allow-all-scripts'] : []),

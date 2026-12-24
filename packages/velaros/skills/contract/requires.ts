@@ -25,7 +25,7 @@ export interface SkillDependencyInstaller {
 export interface SkillRegistryOptions {
   /** 应用用户数据下的绝对安装目录。 */
   readonly directory: string
-  /** 兼容已有宿主的版本信息。Skill 按实际环境执行。 */
+  /** 实际执行 Skill 的 Node 版本，缺省取宿主进程版本。 */
   readonly nodeVersion?: string
   /** 宿主提供的标准依赖安装器。 */
   readonly installer: SkillDependencyInstaller

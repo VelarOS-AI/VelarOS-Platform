@@ -15,6 +15,7 @@ class NpmSkillInstaller implements SkillDependencyInstaller {
     // 发布会移动整个暂存目录；file: 依赖必须复制，不能保留指向暂存路径的链接。
     this.npm = createNpmClient({
       ...options,
+      engineStrict: true,
       environment: { npm_config_install_links: 'true' },
     })
   }

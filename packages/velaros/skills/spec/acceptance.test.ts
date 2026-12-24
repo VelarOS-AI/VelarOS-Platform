@@ -514,7 +514,7 @@ test('INV-1 依赖安装失败与取消都保留原来的安装版本', async ()
   expect((await f.registry.list())[0]!.manifest.version).toBe('1.0.0')
 })
 
-test('INV-1 npm 兼容安装和锁文件恢复保留可执行依赖', async () => {
+test('INV-1 npm 安装和锁文件恢复拒绝不兼容依赖并保留已发布代次', async () => {
   const root = await mkdtemp(join(tmpdir(), 'velaros-skills-local-dependencies-'))
   roots.push(root)
   const store = join(root, 'store')
@@ -535,7 +535,7 @@ test('INV-1 npm 兼容安装和锁文件恢复保留可执行依赖', async () =
     const manifestPath = join(directory, 'package.json')
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
     manifest.dependencies = { 'local-proof': 'file:vendor/local-proof' }
-    manifest.engines = { node: '>=100' }
+    manifest.engines = { node: '>=18' }
     await writeFile(manifestPath, JSON.stringify(manifest))
     await mkdir(join(directory, 'vendor/local-proof'), { recursive: true })
     await writeFile(
@@ -560,6 +560,13 @@ test('INV-1 npm 兼容安装和锁文件恢复保留可执行依赖', async () =
       lock: createExclusiveSqliteLock(() => new Database(join(store, 'lock.sqlite'))),
     })
     const signal = new AbortController().signal
+    await expect(registry.install({ directory }, signal)).rejects.toThrow(
+      /EBADENGINE|Unsupported engine/iu
+    )
+    const dependency = join(directory, 'vendor/local-proof/package.json')
+    const pkg = JSON.parse(await readFile(dependency, 'utf8'))
+    pkg.engines.node = '>=18'
+    await writeFile(dependency, JSON.stringify(pkg))
     const installed = await registry.install({ directory }, signal)
     expect(
       (await lstat(join(installed.directory, 'node_modules/local-proof'))).isSymbolicLink()
@@ -572,6 +579,13 @@ test('INV-1 npm 兼容安装和锁文件恢复保留可执行依赖', async () =
       ).stdout
     ).toBe('42')
     const lock = await readFile(join(installed.directory, 'package-lock.json'), 'utf8')
+    const broken = JSON.parse(lock)
+    broken.packages['node_modules/local-proof'].engines.node = '>=100'
+    await writeFile(join(directory, 'package-lock.json'), JSON.stringify(broken))
+    await expect(registry.install({ directory }, signal)).rejects.toThrow(
+      /EBADENGINE|Unsupported engine/iu
+    )
+    expect((await registry.list())[0]?.generation).toBe(installed.generation)
     await writeFile(join(directory, 'package-lock.json'), lock)
     const restored = await registry.install({ directory }, signal)
     expect(await readFile(join(restored.directory, 'package-lock.json'), 'utf8')).toBe(lock)
@@ -677,16 +691,18 @@ test('INV-4 越界链接和安装后篡改都明确失败', async () => {
   await expect(f.registry.acquire(await selectAll(f.registry))).rejects.toThrow('安装收据不符')
 })
 
-test('INV-4 Node 版本声明作为包元数据保留并允许实际执行', async () => {
+test('INV-4 校验和发布均拒绝不兼容的 Node 版本且旧代次仍可用', async () => {
   const f = await fixture(undefined, false, '24.18.1')
   const signal = new AbortController().signal
   const directory = await source(f.root, 'compatible')
   const path = join(directory, 'package.json')
   const manifest = JSON.parse(await readFile(path, 'utf8'))
+  const installed = await f.registry.install({ directory }, signal)
   for (const requirement of ['>=24.22.0', '24.22.0', '<24.18.1', '>=25']) {
     await writeFile(path, JSON.stringify({ ...manifest, engines: { node: requirement } }))
-    expect((await f.registry.validate(directory, signal)).node).toBe(requirement)
-    expect((await f.registry.install({ directory }, signal)).manifest.node).toBe(requirement)
+    await expect(f.registry.validate(directory, signal)).rejects.toThrow(/24\.18\.1/u)
+    await expect(f.registry.install({ directory }, signal)).rejects.toThrow(/24\.18\.1/u)
+    expect((await f.registry.list())[0]?.generation).toBe(installed.generation)
   }
   const lease = await f.registry.acquire(await selectAll(f.registry))
   await lease.release()

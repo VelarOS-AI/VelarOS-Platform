@@ -19,7 +19,7 @@ flowchart TD
 
 ## 包格式
 
-普通 npm 元数据、版本和依赖沿用 package.json。Node 版本声明作为元数据保留，注册与运行按实际环境继续，npm 安装使用非严格引擎模式。`agentSkill` 只声明贡献：
+普通 npm 元数据、版本和依赖沿用 package.json。校验、安装和获取租约时核对 Node 版本范围。Skill 的 npm 安装和锁文件恢复使用严格引擎模式，版本冲突在发布前失败并保留旧代次。`agentSkill` 只声明贡献：
 
 ```json
 {

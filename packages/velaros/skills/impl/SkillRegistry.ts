@@ -11,6 +11,8 @@ import {
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
+import { satisfies } from 'semver'
+
 import { isEmpty, Log, readErrnoCode } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { nodeProcessControl } from '@velaros-ai/core/process'
@@ -89,11 +91,21 @@ class SkillRegistry implements SkillRegistryApi {
     return [...builtins, ...installed]
   }
 
+  private checkNode(manifest: SkillManifest): void {
+    const version = this.options.nodeVersion ?? process.versions.node
+    if (manifest.node && !satisfies(version, manifest.node))
+      throw new AppError(
+        'UNAVAILABLE',
+        `${manifest.name} 需要 Node ${manifest.node}，当前为 ${version}`
+      )
+  }
+
   public async validate(directory: string, signal: AbortSignal): Promise<SkillManifest> {
     signal.throwIfAborted()
     await validateSkillSource(directory, signal)
     const manifest = await this.files.manifest(directory)
     signal.throwIfAborted()
+    this.checkNode(manifest)
     return manifest
   }
 
@@ -115,6 +127,7 @@ class SkillRegistry implements SkillRegistryApi {
       const directory = join(staging, 'package')
       await this.files.copy(request.directory, directory, signal)
       const manifest = await this.files.manifest(directory, true)
+      this.checkNode(manifest)
       if ((await this.builtins.list()).some((item) => item.manifest.name === manifest.name))
         throw new AppError('PERMISSION', '此 Skill 由所属产品管理')
       if (!isEmpty(Object.keys(manifest.dependencies)))
@@ -188,6 +201,7 @@ class SkillRegistry implements SkillRegistryApi {
         if (!record) throw new AppError('NOT_FOUND', `Skill 未安装：${item.name}`)
         if (record.generation !== item.generation)
           throw new AppError('CONFLICT', `Skill 已升级，请重新选择：${item.name}`)
+        this.checkNode(record.manifest)
         checkSkillGrants(record.manifest, item.grants)
         return { ...record, grants: [...item.grants] }
       })

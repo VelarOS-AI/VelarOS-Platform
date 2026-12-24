@@ -184,6 +184,8 @@ export interface NpmClientOptions {
   readonly host: ShellHostPort
   /** 宿主提供的网络、registry 与进程环境。 */
   readonly environment?: Readonly<Record<string, string | undefined>>
+  /** 发布不可变环境时要求依赖兼容运行时，普通工作区默认保留 npm 兼容模式。 */
+  readonly engineStrict?: boolean
   /** 安装输出流；沿用宿主日志策略。 */
   readonly output?: (text: string) => void
 }
