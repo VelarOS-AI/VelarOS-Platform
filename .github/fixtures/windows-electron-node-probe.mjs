@@ -145,7 +145,7 @@ test('Windows npm can compile and load a V8 native addon for Electron', { timeou
   await writeFile(join(vendor, 'probe.cc'), `
 #include <node.h>
 static void Initialize(v8::Local<v8::Object> exports) {
-  auto* isolate = exports->GetIsolate();
+  auto* isolate = v8::Isolate::GetCurrent();
   exports->Set(isolate->GetCurrentContext(), v8::String::NewFromUtf8Literal(isolate, "value"),
                v8::Integer::New(isolate, 42)).Check();
 }
