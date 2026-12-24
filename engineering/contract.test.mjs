@@ -14,6 +14,19 @@ import { runTypecheckPartitions } from '@velaros-ai/engineering/typecheck'
 import { runWithConcurrency, discoverTestFiles } from '@velaros-ai/engineering/tests'
 import manifest from '@velaros-ai/engineering/package.json' with { type: 'json' }
 
+test('the plugin distinguishes global constructors from local bindings', async () => {
+  const { planNamedImportInSource } = await import('@velaros-ai/engineering/guard/plugin')
+  for (const [param, kind] of [
+    ['', 'insert'],
+    ['Boolean', 'blocked'],
+  ]) {
+    const source = `function f(${param}){return new Boolean(false)}`
+    assert.equal(
+      planNamedImportInSource('file.ts', source, '', 'Boolean', source.indexOf('new')).kind,
+      kind
+    )
+  }
+})
 test('all published entrypoints load without a checkout', async () => {
   for (const key of Object.keys(manifest.exports))
     if (key !== './package.json') await import(manifest.name + key.slice(1))

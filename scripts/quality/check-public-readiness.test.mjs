@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 
-import { collectTextHygieneFailures, findRawControlCharacter } from './check-public-readiness.mjs'
+import {
+  isRegisteredNotice,
+  collectTextHygieneFailures,
+  findRawControlCharacter,
+} from './check-public-readiness.mjs'
 
 // 夹具里的控制字符在运行时按码位生成，测试源码本身不含任何原始控制字符。
 const control = (code) => String.fromCharCode(code)
@@ -52,4 +56,11 @@ test('reports control characters in scanned text files, skipping binary assets a
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('third-party notices require an exact release location', () => {
+  assert.equal(isRegisteredNotice('engineering/THIRD_PARTY_NOTICES.md'), true)
+  assert.equal(isRegisteredNotice('packages/velaros/computer/runtime/THIRD_PARTY_NOTICES.md'), true)
+  assert.equal(isRegisteredNotice('engineering/LICENSE'), false)
+  assert.equal(isRegisteredNotice('other/engineering/THIRD_PARTY_NOTICES.md'), false)
 })

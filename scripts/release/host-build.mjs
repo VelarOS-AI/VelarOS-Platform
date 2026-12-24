@@ -20,7 +20,16 @@ export async function validateHostBuild({ directory, manifest }, archive) {
     run('bun', ['install', '--ignore-scripts'])
     run('bun', ['install', '--ignore-scripts', '--frozen-lockfile'])
     await copyFile(join(directory, 'contract.test.mjs'), join(cwd, 'contract.test.mjs'))
-    run(process.execPath, ['--test', 'contract.test.mjs'])
+    const tests = ['contract.test.mjs']
+    if (manifest.name === '@velaros-ai/engineering') {
+      const { readdir } = await import('node:fs/promises')
+      for (const file of await readdir(join(directory, 'guard-test'))) {
+        if (!file.endsWith('.test.mjs')) continue
+        await copyFile(join(directory, 'guard-test', file), join(cwd, file))
+        tests.push(file)
+      }
+    }
+    run(process.execPath, ['--test', ...tests])
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }

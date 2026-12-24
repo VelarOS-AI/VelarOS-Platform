@@ -117,7 +117,19 @@ for (const { manifest, workspacePath } of workspaceRecords) {
 }
 
 const requirements = externalVelarosRequirements(workspaceRecords)
-assert(requirements.size > 0, 'no external @velaros-ai/* dependencies were discovered')
+// 工程包内置引擎后可以没有外部同组织依赖。仍拒绝锁文件中残留的旧声明。
+for (const { manifest, workspacePath } of workspaceRecords) {
+  for (const [sectionName, dependencies] of dependencySections(
+    lockfile.workspaces[workspacePath]
+  )) {
+    for (const dependencyName of Object.keys(dependencies)) {
+      assert(
+        manifest[sectionName]?.[dependencyName] !== undefined,
+        `${manifest.name}: stale ${sectionName}.${dependencyName} in lockfile`
+      )
+    }
+  }
+}
 for (const [packageName, packageRequirements] of requirements) {
   const version = resolvedVersion(lockfile, packageName)
   for (const { location, range } of packageRequirements) {

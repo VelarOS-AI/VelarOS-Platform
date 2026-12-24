@@ -217,7 +217,13 @@ function checkPackageMetadata() {
   }
 }
 
-/** 许可证只有仓根一份 LICENSE：别处（包括仓根的其余位置）出现许可证样式的文件（LICENSE*、NOTICE*、COPYING*、THIRD_PARTY_NOTICES*）或 third-party-licenses 目录就报。 */
+/** 仓库许可证仅在根目录。随发行包交付的第三方声明必须精确登记。 */
+export function isRegisteredNotice(relativePath) {
+  return [
+    'engineering/THIRD_PARTY_NOTICES.md',
+    'packages/velaros/computer/runtime/THIRD_PARTY_NOTICES.md',
+  ].includes(relativePath.replaceAll('\\', '/'))
+}
 function checkLicenseFilesOnlyAtRoot(directory = repositoryRoot) {
   const atRoot = directory === repositoryRoot
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -239,6 +245,7 @@ function checkLicenseFilesOnlyAtRoot(directory = repositoryRoot) {
     } else if (
       entry.isFile() &&
       licenseFileName.test(entry.name) &&
+      !isRegisteredNotice(relative(repositoryRoot, entryPath)) &&
       !codeFileExtension.test(entry.name)
     ) {
       fail(

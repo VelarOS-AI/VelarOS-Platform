@@ -1,4 +1,4 @@
-import * as engine from '@velaros-ai/arch-guard'
+import * as engine from './engineering/guard/index.ts'
 import { codeStyleConfig } from './engineering/lib/archGuard.mjs'
 import {
   createCodeStyleDefaults,
@@ -6,7 +6,7 @@ import {
   forbidRawTimers,
   forbidSwallowedErrors,
   requireChineseComments,
-} from '@velaros-ai/arch-guard/checks/code-style'
+} from './engineering/guard/checks/code-style/index.ts'
 
 export default codeStyleConfig(
   engine,

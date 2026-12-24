@@ -1,10 +1,13 @@
 {
   "name": "@velaros-ai/engineering",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Quality checks, isolated test runners and packaging for VelarOS repositories",
   "files": [
-    "lib"
+    "lib",
+    "bin",
+    "dist",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "exports": {
     "./package.json": "./package.json",
@@ -19,12 +22,40 @@
     "./quality": "./lib/quality.mjs",
     "./tests": "./lib/tests.mjs",
     "./boundaries": "./lib/boundaries.mjs",
-    "./archGuard": "./lib/archGuard.mjs"
+    "./archGuard": "./lib/archGuard.mjs",
+    "./guard": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./guard/checks": {
+      "types": "./dist/checks/index.d.ts",
+      "import": "./dist/checks/index.js"
+    },
+    "./guard/checks/code-style": {
+      "types": "./dist/checks/code-style/index.d.ts",
+      "import": "./dist/checks/code-style/index.js"
+    },
+    "./guard/checks/duplication": {
+      "types": "./dist/checks/duplication/index.d.ts",
+      "import": "./dist/checks/duplication/index.js"
+    },
+    "./guard/plugin": {
+      "types": "./dist/plugin.d.ts",
+      "import": "./dist/plugin.js"
+    },
+    "./guard/reporters": {
+      "types": "./dist/reporters/index.d.ts",
+      "import": "./dist/reporters/index.js"
+    }
   },
   "dependencies": {
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "picomatch": "4.0.7"
   },
   "publishConfig": {
     "access": "public"
+  },
+  "bin": {
+    "velaros-guard": "bin/arch-guard.mjs"
   }
 }

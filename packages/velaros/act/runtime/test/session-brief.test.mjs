@@ -77,7 +77,7 @@ test('INV-97 同一维护请求消费真实工作树和去重回执，私有建�
           status: 'ok',
           projectChange: {
             lifecycle: 'applied',
-            changedFiles: ['src/payment.ts', '/Users/local/private'],
+            changedFiles: ['src/payment.ts', '/Users/example/private'],
           },
         },
       },
@@ -122,7 +122,7 @@ test('INV-97 简报保留计量语义，局部去除引用，凭据不进入请�
     ...brief(text),
     objective: '核对提交 ' + hash + ' 的成本',
     completed: [
-      '检查 "/Users/demo/private hidden" 的结果',
+      '检查 "/Users/example/demo/private hidden" 的结果',
       '核对 C:\\demo\\hidden 的结果',
       'Token usage verified',
     ],
