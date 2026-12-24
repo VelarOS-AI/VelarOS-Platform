@@ -15,6 +15,7 @@ const require = createRequire(import.meta.url)
 const root = await mkdtemp(join(tmpdir(), 'electron win compatibility '))
 const application = join(root, 'Electron host')
 const runtime = join(application, 'node.exe')
+const npmLauncher = join(application, 'npm-node', 'node.exe')
 const npmCli = join(dirname(require.resolve('npm/package.json')), 'bin', 'npm-cli.js')
 const environment = {
   ELECTRON_RUN_AS_NODE: '1',
@@ -33,6 +34,12 @@ before(async () => {
   })
   // This public probe uses an executable alias to test Windows PATH and subprocess behavior.
   await link(copy, runtime)
+  await mkdir(dirname(npmLauncher))
+  // The npm adapter owns its environment. The node command must enable Node mode itself.
+  execFileSync(join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'), [
+    '/nologo', '/target:exe', '/platform:x64', `/out:${npmLauncher}`,
+    join(import.meta.dirname, 'windows-node-probe-launcher.cs'),
+  ], { timeout: 25_000, windowsHide: true })
   const version = execFileSync(runtime, ['-p', 'process.versions.node'], {
     env: { ...process.env, ...environment }, encoding: 'utf8', timeout: 15_000,
     windowsHide: true,
@@ -106,7 +113,7 @@ test('Windows npm postinstall resolves node and runs the Electron executable', {
   const host = createLocalShellHost({ cwd, processConfinement: { mode: 'danger-full-access' } })
   try {
     const installer = createNpmSkillInstaller({
-      executable: runtime, npmCli, cacheDirectory: join(root, 'cache'), host, environment,
+      executable: npmLauncher, npmCli, cacheDirectory: join(root, 'cache'), host,
     })
     console.log('WINDOWS_NPM_LIFECYCLE_START')
     await installer.install(cwd, true, AbortSignal.timeout(25_000))

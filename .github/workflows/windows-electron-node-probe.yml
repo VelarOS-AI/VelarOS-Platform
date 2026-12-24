@@ -30,7 +30,7 @@ jobs:
         run: |
           $probe = Join-Path $env:RUNNER_TEMP 'electron-node-compat'
           New-Item -Type Directory -Path $probe | Out-Null
-          Copy-Item .github/fixtures/windows-electron-node-probe.mjs $probe
+          Copy-Item .github/fixtures/windows-electron-node-probe.mjs,.github/fixtures/windows-node-probe-launcher.cs $probe
           @'
           {
             "name": "public-windows-electron-node-probe",
