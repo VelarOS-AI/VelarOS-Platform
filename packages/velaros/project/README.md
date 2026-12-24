@@ -97,4 +97,4 @@ export function closeProject() {
 
 ### 编辑器与 Agent 共用的 TypeScript 项目识别
 
-Node 宿主从 `typeScriptProjects` 取得 `resolveConfig`、`candidates`、`files` 和 `packageEntries`。显式项目引用、就近子目录配置和 JS 的 jsconfig 优先。根配置与分区配置同时覆盖时，按文件数、目录深度和路径排序确定归属。扫描忽略依赖和构建目录，最多解析 256 个候选。编辑器管理未保存的正文、文件事件和池容量，源码增删或配置更新时清除候选与解析缓存。没有新增模型操作或环境变量。
+分发后的 Node 宿主从 `@velaros-ai/capabilities/project` 的 `typeScriptProjects` 取得 `resolveConfig`、`candidates`、`files` 和 `packageEntries`。显式项目引用、就近子目录配置和 JS 的 jsconfig 优先。根配置与分区配置同时覆盖时，按文件数、目录深度和路径排序确定归属。扫描忽略依赖和构建目录，最多解析 256 个候选。编辑器管理未保存的正文、文件事件和池容量，源码增删或配置更新时清除候选与解析缓存。没有新增模型操作或环境变量。

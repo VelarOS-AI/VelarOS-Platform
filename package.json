@@ -84,7 +84,7 @@
     "check:prompts": "bun scripts/generate-prompts.ts --check",
     "check:public-readiness": "node --test scripts/quality/check-public-readiness.test.mjs && node scripts/quality/check-public-readiness.mjs",
     "check:readme-examples": "node scripts/ownership/check-readme-examples.mjs",
-    "check:release-source": "node --test scripts/release/host-runtime.test.mjs scripts/release/local-release-identity.test.mjs scripts/release/tar-entry-paths.test.mjs scripts/release/preflight-order.test.mjs",
+    "check:release-source": "node --test scripts/release/host-build.test.mjs scripts/release/host-runtime.test.mjs scripts/release/local-release-identity.test.mjs scripts/release/tar-entry-paths.test.mjs scripts/release/preflight-order.test.mjs",
     "check:script": "node --test scripts/script/operation-contracts.test.mjs scripts/script/generate-declarations.test.mjs && node scripts/script/generate-declarations.mjs",
     "check:unified-platform": "node scripts/release/check-unified-platform.mjs",
     "fix:line-endings": "node scripts/quality/fix-line-endings.mjs",

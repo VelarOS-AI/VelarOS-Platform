@@ -231,12 +231,13 @@ export async function collectReleasePackages(
     packages.push(capabilityDistributionItem(velaros, rootManifest))
   // 宿主包独立锁定依赖和版本。只有它自己的单包标签才能选择它。
   const ordered = orderByDependencies(packages)
-  if (releaseTag?.startsWith('host-runtime@')) {
-    const directory = path.join(root, 'host-runtime')
+  const standalone = /^(host-runtime|host-build)@/u.exec(releaseTag ?? '')?.[1]
+  if (standalone) {
+    const directory = path.join(root, standalone)
     const manifest = JSON.parse(await readFile(path.join(directory, 'package.json'), 'utf8'))
-    if (manifest.name !== '@velaros-ai/host-runtime' || !/^\d+\.\d+\.\d+$/u.test(manifest.version))
-      throw new Error('Invalid standalone host runtime identity')
-    ordered.push({ directoryName: 'host-runtime', directory, manifest })
+    if (manifest.name !== '@velaros-ai/' + standalone || !/^\d+\.\d+\.\d+$/u.test(manifest.version))
+      throw new Error('Invalid standalone host package identity')
+    ordered.push({ directoryName: standalone, directory, manifest })
   }
   return { rootManifest, platformGeneration, ordered }
 }

@@ -39,3 +39,7 @@
 - 长期手动维护入口在所属说明中给出可直接运行的命令、运行条件、写入范围和验证办法。辅助模块、测试与夹具随调用方维护。
 - 一次性迁移、诊断或验证脚本放到 `.velaros-workspace/scripts/<任务>/`，有长期复用或复现需求时再随对应工具或套件入库。
 - 清理前核对包命令、工作流、代码导入、动态加载和冻结清单，也查手册、历史报告及已知外部调用。历史实验需要退出现行入口时，在报告里保留可定位到版本的复现方法。
+
+### 宿主发行与消费
+
+`scripts/release/host-build.mjs` 在隔离目录安装打包后的构建工具，并以两个宿主的资源规则验收。`bun run check:release-source` 覆盖两种宿主包。单包使用 `host-build@1.0.0` 或 `host-runtime@1.2.0` 标签。消费端执行 `bun scripts/release/sync-platform-consumer.mjs --consumer <目录> --release-ref <标签>`，支持平台成对标签、两个独立包和 `ui@1.1.33`。追加 `--validate-only` 只校验。工具用 GitHub API 核验标签、归档和摘要，写入清单、锁文件与缓存。随后在消费仓执行冻结安装。

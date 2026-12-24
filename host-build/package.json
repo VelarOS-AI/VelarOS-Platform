@@ -1,0 +1,24 @@
+{
+  "name": "@velaros-ai/host-build",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Build and verification utilities for VelarOS Electron distributions",
+  "files": [
+    "lib"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    "./archive": "./lib/archive.mjs",
+    "./nodeRuntime": "./lib/nodeRuntime.mjs",
+    "./windowsNode": "./lib/windowsNode.mjs",
+    "./windowsUpdate": "./lib/windowsUpdate.mjs",
+    "./snapshot": "./lib/snapshot.mjs",
+    "./consumer": "./lib/consumer.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "typescript": "5.9.3"
+  }
+}

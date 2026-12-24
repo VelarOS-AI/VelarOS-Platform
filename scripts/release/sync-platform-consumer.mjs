@@ -354,7 +354,23 @@ function normalizeLockRequirements(consumerRoot) {
 async function main() {
   const arguments_ = parseArguments(process.argv.slice(2))
   const platformRoot = path.resolve(import.meta.dirname, '../..')
-  const { rootManifest, ordered } = await collectReleasePackages(platformRoot)
+  const releaseTag = arguments_.releaseRef
+  if (
+    releaseTag &&
+    existsSync(path.join(arguments_.consumerRoot, 'resources/runtime-snapshot.json'))
+  ) {
+    if (arguments_.only.length) throw new Error('Snapshot upgrades require a complete release')
+    const { readRelease, syncRelease } = await import('../../host-build/lib/consumer.mjs')
+    const release = await readRelease(releaseTag)
+    await syncRelease(arguments_.consumerRoot, release, {
+      validateOnly: arguments_.validateOnly,
+      parseLock: (text) => globalThis.Bun.JSONC.parse(text),
+      updateLock: normalizeLockRequirements,
+    })
+    console.info('Verified GitHub release', releaseTag, path.basename(arguments_.consumerRoot))
+    return
+  }
+  const { rootManifest, ordered } = await collectReleasePackages(platformRoot, { releaseTag })
   const selected = arguments_.releaseRef
     ? selectReleasedPackages(rootManifest, ordered, arguments_.releaseRef, arguments_.only).packages
     : arguments_.all
