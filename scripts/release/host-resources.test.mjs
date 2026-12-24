@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -44,6 +45,30 @@ test('host resources resolve local imports, detect drift and leave product adapt
     await readFile(join(desktop, 'src/main/infrastructure/storage/CoreUpdateAssembly.ts'), 'utf8'),
     /from '\.\.\/\.\.\/domain\/rules\/CoreUpdateReuse'/u
   )
+  const revisions = new Set()
+  for (const [root, product] of [
+    [desktop, 'desktop'],
+    [ade, 'workbench'],
+  ]) {
+    const manifestPath = join(root, 'resources/host-runtime.json')
+    const snapshot = JSON.parse(await readFile(manifestPath, 'utf8'))
+    assert.match(snapshot.revision, /^[0-9a-f]{64}$/u)
+    revisions.add(snapshot.revision)
+    assert.equal(snapshot.consumer, 'velaros-' + product)
+    for (const [file, digest] of Object.entries(snapshot.files)) {
+      const content = await readFile(join(root, file), 'utf8')
+      assert.equal(createHash('sha256').update(content).digest('hex'), digest)
+      assert.ok(!content.includes('__PRODUCT__'))
+    }
+    const script = await readFile(join(root, 'resources/updates/windows-maintenance.ps1'), 'utf8')
+    assert.ok(script.includes('com.velaros.' + product + ':data:1'))
+    assert.ok(script.includes('.velaros-' + product + '-data'))
+    assert.ok(script.startsWith('# Generated'))
+    await appendFile(manifestPath, '\n')
+    assert.match(run('--check').stderr, /drift: .*host-runtime\.json/u)
+    assert.equal(run('--write').status, 0)
+  }
+  assert.equal(revisions.size, 1)
   await appendFile(assembly, '// drift')
   const result = run('--check')
   assert.equal(result.status, 1)
