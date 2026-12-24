@@ -1,11 +1,14 @@
 /**
  * TypeScript 语言服务池的包内工作类型：一次解析出来的项目配置、两级缓存的条目、一次 acquire 的凭据。
- * 引 `typescript` 的类型，所以不放进可移植数据文件，也不出包。
+ * 包含编译器类型，只有项目配置与归属候选经 Node 入口交给编辑器。
  */
 import type * as ts from 'typescript'
 
 /** 一个（项目根，tsconfig）解析出来的配置：编译选项、根文件与用来判失效的指纹。 */
 export interface TypeScriptProjectConfig {
+  /** 展开的源文件名和不随文件增删变化的配置指纹，供编辑器增量同步。 */
+  fileNames: string[]
+  optionsFingerprint: string
   /** 项目根的绝对路径。 */
   projectRoot: string
   /** 配置所在目录（没有配置时退到最近的 package.json 目录或项目根）。 */
@@ -80,3 +83,9 @@ export interface TypeScriptLanguageServiceLease {
 
 /** 解析一个 tsconfig / jsconfig 的函数；分组时传一份带缓存的实现，同一次分组里每个配置只解析一次。 */
 export type ParseTypeScriptConfig = (configPath: string) => Nullable<ts.ParsedCommandLine>
+
+/** 有界扫描得到的配置及其文件集合。 */
+export interface TypeScriptConfigCandidate {
+  configPath: string
+  parsed: ts.ParsedCommandLine
+}

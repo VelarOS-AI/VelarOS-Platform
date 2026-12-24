@@ -5,12 +5,20 @@ import * as ts from 'typescript'
 import { AppError, isPresent, isString } from '@velaros-ai/core'
 
 import type {
+  TypeScriptConfigCandidate,
   PooledTypeScriptProject,
   TypeScriptLanguageServiceLease,
   TypeScriptProjectCacheEntry,
   TypeScriptProjectConfig,
 } from '../../types/typescript.js'
 import {
+  listConfigCandidates,
+  collectPackageTypeEntryPaths,
+  collectTypeScriptFilePathsFromDisk,
+  isTypeScriptConfigCandidatePath,
+  normalizeTypeScriptFileName,
+  canonicalTypeScriptPath,
+  SkippedDirectoryNames,
   cacheKeyBelongsToProject,
   collectTypeScriptFilesFromConfig,
   createLanguageServiceHost,
@@ -25,13 +33,53 @@ import {
 import { DevelopmentTuning } from '../../utils/tuning.js'
 
 /**
- * 宿主面：TypeScript 语言服务池对外只有两件事——声明标准库在哪，以及关项目时把它放掉。
+ * 宿主面：向编辑器提供同源的项目识别与文件发现，同时管理查询池的标准库和释放。
  *
  * 实例是 `typeScriptProjects`。池里每个（项目根，tsconfig）常驻一个 `ts.LanguageService`，
  * 里面是最多两千个文件的全文；monorepo 里每个子包一个 tsconfig，长跑的宿主打开的项目越多占用越大，
  * 所以宿主必须拿得到释放口。池本身另有一个按最近使用淘汰的上限兜底。
  */
 export interface TypeScriptProjectsApi {
+  /** 解析项目配置；缓存候选的编辑器负责在配置、源码增删时失效。 */
+  resolveConfig(
+    root: string,
+    file: string,
+    candidates?: () => readonly TypeScriptConfigCandidate[]
+  ): TypeScriptProjectConfig
+  /** 查找标准、分区和独立目录内的配置。 */
+  candidates(root: string): TypeScriptConfigCandidate[]
+  /** 按优先级加载文件，编辑器可延迟加载自动导入。 */
+  files(
+    config: TypeScriptProjectConfig,
+    file: string,
+    priority: readonly string[],
+    includeImports?: boolean
+  ): Map<string, string>
+  /** 解析依赖包的声明入口。 */
+  packageEntries(config: TypeScriptProjectConfig, file: string): string[]
+  /** 枚举目录中的源码。 */
+  sourcePaths(directory: string): string[]
+  /** 两种宿主共用的路径、读取和边界规则。 */
+  readonly paths: {
+    /** 统一斜杠。 */
+    readonly normalize: (path: string) => string
+    /** 比较文件身份。 */
+    readonly canonical: (path: string) => string
+    /** 判断配置候选。 */
+    readonly isConfig: (root: string, file: string) => boolean
+    /** 读取小写扩展名。 */
+    readonly extension: (file: string) => string
+    /** 可加载扩展名。 */
+    readonly extensions: ReadonlySet<string>
+    /** 跳过的目录名。 */
+    readonly skipped: ReadonlySet<string>
+    /** 加载文件数上限。 */
+    readonly maxFiles: number
+    /** 解码源码。 */
+    readonly read: (path: string) => Nullable<string>
+    /** 配置缓存键。 */
+    readonly cacheKey: (config: TypeScriptProjectConfig) => string
+  }
   /**
    * 声明宿主携带的 TypeScript 标准库目录（内含 `lib.*.d.ts`），传 `null` 撤销声明。
    *
@@ -100,6 +148,41 @@ class TypeScriptProjectPool implements TypeScriptProjectsApi, TypeScriptProjectP
   private readonly pooledProjects = new Map<string, PooledTypeScriptProject>()
   private configuredLibraryDirectory: Nullable<string> = null
 
+  public resolveConfig(
+    root: string,
+    file: string,
+    candidates?: () => readonly TypeScriptConfigCandidate[]
+  ): TypeScriptProjectConfig {
+    return parseTypeScriptProjectConfig(root, file, candidates)
+  }
+  public candidates(root: string): TypeScriptConfigCandidate[] {
+    return listConfigCandidates(root)
+  }
+  public files(
+    config: TypeScriptProjectConfig,
+    file: string,
+    priority: readonly string[],
+    includeImports = true
+  ): Map<string, string> {
+    return collectTypeScriptFilesFromConfig(config, file, priority, includeImports)
+  }
+  public packageEntries(config: TypeScriptProjectConfig, file: string): string[] {
+    return collectPackageTypeEntryPaths(config, file)
+  }
+  public sourcePaths(directory: string): string[] {
+    return collectTypeScriptFilePathsFromDisk(directory)
+  }
+  public readonly paths = {
+    normalize: normalizeTypeScriptFileName,
+    canonical: canonicalTypeScriptPath,
+    isConfig: isTypeScriptConfigCandidatePath,
+    extension: extensionWithDot,
+    extensions: new Set(TypeScriptExtensions),
+    skipped: new Set(SkippedDirectoryNames),
+    maxFiles: DevelopmentTuning.typescriptProject.maxFiles,
+    read: safeReadFile,
+    cacheKey: projectCacheKeyOf,
+  }
   public configureLibraryDirectory(directory: Nullable<string>): void {
     if (isPresent(directory) && !isAbsolute(directory)) {
       throw new AppError('VALIDATION', `TypeScript 标准库目录必须是绝对路径：${directory}`)

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, resolve, relative, sep } from 'node:path'
 
 import * as ts from 'typescript'
 
@@ -15,6 +15,7 @@ import {
 import { textCodec } from '@velaros-ai/core/text-files'
 
 import type {
+  TypeScriptConfigCandidate,
   ParseTypeScriptConfig,
   PooledTypeScriptProject,
   TypeScriptProjectConfig,
@@ -145,6 +146,105 @@ export function parseTypeScriptConfigFile(configPath: string): Nullable<ts.Parse
   )
 }
 
+/** 统一文件名的斜杠方向。 */
+export function normalizeTypeScriptFileName(path: string): string {
+  return path.replaceAll('\\', '/')
+}
+
+/** 同一个文件的斜杠方向与大小写归成一种，用于比较文件身份。 */
+export function canonicalTypeScriptPath(path: string): string {
+  const absolutePath = resolve(path).replaceAll('\\', '/')
+  return ts.sys.useCaseSensitiveFileNames ? absolutePath : absolutePath.toLowerCase()
+}
+
+/** 按文件系统大小写规则比较路径。 */
+function typeScriptPathsEqual(left: string, right: string): boolean {
+  return canonicalTypeScriptPath(left) === canonicalTypeScriptPath(right)
+}
+
+/** 判断是否为工作区配置候选。 */
+export function isTypeScriptConfigCandidatePath(
+  projectRoot: string,
+  absolutePath: string
+): boolean {
+  if (
+    !isPathTextInsideRoot(projectRoot, absolutePath) ||
+    !absolutePath.toLowerCase().endsWith('.json')
+  )
+    return false
+
+  const relativePath = relative(projectRoot, absolutePath)
+  const segments = relativePath.split(sep)
+  const fileName = segments.at(-1)?.toLowerCase() ?? ''
+  return (
+    /^(?:tsconfig|jsconfig)(?:\..+)?\.json$/u.test(fileName) ||
+    segments.slice(0, -1).some((segment) => /^(?:tsconfig|tsconfigs)$/iu.test(segment))
+  )
+}
+
+/** 按确定顺序扫描配置并跳过依赖目录。 */
+export function listConfigCandidates(
+  projectRoot: string,
+  parseConfig: ParseTypeScriptConfig = parseTypeScriptConfigFile
+): TypeScriptConfigCandidate[] {
+  let inspected = 0
+  const candidates: TypeScriptConfigCandidate[] = []
+  const visit = (directory: string): void => {
+    if (inspected >= 256) return
+
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(directory, { withFileTypes: true }).sort((left, right) =>
+        left.name.localeCompare(right.name)
+      )
+    } catch {
+      // arch-guard:silent-catch-ok 不可访问的目录不参与候选扫描。
+      return
+    }
+
+    for (const entry of entries) {
+      if (inspected >= 256) return
+
+      const absolutePath = normalizeTypeScriptFileName(resolve(directory, entry.name))
+      if (entry.isDirectory()) {
+        if (!SkippedDirectoryNames.has(entry.name)) visit(absolutePath)
+        continue
+      }
+      if (!entry.isFile() || !isTypeScriptConfigCandidatePath(projectRoot, absolutePath)) continue
+
+      inspected++
+      const parsed = parseConfig(absolutePath)
+      if (parsed) candidates.push({ configPath: absolutePath, parsed })
+    }
+  }
+
+  visit(projectRoot)
+  return candidates
+}
+
+/** 按覆盖范围和目录深度选择最具体的配置。 */
+function findProjectWideOwningConfigPath(
+  projectRoot: string,
+  requestAbsolutePath: string,
+  candidates: readonly TypeScriptConfigCandidate[]
+): Nullable<string> {
+  const owningCandidates = candidates
+    .filter(({ parsed }) =>
+      parsed.fileNames.some((path) => typeScriptPathsEqual(path, requestAbsolutePath))
+    )
+    .sort((left, right) => {
+      const fileCountDifference = left.parsed.fileNames.length - right.parsed.fileNames.length
+      if (fileCountDifference !== 0) return fileCountDifference
+
+      const leftDepth = relative(projectRoot, left.configPath).split(sep).length
+      const rightDepth = relative(projectRoot, right.configPath).split(sep).length
+      if (leftDepth !== rightDepth) return rightDepth - leftDepth
+      return left.configPath.localeCompare(right.configPath)
+    })
+
+  return owningCandidates[0]?.configPath ?? null
+}
+
 /** 沿项目引用往下找真正拥有这个文件的配置。 */
 function findOwningReferencedConfigPath(
   configPath: string,
@@ -169,14 +269,18 @@ function findOwningReferencedConfigPath(
     if (owningConfigPath) return owningConfigPath
   }
 
-  return parsed.fileNames.includes(requestAbsolutePath) ? configPath : null
+  return parsed.fileNames.some((path) => typeScriptPathsEqual(path, requestAbsolutePath))
+    ? configPath
+    : null
 }
 
 /** 从请求文件往上找它所属的 tsconfig / jsconfig，不越出项目根；都不拥有它时退到最近的那个。 */
 export function findTypeScriptConfigPath(
   projectRoot: string,
   requestAbsolutePath: string,
-  parseConfig: ParseTypeScriptConfig = parseTypeScriptConfigFile
+  parseConfig: ParseTypeScriptConfig = parseTypeScriptConfigFile,
+  candidates: () => readonly TypeScriptConfigCandidate[] = () =>
+    listConfigCandidates(projectRoot, parseConfig)
 ): Nullable<string> {
   const isJavaScript = JavaScriptExtensions.has(extensionWithDot(requestAbsolutePath))
   const configNames = isJavaScript
@@ -196,7 +300,11 @@ export function findTypeScriptConfigPath(
         requestAbsolutePath,
         parseConfig
       )
-      if (owningConfigPath) return owningConfigPath
+      if (
+        owningConfigPath &&
+        (directory !== projectRoot || owningConfigPath !== configPath || isJavaScript)
+      )
+        return owningConfigPath
     }
 
     if (directory === projectRoot) break
@@ -207,7 +315,11 @@ export function findTypeScriptConfigPath(
 
   // 新建且尚未写入 config include 的文件仍应继承最近配置；已存在并被某个配置拥有的文件
   // 会在上面的包含关系检查中优先命中，避免同时存在 tsconfig/jsconfig 时选错项目。
-  return nearestConfigPath
+  if (!isPathTextInsideRoot(projectRoot, requestAbsolutePath)) return null
+  return (
+    findProjectWideOwningConfigPath(projectRoot, requestAbsolutePath, candidates()) ??
+    nearestConfigPath
+  )
 }
 
 /** `.cjs` / `.cts` 这类写死 CommonJS 的路径。 */
@@ -229,9 +341,11 @@ export function groupFilesByTypeScriptProject(
   absolutePaths: readonly string[]
 ): string[][] {
   const parseConfig = createConfigReader()
+  let candidates: TypeScriptConfigCandidate[] | undefined
+  const list = () => (candidates ??= listConfigCandidates(projectRoot, parseConfig))
   const groups = new Map<string, string[]>()
   for (const absolutePath of absolutePaths) {
-    const configPath = findTypeScriptConfigPath(projectRoot, absolutePath, parseConfig)
+    const configPath = findTypeScriptConfigPath(projectRoot, absolutePath, parseConfig, list)
     const projectKey = [
       configPath ?? `inferred:${findNearestPackageJsonPath(projectRoot, absolutePath) ?? ''}`,
       JavaScriptExtensions.has(extensionWithDot(absolutePath)),
@@ -256,7 +370,7 @@ function createConfigReader(): ParseTypeScriptConfig {
 }
 
 /** 磁盘上属于这个项目目录的源文件路径，按上限截断。 */
-function collectTypeScriptFilePathsFromDisk(projectDirectory: string): string[] {
+export function collectTypeScriptFilePathsFromDisk(projectDirectory: string): string[] {
   const paths: string[] = []
 
   const visit = (directory: string): void => {
@@ -294,10 +408,16 @@ function collectTypeScriptFilePathsFromDisk(projectDirectory: string): string[] 
 /** 解析出一个（项目根，请求文件）对应的项目配置，连同判失效用的指纹。 */
 export function parseTypeScriptProjectConfig(
   projectRoot: string,
-  requestAbsolutePath: string
+  requestAbsolutePath: string,
+  candidates?: () => readonly TypeScriptConfigCandidate[]
 ): TypeScriptProjectConfig {
   const parseConfig = createConfigReader()
-  const configPath = findTypeScriptConfigPath(projectRoot, requestAbsolutePath, parseConfig)
+  const configPath = findTypeScriptConfigPath(
+    projectRoot,
+    requestAbsolutePath,
+    parseConfig,
+    candidates
+  )
   const packageJsonPaths = collectPackageJsonPaths(projectRoot, requestAbsolutePath)
   const packageModuleType = readPackageModuleType(packageJsonPaths[0])
   const isExplicitCommonJs = isExplicitCommonJsPath(requestAbsolutePath)
@@ -332,13 +452,13 @@ export function parseTypeScriptProjectConfig(
   ): TypeScriptProjectConfig => {
     const sourcePaths =
       fileNames.length > 0 ? fileNames : collectTypeScriptFilePathsFromDisk(projectDirectory)
-    const fingerprint = createHash('sha1')
+    const optionsFingerprint = createHash('sha1')
       .update(
         JSON.stringify([
           projectDirectory,
           compilerOptions,
           projectReferences ?? [],
-          sourcePaths,
+          configPath,
           packageJsonPaths.map((path) => [path, fileStatFingerprint(path)]),
         ])
       )
@@ -349,10 +469,17 @@ export function parseTypeScriptProjectConfig(
       projectDirectory,
       configPath,
       compilerOptions,
-      sourceTokens: new Map(sourcePaths.map((path) => [path, fileStatFingerprint(path)])),
+      fileNames: sourcePaths.map(normalizeTypeScriptFileName),
+      optionsFingerprint,
+      sourceTokens: new Map(
+        sourcePaths.map((path) => [normalizeTypeScriptFileName(path), fileStatFingerprint(path)])
+      ),
       projectReferences,
       packageJsonPaths,
-      fingerprint,
+      fingerprint: createHash('sha1')
+        .update(optionsFingerprint)
+        .update(sourcePaths.join('\0'))
+        .digest('hex'),
     }
   }
 
@@ -363,7 +490,11 @@ export function parseTypeScriptProjectConfig(
 
   return createConfig(
     {
+      ...fallbackOptions,
       ...parsed.options,
+      moduleResolution:
+        parsed.options.moduleResolution ??
+        (parsed.options.module === undefined ? fallbackOptions.moduleResolution : undefined),
       allowJs: JavaScriptExtensions.has(extensionWithDot(requestAbsolutePath))
         ? true
         : parsed.options.allowJs,
@@ -404,7 +535,7 @@ function readPackageDependencyNames(packageJsonPaths: readonly string[]): string
 }
 
 /** 依赖包的类型入口文件：把它们作为根文件注入，自动导入候选才认得出第三方 API。 */
-function collectPackageTypeEntryPaths(
+export function collectPackageTypeEntryPaths(
   config: TypeScriptProjectConfig,
   requestAbsolutePath: string
 ): string[] {
@@ -434,7 +565,8 @@ function collectPackageTypeEntryPaths(
 export function collectTypeScriptFilesFromConfig(
   config: TypeScriptProjectConfig,
   requestAbsolutePath: string,
-  priorityPaths: readonly string[]
+  priorityPaths: readonly string[],
+  includeImports = true
 ): Map<string, string> {
   const files = new Map<string, string>()
   const seen = new Set<string>()
@@ -456,9 +588,10 @@ export function collectTypeScriptFilesFromConfig(
 
   // Standalone LanguageService 没有 tsserver 的 auto-import provider；把依赖包的类型入口作为
   // 项目根文件注入，React/Vue/Vite 等包导出的 API 才会进入自动导入候选。
-  for (const entryPath of collectPackageTypeEntryPaths(config, requestAbsolutePath)) {
-    addFile(entryPath)
-  }
+  if (includeImports)
+    for (const entryPath of collectPackageTypeEntryPaths(config, requestAbsolutePath)) {
+      addFile(entryPath)
+    }
 
   for (const path of config.sourceTokens.keys()) {
     if (files.size >= DevelopmentTuning.typescriptProject.maxFiles) break

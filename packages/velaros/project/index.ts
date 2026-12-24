@@ -299,3 +299,5 @@ export type {
   FileSearchPathMatchMode,
   FileSearchResult,
 } from './types/local-search.js'
+
+export type { TypeScriptProjectConfig, TypeScriptConfigCandidate } from './types/typescript.js'
