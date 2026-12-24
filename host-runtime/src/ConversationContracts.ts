@@ -160,3 +160,65 @@ export const ConversationScriptSourceMaxChars = 20_000
 
 /** 卡片只承载有界摘要；完整调用与进程结果保留在追踪记录中。 */
 export const ConversationScriptPreviewLimits = { input: 2_000, output: 6_000 } as const
+
+export const ConversationScriptNotice = 'conversation-script'
+export const ConversationTextNotice = 'conversation-text'
+export const ConversationThinkingNotice = 'conversation-thinking'
+export const ConversationWidgetNotice = 'conversation-widget'
+export const ConversationCommandOutputNotice = 'conversation-command-output'
+export const ConversationAgentNotice = 'conversation-agent'
+export const ConversationInteractionNotice = 'conversation-interaction'
+export interface ConversationAgentProjection {
+  /** 线程身份：`conversation:agent:${executionId}:${jobId}:${n}`，同一个线程的更新原位替换。 */
+  id: string
+  /** 子 Agent 的稳定身份，续跑时沿用。 */
+  agentId: string
+  /** 派发或续跑它的那张脚本卡；对不上时为 null，界面按时间落位。 */
+  anchorId: Nullable<string>
+  /** 本次派发或续跑指定的展示标题。 */
+  title?: string
+  /** 交代的任务（续跑时是这一段的说明），有界。 */
+  task: string
+  /** 选用的子任务配置名。 */
+  profile: string
+  /** 已绑定人员的姓名快照；匿名子任务不携带。 */
+  personName?: string
+  /** 本次执行绑定的模型标识；尚未解析时缺席。 */
+  model?: string
+  phase: 'researching' | 'executing' | 'synthesizing' | 'verifying' | 'requesting-model'
+  status: ConversationAgentStatus
+  /** 这一段最后的回答，有界；还没收束时为空。 */
+  answer: string
+  /** 没有完成时的原因。 */
+  error: Nullable<string>
+  /** 子会话持久追踪投影，复用主聊天的正文与脚本卡合同。 */
+  activity: Array<
+    | { kind: 'conversation-script'; payload: ConversationScriptProjection; timestamp?: number }
+    | { kind: 'conversation-text'; payload: ConversationTextProjection; timestamp?: number }
+    | { kind: 'conversation-thinking'; payload: ConversationThinkingProjection; timestamp?: number }
+  >
+  /** 主进程第一次看到它的时刻（毫秒）。 */
+  startedAt: number
+  /** 最近一次变化的时刻（毫秒）。 */
+  updatedAt: number
+}
+
+export interface ConversationWidgetProjection {
+  /** 同一轮内唯一的展示身份，由 Platform 根据展示键或调用身份生成。 */
+  id: string
+  runId: string
+  /** 给用户看的标题。 */
+  title: string
+  /** 一段 HTML 片段或以 `<svg` 开头的 SVG，Platform 已核过长度。 */
+  code: string
+  /** 初始高度（像素），Platform 已收进上下限。 */
+  height: number
+}
+
+/** 标题与代码的上限，与 Platform `velaros:widget` 的约定一致。 */
+export const ConversationWidgetLimits = Object.freeze({
+  titleChars: 200,
+  codeChars: 120_000,
+  minHeight: 120,
+  maxHeight: 900,
+})

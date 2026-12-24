@@ -1,4 +1,4 @@
-import { isEmpty } from '@velaros-ai/velaros/core'
+import { isEmpty, Log } from '@velaros-ai/velaros/core'
 import { type TimerLease, TimerScope } from '@velaros-ai/velaros/core/utils/TimerScope'
 
 /** 两次定时重读追踪至少隔多久，毫秒。 */
@@ -15,7 +15,7 @@ export class ConversationTraceQueue {
   private refreshLease?: TimerLease
   private queued = false
 
-  /** project 自己兜住读取失败，队不会因为一次失败断掉。 */
+  /** 单批失败只返回给本批调用方，不污染下一批。 */
   public constructor(
     private readonly project: (turnId: string, final: boolean) => Promise<void>,
     private readonly refresh?: (turnId: string, final: boolean) => Promise<void>
@@ -23,25 +23,29 @@ export class ConversationTraceQueue {
 
   /** 一批回合保序读取，运行级追补完成后兑现。 */
   public read(turnIds: readonly string[], final: boolean): Promise<void> {
-    const batch = [...turnIds]
-    this.tail = this.tail.then(async () => {
+    const batch = [...new Set(turnIds)]
+    const operation = this.tail.then(async () => {
       for (const turnId of batch) await this.project(turnId, final)
       const lastTurnId = batch.at(-1)
       // 子任务和辅助用量属于整次运行；一批回合投影完只追补一次，避免按历史回合数放大全会话读取。
       if (lastTurnId) await this.refresh?.(lastTurnId, final)
     })
-    return this.tail
+    this.tail = operation.catch(() => undefined)
+    return operation
   }
 
   /** 开始定时重读 due 给出的回合，直到 stop；已经在定时时什么也不做。 */
   public watch(due: () => readonly string[]): void {
     this.refreshLease ??= this.timers.every(RefreshIntervalMs, () => {
+      if (this.queued) return
       const turns = due()
-      if (this.queued || isEmpty(turns)) return
+      if (isEmpty(turns)) return
       this.queued = true
-      void this.read(turns, false).finally(() => {
-        this.queued = false
-      })
+      void this.read(turns, false)
+        .catch((error: unknown) => Log.tag('ConversationTrace').warn('定时追踪读取失败', { error }))
+        .finally(() => {
+          this.queued = false
+        })
     })
   }
 
@@ -49,5 +53,42 @@ export class ConversationTraceQueue {
   public stop(): void {
     this.refreshLease?.cancel()
     this.refreshLease = undefined
+  }
+}
+
+/** 执行中回合、仍有脚本或子任务的回合一起读；收尾时总会再读最后一回合。 */
+export class ConversationRunTraces extends ConversationTraceQueue {
+  #last?: string
+  #executing = false
+  get lastTurn() {
+    return this.#last
+  }
+  public constructor(
+    private readonly boards: readonly { pendingTurns(): readonly string[] }[],
+    project: (turnId: string, final: boolean) => Promise<void>,
+    refresh: (turnId: string, final: boolean) => Promise<void>
+  ) {
+    super(project, refresh)
+  }
+  public start() {
+    this.watch(() => this.#pending(this.#executing))
+  }
+  public state(status: string) {
+    this.#executing = status === 'executing' || (this.#executing && status === 'waiting')
+  }
+  public turn(id: string) {
+    const previous = this.#last
+    this.#last = id
+    return this.read(previous ? [previous, id] : [id], false)
+  }
+  public finish() {
+    this.stop()
+    return this.read(this.#pending(true), true)
+  }
+  #pending(includeLast: boolean) {
+    return [
+      ...(includeLast && this.#last ? [this.#last] : []),
+      ...this.boards.flatMap((board) => board.pendingTurns()),
+    ]
   }
 }

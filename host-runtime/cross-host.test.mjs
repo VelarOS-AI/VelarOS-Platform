@@ -1,0 +1,434 @@
+// 由发行检查复制到两套隔离安装的父目录，所有模块都走候选包公开入口。
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { mkdir, rename, readFile, stat, utimes, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+function install(product) {
+  const resolve = createRequire(new URL('./' + product + '/package.json', import.meta.url)).resolve
+  return (name) => import(pathToFileURL(resolve('@velaros-ai/host-runtime/' + name)))
+}
+const desktop = install('desktop')
+const ade = install('ade')
+
+test('two installed hosts share one encrypted registry, refresh winner and last logout', async () => {
+  const rootDir = join(import.meta.dirname, 'accounts')
+  const store = async (load, productId) =>
+    new (await load('SharedAccountStore')).SharedAccountStore({
+      rootDir,
+      productId,
+      createDeviceId: async () => productId,
+    })
+  const d = await store(desktop, 'velaros.desktop')
+  const a = await store(ade, 'velaros.workbench')
+  const session = {
+    account: { id: '__proto__', displayName: 'A', email: 'a@example.test', market: 'en' },
+    sessionFamilyId: 'family',
+    accessToken: 'access',
+    accessExpiresAt: '2027-01-01',
+    refreshToken: 'original-refresh',
+    refreshExpiresAt: '2027-01-02',
+  }
+  await d.save(session)
+  const child = execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import { SharedAccountStore } from '@velaros-ai/host-runtime/SharedAccountStore'
+    const store = new SharedAccountStore({rootDir: process.argv[1], productId:'velaros.workbench'})
+    console.log((await store.load()).account.id)
+  `,
+      rootDir,
+    ],
+    { cwd: join(import.meta.dirname, 'ade'), encoding: 'utf8' }
+  )
+  assert.equal(child.trim(), session.account.id)
+  assert.deepEqual(await a.load(), session)
+  assert.equal(await d.getDeviceId(), await a.getDeviceId())
+  const raw = await readFile(join(rootDir, 'account-sessions.local-v1.bin'))
+  assert.equal(raw.includes(session.refreshToken), false)
+  const [desktopWon, winner] = await Promise.all([
+    d.saveIfCurrent({ ...session, refreshToken: 'desktop' }, session.refreshToken),
+    a.replaceSession(session, { ...session, refreshToken: 'ade' }),
+  ])
+  assert.equal(winner.refreshToken, desktopWon ? 'desktop' : 'ade')
+  assert.deepEqual(await d.load(), winner)
+  assert.equal(await d.clear(session), null)
+  assert.equal(await a.disconnect(), false)
+  assert.equal(await a.load(), null)
+  assert.equal(await d.clear(winner), true)
+})
+
+test('invalid lock fails promptly, old owner cannot release successor', {
+  timeout: 3000,
+}, async () => {
+  const rootDir = join(import.meta.dirname, 'locks')
+  const lock = join(rootDir, '.account-sessions.lock')
+  await mkdir(rootDir)
+  await writeFile(lock, 'bad lock')
+  await utimes(lock, 0, 0)
+  const { SharedAccountStore } = await ade('SharedAccountStore')
+  const store = new SharedAccountStore({
+    rootDir,
+    productId: 'ade',
+    createDeviceId: async () => {
+      await rename(lock, lock + '.retired')
+      await mkdir(lock)
+      return 'device'
+    },
+  })
+  await assert.rejects(store.load(), { code: 'STORAGE' })
+  await rename(lock, lock + '.invalid')
+  await mkdir(lock)
+  await utimes(lock, 0, 0)
+  await store.load()
+  assert((await stat(lock)).isDirectory())
+})
+
+const keys = generateKeyPairSync('ed25519')
+const { canonicalizeCloudRoutingManifest } = await desktop('CloudRouting')
+function signedRoute(issued, expires, revision = 4) {
+  const payload = {
+    schemaVersion: 1,
+    market: 'cn',
+    revision,
+    issuedAt: new Date(issued).toISOString(),
+    expiresAt: new Date(expires).toISOString(),
+    websiteBaseUrl: 'https://velaros.cn:8433',
+    cloudOrigins: [
+      {
+        id: 'signed',
+        baseUrl: 'https://signed.test/api',
+        enabled: true,
+        priority: 10,
+        dataSourceId: 'db',
+      },
+    ],
+  }
+  return {
+    ...payload,
+    attestation: {
+      keyId: 'key',
+      algorithm: 'ed25519',
+      signature: sign(
+        null,
+        Buffer.from(canonicalizeCloudRoutingManifest(payload)),
+        keys.privateKey
+      ).toString('base64url'),
+    },
+  }
+}
+
+for (const [name, load] of [
+  ['desktop', desktop],
+  ['ade', ade],
+]) {
+  test(name + ' invalidates all route facts on expiry even when refresh fails', async () => {
+    const { CloudEndpointResolver } = await load('CloudRouting')
+    let now = 1000
+    let manifest = signedRoute(0, 2000)
+    let response
+    const make = () =>
+      new CloudEndpointResolver({
+        market: 'cn',
+        embeddedBaseUrl: 'https://fallback.test/api',
+        manifestUrls: ['https://route.test'],
+        routingPublicKeySpki: keys.publicKey
+          .export({ format: 'der', type: 'spki' })
+          .toString('base64'),
+        minimumRevision: 1,
+        manifestStore: {
+          load: async () => manifest,
+          save: async () => assert.fail('untrusted route saved'),
+        },
+        now: () => new Date(now),
+        refreshIntervalMs: 0,
+        fetchImpl: async () =>
+          response ? Response.json(response) : new Response(null, { status: 503 }),
+      })
+    const resolver = make()
+    const [url] = await resolver.candidates()
+    assert.equal(url, 'https://signed.test/api')
+    resolver.markHealthy(url)
+    assert.equal(resolver.expectedDataSourceId(url), 'db')
+    assert.equal(resolver.currentWebsiteOrigin('https://velaros.cn'), 'https://velaros.cn:8433')
+    now = 2000
+    assert.equal(resolver.currentBaseUrl(), 'https://fallback.test/api')
+    assert.equal(resolver.expectedDataSourceId(url), undefined)
+    assert.equal(resolver.currentWebsiteOrigin('https://velaros.cn'), 'https://velaros.cn')
+    assert.deepEqual(await resolver.candidates(), ['https://fallback.test/api'])
+    response = signedRoute(0, 3000, 3)
+    assert.deepEqual(await resolver.candidates(), ['https://fallback.test/api'])
+    response = undefined
+    manifest = signedRoute(4000, 3000)
+    assert.deepEqual(await make().candidates(), ['https://fallback.test/api'])
+  })
+
+  test(name + ' validates nested projections before changing the transcript', async () => {
+    const g = await load('ConversationGuards')
+    const script = {
+      id: 'conversation:script:r:t:1',
+      kind: 'execute',
+      runId: 'r',
+      turnId: 't',
+      language: 'python',
+      status: 'succeeded',
+      source: '1',
+      sourceTruncated: false,
+      processOutput: 'x'.repeat(6000),
+      durationMs: 0,
+      error: null,
+      calls: [],
+    }
+    const agent = {
+      id: 'conversation:agent:1',
+      agentId: '1',
+      anchorId: null,
+      task: 'a',
+      profile: 'worker',
+      phase: 'executing',
+      status: 'running',
+      answer: '',
+      error: null,
+      startedAt: 1,
+      updatedAt: 2,
+    }
+    const project = (payload) =>
+      g.isConversationAgentProjection({
+        ...agent,
+        activity: [{ kind: 'conversation-script', payload }],
+      })
+    assert(project(script))
+    for (const invalid of [
+      { status: ['succeeded'] },
+      { durationMs: undefined },
+      { processOutput: script.processOutput + 'x' },
+      {
+        calls: [
+          {
+            moduleId: 'm',
+            operation: 'op',
+            status: 'succeeded',
+            effect: 'none',
+            input: 'x'.repeat(2001),
+            inputTruncated: false,
+            output: '',
+            outputTruncated: false,
+          },
+        ],
+      },
+    ]) {
+      assert(!project({ ...script, ...invalid }))
+      assert(!g.isConversationScriptProjection({ ...script, ...invalid }))
+    }
+    const interaction = {
+      id: 'x',
+      runId: 'r',
+      kind: 'capability',
+      status: 'pending',
+      message: 'ok',
+      showDetails: true,
+    }
+    assert(g.isConversationInteractionProjection(interaction))
+    assert(!g.isConversationInteractionProjection({ ...interaction, answer: { approved: 'yes' } }))
+    assert(
+      !g.isConversationInteractionProjection({
+        ...interaction,
+        fields: [{ id: 'x', label: 'x', kind: ['choice'] }],
+      })
+    )
+    assert(!g.isConversationCommandOutputProjection({ id: '1', text: 'x'.repeat(2001) }))
+  })
+
+  test(name + ' recovers a rejected batch and refreshes children once per boundary', async () => {
+    const { ConversationRunTraces } = await load('ConversationTraceQueue')
+    const events = []
+    const traces = new ConversationRunTraces(
+      [{ pendingTurns: () => ['two', 'three'] }],
+      async (id) => {
+        events.push(id)
+      },
+      async (id, final) => {
+        events.push([id, final])
+        if (events.length === 2) throw Error('first batch failed')
+      }
+    )
+    const first = traces.turn('one')
+    const next = traces.turn('two')
+    await assert.rejects(first, /first batch failed/)
+    await next
+    await traces.finish()
+    assert.deepEqual(events, [
+      'one',
+      ['one', false],
+      'one',
+      'two',
+      ['two', false],
+      'two',
+      'three',
+      ['three', true],
+    ])
+  })
+
+  test(name + ' retries only failed terminal threads without starving siblings', async () => {
+    const { refreshAgentThreads } = await load('ConversationAgentTrace')
+    const threads = ['a', 'b'].map((sessionId) => ({
+      sessionId,
+      after: 0,
+      settled: false,
+      turnId: 't',
+      content: { status: 'completed' },
+    }))
+    const reads = []
+    const refresh = () =>
+      refreshAgentThreads(
+        threads,
+        async ({ sessionId }) => {
+          reads.push(sessionId)
+          if (reads.length === 1) throw Error('unavailable')
+          return { turns: [], nextAfter: null }
+        },
+        () => {},
+        () => {}
+      )
+    await assert.rejects(refresh(), /unavailable/)
+    await refresh()
+    assert.deepEqual(reads, ['a', 'b', 'a'])
+  })
+
+  test(name + ' hidden windows block downloads and release cancelled capacity', async () => {
+    const { WebSearchPages, isWebSearchWindow } = await load('WebSearchPages')
+    const session = Object.assign(new EventEmitter(), {
+      setPermissionRequestHandler() {},
+      setPermissionCheckHandler() {},
+      getUserAgent: () => '',
+      setUserAgent() {},
+    })
+    const windows = []
+    class Window extends EventEmitter {
+      constructor(options) {
+        super()
+        windows.push(this)
+        assert.equal(options.webPreferences.nodeIntegration, false)
+        assert(options.webPreferences.sandbox)
+        this.webContents = {
+          session,
+          setAudioMuted() {},
+          setWindowOpenHandler() {},
+          loadURL: async () => {
+            session.emit(
+              'will-download',
+              {
+                preventDefault() {
+                  blocked++
+                },
+              },
+              { getMimeType: () => 'text/csv', getFilename: () => 'file.csv' },
+              this.webContents
+            )
+            throw Object.assign(Error('download'), { errno: -2 })
+          },
+        }
+      }
+      isDestroyed() {
+        return false
+      }
+      destroy() {
+        this.emit('closed')
+      }
+    }
+    let blocked = 0
+    const pages = new WebSearchPages({
+      BrowserWindow: Window,
+      session: () => session,
+      devTools: false,
+    })
+    const signal = new AbortController().signal
+    const active = await Promise.all(Array.from({ length: 4 }, () => pages.openPage(signal)))
+    const controller = new AbortController()
+    const queued = pages.openPage(controller.signal)
+    active.pop().close()
+    controller.abort()
+    await assert.rejects(queued)
+    assert.equal(windows.length, 4)
+    assert(windows.every(isWebSearchWindow))
+    const last = await pages.openPage(signal)
+    await assert.rejects(last.load('https://test.invalid/file', signal), { code: 'VALIDATION' })
+    assert.equal(blocked, 1)
+    assert.equal(session.listenerCount('will-download'), 1)
+    for (const page of [...active, last]) page.close()
+  })
+
+  test(name + ' admits only this download and waits for its own native preparation', async () => {
+    const { UpdateLifecycle } = await load('UpdateLifecycle')
+    const native = new EventEmitter()
+    const updater = new EventEmitter()
+    const version = '2.0.0'
+    let installed = 0
+    Object.assign(updater, {
+      setFeedURL() {},
+      async checkForUpdates() {
+        updater.emit('update-available', { version, files: [{ url: 'expected.zip' }] })
+        return { isUpdateAvailable: true }
+      },
+      async downloadUpdate() {
+        updater.emit('update-downloaded', { version: '1.0.1' })
+        updater.emit('update-downloaded', { version, files: [{ url: 'wrong.zip' }] })
+        assert.equal(service.getState().phase, 'downloading')
+        updater.emit('update-downloaded', { version })
+      },
+      quitAndInstall() {
+        installed++
+      },
+    })
+    const service = new UpdateLifecycle({
+      currentVersion: '1.0.0',
+      isPackaged: true,
+      platform: 'darwin',
+      arch: 'arm64',
+      updater,
+      preferences: { channel: 'stable', automaticDownloads: false },
+      createCancellation: () => ({ cancel() {} }),
+      loadRelease: async () => ({
+        catalog: {
+          updatePolicy: 'optional',
+          artifacts: [{ version, fileName: 'expected.zip', format: 'zip' }],
+        },
+      }),
+      isCoreArtifact: () => false,
+      createFeed: () => ({ listen: async () => 'http://localhost/', close: async () => {} }),
+      onMacInstallReady: (listener) => {
+        native.on('ready', listener)
+        return () => native.off('ready', listener)
+      },
+    })
+    try {
+      updater.emit('update-downloaded', { version })
+      assert.equal(service.getState().phase, 'idle')
+      await service.checkForUpdates()
+      updater.emit('update-downloaded', { version })
+      assert.equal(service.getState().phase, 'available')
+      assert.equal((await service.downloadUpdate()).phase, 'preparing')
+      assert.throws(() => service.restartToUpdate())
+      const [late] = native.listeners('ready')
+      updater.emit('error', Error('retry'))
+      await service.downloadUpdate()
+      late()
+      assert.equal(service.getState().phase, 'preparing')
+      native.emit('ready')
+      await service.restartToUpdate()
+      await service.restartToUpdate()
+      assert.equal(installed, 1)
+    } finally {
+      await service.dispose()
+    }
+    assert.equal(native.listenerCount('ready'), 0)
+  })
+}

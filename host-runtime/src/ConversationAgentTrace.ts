@@ -116,25 +116,36 @@ export async function refreshAgentThreads<T extends AgentCursor>(
   publish: (thread: T) => void,
   usage?: { descendants: Map<string, number>; record(trace: ActTurnTrace): void }
 ): Promise<void> {
+  const failures: unknown[] = []
   for (const thread of threads) {
-    if (thread.settled) continue
-    let cursor: number
     try {
-      cursor = await readPages(read, thread.sessionId, thread.after, true, (turns, last) => {
-        if (usage) for (const turn of turns) usage.record(turn)
-        project(thread, turns, last && !isActive(thread.content.status))
-      })
-    } finally {
-      publish(thread)
+      if (thread.settled) continue
+      let cursor: number
+      try {
+        cursor = await readPages(read, thread.sessionId, thread.after, true, (turns, last) => {
+          if (usage) for (const turn of turns) usage.record(turn)
+          project(thread, turns, last && !isActive(thread.content.status))
+        })
+      } finally {
+        publish(thread)
+      }
+      thread.settled = !isActive(thread.content.status)
+      thread.after = cursor
+    } catch (error) {
+      failures.push(error)
     }
-    thread.settled = !isActive(thread.content.status)
-    thread.after = cursor
   }
   if (usage)
     for (const [sessionId, cursor] of usage.descendants) {
-      const latest = await readPages(read, sessionId, cursor, false, (turns) => {
-        for (const turn of turns) usage.record(turn)
-      })
-      usage.descendants.set(sessionId, latest)
+      try {
+        const latest = await readPages(read, sessionId, cursor, false, (turns) => {
+          for (const turn of turns) usage.record(turn)
+        })
+        usage.descendants.set(sessionId, latest)
+      } catch (error) {
+        failures.push(error)
+      }
     }
+  if (failures.length === 1) throw failures[0]
+  if (failures.length > 1) throw new AggregateError(failures, 'Child transcript refresh failed')
 }
