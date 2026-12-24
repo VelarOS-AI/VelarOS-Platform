@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile, access } from 'node:fs/promises'
+import { truncate, mkdir, readFile, writeFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +9,7 @@ import {
   assertNodeRuntimePackageFiles,
   prepareNodeRuntimePackages,
 } from '@velaros-ai/host-build/nodeRuntime'
+import { reportBundleSizes } from '@velaros-ai/host-build/bundleSizes'
 import { verifyArchive } from '@velaros-ai/host-build/snapshot'
 import { verifyWindowsArchiveUpdate } from '@velaros-ai/host-build/windowsUpdate'
 import { windowsNodeLauncherPath } from '@velaros-ai/host-build/windowsNode'
@@ -110,5 +111,46 @@ for (const schemaVersion of [1, 2]) {
     assert.equal(packages.entry, '1.0.0')
     await writeFile(join(output, 'extra.js'), 'bad')
     await assert.rejects(assertNodeRuntimePackageFiles(output, ['entry']), /文件缺失/)
+  })
+}
+
+for (const extension of ['.mjs', '.js']) {
+  test('reports unrestricted output sizes and checks startup references ' + extension, async () => {
+    const root = join(process.cwd(), 'bundle' + extension)
+    const main = join(root, 'main'),
+      renderer = join(root, 'renderer')
+    await mkdir(main, { recursive: true })
+    await mkdir(join(renderer, 'assets'), { recursive: true })
+    const large = 25_000_001
+    for (const name of [
+      join(main, 'index' + extension),
+      join(main, 'chunk' + extension),
+      join(renderer, 'assets/start.js'),
+      join(renderer, 'lazy.js'),
+      join(renderer, 'app.css'),
+    ]) {
+      await writeFile(name, '')
+      await truncate(name, large)
+    }
+    await writeFile(
+      join(renderer, 'index.html'),
+      `<link href="/app.css"><link href="./assets/start.js"><script src='assets/start.js?v=3'></script>`
+    )
+    const lines = []
+    const entry = 'index' + extension
+    const result = await reportBundleSizes(root, entry, (line) => lines.push(line))
+    assert.deepEqual(result, {
+      mainEntry: large,
+      mainJavaScript: large * 2,
+      rendererStartup: large * 2,
+      rendererStyles: large,
+      rendererJavaScript: large * 2,
+      rendererLargestAsset: large,
+    })
+    assert.equal(lines.length, 6)
+    assert(lines.every((line) => !line.includes('/') && !line.includes('NaN')))
+    await assert.rejects(reportBundleSizes(root, 'missing' + extension), /missing\./u)
+    await writeFile(join(renderer, 'index.html'), '<script src="missing.js"></script>')
+    await assert.rejects(reportBundleSizes(root, entry), /missing.js/u)
   })
 }
