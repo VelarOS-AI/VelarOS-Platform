@@ -96,7 +96,7 @@
     "generate:prompts": "bun scripts/generate-prompts.ts",
     "generate:script": "node scripts/script/generate-declarations.mjs --write",
     "lint": "biome lint .",
-    "release:check": "bun run check",
+    "release:check": "bun run check && bun run check:feature-contract",
     "release:dry-run": "node scripts/release/publish-packages.mjs --dry-run",
     "release:github": "node scripts/release/publish-packages.mjs --github-release --local-tag",
     "release:local": "node scripts/release/publish-packages.mjs --local-tag",

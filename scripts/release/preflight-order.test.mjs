@@ -11,7 +11,7 @@ const { scripts } = JSON.parse(
 test('default and release checks use the bounded fast gate', () => {
   assert.equal(scripts.check, 'node scripts/quality/run-fast-check.mjs')
   assert.equal(scripts['check:fast'], scripts.check)
-  assert.equal(scripts['release:check'], 'bun run check')
+  assert.equal(scripts['release:check'], 'bun run check && bun run check:feature-contract')
   assert.match(scripts['check:full'], /test:built/u)
   assert.match(scripts['check:full'], /check:gates:remaining/u)
 })

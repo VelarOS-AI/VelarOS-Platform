@@ -128,6 +128,11 @@ test('INV-4 未知字段、来源声明、自由表达式和位置不提供的�
 
 test('INV-4 归档文件引用逐项拒绝绝对、越界、URL 或跨平台含义不一致的路径', () => {
   const page = report.contributes.pages[0]
+  for (const view of ['ui/page.htm', 'ui/page.HTML', 'ui/page.HtM'])
+    expect(
+      sdk.parse({ ...report, contributes: { pages: [{ ...page, view }] } }).contributes?.pages?.[0]
+        ?.view
+    ).toBe(view)
   for (const view of [
     '../x.html',
     '/x.html',
