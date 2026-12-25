@@ -205,12 +205,12 @@ void test('a Python pipe rechecks its generation after admission and releases th
       signal
     )
   assert.equal(available(), true)
-  await assert.rejects(execute(), /Python Feature is unavailable/u)
+  await assert.rejects(execute(), /Python is unavailable/u)
   assert.equal(released, 1)
   assert.equal(stopped, 1)
   revoked.abort()
   assert.equal(available(), false)
-  await assert.rejects(execute(), /Python Feature is unavailable/u)
+  await assert.rejects(execute(), /Python is unavailable/u)
   assert.equal(released, 1)
 })
 

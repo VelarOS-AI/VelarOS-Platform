@@ -10,6 +10,7 @@ export async function auxiliaryDecision(
     language: 'zh' | 'en'
     model: (signal: AbortSignal) => Promise<ModelDriver>
     allowed: () => boolean
+    usage?: (tokens: number) => void
   },
   origin: string,
   instructions: string,
@@ -51,8 +52,11 @@ export async function auxiliaryDecision(
       if (!options.allowed()) throw new AppError('PERMISSION', 'Auxiliary model disabled')
     }
   )) {
-    if (delta.type === 'usage' || delta.type === 'reasoning' || delta.type === 'continuation')
+    if (delta.type === 'usage') {
+      options.usage?.((delta.inputTokens ?? 0) + (delta.outputTokens ?? 0))
       continue
+    }
+    if (delta.type === 'reasoning' || delta.type === 'continuation') continue
     if (done) return
     if (delta.type === 'text') answer += delta.text
     else if (delta.type === 'finish' && delta.reason === 'stop') done = true

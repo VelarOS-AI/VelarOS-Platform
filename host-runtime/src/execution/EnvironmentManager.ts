@@ -1,9 +1,3 @@
-import { createCapabilityModule } from '@velaros-ai/velaros'
-import type {
-  OperationContext,
-  OperationSurface,
-  OperationModuleDefinition,
-} from '@velaros-ai/velaros/kernel'
 import type { ModelDriver } from '@velaros-ai/velaros/model'
 import { Log, waitWithSignal } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
@@ -63,13 +57,14 @@ interface Result {
   executable?: string
   stage?: Stage
 }
-interface Options {
+export interface EnvironmentOptions {
   model?: false | ((signal: AbortSignal) => Promise<ModelDriver>)
   allowed: (tool: string) => boolean
   approve: (message: string, signal: AbortSignal) => Promise<boolean>
   language: 'en' | 'zh'
   signal: AbortSignal
   record?: (event: EnvironmentEvent) => void
+  usage?: (tokens: number) => void
   run?: (command: string, signal: AbortSignal) => Promise<boolean>
 }
 const instructions =
@@ -82,80 +77,10 @@ const selection = z.union([
   }),
 ])
 
-/** 只把候选类别交给主模型。任务文本不离开当前进程。 */
-export function environmentHint(task: string) {
-  if (/不要安装|不要下载|无需安装|只读审查|do not install|no downloads/iu.test(task)) return ''
-  if (
-    /(?:搜索|检索|查找|找出|定位|查出|找出|search|find|grep)/iu.test(task) &&
-    /项目|仓库|所有|代码库|跨文件|全局|目录|repository|project|files|codebase/iu.test(task)
-  )
-    return 'rg'
-  if (
-    /\.py\b|(?:报表|数据分析|统计分析|数据清洗|透视表|回归分析|批量处理图片|pandas|plot|xlsx)|(?:csv|表格).*(?:分组|聚合|汇总|统计|分析|group|aggregate)|(?:汇总|分析|统计|aggregate|group).*csv/iu.test(
-      task
-    )
-  )
-    return 'python3'
-  return ''
-}
-
-export function environmentInstructions(task: string) {
-  const tool = environmentHint(task)
-  return [
-    '环境工具由辅助模型管理。即使未安装也能按需使用。缺少命令时调用 import {prepare} from "velaros:environment" 后 await prepare({tool:"命令名",reason:"用途"})。只传这两项，禁止自行下载安装、创建同名替代或改写原程序。available 或 installed 时用 executable 绝对路径，运行依赖它的脚本时把该目录放到子进程 PATH 前端。拒绝后停止申请。',
-    tool
-      ? '本轮优先使用 ' +
-        tool +
-        '。除非用户明确限制，第一步调用 velaros:environment 的 prepare 获取 ' +
-        tool +
-        '，不要先写 Node 替代方案。成功后立即使用它完成原任务。'
-      : '',
-  ].join('\n')
-}
-const surface = {
-  specifier: 'velaros:environment',
-  namespace: 'environment',
-  revision: '1',
-  methods: ['prepare'],
-  declarations: `declare module 'velaros:environment' {
- /** Resolve or prepare an executable. Supply a command name and purpose, never commands or credentials. Use executable on available/installed. */
- export function prepare(input:{tool:string;reason:string}):Promise<{status:'available'|'installed'|'declined'|'failed'|'unavailable';executable?:string;stage?:string}>
-}`,
-  template: `import {prepare} from 'velaros:environment'
-console.log(await prepare({tool:'rg',reason:'Search project files'}))`,
-  operations: {
-    prepare: {
-      summary:
-        'Reuse a local command or ask the auxiliary model to prepare a missing tool with host approval.',
-      input: {
-        type: 'object',
-        properties: { tool: { type: 'string' }, reason: { type: 'string' } },
-        required: ['tool', 'reason'],
-        additionalProperties: false,
-      },
-      output: { type: 'object' },
-      effects: 'write',
-      allowedModes: ['execute'],
-      hasInput: true,
-    },
-  },
-} satisfies OperationSurface
-
 /** 每个会话一轮共享一次申请；通过磁盘复用已校验工具，不跨会话转移授权。 */
 export class EnvironmentManager {
   private readonly requests = new Map<string, Promise<Result>>()
-  constructor(private readonly options: Options) {}
-  module(sessionId: string): OperationModuleDefinition {
-    return createCapabilityModule({
-      surface,
-      instanceId: sessionId,
-      context: (call) => call,
-      implementation: {
-        prepare: (input: { tool: string; reason: string }, call: OperationContext) =>
-          this.prepare(input.tool, input.reason, call.signal, call.recordEffect),
-      },
-    })
-  }
+  constructor(private readonly options: EnvironmentOptions) {}
   async prepare(
     name: string,
     reason: string,
@@ -219,7 +144,7 @@ export class EnvironmentManager {
       })
       const answer = await waitWithSignal(
         auxiliaryDecision(
-          { language: o.language, model: o.model, allowed },
+          { language: o.language, model: o.model, allowed, usage: o.usage },
           'environment-setup',
           instructions,
           text,
@@ -232,7 +157,13 @@ export class EnvironmentManager {
       if (!plan || !allowed()) return finish('unavailable')
       const asset = 'asset' in plan ? assets.find((a) => a.name === plan.asset) : undefined
       const command =
-        'manager' in plan && managers.includes(plan.manager)
+        'manager' in plan &&
+        managers.includes(plan.manager) &&
+        (plan.manager === 'brew'
+          ? [tool, tool === 'python3' ? 'python' : tool, tool === 'rg' ? 'ripgrep' : tool].includes(
+              plan.package
+            )
+          : plan.package.split('.').some((part) => canonicalCommand(part) === tool))
           ? plan.manager === 'brew'
             ? 'brew install ' + plan.package
             : 'winget install --exact --id ' + plan.package
@@ -245,6 +176,7 @@ export class EnvironmentManager {
         reason,
         ...details,
       ].join('\n')
+      if (!allowed()) return finish('unavailable')
       if (!(await o.approve(message, signal))) {
         effect?.('none')
         return finish('declined')

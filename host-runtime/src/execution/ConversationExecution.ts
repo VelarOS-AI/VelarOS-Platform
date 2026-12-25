@@ -2,9 +2,6 @@ import type { RuntimeNodeOptions } from '@velaros-ai/velaros'
 import { AppError } from '@velaros-ai/velaros/core/error'
 import { createNodeExecutionEnvironment } from '@velaros-ai/velaros/node'
 
-export const PythonPackages =
-  'numpy, pandas, matplotlib, openpyxl, xlsxwriter, PIL, pypdf, docx, pptx, requests, bs4, lxml'
-
 export interface PythonInstallation {
   readonly executable: string
   readonly generation: string
@@ -50,8 +47,7 @@ export function conversationExecution(
     policy.assertCurrent?.()
     if (input.language !== 'python' && !input.pipe?.some((stage) => stage.language === 'python'))
       return base.execute(input, output, cancellation)
-    const unavailable = () =>
-      new AppError('UNAVAILABLE', 'Python Feature is unavailable for this session')
+    const unavailable = () => new AppError('UNAVAILABLE', 'Python is unavailable for this session')
     const selected = current()
     if (!selected) throw unavailable()
     const revoke = new AbortController()

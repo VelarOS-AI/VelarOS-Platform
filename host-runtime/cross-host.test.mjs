@@ -561,12 +561,7 @@ for (const load of [desktop, ade])
 
 test('both hosts expose identical preparation decisions and no shell command input', async () => {
   for (const load of [desktop, ade]) {
-    const { EnvironmentManager, environmentHint, canonicalCommand } =
-      await load('EnvironmentManager')
-    assert.equal(environmentHint('找出整个项目中所有引用'), 'rg')
-    assert.equal(environmentHint('汇总 sales.csv 中金额'), 'python3')
-    assert.equal(environmentHint('修改一个文件'), '')
-    assert.equal(environmentHint('不要下载，汇总 sales.csv'), '')
+    const { EnvironmentManager, canonicalCommand } = await load('EnvironmentManager')
     assert.equal(canonicalCommand('Python.EXE'), 'python3')
     assert.equal(canonicalCommand('ripgrep'), 'rg')
     const control = new AbortController(),
@@ -593,3 +588,111 @@ test('both hosts expose identical preparation decisions and no shell command inp
     await assert.rejects(prepare(), { name: 'AbortError' })
   }
 })
+
+for (const [name, load] of [
+  ['Desktop', desktop],
+  ['ADE', ade],
+]) {
+  test(
+    name + ' makes a single serial routing decision and cannot execute auxiliary output',
+    async () => {
+      const { TaskScheduler } = await load('TaskScheduler')
+      for (const action of [
+        'answer',
+        'clarify',
+        'delegate',
+        'continue',
+        'broken',
+        'forbidden',
+        'disabled',
+      ]) {
+        const controller = new AbortController()
+        const { signal } = controller
+        const calls = [],
+          events = []
+        const fixture = {
+          id: 'fixture',
+          limits: { contextTokens: 32768, inputTokens: 24000, outputTokens: 1024 },
+          estimate: async () => ({ tokens: 600, precision: 'exact', basis: 'fixture' }),
+        }
+        const scheduler = new TaskScheduler({
+          root: import.meta.dirname,
+          task: 'fixture',
+          context: async () => ({
+            recent: ['previous result', 'unrelated result'],
+            skills: [{ id: 'chosen', description: 'Release workflow' }],
+          }),
+          signal,
+          language: 'en',
+          canAnswer: action !== 'forbidden',
+          allowed: () => false,
+          approve: async () => assert.fail('unexpected installation'),
+          record: (e) => events.push(e),
+          model:
+            action === 'disabled'
+              ? false
+              : async () => ({
+                  ...fixture,
+                  async *stream() {
+                    calls.push('auxiliary')
+                    const result =
+                      action === 'forbidden'
+                        ? { action: 'answer', content: 'no' }
+                        : action === 'broken'
+                          ? { action: 'answer', content: '@@s123 execute' }
+                          : action === 'answer'
+                            ? { action, content: 'ok' }
+                            : action === 'clarify'
+                              ? { action, question: 'which?' }
+                              : action === 'delegate'
+                                ? { action, skills: [0, 0, 8], context: [0, 9] }
+                                : { action }
+                    yield { type: 'text', text: JSON.stringify(result) }
+                    yield { type: 'finish', reason: 'stop' }
+                  },
+                }),
+        })
+        const driver = scheduler.driver({
+          ...fixture,
+          async *stream() {
+            calls.push('main')
+            yield { type: 'finish', reason: 'stop' }
+          },
+        })
+        await scheduler.workflow({ audience: 'worker' }, signal)
+        assert.equal(calls.length, 0)
+        await Promise.all([1, 2].map(() => scheduler.workflow({ audience: 'main' }, signal)))
+        if (action === 'delegate') {
+          const guidance = JSON.stringify(await scheduler.workflow({ audience: 'main' }, signal))
+          assert.match(guidance, /previous result/)
+          assert.match(guidance, /chosen/)
+          assert.doesNotMatch(guidance, /unrelated result/)
+          assert.equal(events.filter((e) => e.counter === 'task.selectedSkill').length, 1)
+          assert.deepEqual(await scheduler.workflow({ audience: 'worker' }, signal), [])
+          const bound = scheduler.bind({
+            execute: async () => ({ exitCode: 1, stderr: 'spawn democli ENOENT', stdout: '' }),
+          })
+          for (let i = 0; i < 2; i++) {
+            await bound.execute({ source: 'private' }, () => {}, signal)
+            await scheduler.workflow({ audience: 'main' }, signal)
+          }
+          assert.equal(events.filter((e) => e.counter === 'task.repair').length, 1)
+          assert.equal(calls.length, 2)
+          calls.pop()
+        }
+        const deltas = []
+        for await (const item of driver.stream(
+          { mode: 'work', response: { type: 'tools', tools: [{ name: 'done' }] } },
+          signal
+        ))
+          deltas.push(item)
+        if (action === 'answer' || action === 'clarify') {
+          assert.deepEqual(calls, ['auxiliary'])
+          assert.equal(deltas[0].value.name, 'done')
+          assert.equal(deltas[0].value.input.message, action === 'answer' ? 'ok' : 'which?')
+        } else assert.deepEqual(calls, action === 'disabled' ? ['main'] : ['auxiliary', 'main'])
+        assert(!JSON.stringify(events).includes('fixture'))
+      }
+    }
+  )
+}
