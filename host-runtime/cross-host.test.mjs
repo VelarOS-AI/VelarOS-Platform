@@ -615,9 +615,11 @@ for (const [name, load] of [
           limits: { contextTokens: 32768, inputTokens: 24000, outputTokens: 1024 },
           estimate: async () => ({ tokens: 600, precision: 'exact', basis: 'fixture' }),
         }
+        const activities = []
         const scheduler = new TaskScheduler({
           root: import.meta.dirname,
           task: 'fixture',
+          onActivity: (activity) => activities.push(activity),
           context: async () => ({
             recent: ['previous result', 'unrelated result'],
             skills: [{ id: 'chosen', description: 'Release workflow' }],
@@ -662,6 +664,7 @@ for (const [name, load] of [
         await scheduler.workflow({ audience: 'worker' }, signal)
         assert.equal(calls.length, 0)
         await Promise.all([1, 2].map(() => scheduler.workflow({ audience: 'main' }, signal)))
+        assert.deepEqual(activities, action === 'disabled' ? [] : ['orient', null])
         if (action === 'delegate') {
           const guidance = JSON.stringify(await scheduler.workflow({ audience: 'main' }, signal))
           assert.match(guidance, /previous result/)
@@ -677,6 +680,7 @@ for (const [name, load] of [
             await scheduler.workflow({ audience: 'main' }, signal)
           }
           assert.equal(events.filter((e) => e.counter === 'task.repair').length, 1)
+          assert.deepEqual(activities, ['orient', null, 'checking-tools', null])
           assert.equal(calls.length, 2)
           calls.pop()
         }

@@ -162,6 +162,16 @@ export const ConversationScriptSourceMaxChars = 20_000
 /** 卡片只承载有界摘要；完整调用与进程结果保留在追踪记录中。 */
 export const ConversationScriptPreviewLimits = { input: 2_000, output: 6_000 } as const
 
+// 只在本轮会话中显示，空值结束当前提示。通知不包含模型输出、任务内容或工具路径。
+export const ConversationActivityNotice = 'conversation-activity'
+const activities = ['orient', 'checking-tools', 'preparing-tools', 'reviewing-steps'] as const
+export type ConversationActivity = (typeof activities)[number] | null
+export function readConversationActivity(payload: unknown): ConversationActivity | undefined {
+  if (!payload || typeof payload !== 'object' || !('activity' in payload)) return
+  const { activity } = payload
+  return activity === null ? null : activities.find((item) => item === activity)
+}
+
 export const ConversationScriptNotice = 'conversation-script'
 export const ConversationTextNotice = 'conversation-text'
 export const ConversationThinkingNotice = 'conversation-thinking'

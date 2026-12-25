@@ -1,3 +1,4 @@
+import type { ConversationActivity } from '../contracts/ConversationContracts.js'
 import type { ActTurnTrace } from '@velaros-ai/velaros/contracts'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -33,6 +34,7 @@ const instructions =
 
 interface CaptureOptions {
   existing: (signal: AbortSignal) => Promise<readonly string[]>
+  onActivity?: (activity: ConversationActivity) => void
   record?: (event: TaskObservation) => void
   root: string
   language: 'zh' | 'en'
@@ -65,18 +67,27 @@ export async function captureSkill(options: CaptureOptions) {
     })
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)])
     if (!allowed()) return
-    const draft = draftSchema.safeParse(
-      await waitWithSignal(
-        auxiliaryDecision(
-          { ...options, usage: (value) => options.record?.({ measure: 'task.auxTokens', value }) },
-          'skill-capture',
-          instructions,
-          text,
+    let draft
+    try {
+      options.onActivity?.('reviewing-steps')
+      draft = draftSchema.safeParse(
+        await waitWithSignal(
+          auxiliaryDecision(
+            {
+              ...options,
+              usage: (value) => options.record?.({ measure: 'task.auxTokens', value }),
+            },
+            'skill-capture',
+            instructions,
+            text,
+            deadline
+          ),
           deadline
-        ),
-        deadline
-      )
-    ).data
+        )
+      ).data
+    } finally {
+      options.onActivity?.(null)
+    }
     if (!draft || !allowed() || signal.aborted) return
     const path = join(root, 'skills', draft.slug, 'SKILL.md')
     if (existing.includes(draft.name)) return

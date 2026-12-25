@@ -1,3 +1,4 @@
+import type { ConversationActivity } from '../contracts/ConversationContracts.js'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { z } from 'zod'
@@ -51,6 +52,7 @@ interface Options extends Omit<EnvironmentOptions, 'record'> {
   canAnswer?: boolean
   enabled?: () => boolean
   context?: (signal: AbortSignal) => Promise<TaskContext>
+  onActivity?: (activity: ConversationActivity) => void
   record?: (event: TaskObservation) => void
 }
 const tool = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/u)
@@ -115,6 +117,15 @@ export class TaskScheduler {
   private usage = (value: number) => this.options.record?.({ measure: 'task.auxTokens', value })
   private count = (name: TaskMetric) => this.options.record?.({ counter: `task.${name}` })
   private async assess(hint: string | undefined, signal: AbortSignal) {
+    const publish = this.options.onActivity
+    try {
+      publish?.(hint ? 'checking-tools' : 'orient')
+      await this.decide(hint, signal)
+    } finally {
+      publish?.(null)
+    }
+  }
+  private async decide(hint: string | undefined, signal: AbortSignal) {
     const o = this.options
     if (!this.task || !o.model || !this.active()) return
     const deadline = AbortSignal.any([signal, o.signal, AbortSignal.timeout(15000)])
@@ -194,12 +205,18 @@ export class TaskScheduler {
     if (libraries.length) tools.add('python3')
     if (!tools.size) return
     const began = performance.now()
+    let preparing = false
+    const showPreparation = () => {
+      if (!preparing) o.onActivity?.('preparing-tools')
+      preparing = true
+    }
     for (const name of tools) {
       if (!this.active() || !o.allowed(name)) continue
       if (!this.attempted.has(name)) {
         this.attempted.add(name)
         if (!hint) this.count('recommended')
         if (!this.permitted) continue
+        showPreparation()
         const result = await this.manager.prepare(
           name,
           o.language === 'zh'
@@ -226,6 +243,7 @@ export class TaskScheduler {
     ) {
       const names = [...new Set([...this.libs, ...libraries])]
       this.libs = names
+      showPreparation()
       const target = await prepareLibraries(
         o.root,
         python,
