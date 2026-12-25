@@ -301,7 +301,7 @@ async function definition(
         'TARGET_NOT_FOUND',
         `整个项目里没有名叫 ${named.symbol} 的符号声明。`,
         { target: named },
-        '用 ripgrep 按字面搜索符号名，再对命中文件用 intent=outline。'
+        '用当前可用的工具按字面搜索符号名，再对命中文件用 intent=outline。'
       )
     // 多处同名：把候选连同各自的路径、种类一起给出去，让模型挑，而不是替它猜一个。
     if (items.length > 1)

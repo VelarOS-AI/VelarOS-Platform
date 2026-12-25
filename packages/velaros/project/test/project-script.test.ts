@@ -193,7 +193,9 @@ describe('九个 intent 的代码查询', () => {
       none.query({ intent: 'definition', target: { symbol: 'Missing' } })
     )
     expect(missing.code).toBe('TARGET_NOT_FOUND')
-    expect(missing.message).toContain('ripgrep')
+    expect(missing.message).toContain('按字面搜索符号名')
+    expect(missing.message).toContain('intent=outline')
+    expect(missing.message).not.toMatch(/ripgrep|rgPath|\brg\b/u)
 
     const two = await fixture(() => ({
       source: 'language-service',
