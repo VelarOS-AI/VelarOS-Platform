@@ -32,7 +32,7 @@
     "./UpdateTransfer": "./dist/updates/UpdateTransfer.js",
     "./WindowsUpdateProtocol": "./dist/updates/WindowsUpdateProtocol.js",
     "./WindowsUpdateStorage": "./dist/updates/WindowsUpdateStorage.js",
-    "./macCoreUpdateReuse.mjs": "./dist/macCoreUpdateReuse.mjs",
+    "./macCoreUpdateReuse.mjs": "./dist/updates/macCoreUpdateReuse.mjs",
     "./desktop/windows-maintenance.ps1": "./dist/desktop/windows-maintenance.ps1",
     "./desktop/windows-update.cjs": "./dist/desktop/windows-update.cjs",
     "./workbench/windows-maintenance.ps1": "./dist/workbench/windows-maintenance.ps1",

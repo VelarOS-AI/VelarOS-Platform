@@ -8,8 +8,26 @@ import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 
 import { conversationExecution } from '@velaros-ai/host-runtime/ConversationExecution'
+import { CoreUpdateBlockSize, hashCoreUpdateBlocks } from '@velaros-ai/host-runtime/CoreUpdateReuse'
 import { HostReleaseFeedServer } from '@velaros-ai/host-runtime/HostReleaseFeedServer'
 import { ReleaseUpdateEvents } from '@velaros-ai/host-runtime/ReleaseUpdateEvents'
+
+void test('ZIP block digests follow entry offsets across irregular read chunks', async () => {
+  const data = Buffer.alloc(CoreUpdateBlockSize * 2 + 13, 0xab)
+  data[CoreUpdateBlockSize] = 0xff
+  async function* stream() {
+    yield data.subarray(0, 29)
+    yield data.subarray(29, CoreUpdateBlockSize + 45)
+    yield data.subarray(CoreUpdateBlockSize + 45)
+  }
+  const digest = (from: number, to: number) =>
+    createHash('sha256').update(data.subarray(from, to)).digest('hex')
+  assert.deepEqual(await Array.fromAsync(hashCoreUpdateBlocks(stream())), [
+    digest(0, CoreUpdateBlockSize),
+    digest(CoreUpdateBlockSize, CoreUpdateBlockSize * 2),
+    digest(CoreUpdateBlockSize * 2, data.length),
+  ])
+})
 
 void test('metadata HEAD and GET use the verified transformation and bypass package cache', async () => {
   const raw = 'version: 2'

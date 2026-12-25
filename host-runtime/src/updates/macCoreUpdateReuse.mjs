@@ -1,12 +1,16 @@
 // 用途：为签名后的 macOS 核心 ZIP 记录可从本机重建的 Electron 和原生文件字节区间。
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { openPromise } from 'yauzl'
 
+import {
+  CoreUpdateBlockSize,
+  CoreUpdateReuseVersion,
+  hashCoreUpdateBlocks,
+  readCoreUpdateReuse,
+} from './CoreUpdateReuse.js'
+
 const ReusablePath = /^Contents\/(?:Frameworks|Resources\/app\.asar\.unpacked)\//u
-const MinimumCompressedBytes = 64 * 1024
-const MaximumEntries = 128
 
 /** 以已完成签名的 ZIP 为准，记录压缩后字节的实际摘要与位置。 */
 export async function readMacCoreUpdateReuse(path, appName) {
@@ -21,28 +25,30 @@ export async function readMacCoreUpdateReuse(path, appName) {
         !entry.fileName.startsWith(prefix) ||
         type !== constants.S_IFREG ||
         ![0, 8].includes(entry.compressionMethod) ||
-        entry.compressedSize < MinimumCompressedBytes
+        entry.compressedSize < CoreUpdateBlockSize
       )
         continue
       const relative = entry.fileName.slice(prefix.length)
       if (!ReusablePath.test(relative)) continue
-      assert(entries.length < MaximumEntries, '核心复用清单超过条目上限')
       const { fileDataStart: start } = await zip.readLocalFileHeaderPromise(entry, {
         minimal: true,
       })
-      const hash = createHash('sha256')
       const stream = await zip.openReadStreamPromise(entry, { decodeFileData: false })
-      for await (const chunk of stream) hash.update(chunk)
+      const blocks = await Array.fromAsync(hashCoreUpdateBlocks(stream))
       entries.push({
         path: relative,
         start,
         size: entry.compressedSize,
         sourceSize: entry.uncompressedSize,
         method: entry.compressionMethod,
-        sha256: hash.digest('hex'),
+        blocks,
       })
     }
-    return entries.length ? { version: 1, entries } : undefined
+    if (entries.length === 0) return undefined
+    const recipe = { version: CoreUpdateReuseVersion, entries }
+    const validated = readCoreUpdateReuse(recipe, zip.fileSize)
+    assert.equal(validated.length, entries.length, '核心 ZIP 的块清单超出边界或与 ZIP 不一致')
+    return { ...recipe, entries: validated }
   } finally {
     zip.close()
   }

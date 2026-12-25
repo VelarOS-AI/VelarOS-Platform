@@ -1,6 +1,5 @@
 import type { Nullable } from '../contracts/Common.js'
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { type FileHandle, lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -12,7 +11,12 @@ import { Log } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 import { openPromise } from 'yauzl'
 
-import type { CoreUpdateReuseEntry } from './CoreUpdateReuse.js'
+import {
+  CoreUpdateBlockSize,
+  CoreUpdateMaximumFileSize,
+  type CoreUpdateReuseEntry,
+  hashCoreUpdateBlocks,
+} from './CoreUpdateReuse.js'
 
 const zipSingleFile = promisify(execFile)
 const log = Log.tag('CoreUpdateAssembly')
@@ -28,10 +32,15 @@ interface CoreUpdateAssemblyOptions {
 interface LocalBytes {
   readonly path: string
   readonly offset: number
+  readonly size: number
 }
 
-/** 文件位置由已校验的目录给出，压缩后的字节也必须与目录摘要一致。 */
-async function matchLocalBytes(
+interface ReusableRange {
+  start: number
+  end: number
+}
+
+async function localEntryBytes(
   app: string,
   entry: CoreUpdateReuseEntry,
   temporaryZip: string,
@@ -39,22 +48,54 @@ async function matchLocalBytes(
 ): Promise<Nullable<LocalBytes>> {
   const source = join(app, entry.path)
   const info = await lstat(source)
-  if (!info.isFile() || info.size !== entry.sourceSize || (await realpath(source)) !== source)
+  if (
+    !info.isFile() ||
+    info.size <= 0 ||
+    info.size > CoreUpdateMaximumFileSize ||
+    (await realpath(source)) !== source
+  ) {
     return null
+  }
+  return entry.method === 0
+    ? { path: source, offset: 0, size: info.size }
+    : compressLocalFile(source, temporaryZip, entry, signal)
+}
 
-  const local =
-    entry.method === 0
-      ? { path: source, offset: 0 }
-      : await compressLocalFile(source, temporaryZip, entry, signal)
-  if (!local) return null
-  const bytes = createReadStream(local.path, {
+/** 只有压缩后字节相同的块才能复用，相邻匹配块合并为一次读取。 */
+async function findReusableRanges(
+  local: LocalBytes,
+  entry: CoreUpdateReuseEntry,
+  signal: AbortSignal
+): Promise<ReusableRange[]> {
+  const length = Math.min(local.size, entry.size)
+  const stream = createReadStream(local.path, {
     start: local.offset,
-    end: local.offset + entry.size - 1,
+    end: local.offset + length - 1,
     signal,
   })
-  const hash = createHash('sha256')
-  for await (const chunk of bytes) hash.update(chunk)
-  return hash.digest('hex') === entry.sha256 ? local : null
+  const ranges: ReusableRange[] = []
+  let start = 0
+  for await (const digest of hashCoreUpdateBlocks(stream)) {
+    const end = Math.min(start + CoreUpdateBlockSize, length)
+    if (digest === entry.blocks[start / CoreUpdateBlockSize]) {
+      const previous = ranges.at(-1)
+      if (previous?.end === start) previous.end = end
+      else ranges.push({ start, end })
+    }
+    start = end
+  }
+  return ranges
+}
+
+async function matchLocalEntry(
+  app: string,
+  entry: CoreUpdateReuseEntry,
+  temporaryZip: string,
+  signal: AbortSignal
+) {
+  const local = await localEntryBytes(app, entry, temporaryZip, signal)
+  if (!local) return null
+  return { local, ranges: await findReusableRanges(local, entry, signal) }
 }
 
 /** macOS 的 electron-builder ZIP 使用系统 Info-ZIP 的等级 7。 */
@@ -72,14 +113,9 @@ async function compressLocalFile(
   const zip = await openPromise(output)
   try {
     for await (const member of zip.eachEntry()) {
-      if (
-        member.compressionMethod !== entry.method ||
-        member.compressedSize !== entry.size ||
-        member.uncompressedSize !== entry.sourceSize
-      )
-        return null
+      if (member.compressionMethod !== entry.method || member.compressedSize <= 0) return null
       const { fileDataStart } = await zip.readLocalFileHeaderPromise(member, { minimal: true })
-      return { path: output, offset: fileDataStart }
+      return { path: output, offset: fileDataStart, size: member.compressedSize }
     }
     return null
   } finally {
@@ -161,24 +197,31 @@ export async function assembleCoreUpdate(
       const end = entry.start + entry.size
       if (end <= cursor) continue
       const temporaryZip = join(temporary, `${entry.start}.zip`)
-      const local = await matchLocalBytes(app, entry, temporaryZip, options.signal).catch(
+      const match = await matchLocalEntry(app, entry, temporaryZip, options.signal).catch(
         (error: unknown) => {
           options.signal.throwIfAborted()
           log.debug('本机核心文件无法复用，将下载目标字节', { path: entry.path, error })
           return null
         }
       )
-      if (!local) continue
-      const copyStart = Math.max(cursor, entry.start)
-      await downloadSpan(file, cursor, copyStart, size, options)
-      const stream = createReadStream(local.path, {
-        start: local.offset + copyStart - entry.start,
-        end: local.offset + entry.size - 1,
-        signal: options.signal,
-      })
-      await appendSpan(file, stream, copyStart, end, options)
-      cursor = end
-      reused = true
+      if (match) {
+        const { local, ranges } = match
+        for (const range of ranges) {
+          const rangeEnd = entry.start + range.end
+          if (rangeEnd <= cursor) continue
+          const copyStart = Math.max(cursor, entry.start + range.start)
+          await downloadSpan(file, cursor, copyStart, size, options)
+          const stream = createReadStream(local.path, {
+            start: local.offset + copyStart - entry.start,
+            end: local.offset + range.end - 1,
+            signal: options.signal,
+          })
+          await appendSpan(file, stream, copyStart, rangeEnd, options)
+          cursor = rangeEnd
+          reused = true
+        }
+      }
+      await rm(temporaryZip, { force: true })
     }
     if (reused) await downloadSpan(file, cursor, size, size, options)
     return reused
