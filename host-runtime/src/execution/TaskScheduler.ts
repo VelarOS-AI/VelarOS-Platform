@@ -1,3 +1,4 @@
+import type { ContextStorage } from '@velaros-ai/velaros/context'
 import type { RoutingContext, SessionBriefRunApi } from '@velaros-ai/velaros'
 import { projectDecisionContext, redact, selectedData } from './DecisionContext.js'
 import type { ConversationActivity } from '../contracts/ConversationContracts.js'
@@ -64,6 +65,11 @@ export interface DecisionSample {
   outputTokens: number
   cacheReadTokens?: number
   durationMs: number
+}
+/** 由宿主传入真实执行事件，不根据消息长度、关键词或空闲时间猜测意图。 */
+export interface TaskEntry {
+  goal?: boolean
+  files?: boolean
 }
 interface Options extends Omit<EnvironmentOptions, 'record'> {
   task?: string
@@ -153,6 +159,41 @@ export class TaskScheduler {
   private initial?: Promise<void>
   private answer?: string
   private first = true
+  private continuing = false
+  private allowShortcut = true
+  /** 提交前只查最近一条用户记录是否存在，不分析正文，也不依赖后台简报。 */
+  async attachSession(
+    storage: Pick<ContextStorage, 'selectSnapshot'>,
+    sessionId: string,
+    entry: TaskEntry & {
+      inherited?: boolean
+      getGoal?: () => Promise<{ status: string } | null | undefined>
+    } = {}
+  ) {
+    this.continuing = true
+    this.allowShortcut = !entry.inherited && !entry.files && !entry.goal
+    if (entry.inherited || !this.task || !this.active()) return
+    try {
+      const snapshot = await storage.selectSnapshot(sessionId, [{ kind: 'user', latest: true }])
+      if (!snapshot?.records.length) {
+        this.continuing = false
+        return
+      }
+      // 已有上下文时普通消息始终直接交给主模型。新材料或新目标才重新检查执行条件。
+      this.allowShortcut = false
+      if (!entry.files && !entry.goal) return
+      const task = snapshot.metadata?.task
+      if (task && task.status !== 'completed') return
+      const goal = await entry.getGoal?.()
+      if (goal && ['active', 'paused', 'blocked'].includes(goal.status)) return
+      this.continuing = false
+    } catch (error) {
+      this.options.signal.throwIfAborted()
+      Log.tag('TaskScheduler').debug('Unable to verify an empty session; skipping preflight', {
+        name: error instanceof Error ? error.name : 'unknown',
+      })
+    }
+  }
   private readonly task: string
   private readonly permitted: boolean
   private context: TaskContext = {}
@@ -207,14 +248,14 @@ export class TaskScheduler {
         Promise.all([
           hint ? this.context : (o.context?.(signal) ?? {}),
           inspectEnvironment(),
-          hint ? this.history : brief?.routingContext(),
+          hint && !this.continuing ? this.history : brief?.routingContext(),
         ]),
         signal
       )
       this.context = context
       if (history) this.history = history
       signal.throwIfAborted()
-      const canAnswer = !hint && !!o.canAnswer && this.task === o.task?.trim()
+      const canAnswer = this.allowShortcut && !hint && !!o.canAnswer && this.task === o.task?.trim()
       plan = decision.parse(
         await waitWithSignal(
           auxiliaryDecision(
@@ -403,7 +444,7 @@ export class TaskScheduler {
     if (audience === 'main' && this.task && this.active()) {
       const signal = AbortSignal.any([turn, this.options.signal])
       try {
-        await (this.initial ??= this.assess(undefined, signal))
+        if (!this.continuing) await (this.initial ??= this.assess(undefined, signal))
         for (const hint of this.hints) {
           this.hints.delete(hint)
           if (this.recheck.has(hint)) continue
@@ -421,7 +462,21 @@ export class TaskScheduler {
     }
     const paths = this.paths()
     const notes = audience === 'main' && this.active() ? this.notes : []
-    if (!paths.size && !notes.length) return []
+    if (!paths.size && !notes.length) {
+      // 通过动态工作流提醒主模型核对修订，不重放对话正文或改变系统提示。
+      if (!this.continuing || !this.task || audience !== 'main' || !this.active()) return []
+      return [
+        {
+          id: 'continuity',
+          stage: 'orient' as const,
+          when: 'When continuing, revising or resuming earlier work',
+          guidance:
+            this.options.language === 'zh'
+              ? '以用户最新要求为准。继续旧任务时，区分假设和已确认的修改，保留仍适用的条件。逐项核对交付范围，要求汇总时给出总结果。切换任务时不要沿用无关约束。'
+              : 'Follow the latest user request. When resuming, distinguish hypotheticals from confirmed revisions and preserve applicable constraints. Check all requested outputs, including overall totals when requested. Drop unrelated constraints on topic changes.',
+        },
+      ]
+    }
     return [
       {
         id: 'ready',
@@ -553,7 +608,8 @@ export class TaskScheduler {
           }
         if (self.task && input.mode !== 'observe' && self.permitted) {
           const hint = dependencyHint(result.stderr, result.stdout, !!failed)
-          if (hint && !self.recheck.has(hint)) self.hints.add(hint)
+          if (hint && (!self.continuing || hint.startsWith('missing:')) && !self.recheck.has(hint))
+            self.hints.add(hint)
         }
         return result
       },

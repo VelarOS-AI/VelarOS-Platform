@@ -17,12 +17,13 @@ console.debug = console.error
 console.log = console.error
 const providerId = 'volcengine'
 const model = process.env.ARK_MODEL ?? 'doubao-seed-2-1-pro-260915'
+const long = process.argv.includes('--long')
 let previous, prefixBytes
 const composition = createModelRuntimeComposition({
   fetch: async (input, init) => {
     if (typeof init?.body === 'string') {
       const { messages, tools } = JSON.parse(init.body)
-      if (!process.argv.includes('--work') && Array.isArray(messages)) {
+      if (!long && !process.argv.includes('--work') && Array.isArray(messages)) {
         const current = Buffer.from(JSON.stringify({ tools, messages }))
         prefixBytes = 0
         while (
@@ -43,10 +44,18 @@ const provider = composition.modelAdapterRegistry.createLanguageModelFactory({
   provider: providerId,
   apiKey: key,
   baseURL: 'https://ark.cn-beijing.volces.com/api/v3',
-  reasoningLevel: process.argv.includes('--work') ? 'low' : 'high',
+  reasoningLevel: 'medium',
 })
 const pool = new ConversationModelPool()
-if (process.argv.includes('--work')) {
+if (long) {
+  const { runLong } = await import('./benchmark-task-long.mjs')
+  const baseline = process.argv.includes('--baseline')
+  const report = await runLong({ pool, resolved: { providerId, model, provider }, baseline })
+  process.stdout.write(
+    JSON.stringify({ model, baseline, mainReasoning: 'medium', report }, null, 2)
+  )
+  if (report.length !== 18 || report.some((row) => !row.passed)) process.exitCode = 1
+} else if (process.argv.includes('--work')) {
   const { runWork } = await import('./benchmark-task-work.mjs')
   const report = await runWork({ pool, resolved: { providerId, model, provider } })
   process.stdout.write(JSON.stringify({ model, report }, null, 2))

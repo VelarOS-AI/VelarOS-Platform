@@ -744,6 +744,89 @@ for (const [name, load] of [
       assert.doesNotMatch(JSON.stringify(samples), /报告|方案|销售|导航|fixture/)
     }
   )
+  test(
+    name + ' skips preflight on reopen, fork and missing metadata but retains repair',
+    async () => {
+      const { TaskScheduler } = await load('TaskScheduler')
+      for (const state of [
+        'fresh',
+        'reopen',
+        'fork',
+        'unreadable',
+        'files',
+        'goal',
+        'ongoing',
+        'paused',
+        'failed',
+      ]) {
+        let calls = 0,
+          queries = 0,
+          lookups = 0
+        const signal = new AbortController().signal
+        const scheduler = new TaskScheduler({
+          root: import.meta.dirname,
+          signal,
+          task: 'hello',
+          language: 'en',
+          canAnswer: true,
+          allowed: () => false,
+          approve: async () => false,
+          context: async () => {
+            lookups++
+            return {}
+          },
+          model: async () => {
+            calls++
+            throw Error('fixture')
+          },
+        })
+        await scheduler.attachSession(
+          {
+            async selectSnapshot(id, query) {
+              queries++
+              assert.equal(id, 'scope')
+              assert.deepEqual(query, [{ kind: 'user', latest: true }])
+              if (state === 'unreadable') throw Error('unavailable')
+              return {
+                records: state === 'fresh' ? [] : [{}],
+                metadata: { task: { status: state === 'failed' ? 'failed' : 'completed' } },
+              }
+            },
+          },
+          'scope',
+          {
+            inherited: state === 'fork',
+            files: ['files', 'failed'].includes(state),
+            goal: ['goal', 'ongoing', 'paused'].includes(state),
+            getGoal: async () => ({
+              status: state === 'ongoing' ? 'active' : state === 'paused' ? 'paused' : 'complete',
+            }),
+          }
+        )
+        for (let i = 0; i < 3; i++) await scheduler.workflow({ audience: 'main' }, signal)
+        assert.equal(queries, Number(state !== 'fork'))
+        assert.equal(lookups, Number(['fresh', 'goal', 'files'].includes(state)))
+        assert.equal(calls, Number(['fresh', 'goal', 'files'].includes(state)))
+        if (state === 'reopen') {
+          const routes = await scheduler.workflow({ audience: 'main' }, signal)
+          assert.equal(routes[0]?.id, 'continuity')
+          assert.deepEqual(await scheduler.workflow({ audience: 'worker' }, signal), [])
+          const read = scheduler.bind({
+            execute: async () => ({ exitCode: 0, stdout: 'import pandas', stderr: '' }),
+          })
+          await read.execute({ source: 'private' }, () => {}, signal)
+          await scheduler.workflow({ audience: 'main' }, signal)
+          assert.equal(calls, 0)
+          const node = scheduler.bind({
+            execute: async () => ({ exitCode: 1, stderr: 'spawn rg ENOENT', stdout: '' }),
+          })
+          await node.execute({ source: 'private' }, () => {}, signal)
+          await scheduler.workflow({ audience: 'main' }, signal)
+          assert.equal(calls, 1)
+        }
+      }
+    }
+  )
   test(name + ' trims optional context locally before making one dispatch', async () => {
     const { TaskScheduler } = await load('TaskScheduler')
     const signal = new AbortController().signal
