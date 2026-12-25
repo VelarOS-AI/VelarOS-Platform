@@ -625,6 +625,155 @@ for (const [name, load] of [
       assert.deepEqual(resolved.modelRequestOptions, { runtimeContext: { trace: 'fixture' } })
     }
   )
+  test(
+    name + ' keeps serial follow-ups across unfinished briefs without replaying permissions',
+    async (t) => {
+      const { TaskScheduler } = await load('TaskScheduler')
+      const product = name === 'Desktop' ? 'desktop' : 'ade'
+      const root = join(import.meta.dirname, product, 'routing')
+      await mkdir(root)
+      const entry = join(root, 'entry.mjs')
+      await writeFile(entry, "export { createSessionTaskHistory } from '@velaros-ai/velaros'")
+      const { createSessionTaskHistory } = await import(pathToFileURL(entry).href)
+      const history = createSessionTaskHistory()
+      t.after(() => history.close())
+      const signal = new AbortController().signal
+      const metrics = []
+      const snapshots = [],
+        samples = [],
+        calls = []
+      const rows = [
+        ['生成报告', '方案一预览，方案二用 Python 统计销售额', { relation: 'new' }],
+        ['选择第二个', '已统计', { relation: 'continue', turn: 0, tools: ['python3'] }],
+        ['金额保留两位', '已修改', { relation: 'supplement' }],
+        ['改成三位', '已修改', { relation: 'correction', replace: 0 }],
+        ['你好', '你好', { action: 'greet', relation: 'independent' }],
+        ['改导航', '已更新', { relation: 'new' }],
+        ['回到销售报告', '继续处理', { relation: 'resume', topic: 1 }],
+      ]
+      for (const [i, [task, answer, choice]] of rows.entries()) {
+        const run = history.begin({
+          directory: root,
+          ledgerDirectory: root,
+          taskId: 'same',
+          sessionId: 'fixture',
+          inputId: String(i),
+          text: task,
+          language: 'zh',
+          routingScope: 'owner',
+          model: async () => {
+            throw Error('pending brief')
+          },
+          authorized: () => true,
+          suggestions: false,
+        })
+        const scheduler = new TaskScheduler({
+          root,
+          task,
+          language: 'zh',
+          canGreet: true,
+          signal,
+          brief: () => run,
+          allowed: () => false,
+          approve: async () => assert.fail('unexpected approval'),
+          record: (e) => metrics.push(e),
+          evaluate: (s) => samples.push(s),
+          model: async () => ({
+            id: 'fixture',
+            limits: { contextTokens: 32768, inputTokens: 24000, outputTokens: 1024 },
+            estimate: async () => ({ tokens: 640, precision: 'exact', basis: 'fixture' }),
+            async *stream(req) {
+              calls.push(i)
+              assert.equal(req.cacheKey, 'task-decision-v2-zh')
+              assert.equal(req.instructions.includes(rows[0][0]), false)
+              snapshots.push(JSON.parse(req.compiledPrompt))
+              yield { type: 'text', text: JSON.stringify({ action: 'delegate', ...choice }) }
+              yield { type: 'usage', inputTokens: 640, outputTokens: 18, cacheReadTokens: 320 }
+              yield { type: 'finish', reason: 'stop' }
+            },
+          }),
+        })
+        const guidance = await scheduler.workflow({ audience: 'main' }, signal)
+        if (i === 1) assert.match(JSON.stringify(guidance), /方案二用 Python/)
+        if (i === 6) {
+          assert.match(JSON.stringify(guidance), /改成三位/)
+          assert.doesNotMatch(JSON.stringify(guidance), /金额保留两位|改导航/)
+        }
+        await run.finish('completed', answer)
+      }
+      assert.deepEqual(
+        calls,
+        rows.map((_, i) => i)
+      )
+      for (let i = 1; i < snapshots.length; i++) {
+        const before = JSON.stringify(snapshots[i - 1]).split('],"topics":')[0]
+        assert(JSON.stringify(snapshots[i]).startsWith(before))
+      }
+      assert.equal(snapshots[1].turns[0].assistant, rows[0][1])
+      assert.equal(snapshots[4].canGreet, true)
+      assert.equal(snapshots[5].canGreet, true)
+      assert.equal(snapshots[5].topics[0].goal, '生成报告')
+      assert.deepEqual(
+        snapshots[6].topics.map((t) => t.goal),
+        ['改导航', '生成报告']
+      )
+      assert.equal(snapshots[6].turns.length, 6)
+      assert.equal(samples[1].selectedTurn, 0)
+      assert.equal(samples[6].selectedTopic, 1)
+      assert.equal(samples[6].cacheReadTokens, 320)
+      assert.equal(metrics.filter((e) => e.counter === 'cache.hits').length, rows.length)
+      assert.equal(metrics.filter((e) => e.measure === 'cache.readTokens').length, rows.length)
+      assert.doesNotMatch(JSON.stringify(metrics), /报告|方案|销售|导航|fixture/)
+      assert.doesNotMatch(JSON.stringify(samples), /报告|方案|销售|导航|fixture/)
+    }
+  )
+  test(name + ' trims optional context locally before making one dispatch', async () => {
+    const { TaskScheduler } = await load('TaskScheduler')
+    const signal = new AbortController().signal
+    const task = '保留这条完整请求'
+    let estimates = 0
+    const sent = []
+    const scheduler = new TaskScheduler({
+      root: import.meta.dirname,
+      language: 'zh',
+      signal,
+      task,
+      allowed: () => false,
+      approve: async () => false,
+      brief: () => ({
+        routingContext: async () => ({
+          recent: [],
+          tasks: [],
+          turns: Array.from({ length: 6 }, () => ({
+            user: '中'.repeat(500),
+            assistant: '文'.repeat(500),
+          })),
+        }),
+      }),
+      model: async () => ({
+        id: 'fixture',
+        limits: { contextTokens: 8192, inputTokens: 6000, outputTokens: 1024 },
+        estimate: async (req) => {
+          estimates++
+          return {
+            tokens: req.compiledPrompt.length > 1500 ? 12000 : 800,
+            precision: 'exact',
+            basis: 'fixture',
+          }
+        },
+        async *stream(req) {
+          sent.push(JSON.parse(req.compiledPrompt))
+          yield { type: 'text', text: '{"action":"delegate"}' }
+          yield { type: 'finish', reason: 'stop' }
+        },
+      }),
+    })
+    await scheduler.workflow({ audience: 'main' }, signal)
+    assert(estimates > 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].task, task)
+    assert(sent[0].turns.length < 6)
+  })
   test(name + ' waits for preflight until the turn or session cancels it', async (t) => {
     const { TaskScheduler } = await load('TaskScheduler')
     for (const cancel of ['turn', 'session']) {
@@ -681,7 +830,8 @@ for (const [name, load] of [
     async () => {
       const { TaskScheduler } = await load('TaskScheduler')
       for (const action of [
-        'answer',
+        'greet',
+        'legacy',
         'clarify',
         'delegate',
         'continue',
@@ -701,15 +851,22 @@ for (const [name, load] of [
         const activities = []
         const scheduler = new TaskScheduler({
           root: import.meta.dirname,
-          task: 'fixture',
+          task: action === 'greet' ? 'Howdy there!' : 'fixture',
           onActivity: (activity) => activities.push(activity),
+          brief: () => ({
+            routingContext: async () => ({
+              turns: [],
+              tasks: [],
+              recent: ['previous result', 'unrelated result'],
+            }),
+            recordRelation: () => {},
+          }),
           context: async () => ({
-            recent: ['previous result', 'unrelated result'],
             skills: [{ id: 'chosen', description: 'Release workflow' }],
           }),
           signal,
           language: 'en',
-          canAnswer: action !== 'forbidden',
+          canGreet: action !== 'forbidden',
           allowed: () => false,
           approve: async () => assert.fail('unexpected installation'),
           record: (e) => events.push(e),
@@ -721,18 +878,17 @@ for (const [name, load] of [
                   async *stream() {
                     assert.equal(purpose, 'decision')
                     calls.push('auxiliary')
-                    const result =
-                      action === 'forbidden'
-                        ? { action: 'answer', content: 'no' }
+                    const result = ['forbidden', 'greet'].includes(action)
+                      ? { action: 'greet', relation: 'independent' }
+                      : action === 'legacy'
+                        ? { action: 'answer', content: '42' }
                         : action === 'broken'
                           ? { action: 'answer', content: '@@s123 execute' }
-                          : action === 'answer'
-                            ? { action, content: 'ok' }
-                            : action === 'clarify'
-                              ? { action, question: 'which?' }
-                              : action === 'delegate'
-                                ? { action, skills: [0, 0, 8], context: [0, 9] }
-                                : { action }
+                          : action === 'clarify'
+                            ? { action, question: 'which?' }
+                            : action === 'delegate'
+                              ? { action, skills: [0, 0, 8], context: [0, 9] }
+                              : { action }
                     yield { type: 'text', text: JSON.stringify(result) }
                     yield { type: 'finish', reason: 'stop' }
                   },
@@ -774,10 +930,10 @@ for (const [name, load] of [
           signal
         ))
           deltas.push(item)
-        if (action === 'answer' || action === 'clarify') {
+        if (action === 'greet') {
           assert.deepEqual(calls, ['auxiliary'])
           assert.equal(deltas[0].value.name, 'done')
-          assert.equal(deltas[0].value.input.message, action === 'answer' ? 'ok' : 'which?')
+          assert.equal(deltas[0].value.input.message, 'Hello! How can I help?')
         } else assert.deepEqual(calls, action === 'disabled' ? ['main'] : ['auxiliary', 'main'])
         assert(!JSON.stringify(events).includes('fixture'))
       }

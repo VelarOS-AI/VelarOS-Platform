@@ -13,32 +13,43 @@ export async function auxiliaryDecision(
     model: AuxiliaryModel
     allowed: () => boolean
     usage?: (tokens: number) => void
+    meter?: (input: number, output: number, cached?: number) => void
   },
   origin: 'skill-capture' | 'task-decision' | 'task-repair' | 'environment-setup',
   instructions: string,
-  text: string,
+  material: string | ((budget: number) => string),
   signal: AbortSignal
 ): Promise<unknown> {
   signal.throwIfAborted()
   const driver = await options.model(signal, origin === 'skill-capture' ? undefined : 'decision')
   signal.throwIfAborted()
   if (!options.allowed()) return
-  const compiled = await createProviderRequestCompiler().compileModelTurn(
-    {
-      promptLanguage: options.language,
-      instructions,
-      cacheKey: origin + '-v1-' + options.language,
-      mode: 'maintenance',
-      background: 'brief',
-      history: [],
-      materials: [{ ref: 'workflow', origin, text, totalChars: text.length }],
-      compiledPrompt: text,
-      response: { type: 'text' },
-      outputTokens: Math.min(driver.limits.outputTokens, 1024),
-    },
-    driver,
-    512
-  )
+  const compiler = createProviderRequestCompiler()
+  const compile = (text: string) =>
+    compiler.compileModelTurn(
+      {
+        promptLanguage: options.language,
+        instructions,
+        cacheKey: origin + (typeof material === 'string' ? '-v1-' : '-v2-') + options.language,
+        mode: 'maintenance',
+        background: 'brief',
+        history: [],
+        materials: [{ ref: 'workflow', origin, text, totalChars: text.length }],
+        compiledPrompt: text,
+        response: { type: 'text' },
+        outputTokens: Math.min(driver.limits.outputTokens, 1024),
+      },
+      driver,
+      512
+    )
+  // 本地估算失败只收缩可选材料，不截断当前输入，不额外派发。
+  let compiled = await compile(typeof material === 'string' ? material : material(6200))
+  if (typeof material === 'function')
+    for (const budget of [2600, 900, 0]) {
+      signal.throwIfAborted()
+      if (compiled.okToSend || !options.allowed()) break
+      compiled = await compile(material(budget))
+    }
   signal.throwIfAborted()
   if (!compiled.okToSend || !options.allowed()) return
   let answer = '',
@@ -57,6 +68,7 @@ export async function auxiliaryDecision(
     }
   )) {
     if (delta.type === 'usage') {
+      options.meter?.(delta.inputTokens, delta.outputTokens, delta.cacheReadTokens)
       options.usage?.((delta.inputTokens ?? 0) + (delta.outputTokens ?? 0))
       continue
     }
