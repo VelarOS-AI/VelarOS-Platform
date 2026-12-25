@@ -186,6 +186,9 @@ export type { SessionTaskHistoryApi } from './contract/provides.js'
 export type { SessionBriefOptions } from './contract/requires.js'
 export type {
   SessionBriefRunApi,
+  TaskRelation,
+  RoutingTask,
+  RoutingContext,
   WorkBrief,
   BriefSuggestion,
   BriefOverview,

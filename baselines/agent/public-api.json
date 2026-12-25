@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageName": "@velaros-ai/agent",
-  "acceptedPackageVersion": "14.2.0",
+  "acceptedPackageVersion": "14.3.0",
   "entries": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -30,7 +30,7 @@
         "ActRunServiceOptions\ttype\te64a01d79a68a086c2d61b9e329c62e529ee3929b7c770f9535d11abce2d1453",
         "ActRunSnapshot\ttype\tf14f420c2249c43b9cf30a64d08bc9122925ed0c67fbc416041e9ce4b792c20d",
         "ActRunStatus\ttype\tc9e086734acdd1d3305c2390bf95acf67c92fe0b1c51bdf750fe34f30babb87c",
-        "ActTurnDecoder\ttype\t4df5228a17bcaba16c915699687bcdcb0b98732350f4646177c2699fb807d8a8",
+        "ActTurnDecoder\ttype\t8b47e1cfc0cba9bc49119e658ef3a089ec4a2b8b48ce9a67b7bc51259390baa7",
         "AgentJob\ttype\tbfbb0e0dcf75197c5fd84961a4137f763565756d2001cafb5a20c5a32c1a0d99",
         "AgentResume\ttype\t0173aa2a8e757f15c93259ec6140fd27bf887d34f2d1c90dd0b8bbc398287585",
         "AgentStart\ttype\ted985080e8333cce4e68eed341b98df470309526dddc6a69ce6dd28157c01436",

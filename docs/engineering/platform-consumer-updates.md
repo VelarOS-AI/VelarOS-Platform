@@ -67,7 +67,7 @@ Project 的 Node 入口提供选址、候选、文件发现与依赖声明解析
 四仓的本地入口是 `bun run check:fast`。更新 `scripts/release/host-versions.json` 的目标组合后，Platform 工作流只上传候选。UI 候选也须先以非最新预发布提供。产品适配先在本地提交，验收只归档各自 HEAD，不上传宿主代码。
 
 ```sh
-bun run release:accept --desktop /path/to/Desktop --ade /path/to/ADE --candidate v1.0.27 --candidate host-runtime@1.3.0 --candidate ui@1.1.34 --output /tmp/host-compatibility.json --promote
+bun run release:accept --desktop /path/to/Desktop --ade /path/to/ADE --candidate v1.0.28 --candidate host-runtime@1.3.0 --candidate ui@1.1.34 --output /tmp/host-compatibility.json --promote
 ```
 
 只给本次预发布的引用传 `--candidate`。其余包必须已正式发布。省略 `--promote` 仅验证。两套隔离目录共用归档验证、工作区锁文件同步、冻结安装、类型检查和真实控制台合同，各自补跑运行时适配器。晋升前复核 GitHub 标签和摘要，给每个候选附加 `host-compatibility.json`，记录两端提交、六包来源、哈希和逐项结果。晋升跨仓非原子，中断后核对已正式发布的标签，去掉对应候选参数，以同一组提交和新输出路径重试。通过后用常规同步入口更新两个产品并冻结安装。

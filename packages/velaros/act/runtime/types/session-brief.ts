@@ -26,8 +26,31 @@ export interface BriefSuggestion {
   confidence: number
 }
 
+export interface TaskRelation {
+  relation: 'new' | 'continue' | 'supplement' | 'correction' | 'followup' | 'resume' | 'independent'
+  /** 仅引用本次提交前看到的任务和变更下标。 */
+  topic?: number
+  replace?: number
+}
+
+export interface RoutingTask {
+  goal: string
+  updates: string[]
+  brief?: WorkBrief
+}
+
+export interface RoutingContext {
+  /** 按时间从旧到新，当前提交不在其中。 */
+  turns: { user: string; assistant: string }[]
+  /** 第一项为当前任务，后续为可恢复任务。 */
+  tasks: RoutingTask[]
+  recent: string[]
+}
+
 /** 同一输入的落盘版本，模型只能提供 brief 和建议。 */
 export interface BriefRecord extends BriefOverview {
+  scope?: string
+  routing?: Pick<RoutingContext, 'turns' | 'tasks'>
   taskId: string
   inputId: string
   brief?: WorkBrief
@@ -46,6 +69,10 @@ export interface BriefCheckpoint {
 
 /** 一次准入拥有证据更新权，跨运行延续同一个逻辑任务。 */
 export interface SessionBriefRunApi {
+  /** 当前输入的私有调度快照，与跨会话简报隔离。 */
+  routingContext(): Promise<RoutingContext>
+  /** 只接纳本轮前置判断一次，不接受模型生成的任意指令文本。 */
+  recordRelation(selection: TaskRelation): void
   checkpoint(state: BriefCheckpoint): void
   trace(trace: ActTurnTrace): void
   steer(text: string): void

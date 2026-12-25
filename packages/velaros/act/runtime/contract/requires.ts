@@ -596,6 +596,8 @@ export interface TaskLedgerOptions {
 
 /** 每次接纳的工作简报绑定。驱动由宿主按辅助模型设置解析，不继承主模型会话或工具。 */
 export interface SessionBriefOptions {
+  /** 宿主授权的本地执行上下文身份。缺省不记录私有对话。 */
+  routingScope?: string
   /** 宿主已经校验的会话目录。 */
   directory: string
   /** 当前执行上下文的用量账本目录。 */

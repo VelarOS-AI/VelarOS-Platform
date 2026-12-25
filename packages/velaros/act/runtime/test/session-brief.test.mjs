@@ -286,3 +286,110 @@ test('INV-97 删除取消在途维护，异步回执不能重建目录', async (
   assert.deepEqual(await result, [])
   await assert.rejects(readdir(directory), { code: 'ENOENT' })
 })
+
+test('INV-97 调度先看本轮之前的对话，后台简报取消或迟到不丢失方案原文', async (t) => {
+  const pending = Promise.withResolvers(),
+    started = Promise.withResolvers()
+  const { begin, history, directory, suggestions } = await fixture(t, (_, i) => {
+    if (i === 1) {
+      started.resolve()
+      return pending.promise
+    }
+    return brief('本轮摘要')
+  })
+  const first = begin('a', { routingScope: 'scope', text: '给出两个方案' })
+  first.recordRelation({ relation: 'new' })
+  await first.finish('completed', '第一种直接执行。第二种先生成预览。')
+  await started.promise
+  const second = begin('b', { routingScope: 'scope', text: '第二个' })
+  const context = await second.routingContext()
+  assert.deepEqual(context.turns, [
+    { user: '给出两个方案', assistant: '第一种直接执行。第二种先生成预览。' },
+  ])
+  assert.deepEqual(context.recent, [])
+  assert.equal(context.tasks[0].goal, '给出两个方案')
+  context.tasks[0].goal = '污染'
+  second.recordRelation({ relation: 'supplement' })
+  second.recordRelation({ relation: 'new' })
+  pending.resolve(brief('迟到摘要'))
+  await second.finish('completed', '已生成预览')
+  await suggestions('b')
+  const third = begin('c', { routingScope: 'scope', text: '继续' })
+  const next = await third.routingContext()
+  assert.deepEqual(next.tasks[0].updates, ['第二个'])
+  assert.equal(next.tasks[0].goal, '给出两个方案')
+  assert.equal(next.tasks[0].brief.summary, '本轮摘要')
+  assert.doesNotMatch(JSON.stringify(next), /污染|迟到摘要|修复后再测试/)
+  assert.doesNotMatch(JSON.stringify(await history.recent(directory)), /预览|第二个/)
+})
+test('INV-97 修正、插话和切回历史任务跨重启保留，公开目录仍只有三条', async (t) => {
+  const { begin, history, directory, suggestions, model } = await fixture(t)
+  let i = 0
+  const step = async (text, selection, answer = '收到') => {
+    const id = String(++i)
+    const run = begin(id, { routingScope: 'owner', text })
+    run.recordRelation(selection)
+    await run.finish('completed', answer)
+    await suggestions(id)
+  }
+  await step('修改调度策略', { relation: 'new' })
+  await step('设置四秒超时', { relation: 'supplement' })
+  await step('移除前置超时', { relation: 'correction', replace: 0 })
+  await step('你好', { relation: 'independent' })
+  await step('更新文档', { relation: 'new' })
+  await step('继续文档', { relation: 'continue' })
+  await step('回到调度', { relation: 'resume', topic: 1 })
+  await history.close()
+  const reopened = createSessionTaskHistory()
+  t.after(() => reopened.close())
+  const current = reopened.begin({
+    directory,
+    ledgerDirectory: directory,
+    sessionId: 'session',
+    taskId: 'shared',
+    inputId: '8',
+    text: '继续',
+    language: 'zh',
+    authorized: () => true,
+    model,
+    routingScope: 'owner',
+    suggestions: false,
+  })
+  const state = await current.routingContext()
+  assert.equal(state.turns.length, 6)
+  assert.deepEqual(
+    state.tasks.map((t) => t.goal),
+    ['修改调度策略', '更新文档']
+  )
+  assert.deepEqual(state.tasks[0].updates, ['移除前置超时'])
+  assert.equal(state.recent.length, 3)
+  assert.equal((await reopened.recent(directory)).length, 3)
+})
+test('INV-97 私有调度窗口过滤代码与凭据，取消、权限撤回和作用域变更隔离', async (t) => {
+  const { begin, directory, suggestions } = await fixture(t)
+  const step = (id, extra = {}) => begin(id, { routingScope: 'scope', text: '报告示例', ...extra })
+  const a = step('1')
+  a.recordRelation({ relation: 'new' })
+  await a.finish('completed', '选择第二个\n```js\nconst danger=1\n```\n<think>private</think>')
+  await suggestions('1')
+  const b = step('2', { text: 'secret=hidden' })
+  assert.deepEqual((await b.routingContext()).turns, [
+    { user: '报告示例', assistant: '选择第二个 … …' },
+  ])
+  await b.finish('completed', 'private')
+  await suggestions('2')
+  const c = step('3', { text: '取消这个更改' })
+  await c.finish('cancelled', '没有完成')
+  await suggestions('3')
+  let allowed = true
+  const d = step('4', { authorized: () => allowed })
+  assert.equal((await d.routingContext()).turns.length, 1)
+  assert.doesNotMatch(
+    await readFile(join(directory, 'work-briefs.json'), 'utf8'),
+    /danger|hidden|private|取消这个更改/
+  )
+  allowed = false
+  assert.deepEqual(await d.routingContext(), { recent: [], tasks: [], turns: [] })
+  const e = step('5', { routingScope: 'other' })
+  assert.deepEqual(await e.routingContext(), { recent: [], tasks: [], turns: [] })
+})

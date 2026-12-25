@@ -10,13 +10,11 @@ import type {
   WorkBrief,
 } from '../types/session-brief.js'
 
-import {
-  briefFacts,
-  briefText,
-  generateBrief,
-  readBriefs,
-  writeBriefs,
-} from '../utils/session-brief.js'
+import { briefFacts, generateBrief, readBriefs, writeBriefs } from '../utils/session-brief.js'
+import { briefText } from '../utils/brief-text.js'
+import { routingTurnText, advanceTasks } from '../utils/decision-context.js'
+import { createHash } from 'node:crypto'
+import type { RoutingContext, TaskRelation } from '../types/session-brief.js'
 import { BriefLimits } from '../utils/tuning.js'
 
 /** 宿主在执行资源释放之后继续持有后台简报及其独立取消权。 */
@@ -56,7 +54,26 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
     const done = Promise.withResolvers<void>()
     const changes = new Map<string, string>()
     const seen = new Map<string, string>()
+    const scope =
+      options.routingScope && options.model && !options.origin
+        ? createHash('sha256')
+            .update(JSON.stringify([options.sessionId, options.routingScope]))
+            .digest('hex')
+        : undefined
+    const canRoute = () => {
+      if (!scope || !current()) return false
+      try {
+        return options.authorized()
+      } catch {
+        return false
+      }
+    }
+    let relation: TaskRelation | undefined
+    let updateTask = false
+    const directions: string[] = []
+    const snapshot: RoutingContext = { turns: [], tasks: [], recent: [] }
     const record: BriefRecord = {
+      scope,
       taskId,
       inputId,
       language,
@@ -76,7 +93,20 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
     let displaced: BriefRecord | undefined
     const records = this.storage.run(directory, async () => {
       const previous = await readBriefs(directory)
-      const rows = [record, ...previous.filter((row) => row.inputId !== inputId)]
+      const retained = previous.filter((row) => row.inputId !== inputId)
+      if (canRoute() && previous[0]?.scope === scope && retained.length === previous.length) {
+        const prior = previous[0]?.routing
+        snapshot.turns = prior?.turns ?? []
+        snapshot.tasks = prior?.tasks ?? []
+        snapshot.recent = retained
+          .filter((row) => row.scope === scope && !row.stale)
+          .map((row) => row.summary)
+      }
+      // 一份私有窗口随最新记录原子替换，不复制到每条目录记录。
+      for (const row of retained) delete row.routing
+      if (canRoute())
+        record.routing = structuredClone({ turns: snapshot.turns, tasks: snapshot.tasks })
+      const rows = [record, ...retained]
       if (rows.length > BriefLimits.history) displaced = rows.pop()
       if (current()) await writeBriefs(directory, rows, current)
       return rows
@@ -110,11 +140,15 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
           if (!current() || signal.aborted) return
           const suggest =
             final && record.status === 'completed' && options.suggestions && !options.origin
+          const sameTask =
+            rows[1]?.taskId === taskId &&
+            rows[1].scope === scope &&
+            !['new', 'independent', 'resume', 'correction'].includes(relation?.relation ?? '')
           const text = (compact: boolean) =>
             JSON.stringify({
               previous: compact ? record.brief?.summary : record.brief,
               priorTask:
-                !record.brief && rows[1]?.taskId === taskId
+                !record.brief && sameTask && rows[1]
                   ? compact
                     ? rows[1].brief?.summary
                     : rows[1].brief
@@ -140,11 +174,13 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
           await waitWithSignal(
             generateBrief(options, taskId, final, text, signal, (brief, suggestions, continues) => {
               if (!current() || revision !== version || signal.aborted) return false
-              if (!record.brief && continues && rows[1]?.taskId === taskId && rows[1].brief) {
+              if (!record.brief && continues && sameTask && rows[1]?.brief) {
                 record.startedAt = rows[1].startedAt
                 rows.splice(1, 1)
                 if (displaced) rows.push(displaced)
               }
+              if (final && updateTask && record.routing?.tasks[0] && canRoute())
+                record.routing.tasks[0].brief = brief
               record.brief = brief
               record.summary = brief.summary
               record.suggestions = suggest ? suggestions : []
@@ -196,6 +232,15 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       schedule(false)
     }
     return {
+      routingContext: async () => {
+        await records
+        return !ended && canRoute()
+          ? structuredClone(snapshot)
+          : { turns: [], tasks: [], recent: [] }
+      },
+      recordRelation: (selection) => {
+        if (!ended && !relation && canRoute()) relation = { ...selection }
+      },
       checkpoint: (state) => {
         if (ended || state.taskId !== taskId) return
         const next = {
@@ -220,7 +265,14 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         if (trace.sessionId !== options.sessionId) return
         for (const [id, value] of briefFacts(trace)) change(id, value)
       },
-      steer: (text) => change('steer', JSON.stringify({ direction: briefText(text) })),
+      steer: (text) => {
+        const direction = briefText(text)
+        if (!ended && canRoute() && direction) {
+          directions.push(direction)
+          if (directions.length > 6) directions.shift()
+        }
+        change('steer', JSON.stringify({ direction }))
+      },
       finish: async (status, text) => {
         if (ended || !current()) return
         ended = true
@@ -229,6 +281,18 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         controller?.abort()
         record.status = status
         record.stale = true
+        await records
+        if (!current()) return
+        if (!canRoute()) delete record.routing
+        if (record.routing && (status === 'completed' || status === 'waiting')) {
+          const user = routingTurnText(options.text)
+          if (user) {
+            const assistant = routingTurnText(text)
+            record.routing.turns.push({ user, assistant })
+            record.routing.turns = record.routing.turns.slice(-6)
+            updateTask = advanceTasks(record.routing.tasks, relation, user, directions)
+          }
+        }
         answer = briefText(text, BriefLimits.textChars)
         await persist()
         if (!current() || !options.model) release()
