@@ -462,11 +462,12 @@ export function boundedInventory(
   )
   // 按需成员只补回宿主当前指向的操作，不把动态资源或它的调用说明带入稳定前缀。
   const score = resourceScorer(query.slice(0, ActRuntimeTuning.routeInputChars))
-  // 多个宿主同时注册分支时，先给本轮命中或默认的技能和协作者分配展示空间。
+  // 先保留本轮定向指引，再按命中和默认偏好分配技能与协作者的展示空间。
   const priorities = new Map<string, number>()
   const liveBranchesOnly = branches
     .filter((branch) => branch.live)
     .map((branch) => {
+      if (taskGuidance(branch)) priorities.set(branch.id, Infinity)
       const resources = branch.resources
       if (
         !resources?.length ||
@@ -523,6 +524,11 @@ export function boundedInventory(
     totals: input.totals,
     branches: [...(stable.branches ?? []), ...(live.branches ?? [])],
   }
+}
+
+/** 当前任务的上下文只出现在动态帧。插件描述过多时先收起可选分支，保留完整指引。 */
+function taskGuidance(branch: WorkflowBranch & { readonly live?: true }) {
+  return branch.live && branch.stage === 'orient' && !branch.use && !!branch.guidance
 }
 
 /** 每个投影优先保留能力与操作身份，再按预算收拢说明和可选资源。 */
@@ -598,7 +604,11 @@ function fitInventory(
   if (branches) {
     // 指引可能含可执行示例。只在预算不足时折叠长指引，保留分支和资源身份。
     for (const branch of branches.toReversed()) {
-      if ((branch.guidance?.length ?? 0) <= ActRuntimeTuning.inventorySummaryChars) continue
+      if (
+        taskGuidance(branch) ||
+        (branch.guidance?.length ?? 0) <= ActRuntimeTuning.inventorySummaryChars
+      )
+        continue
       if (fits()) break
       branch.guidance = undefined
     }
@@ -639,8 +649,14 @@ function fitInventory(
     }
   }
   if (!fits()) fit(skills.length, (count) => (result.skills = skills.slice(0, count)))
-  if (branches && !fits())
+  if (branches && !fits()) {
     fit(branches.length, (count) => (result.branches = branches.slice(0, count)))
+    // 指引本身超出整帧预算时丢弃整段，避免截断引用或程序，并恢复其他可容纳的入口。
+    if (!result.branches?.length && branches.some(taskGuidance)) {
+      for (const branch of branches) if (taskGuidance(branch)) branch.guidance = undefined
+      fit(branches.length, (count) => (result.branches = branches.slice(0, count)))
+    }
+  }
   if (!fits()) fit(capabilityEntries.length, (count) => (result.capabilities = describe(0, count)))
 
   const visibleCount = result.capabilities.length

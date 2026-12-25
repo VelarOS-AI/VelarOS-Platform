@@ -716,6 +716,46 @@ test('INV-57 Feature resources share one description and many preferences fit th
   assert.ok(JSON.stringify(inventoryForFrame(presentInventory(result), true)).length <= 1024)
 })
 
+test('INV-57 a busy live plugin index retains current task guidance without altering the static prefix', () => {
+  const guidance = 'context: ' + 'x'.repeat(760)
+  const live = (text) => {
+    const branches = [
+      ...Array.from({ length: 40 }, (_, i) => ({
+        id: 'feature/' + i,
+        stage: 'execute',
+        live: true,
+        when: 'optional',
+      })),
+      { id: 'task/ready', stage: 'orient', when: 'now', live: true, guidance: text },
+    ]
+    return presentInventory(
+      boundedInventory(
+        {
+          capabilities: [],
+          skills: [],
+          packages: [],
+          branches,
+          totals: {
+            capabilities: 0,
+            skills: 0,
+            packages: 0,
+            branches: branches.length,
+            liveBranches: branches.length,
+          },
+        },
+        4096
+      )
+    )
+  }
+  const current = live(guidance)
+  const dynamic = inventoryForFrame(current, true)
+  assert.equal(dynamic.workflow.orient.branches[0].guidance, guidance)
+  assert.ok(JSON.stringify(dynamic).length <= 1024)
+  const oversized = live(guidance.repeat(3))
+  assert.equal(inventoryForFrame(oversized, true).workflow.orient.branches[0].guidance, undefined)
+  assert.deepEqual(inventoryForFrame(current, false), inventoryForFrame(oversized, false))
+})
+
 test('INV-57 changing live resources does not reduce the stable capability index', () => {
   const maxChars = 3600
   const use = { module: 'host:features', operation: 'load' }
@@ -1580,7 +1620,9 @@ test('workflow shows registered resources on the first request and removes them 
   for await (const event of f.session.submit('Use current grants'))
     assert.notEqual(event.type, 'error')
   assert.doesNotMatch(JSON.stringify(inventory(frames.at(-1))), /velaros:features|asset-review/)
-  assert.equal(JSON.parse(frames.at(-1).dynamic.text).runtime.inventory, undefined)
+  const revoked = JSON.parse(frames.at(-1).dynamic.text)
+  if (revoked.origin === 'runtime-state-delta') assert.equal(revoked.replace.inventory, null)
+  else assert.equal(revoked.runtime.inventory, undefined)
   allowFeature = true
   unregister()
   for await (const event of f.session.submit('Continue the project'))

@@ -1,5 +1,5 @@
 {
-  "platform": "v1.0.28",
+  "platform": "v1.0.29",
   "host-runtime": "host-runtime@1.7.0",
   "host-build": "host-build@1.2.0",
   "engineering": "engineering@1.1.0",
