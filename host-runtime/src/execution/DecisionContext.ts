@@ -7,18 +7,27 @@ export const redact = (s: string) =>
     '[redacted]'
   )
 
+const clip = (text: string, n: number) =>
+  n === 0
+    ? ''
+    : text.length <= n
+      ? text
+      : text.slice(0, Math.floor(n * 0.6)) + ' … ' + text.slice(-Math.ceil(n * 0.4))
+/** 在动态帧预算内按字段缩短选中引用，保留合法 JSON 与首尾信息。 */
+export function selectedData(value: unknown) {
+  for (const limit of [360, 160, 72, 32]) {
+    const encoded = JSON.stringify(value, (_, v) => (typeof v === 'string' ? clip(v, limit) : v))
+    if (JSON.stringify(encoded).length <= 820) return encoded
+  }
+  return JSON.stringify({ omitted: true })
+}
+
 /** 本地优先分配字数，再用实际驱动估算完整请求。优先保留最新轮次，按时间正序发送以复用前缀。 */
 export function projectDecisionContext(
   state: RoutingContext,
   skills: TaskContext['skills'],
   budget: number
 ) {
-  const clip = (text: string, n: number) =>
-    n === 0
-      ? ''
-      : text.length <= n
-        ? text
-        : text.slice(0, Math.floor(n * 0.6)) + ' … ' + text.slice(-Math.ceil(n * 0.4))
   const prefix = <T>(entries: T[], fraction: number) => {
     let left = Math.floor(budget * fraction)
     const result: T[] = []

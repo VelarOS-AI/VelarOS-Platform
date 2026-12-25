@@ -30,7 +30,7 @@ export async function auxiliaryDecision(
       {
         promptLanguage: options.language,
         instructions,
-        cacheKey: origin + (typeof material === 'string' ? '-v1-' : '-v2-') + options.language,
+        cacheKey: origin + (typeof material === 'string' ? '-v1-' : '-v3-') + options.language,
         mode: 'maintenance',
         background: 'brief',
         history: [],

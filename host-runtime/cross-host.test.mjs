@@ -647,9 +647,19 @@ for (const [name, load] of [
         ['选择第二个', '已统计', { relation: 'continue', turn: 0, tools: ['python3'] }],
         ['金额保留两位', '已修改', { relation: 'supplement' }],
         ['改成三位', '已修改', { relation: 'correction', replace: 0 }],
-        ['你好', '你好', { action: 'greet', relation: 'independent' }],
+        [
+          '你好',
+          '你好',
+          { action: 'answer', relation: 'independent', content: 'Hello! How can I help?' },
+        ],
         ['改导航', '已更新', { relation: 'new' }],
         ['回到销售报告', '继续处理', { relation: 'resume', topic: 1 }],
+        [
+          '改为四位',
+          '开头' + '引'.repeat(1500) + '结尾',
+          { relation: 'correction', turn: 98, replace: 99, tools: ['python3'] },
+        ],
+        ['上次修改是什么', '四位', { relation: 'followup', turn: 5 }],
       ]
       for (const [i, [task, answer, choice]] of rows.entries()) {
         const run = history.begin({
@@ -671,7 +681,7 @@ for (const [name, load] of [
           root,
           task,
           language: 'zh',
-          canGreet: true,
+          canAnswer: true,
           signal,
           brief: () => run,
           allowed: () => false,
@@ -684,7 +694,7 @@ for (const [name, load] of [
             estimate: async () => ({ tokens: 640, precision: 'exact', basis: 'fixture' }),
             async *stream(req) {
               calls.push(i)
-              assert.equal(req.cacheKey, 'task-decision-v2-zh')
+              assert.equal(req.cacheKey, 'task-decision-v3-zh')
               assert.equal(req.instructions.includes(rows[0][0]), false)
               snapshots.push(JSON.parse(req.compiledPrompt))
               yield { type: 'text', text: JSON.stringify({ action: 'delegate', ...choice }) }
@@ -695,6 +705,10 @@ for (const [name, load] of [
         })
         const guidance = await scheduler.workflow({ audience: 'main' }, signal)
         if (i === 1) assert.match(JSON.stringify(guidance), /方案二用 Python/)
+        if (i === 8) {
+          assert.match(guidance[0].guidance, /开头.*结尾/)
+          assert.ok(JSON.stringify(guidance).length < 3000)
+        }
         if (i === 6) {
           assert.match(JSON.stringify(guidance), /改成三位/)
           assert.doesNotMatch(JSON.stringify(guidance), /金额保留两位|改导航/)
@@ -705,13 +719,13 @@ for (const [name, load] of [
         calls,
         rows.map((_, i) => i)
       )
-      for (let i = 1; i < snapshots.length; i++) {
+      for (let i = 1; i <= 6; i++) {
         const before = JSON.stringify(snapshots[i - 1]).split('],"topics":')[0]
         assert(JSON.stringify(snapshots[i]).startsWith(before))
       }
       assert.equal(snapshots[1].turns[0].assistant, rows[0][1])
-      assert.equal(snapshots[4].canGreet, true)
-      assert.equal(snapshots[5].canGreet, true)
+      assert.equal(snapshots[4].canAnswer, true)
+      assert.equal(snapshots[5].canAnswer, true)
       assert.equal(snapshots[5].topics[0].goal, '生成报告')
       assert.deepEqual(
         snapshots[6].topics.map((t) => t.goal),
@@ -720,6 +734,9 @@ for (const [name, load] of [
       assert.equal(snapshots[6].turns.length, 6)
       assert.equal(samples[1].selectedTurn, 0)
       assert.equal(samples[6].selectedTopic, 1)
+      assert.equal(samples[7].action, 'delegate')
+      assert.equal(samples[7].selectedTurn, undefined)
+      assert.equal(samples[7].relation, 'correction')
       assert.equal(samples[6].cacheReadTokens, 320)
       assert.equal(metrics.filter((e) => e.counter === 'cache.hits').length, rows.length)
       assert.equal(metrics.filter((e) => e.measure === 'cache.readTokens').length, rows.length)
@@ -832,6 +849,7 @@ for (const [name, load] of [
       for (const action of [
         'greet',
         'legacy',
+        'dependent',
         'clarify',
         'delegate',
         'continue',
@@ -866,7 +884,7 @@ for (const [name, load] of [
           }),
           signal,
           language: 'en',
-          canGreet: action !== 'forbidden',
+          canAnswer: action !== 'forbidden',
           allowed: () => false,
           approve: async () => assert.fail('unexpected installation'),
           record: (e) => events.push(e),
@@ -879,16 +897,26 @@ for (const [name, load] of [
                     assert.equal(purpose, 'decision')
                     calls.push('auxiliary')
                     const result = ['forbidden', 'greet'].includes(action)
-                      ? { action: 'greet', relation: 'independent' }
-                      : action === 'legacy'
-                        ? { action: 'answer', content: '42' }
-                        : action === 'broken'
-                          ? { action: 'answer', content: '@@s123 execute' }
-                          : action === 'clarify'
-                            ? { action, question: 'which?' }
-                            : action === 'delegate'
-                              ? { action, skills: [0, 0, 8], context: [0, 9] }
-                              : { action }
+                      ? {
+                          action: 'answer',
+                          relation: 'independent',
+                          content: 'Hello! How can I help?',
+                        }
+                      : action === 'dependent'
+                        ? { action: 'answer', relation: 'followup', content: 'old value' }
+                        : action === 'legacy'
+                          ? { action: 'answer', content: '42' }
+                          : action === 'broken'
+                            ? {
+                                action: 'answer',
+                                relation: 'independent',
+                                content: '@@s123 execute',
+                              }
+                            : action === 'clarify'
+                              ? { action, question: 'which?' }
+                              : action === 'delegate'
+                                ? { action, skills: [0, 0, 8], context: [0, 9] }
+                                : { action }
                     yield { type: 'text', text: JSON.stringify(result) }
                     yield { type: 'finish', reason: 'stop' }
                   },
