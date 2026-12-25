@@ -593,6 +593,43 @@ for (const [name, load] of [
   ['Desktop', desktop],
   ['ADE', ade],
 ]) {
+  test(name + ' releases stalled preflight and ignores late decisions', async (t) => {
+    const { TaskScheduler } = await load('TaskScheduler')
+    const timeout = new AbortController()
+    const original = AbortSignal.timeout.bind(AbortSignal)
+    t.mock.method(AbortSignal, 'timeout', (ms) => (ms === 4000 ? timeout.signal : original(ms)))
+    const signal = new AbortController().signal
+    const events = [],
+      activities = []
+    const late = Promise.withResolvers()
+    const scheduler = new TaskScheduler({
+      root: import.meta.dirname,
+      task: 'fixture',
+      language: 'en',
+      signal,
+      context: async (deadline) => {
+        timeout.abort()
+        assert.equal(deadline.aborted, true)
+        return late.promise
+      },
+      onActivity: (activity) => activities.push(activity),
+      record: (e) => events.push(e),
+      model: async () => assert.fail('late model dispatch'),
+      allowed: () => true,
+      approve: async () => assert.fail('late approval'),
+    })
+    await scheduler.workflow({ audience: 'main' }, signal)
+    assert.equal(timeout.signal.aborted, true)
+    assert.deepEqual(activities, ['orient', null])
+    assert.deepEqual(
+      events.filter((e) => e.counter).map((e) => e.counter),
+      ['task.fallback']
+    )
+    assert.equal(events.filter((e) => e.measure === 'task.decisionMs').length, 1)
+    late.resolve({})
+    await scheduler.workflow({ audience: 'main' }, signal)
+    assert.deepEqual(activities, ['orient', null])
+  })
   test(
     name + ' makes a single serial routing decision and cannot execute auxiliary output',
     async () => {
@@ -633,9 +670,10 @@ for (const [name, load] of [
           model:
             action === 'disabled'
               ? false
-              : async () => ({
+              : async (_, purpose) => ({
                   ...fixture,
                   async *stream() {
+                    assert.equal(purpose, 'decision')
                     calls.push('auxiliary')
                     const result =
                       action === 'forbidden'

@@ -34,7 +34,7 @@ export interface ReasoningFallbackApi {
   ): Promise<T>
   /** 给走 Chat Completions 的供应商包一层 fetch：把这一档的思考参数写进请求体，被拒就退档重发。 */
   chatFetch(options: {
-    format: ChatReasoningFormat
+    format: ChatReasoningFormat | 'disabled'
     level: ReasoningLevel
     fetch?: OpenAIModelFetch
   }): OpenAIModelFetch
@@ -87,7 +87,7 @@ export class ReasoningFallback implements ReasoningFallbackApi {
     level,
     fetch = (input, init) => globalThis.fetch(input, init),
   }: {
-    format: ChatReasoningFormat
+    format: ChatReasoningFormat | 'disabled'
     level: ReasoningLevel
     fetch?: OpenAIModelFetch
   }): OpenAIModelFetch {
@@ -102,7 +102,11 @@ export class ReasoningFallback implements ReasoningFallbackApi {
         init?.headers ?? (input instanceof Request ? input.headers : undefined)
       )
       const fieldsAt = (current: Nullable<ReasoningLevel>) =>
-        isNull(current) ? null : chatReasoningFields(format, current, maxOutputTokens)
+        isNull(current)
+          ? null
+          : format === 'disabled'
+            ? { thinking: { type: 'disabled' } }
+            : chatReasoningFields(format, current, maxOutputTokens)
       return this.run(
         JSON.stringify([format, model, url, headers.get('authorization')]),
         level,

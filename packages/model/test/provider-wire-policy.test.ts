@@ -92,6 +92,39 @@ test.each([
   }
 )
 
+test('short decisions isolate thinking opt-out and its rejection from ordinary turns', async () => {
+  const bodies: Record<string, unknown>[] = []
+  const composition = createModelRuntimeComposition({
+    fetch: async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      bodies.push(body)
+      return Response.json(
+        { error: { message: body.thinking ? 'thinking is not supported' : 'fixture stop' } },
+        { status: 400 }
+      )
+    },
+  })
+  const provider = composition.agentModelRuntime.createAgentProvider({
+    provider: 'volcengine',
+    baseURL: 'https://wire.invalid/v1',
+    apiKey: 'fixture',
+    reasoningLevel: 'high',
+  })
+  for (const purpose of [undefined, 'decision', 'decision', undefined] as const) {
+    await expect(provider('alias', purpose ? { purpose } : {}).doGenerate(request)).rejects.toThrow(
+      'fixture stop'
+    )
+  }
+  expect(bodies.map((b) => [b.reasoning_effort, b.thinking])).toEqual([
+    ['high', undefined],
+    [undefined, { type: 'disabled' }],
+    [undefined, undefined],
+    [undefined, undefined],
+    ['high', undefined],
+  ])
+  for (const body of bodies) expect(body).not.toHaveProperty('purpose')
+})
+
 test.each(CustomModelProviderIds)(
   '%s keeps prior wire input intact across tool and user turns',
   async (provider) => {

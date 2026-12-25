@@ -146,6 +146,8 @@ export interface ModelRequestRuntimeContext {
 }
 
 export interface ModelRequestOptions {
+  /** 仅调度与依赖选择使用短推理，不修改会话的思考力度。 */
+  purpose?: 'decision'
   openRouter?: OpenRouterModelRequestOptions
   providerOptions?: Record<string, unknown>
   requestPolicy?: ModelRequestPolicy

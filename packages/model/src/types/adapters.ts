@@ -14,6 +14,7 @@ import type {
 } from './model'
 
 export interface ModelAdapterConfig {
+  purpose?: ModelRequestOptions['purpose']
   /** 聊天 provider id。 */
   provider: ChatProviderId
   /** UI 配置或环境变量中的 API key。 */

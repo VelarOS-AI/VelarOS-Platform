@@ -1,8 +1,7 @@
-import type { ModelDriver } from '@velaros-ai/velaros/model'
 import { Log, waitWithSignal } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 import { z } from 'zod'
-import { auxiliaryDecision } from './AuxiliaryDecision.js'
+import { auxiliaryDecision, type AuxiliaryModel } from './AuxiliaryDecision.js'
 import { installedCommand, toolDirectory } from './LocalEnvironment.js'
 import { installArchive, releaseAssets } from './ToolArchive.js'
 export { installedCommand, findExecutable } from './LocalEnvironment.js'
@@ -58,7 +57,7 @@ interface Result {
   stage?: Stage
 }
 export interface EnvironmentOptions {
-  model?: false | ((signal: AbortSignal) => Promise<ModelDriver>)
+  model?: false | AuxiliaryModel
   allowed: (tool: string) => boolean
   approve: (message: string, signal: AbortSignal) => Promise<boolean>
   language: 'en' | 'zh'

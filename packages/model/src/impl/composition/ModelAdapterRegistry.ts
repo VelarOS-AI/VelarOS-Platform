@@ -85,12 +85,20 @@ export class ModelAdapterRegistry implements ModelAdapterRegistryApi {
 
   /** 创建 AI SDK LanguageModel factory。 */
   public createLanguageModelFactory(config: ModelAdapterConfig): LanguageModelFactory {
-    const factory = this.getAdapter(config.provider).createLanguageModelFactory(
-      config,
-      this.fetchForProvider(config.provider)
-    )
-    return (model, options) =>
-      languageModelWrappers.withStructuredFormatFallback(factory(model, options))
+    const adapter = this.getAdapter(config.provider)
+    const fetch = this.fetchForProvider(config.provider)
+    const factory = adapter.createLanguageModelFactory(config, fetch)
+    let decision: LanguageModelFactory | undefined
+    return (model, options) => {
+      const selected =
+        options?.purpose === 'decision'
+          ? (decision ??= adapter.createLanguageModelFactory(
+              { ...config, purpose: 'decision', reasoningLevel: 'low' },
+              fetch
+            ))
+          : factory
+      return languageModelWrappers.withStructuredFormatFallback(selected(model, options))
+    }
   }
 
   /** 创建 embedding 请求；不支持的 provider 会由具体 adapter 抛出可读错误。 */

@@ -52,7 +52,10 @@ class OpenAICompatibleModelAdapter extends ModelAdapter implements ModelProvider
       name: config.provider,
       // 思考参数按厂商写进请求体，型号不认就退档重发（见 ReasoningFallback）。
       fetch: this.reasoningFallback.chatFetch({
-        format: manifest.chatReasoning ?? 'effort',
+        format:
+          config.purpose === 'decision' && config.provider === 'volcengine'
+            ? 'disabled'
+            : (manifest.chatReasoning ?? 'effort'),
         level: config.reasoningLevel ?? DefaultReasoningLevel,
         fetch: this.createCompatibleFetch(manifest.nativeContextWindow === true, apiKey, fetch),
       }),

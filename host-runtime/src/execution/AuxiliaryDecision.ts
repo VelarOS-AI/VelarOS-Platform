@@ -5,19 +5,22 @@ import {
   modelRequestDispatcher,
   type ModelDriver,
 } from '@velaros-ai/velaros/model'
+export type AuxiliaryModel = (signal: AbortSignal, purpose?: 'decision') => Promise<ModelDriver>
+
 export async function auxiliaryDecision(
   options: {
     language: 'zh' | 'en'
-    model: (signal: AbortSignal) => Promise<ModelDriver>
+    model: AuxiliaryModel
     allowed: () => boolean
     usage?: (tokens: number) => void
   },
-  origin: string,
+  origin: 'skill-capture' | 'task-decision' | 'task-repair' | 'environment-setup',
   instructions: string,
   text: string,
   signal: AbortSignal
 ): Promise<unknown> {
-  const driver = await options.model(signal)
+  signal.throwIfAborted()
+  const driver = await options.model(signal, origin === 'skill-capture' ? undefined : 'decision')
   signal.throwIfAborted()
   if (!options.allowed()) return
   const compiled = await createProviderRequestCompiler().compileModelTurn(
@@ -36,6 +39,7 @@ export async function auxiliaryDecision(
     driver,
     512
   )
+  signal.throwIfAborted()
   if (!compiled.okToSend || !options.allowed()) return
   let answer = '',
     done = false
