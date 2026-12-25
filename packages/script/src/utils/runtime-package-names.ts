@@ -12,7 +12,6 @@ export function runtimePackageNames(directory?: string) {
   const manifest: unknown = JSON.parse(readFileSync(file, 'utf8'))
   if (!isPlainObject(manifest) || manifest.dependencies === undefined) return NodeDefaultPackages
   const dependencies = manifest.dependencies
-  if (!isPlainObject(dependencies))
-    throw new AppError('VALIDATION', 'Node 运行环境依赖清单无效')
+  if (!isPlainObject(dependencies)) throw new AppError('VALIDATION', 'Node 运行环境依赖清单无效')
   return NodeDefaultPackages.filter((name) => Object.hasOwn(dependencies, name))
 }
