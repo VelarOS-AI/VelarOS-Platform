@@ -551,7 +551,6 @@ export class RuntimeSession implements VelarosSession {
   private dispatchedStep?: number
   public readonly context: ContextRuntime
   public readonly view: ContextViewApi
-  private backgroundFailure: unknown
   private readonly config
   private closed = false
   private closing?: Promise<void>
@@ -718,9 +717,8 @@ export class RuntimeSession implements VelarosSession {
       dependencies.contextOptions?.imageOverview
     )
     this.executionProgress = new ExecutionProgress(this.programs, (error) => {
-      this.backgroundFailure = error
       // 持久化失败需要主线处理；普通日志不触发业务决策。
-      this.registry.notify()
+      this.registry.fail(error)
     })
     this.executions = {
       read: (input, signal) => this.readExecution(input, signal),
@@ -1197,7 +1195,7 @@ export class RuntimeSession implements VelarosSession {
             return undefined
           },
           needsRefresh: async (request) => {
-            if (this.backgroundFailure) throw this.backgroundFailure
+            this.registry.assertHealthy()
             if (this.hasDecision()) return true
             if (await dependencies.stores?.pending()) return true
             if (dependencies.tool) return false
@@ -2289,8 +2287,8 @@ export class RuntimeSession implements VelarosSession {
     try {
       combined.throwIfAborted()
       const progress: Array<Promise<unknown>> = []
-      if (this.registry.busy() && !this.backgroundFailure)
-        progress.push(this.registry.waitProgress(combined, options?.accept))
+      this.registry.assertHealthy()
+      if (this.registry.busy()) progress.push(this.registry.waitProgress(combined, options?.accept))
       const agents = this.dependencies.agents
       if (agents && (options || agents.pending(this.id))) {
         const child = agents.waitAny(this.id, combined, !!options)
@@ -2314,7 +2312,7 @@ export class RuntimeSession implements VelarosSession {
       controller.abort()
     }
     signal.throwIfAborted()
-    if (this.backgroundFailure) throw this.backgroundFailure
+    this.registry.assertHealthy()
   }
 
   public async *submit(
@@ -2397,14 +2395,14 @@ export class RuntimeSession implements VelarosSession {
           yield event
         }
         // Agent 已完整交付失败事件并完成真实收尾；基础故障仍向宿主传播原对象。
-        if (this.backgroundFailure) throw this.backgroundFailure
+        this.registry.assertHealthy()
       } finally {
         const obs = this.routing.observation
         if (obs) {
           try {
             const feedback = evaluateRouting(
               obs,
-              completed && !combined.aborted && !this.backgroundFailure,
+              completed && !combined.aborted && !this.registry.failed,
               Date.now()
             )
             await this.context.append({
@@ -3056,7 +3054,7 @@ export class RuntimeSession implements VelarosSession {
   }
 
   private async prepareObservation(signal: AbortSignal): Promise<void> {
-    if (this.backgroundFailure) throw this.backgroundFailure
+    this.registry.assertHealthy()
     await this.dependencies.tool?.refresh(signal)
     this.contextPhase = 'work'
     await this.programs.expireObservation(signal)
@@ -4236,12 +4234,12 @@ export class RuntimeSession implements VelarosSession {
         const job = promise
           .finally(() => (--remaining === 0 ? finalized : undefined))
           .catch((error) => {
-            this.backgroundFailure ??= error
+            this.registry.fail(error)
           })
           .finally(() => {
             this.registry.settle(id)
             this.executionQueue.finish(id)
-            this.registry.notify(this.backgroundFailure ? undefined : id, successes.get(id))
+            if (!this.registry.failed) this.registry.notify(id, successes.get(id))
           })
         this.registry.register(id, job, input.executions[index].async === true)
       })
@@ -4264,7 +4262,7 @@ export class RuntimeSession implements VelarosSession {
           'TOO_LARGE',
         ].includes(error.code)
       ) {
-        this.backgroundFailure ??= error
+        this.registry.fail(error)
         throw error
       }
       const failure = error as AppError & { effect?: string }
@@ -4671,7 +4669,7 @@ export class RuntimeSession implements VelarosSession {
       ? []
       : (await this.currentChildren()).filter((job) => ['running', 'waiting'].includes(job.status))
     if (
-      !this.backgroundFailure &&
+      !this.registry.failed &&
       task?.status !== 'executing' &&
       task?.status !== 'cancelled' &&
       isEmpty(Object.keys(task?.activeExecutions ?? {})) &&
@@ -4690,7 +4688,7 @@ export class RuntimeSession implements VelarosSession {
       )
     }
     await this.recoverStored(this.id, signal)
-    this.backgroundFailure = undefined
+    this.registry.resetFailure()
   }
 
   private async recoverStored(id: string, signal: AbortSignal): Promise<void> {

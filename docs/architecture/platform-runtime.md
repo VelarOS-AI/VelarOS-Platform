@@ -4,7 +4,7 @@
 
 ## Act Runtime
 
-RuntimeSession 负责回合和恢复决策。SessionExecutions 持有正在执行的程序、等待者、批次取消权与宿主借用，ExecutionQueue 单独管理槽位。ProgramCatalog 负责源码目录的可见性、授权及版本竞争，通过 ProgramContext 的记录事务与租约原子提交。
+RuntimeSession 负责回合和恢复决策。SessionExecutions 持有正在执行的程序、等待者、批次取消权与宿主借用。首次后台失败唤醒等待者并持续到恢复，进入决策等待前和返回后都要复核，ExecutionQueue 单独管理槽位。ProgramCatalog 负责源码目录的可见性、授权及版本竞争，通过 ProgramContext 的记录事务与租约原子提交。
 
 所有供应商的普通工作轮使用同一套追加规则。已接纳请求的消息保留原顺序，工具回执、状态变化及文本协议当轮的控制标记追加在末尾。Desktop 与 ADE 每次提交后释放运行时，重开时从会话本地存储恢复与最近已接纳请求匹配的文本前缀。授权或观察租约变化时，按当前授权重建。
 

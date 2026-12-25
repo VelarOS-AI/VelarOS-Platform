@@ -24,15 +24,24 @@ const plans = {
       '--',
       'tests/src/main/application/services/AgentConsoleService.test.ts',
       'tests/src/main/application/runtime/ConversationCancellation.test.ts',
+      'tests/src/main/browser/BrowserService.test.ts',
+    ],
+    [
+      'node',
+      '--test',
+      '--test-name-pattern',
+      'a send that arrives while notes|cancelAll|deleting a session',
+      'tests/scripts/conversation/runtime.test.mjs',
     ],
   ],
   workbench: [
+    ['bun', 'test', './tests/workbench-adapter-ownership.test.ts'],
     ['bun', 'test', './tests/workbench-console-module.test.ts'],
     ['node', '--test', 'scripts/test/conversationRuntime.test.mjs'],
   ],
 }
 const json = async (file) => JSON.parse(await readFile(file, 'utf8'))
-const commands = (host) => [
+export const commands = (host) => [
   ['bun', 'install', '--frozen-lockfile', '--ignore-scripts'],
   ['bun', 'run', 'typecheck'],
   ...plans[host],

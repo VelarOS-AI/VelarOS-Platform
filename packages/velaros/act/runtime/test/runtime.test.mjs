@@ -761,3 +761,20 @@ test('session executions distinguish finite work, filter progress and drain afte
   await stopping
   assert(drained)
 })
+
+test('session failures before or during a progress subscription survive until recovery', async () => {
+  const { SessionExecutions } = await import('../../../dist/act/runtime/impl/SessionExecutions.js')
+  const registry = new SessionExecutions()
+  registry.register('job', Promise.resolve(), true)
+  const signal = AbortSignal.timeout(2000)
+  const subscribed = registry.waitProgress(signal, () => false)
+  registry.fail(new Error('write failed'))
+  registry.fail(new Error('cleanup failed'))
+  await assert.rejects(subscribed, /write failed/)
+  await assert.rejects(registry.waitProgress(signal), /write failed/)
+  assert.throws(() => registry.assertHealthy(), /write failed/)
+  registry.resetFailure()
+  const recovered = registry.waitProgress(signal)
+  registry.notify('job')
+  await recovered
+})

@@ -3,6 +3,14 @@ import type { CodeSurfaceOutcome } from '@velaros-ai/script'
 
 /** 运行时未结算的调用。队列拥有执行槽，登记表拥有取消与等待关系。 */
 export interface SessionExecutionsApi {
+  /** 后台失败持续到显式恢复。 */
+  readonly failed: boolean
+  /** 记录首次失败并唤醒已订阅的决策窗口。 */
+  fail(error: unknown): void
+  /** 等待前和交付前都核对持久化失败。 */
+  assertHealthy(): void
+  /** 中断恢复成功后清除旧失败。 */
+  resetFailure(): void
   /** 是否有活动执行。 */
   activeNow(id?: string): boolean
   /** 登记一次执行直到 finally。 */
@@ -47,6 +55,21 @@ export class SessionExecutions implements SessionExecutionsApi {
   private readonly jobs = new Map<string, { pending: Promise<void>; parallel: boolean }>()
   private readonly batchControllers = new Set<AbortController>()
   private readonly hostOperations = new Set<Promise<unknown>>()
+
+  private failure?: { error: unknown }
+  public get failed(): boolean {
+    return !!this.failure
+  }
+  public fail(error: unknown): void {
+    this.failure ??= { error }
+    this.notify()
+  }
+  public assertHealthy(): void {
+    if (this.failure) throw this.failure.error
+  }
+  public resetFailure(): void {
+    this.failure = undefined
+  }
 
   public activeNow(id?: string): boolean {
     return id === undefined ? this.active.size > 0 : this.active.has(id)
@@ -105,6 +128,7 @@ export class SessionExecutions implements SessionExecutionsApi {
     accept: (id: string, resultRef?: string) => boolean = () => true
   ): Promise<void> {
     signal.throwIfAborted()
+    this.assertHealthy()
     if (!this.jobs.size) return
     let wake!: (id?: string, resultRef?: string) => void
     const event = new Promise<void>((resolve) => {
@@ -115,6 +139,7 @@ export class SessionExecutions implements SessionExecutionsApi {
     })
     try {
       await waitWithSignal(event, signal)
+      this.assertHealthy()
     } finally {
       this.progressWaiters.delete(wake)
     }

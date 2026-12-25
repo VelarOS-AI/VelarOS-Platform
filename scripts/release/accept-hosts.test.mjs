@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readRelease, readCandidate } from '../../host-build/lib/consumer.mjs'
-import { combination, assertAccepted } from './accept-hosts.mjs'
+import { combination, assertAccepted, commands } from './accept-hosts.mjs'
 
 const releases = ['velaros', 'capabilities', 'engineering', 'host-build', 'host-runtime', 'ui'].map(
   (name) => ({
@@ -32,4 +32,27 @@ test('candidate selection cannot loosen ordinary sync or accept drafts', async (
       load('v1.2.3', async () => ({ tag_name: 'v1.2.3', draft, prerelease })),
       /Unexpected publication state/
     )
+})
+
+test('promotion requires the complete successful adapter plan on identical bytes', () => {
+  const receipt = {
+    packages: combination(releases),
+    hosts: Object.fromEntries(
+      ['desktop', 'workbench'].map((host) => [
+        host,
+        {
+          commit: '1'.repeat(40),
+          tests: commands(host).map((command) => ({ command, passed: true })),
+        },
+      ])
+    ),
+  }
+  assertAccepted(receipt, releases)
+  const mismatch = structuredClone(releases)
+  mismatch.at(-1).archives[0].entry.sha256 = 'b'.repeat(64)
+  assert.throws(() => assertAccepted(receipt, mismatch))
+  receipt.hosts.workbench.tests[0].passed = false
+  assert.throws(() => assertAccepted(receipt, releases))
+  receipt.hosts.workbench.tests.shift()
+  assert.throws(() => assertAccepted(receipt, releases))
 })
