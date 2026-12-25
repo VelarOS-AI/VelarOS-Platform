@@ -37,7 +37,7 @@ import {
   resolveNodeRuntimeBinding,
 } from '../../../dist/act/runtime/node.js'
 import { memoryFrameTail, memoryPrompt } from '../../../dist/act/runtime/utils/context-memory.js'
-import { platformWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
+import { platformWorkflow, visibleWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
 import { createEnvironmentRegistry } from '../../../dist/act/system/index.js'
 import { createLocalShellHost } from '../../../dist/execution/local.js'
 import { skillCapabilityModules } from '../../../dist/skills/index.js'
@@ -2093,7 +2093,7 @@ test('runtime delivers native output to the next model turn with a small standar
     // 无项目/子任务能力的基准场景；仅作评审预算。必要说明增长时可说明原因并调整，不截断运行时指令。
     // 允许完整说明原文隔离和预检修复，不压缩示例。
     maxChars: 4200,
-    // 具名 ripgrep 导入和可直接运行的 execa 示例，单独保留评审空间。
+    // 按权限展示的环境准备和 execa 示例，单独保留评审空间。
     nativeToolExampleChars: 150,
   }
   // 系统层只讲通用工作流，深度选路在实际帧中。
@@ -2869,6 +2869,25 @@ test('native child status keeps actionable delivery metadata and recalls the imm
   }
 })
 
+test('ripgrep guidance follows environment permission in both languages with and without a project', () => {
+  const capability = [
+    { module: 'velaros:environment', operations: { prepare: 'Prepare a command' } },
+  ]
+  for (const language of ['zh', 'en'])
+    for (const projectsBound of [true, false]) {
+      const routes = (execute) =>
+        platformWorkflow(language, [], { node: true, execute, observe: true, projectsBound })
+      const search = (branches, modules) =>
+        visibleWorkflow(branches, modules).find((b) => b.id === 'platform/ripgrep')
+      assert.equal(search(routes(true), []), undefined)
+      assert.equal(search(routes(false), capability), undefined)
+      const { guidance } = search(routes(true), capability)
+      assert.match(guidance, /prepare\(\{tool:"rg"/)
+      assert.match(guidance, /executable/)
+      assert.doesNotMatch(JSON.stringify(routes(true)), /rgPath|@vscode\/ripgrep/)
+    }
+})
+
 test('default npm packages work in entrypoints, saved files and child Node processes', async (t) => {
   const f = await fixture(t)
   const runner = createNodeCodeRunner(f.node)
@@ -2879,10 +2898,9 @@ test('default npm packages work in entrypoints, saved files and child Node proce
   }))
   const workflow = platformWorkflow('en', packages, { node: true, execute: true, observe: false })
   const example = workflow.find(({ id }) => id === 'platform/dev')
-  const rgCall = example.guidance.match(/await execa\(rgPath,[^;]+/u)?.[0]
-  assert.doesNotMatch(example.guidance, /p\.rg|project-tools\.js/)
-  assert.ok(rgCall, example.guidance)
-  assert.ok(!workflow.some(({ id }) => ['platform/ripgrep', 'platform/execa'].includes(id)))
+  assert.doesNotMatch(example.guidance, /rgPath|project-tools\.js/)
+  assert.ok(!packages.some((pkg) => pkg.name === '@vscode/ripgrep'))
+  assert.ok(!workflow.some(({ id }) => id === 'platform/execa'))
   const observe = platformWorkflow('en', packages, { node: true, execute: false, observe: true })
   assert.ok(observe.some(({ id }) => id === 'platform/dev'))
   assert.ok(!observe.some(({ id }) => ['platform/project', 'platform/dev-run'].includes(id)))
@@ -2893,7 +2911,6 @@ test('default npm packages work in entrypoints, saved files and child Node proce
   const source = `
     import {execa} from 'velaros:npm/execa';
     import {diffLines} from 'diff';
-    import {rgPath} from 'velaros:npm/@vscode/ripgrep';
     import {globby} from 'globby';
     import {writeFile} from 'node:fs/promises';
     const changes=diffLines('before\\n','after\\n');
@@ -2901,20 +2918,13 @@ test('default npm packages work in entrypoints, saved files and child Node proce
     await writeFile('saved.mjs', "import {execa} from 'execa';import {diffLines} from 'diff';console.log((await execa(process.execPath,['-p','6*7'])).stdout,diffLines('a','b').length);");
     await writeFile('fixture.txt','answer: 42\\nTODO(');
     if(!(await globby(['*.txt'])).includes('fixture.txt')) throw Error('globby failed');
-    const match=await execa(rgPath,['--fixed-strings','42','fixture.txt']);
-    console.log(match.stdout);
+    console.log((await execa(process.execPath,['-p',"require('node:fs').readFileSync('fixture.txt','utf8')"])).stdout);
     const openInput=await execa(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>console.log('eof'))"],{timeout:250,reject:false});
     if(!openInput.timedOut) throw Error('Expected the native open-stdin child to wait for EOF');
     const closedInput=await execa(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>console.log('eof'))"],{stdin:'ignore',timeout:2000});
     if(closedInput.stdout!=='eof') throw Error('Noninteractive child did not observe EOF');
-    const searched=${rgCall};
-    if(!searched.stdout.trimEnd().endsWith('fixture.txt:2:TODO(')) throw Error('Unexpected search result: '+JSON.stringify(searched.stdout));
-    const rgOptions={stdin:'ignore',timeout:2000,reject:false};
-    const noMatch=await execa(rgPath,['-F','-e','absent-text','--','fixture.txt'],rgOptions);
-    const badPath=await execa(rgPath,['-F','-e','42','--','absent-file.txt'],rgOptions);
-    if(noMatch.exitCode!==1 || badPath.exitCode!==2) throw Error('Unexpected ripgrep exit codes');
-    console.log('noninteractive-stdin-and-search-passed');
-    await writeFile('packages.mjs',"import {rgPath} from '@vscode/ripgrep';import {globby} from 'globby';console.log(Boolean(rgPath), (await globby('*.txt')).length, 6*7);");
+    console.log('noninteractive-stdin-passed');
+    await writeFile('packages.mjs',"import {diffLines} from 'diff';import {globby} from 'globby';console.log(Boolean(diffLines), (await globby('*.txt')).length, 6*7);");
     console.log((await execa(process.execPath,['packages.mjs'])).stdout);
     const child=await execa(process.execPath,['saved.mjs']);
     console.log(child.stdout);
@@ -2928,7 +2938,7 @@ test('default npm packages work in entrypoints, saved files and child Node proce
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.match(result.process.stdout, /42 2/)
   assert.match(result.process.stdout, /answer: 42/)
-  assert.match(result.process.stdout, /noninteractive-stdin-and-search-passed/)
+  assert.match(result.process.stdout, /noninteractive-stdin-passed/)
   assert.match(result.process.stdout, /true 1 42/)
   assert.match(result.process.stdout, /"exitCode":7,"stderr":"diagnostic"/)
 })
@@ -3090,13 +3100,13 @@ test('package discovery follows workspace versions, aliases and hidden package m
   assert.equal(version, '1.2.3')
   assert.equal(scopedVersion, version)
   assert.equal(catalog.importer, join(f.cwd, '__velaros_program__.mjs'))
-  for (const name of ['execa', '@vscode/ripgrep']) {
-    const reference = catalog.packages.find((pkg) => pkg.name === name)
-    assert.equal(reference.source, 'workspace')
-    assert.equal(reference.version, version)
-    assert.equal(reference.root, await realpath(join(f.cwd, 'node_modules', name)))
-    assert.equal(await readFile(reference.readme, 'utf8'), `Local documentation for ${name}`)
-  }
+  // An explicit workspace import is still valid, but it must not advertise a host-provided rg.
+  assert.ok(!catalog.packages.some((pkg) => pkg.name === '@vscode/ripgrep'))
+  const reference = catalog.packages.find((pkg) => pkg.name === 'execa')
+  assert.equal(reference.source, 'workspace')
+  assert.equal(reference.version, version)
+  assert.equal(reference.root, await realpath(join(f.cwd, 'node_modules', 'execa')))
+  assert.equal(await readFile(reference.readme, 'utf8'), 'Local documentation for execa')
   assert.equal(catalog.packages.find((pkg) => pkg.name === 'globby').source, 'runtime')
 })
 

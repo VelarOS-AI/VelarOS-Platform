@@ -28,7 +28,7 @@ if (result.checked) console.log(result.result.process)
 | 用途 | 默认 npm 包 |
 | --- | --- |
 
-| 命令、搜索、遍历、差异 | `execa`、`@vscode/ripgrep`、`globby`、`diff` |
+| 命令、搜索、遍历、差异 | `execa`、`globby`、`diff` |
 
 基础 npm 只保留命令、搜索、路径查找和文本差异工具；文件与 JSON 处理使用 Node 标准库。默认包只在程序 import 时加载，发现目录只读取包元数据，不预加载库代码或把 README 塞进上下文。其余库由实际使用的工作区或能力模块自行声明，不作为基础依赖分发。Script 内部用于合同编译的 TypeScript 依赖不向基础任务环境公开。
 

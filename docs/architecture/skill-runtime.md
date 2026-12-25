@@ -48,7 +48,7 @@ flowchart TD
 
 基础任务环境不公开 `typescript` 和 `ts-morph`；它们与格式化、结构搜索及网页测试依赖统一由 `jsts` 按需提供。Script 内部保留工具合同编译所需的 TypeScript 依赖，该内部依赖不进入模型默认包目录。工作区已有 npm 依赖仍按原生 Node 规则优先解析。
 
-提供独立包目录的宿主以根 `package.json` 的 `dependencies` 选择预装子集，可以只带 npm。目录发现与脚本解析使用同一集合，已声明却缺失的包仍报错。默认基础 npm 只提供 `execa`、`@vscode/ripgrep`、`globby` 和 `diff`；普通文件与 JSON 处理使用 Node 标准库。其他库不作为 Script 基础依赖保存，由实际使用的工作区或能力模块自行声明。宿主模块用于 YAML、校验、Office 等功能的内部依赖不自动进入模型包目录。
+提供独立包目录的宿主以根 `package.json` 的 `dependencies` 选择预装子集，可以只带 npm。目录发现与脚本解析使用同一集合，已声明却缺失的包仍报错。默认基础 npm 只提供 `execa`、`globby` 和 `diff`；普通文件与 JSON 处理使用 Node 标准库。其他库不作为 Script 基础依赖保存，由实际使用的工作区或能力模块自行声明。宿主模块用于 YAML、校验、Office 等功能的内部依赖不自动进入模型包目录。
 
 产品宿主管理 Feature 的导入、安装、卸载和工作区选择，保存确切代次及声明能力授权。升级后重新选择，已有队列不会自动获得新能力。底层 Registry 继续负责静态校验、安装收据、成功发布通知、不可变目录、授权核对和回收；不再接收另一条 plugins 注入轨。宿主现有 Feature 分发与 provider 生命周期保持独立。
 

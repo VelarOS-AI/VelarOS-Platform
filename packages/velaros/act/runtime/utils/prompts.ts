@@ -140,8 +140,8 @@ export const prompts = {
               en: 'Search local files and content.',
             },
             guidance: {
-              zh: '正则用 String.raw 保留反斜线。import {rgPath} from "{0}"; import {execa} from "{1}"; await execa(rgPath,["-e",String.raw`\\bTODO\\(`,"--","."],{stdin:"ignore",timeout:5000,reject:false})',
-              en: 'Preserve regex escapes with String.raw. import {rgPath} from "{0}"; import {execa} from "{1}"; await execa(rgPath,["-e",String.raw`\\bTODO\\(`,"--","."],{stdin:"ignore",timeout:5000,reject:false})',
+              zh: '跨文件检索先在执行模式调用 await prepare({tool:"rg",reason:"检索项目文本"})。返回 available 或 installed 后，用 node:child_process 的 execFile 执行返回的 executable，参数如 ["-n","-F","--","TODO(","."]。退出码 1 表示无匹配。拒绝后不再申请，可用 Node 读取。',
+              en: 'For cross-file searches use await prepare({tool:"rg",reason:"Search project text"}) in execute mode. On available or installed, pass the returned executable to execFile from node:child_process with arguments like ["-n","-F","--","TODO(","."]. Exit 1 means no match. Do not retry after denial. Node file reads remain available.',
             },
           },
         },
@@ -200,8 +200,8 @@ export const prompts = {
               en: 'Read and search project files.',
             },
             guidance: {
-              zh: '用 Node、会话脚本或 runtime.inventory.packages 检索，按行读取必要片段。{0}检查退出码和实际输出。',
-              en: 'Search via Node, session scripts or runtime.inventory.packages. Read relevant lines only. {0}Check exit codes and output.',
+              zh: '用 Node、会话脚本或 runtime.inventory.packages 检索，按行读取必要片段。检查退出码和实际输出。',
+              en: 'Search via Node, session scripts or runtime.inventory.packages. Read relevant lines only. Check exit codes and output.',
             },
           },
         },

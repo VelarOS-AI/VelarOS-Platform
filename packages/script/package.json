@@ -50,7 +50,6 @@
   "dependencies": {
     "@velaros-ai/core": "workspace:*",
     "@velaros-ai/kernel": "workspace:*",
-    "@vscode/ripgrep": "^1.18.0",
     "diff": "^8.0.4",
     "execa": "^9.6.1",
     "globby": "^16.2.4",

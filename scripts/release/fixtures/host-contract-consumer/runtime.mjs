@@ -24,7 +24,7 @@ async function probeRuntime(){
  try{
   const session=await runtime.openSession('packed')
   await session.context.append({kind:'user',body:'Probe durable state'})
-  const defaults=await session.execute({source: `import {execa} from 'execa';import {rgPath} from '@vscode/ripgrep';import {globby} from 'globby';import {diffLines} from 'diff';import {writeFile} from 'node:fs/promises';await writeFile('probe.yml','answer: 42');if((await globby('*.yml')).length!==1||!diffLines('a','b').length)throw Error('default package failed');console.log((await execa(rgPath,['42','probe.yml'])).stdout);`})
+  const defaults=await session.execute({source: `import {execa} from 'execa';import {globby} from 'globby';import {diffLines} from 'diff';import {writeFile} from 'node:fs/promises';await writeFile('probe.yml','answer: 42');if((await globby('*.yml')).length!==1||!diffLines('a','b').length)throw Error('default package failed');console.log((await execa(process.execPath,['-p',"require('node:fs').readFileSync('probe.yml','utf8')"])).stdout);`})
   assert.equal(defaults.result.failed,undefined,JSON.stringify(defaults));assert.match(defaults.result.process.stdout,/answer: 42/)
 
   const found = await session.execute({

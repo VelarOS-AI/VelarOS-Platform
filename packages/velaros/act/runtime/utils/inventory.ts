@@ -298,27 +298,19 @@ export function platformWorkflow(
       })
     )
 
-  // 绑定项目时只示范实际存在的宿主包；未绑定项目时保留底层 execa / ripgrep 的原始用法。
+  // 环境准备会产生副作用，仅在执行模式提供，随后按当前会话授权过滤。
   if (node && (execute || observe)) {
-    const available = (name: string) => packages.some((pkg) => pkg.name === name && !pkg.error)
-    const commands = available('execa')
-    const search = commands && available('@vscode/ripgrep')
-    const execaImport =
-      packages.find((pkg) => pkg.name === 'execa' && !pkg.error)?.runtimeImport ?? 'execa'
-    const ripgrepImport =
-      packages.find((pkg) => pkg.name === '@vscode/ripgrep' && !pkg.error)?.runtimeImport ??
-      '@vscode/ripgrep'
+    const commands = packages.find((pkg) => pkg.name === 'execa' && !pkg.error)
+    if (execute)
+      branches.push(
+        branch('ripgrep', 'investigate', { module: 'velaros:environment', operation: 'prepare' })
+      )
     if (projectsBound) {
       if (execute) branches.push(branch('dev-setup', 'orient'))
-      const example = search
-        ? `import {execa} from '${execaImport}'; import {rgPath} from '${ripgrepImport}'; await execa(rgPath,['-n','-F','--','TODO(','.'],{stdin:'ignore',reject:false}); `
-        : ''
-      branches.push(branch('dev', 'investigate', undefined, example))
+      branches.push(branch('dev', 'investigate'))
       if (commands && execute) branches.push(branch('dev-run', 'execute'))
-    } else if (commands) {
-      if (execute) branches.push(branch('execa', 'execute', undefined, execaImport))
-      if (search)
-        branches.push(branch('ripgrep', 'investigate', undefined, ripgrepImport, execaImport))
+    } else if (commands && execute) {
+      branches.push(branch('execa', 'execute', undefined, commands.runtimeImport ?? 'execa'))
     }
   }
   return branches

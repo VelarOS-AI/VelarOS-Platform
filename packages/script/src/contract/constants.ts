@@ -174,12 +174,7 @@ export const ScriptOutputLimits = Object.freeze({
 export const NodeRuntimePackagePrefix = 'velaros:npm/' as const
 
 /** Node 执行环境预装的标准 npm 包；工作区自带依赖优先。 */
-export const NodeDefaultPackages = Object.freeze([
-  'execa',
-  '@vscode/ripgrep',
-  'globby',
-  'diff',
-] as const)
+export const NodeDefaultPackages = Object.freeze(['execa', 'globby', 'diff'] as const)
 
 /** Python 能力别名与可接受的公共绑定。按序选择当前授权的首个命名空间。 */
 export const PythonModuleBindings = Object.freeze({

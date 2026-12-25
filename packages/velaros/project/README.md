@@ -1,6 +1,6 @@
 # @velaros-ai/velaros/project
 
-普通文件读写使用 Node，遍历、搜索、差异使用 globby、ripgrep、diff 等现有库。`velaros:project` 按需提供一次提交的事务、原文冲突保护和撤回；`velaros:code` 提供定义、引用、调用、依赖、影响面与诊断。项目内核、语言服务与宿主端口也在本单元。
+普通文件读写使用 Node，遍历、搜索、差异按可用性使用 globby、外部 rg、diff 等工具。`velaros:project` 按需提供一次提交的事务、原文冲突保护和撤回；`velaros:code` 提供定义、引用、调用、依赖、影响面与诊断。项目内核、语言服务与宿主端口也在本单元。
 
 ## 用法
 
