@@ -134,14 +134,13 @@ export class TaskScheduler {
   private async decide(hint: string | undefined, signal: AbortSignal) {
     const o = this.options
     if (!this.task || !o.model || !this.active()) return
-    const deadline = AbortSignal.any([signal, o.signal, AbortSignal.timeout(4000)])
     const start = performance.now()
     let plan
     try {
-      deadline.throwIfAborted()
+      signal.throwIfAborted()
       const [context, local] = await waitWithSignal(
-        Promise.all([hint ? this.context : (o.context?.(deadline) ?? {}), inspectEnvironment()]),
-        deadline
+        Promise.all([hint ? this.context : (o.context?.(signal) ?? {}), inspectEnvironment()]),
+        signal
       )
       this.context = context
       const { recent = [], skills = [] } = this.context
@@ -154,7 +153,7 @@ export class TaskScheduler {
         permittedLibraries: Object.keys(pythonPackages),
         local,
       })
-      deadline.throwIfAborted()
+      signal.throwIfAborted()
       plan = decision.parse(
         await waitWithSignal(
           auxiliaryDecision(
@@ -162,9 +161,9 @@ export class TaskScheduler {
             hint ? 'task-repair' : 'task-decision',
             prompt,
             text,
-            deadline
+            signal
           ),
-          deadline
+          signal
         )
       )
     } catch {
@@ -274,8 +273,9 @@ export class TaskScheduler {
     }
     o.record?.({ measure: 'task.setupMs', value: Math.round(performance.now() - began) })
   }
-  readonly workflow = async ({ audience }: { audience: string }, signal: AbortSignal) => {
+  readonly workflow = async ({ audience }: { audience: string }, turn: AbortSignal) => {
     if (audience === 'main' && this.task && this.active()) {
+      const signal = AbortSignal.any([turn, this.options.signal])
       try {
         await (this.initial ??= this.assess(undefined, signal))
         for (const hint of this.hints) {

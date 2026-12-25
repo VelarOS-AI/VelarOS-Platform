@@ -1,6 +1,6 @@
 {
   "name": "@velaros-ai/host-runtime",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "description": "Shared Electron host services for VelarOS Desktop and ADE",
   "type": "module",
   "files": [

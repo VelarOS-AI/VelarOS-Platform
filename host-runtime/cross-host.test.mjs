@@ -625,42 +625,56 @@ for (const [name, load] of [
       assert.deepEqual(resolved.modelRequestOptions, { runtimeContext: { trace: 'fixture' } })
     }
   )
-  test(name + ' releases stalled preflight and ignores late decisions', async (t) => {
+  test(name + ' waits for preflight until the turn or session cancels it', async (t) => {
     const { TaskScheduler } = await load('TaskScheduler')
-    const timeout = new AbortController()
-    const original = AbortSignal.timeout.bind(AbortSignal)
-    t.mock.method(AbortSignal, 'timeout', (ms) => (ms === 4000 ? timeout.signal : original(ms)))
-    const signal = new AbortController().signal
-    const events = [],
-      activities = []
-    const late = Promise.withResolvers()
-    const scheduler = new TaskScheduler({
-      root: import.meta.dirname,
-      task: 'fixture',
-      language: 'en',
-      signal,
-      context: async (deadline) => {
-        timeout.abort()
-        assert.equal(deadline.aborted, true)
-        return late.promise
-      },
-      onActivity: (activity) => activities.push(activity),
-      record: (e) => events.push(e),
-      model: async () => assert.fail('late model dispatch'),
-      allowed: () => true,
-      approve: async () => assert.fail('late approval'),
-    })
-    await scheduler.workflow({ audience: 'main' }, signal)
-    assert.equal(timeout.signal.aborted, true)
-    assert.deepEqual(activities, ['orient', null])
-    assert.deepEqual(
-      events.filter((e) => e.counter).map((e) => e.counter),
-      ['task.fallback']
-    )
-    assert.equal(events.filter((e) => e.measure === 'task.decisionMs').length, 1)
-    late.resolve({})
-    await scheduler.workflow({ audience: 'main' }, signal)
-    assert.deepEqual(activities, ['orient', null])
+    for (const cancel of ['turn', 'session']) {
+      const session = new AbortController()
+      const turn = new AbortController()
+      const events = [],
+        activities = [],
+        calls = []
+      const late = Promise.withResolvers()
+      const entered = Promise.withResolvers()
+      const timer = t.mock.method(AbortSignal, 'timeout')
+      const scheduler = new TaskScheduler({
+        root: import.meta.dirname,
+        task: 'fixture',
+        language: 'en',
+        signal: session.signal,
+        context: async (signal) => {
+          entered.resolve(signal)
+          return late.promise
+        },
+        onActivity: (activity) => activities.push(activity),
+        record: (e) => events.push(e),
+        model: async () => {
+          calls.push('dispatch')
+          throw Error('late dispatch')
+        },
+        allowed: () => true,
+        approve: async () => {
+          calls.push('approve')
+          return false
+        },
+      })
+      const running = scheduler.workflow({ audience: 'main' }, turn.signal)
+      const pending = await entered.promise
+      assert.equal(timer.mock.callCount(), 0)
+      timer.mock.restore()
+      assert.deepEqual(activities, ['orient'])
+      const controller = cancel === 'turn' ? turn : session
+      controller.abort(new Error('cancelled'))
+      await assert.rejects(running, /cancelled/)
+      assert.equal(pending.aborted, true)
+      late.resolve({})
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.deepEqual(activities, ['orient', null])
+      assert.deepEqual(calls, [])
+      assert.deepEqual(
+        events.map((e) => e.measure),
+        ['task.decisionMs']
+      )
+    }
   })
   test(
     name + ' makes a single serial routing decision and cannot execute auxiliary output',
