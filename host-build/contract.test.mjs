@@ -37,6 +37,7 @@ test('rejects unpublished tags and mismatched GitHub asset digests before unpack
   const release = {
     tag_name: 'v1.0.0',
     draft: true,
+    prerelease: false,
     assets: [{ name: 'velaros-ai-ui-1.0.0.tgz', id: 42, size: 1, digest: 'sha256:incorrect' }],
   }
   const request = async (path) => {

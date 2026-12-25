@@ -415,7 +415,7 @@ if (githubRelease) {
       '--notes',
       hostRuntime || tooling
         ? `${tooling ? tooling.manifest.name : 'Desktop and ADE host runtime'}. Source commit ${sourceSha}. See release-manifest.json for package hashes.`
-        : `Release source: ${sourceSha}; tag: ${releaseTag}. The exact base archive must pass isolated JavaScript and strict declaration consumption. Platform pairs become a non-latest prerelease candidate so canonical URLs can be consumed without overrides; stable promotion requires ordinary pair installation and Project validation. Package hashes and validation results are recorded in release-manifest.json and release-validation.json.`,
+        : `Release source: ${sourceSha}; tag: ${releaseTag}. The exact base archive must pass isolated JavaScript and strict declaration consumption. Platform pairs become a non-latest prerelease candidate so canonical URLs can be consumed without overrides; stable promotion requires ordinary pair installation, Project validation and both host adapters. Package hashes and validation results are recorded in release-manifest.json and release-validation.json.`,
     ],
     root
   )
@@ -629,11 +629,14 @@ if (githubRelease) {
         .digest('hex'),
       manifestSha256
     )
-    if (platformPair) {
-      run('gh', ['release', 'edit', releaseTag, '--prerelease=false', '--latest'], root)
-    } else if (hostRuntime || tooling) {
-      run('gh', ['release', 'edit', releaseTag, '--draft=false', '--latest=false'], root)
-    } else run('gh', ['release', 'edit', releaseTag, '--draft=false'], root)
+    // 真实产品从该标签安装同一批字节。正式晋升只能由双宿主验收入口执行。
+    if (hostRuntime || tooling) {
+      run(
+        'gh',
+        ['release', 'edit', releaseTag, '--draft=false', '--prerelease', '--latest=false'],
+        root
+      )
+    } else if (!platformPair) run('gh', ['release', 'edit', releaseTag, '--draft=false'], root)
   } catch (error) {
     if (publicPairCandidate) {
       try {
@@ -654,5 +657,5 @@ if (githubRelease) {
 }
 
 console.info(
-  `${dryRun ? '✓ dry-run' : '✓ released'} ${selected.length} of ${ordered.length} declared packages at ${releaseTag}`
+  `${dryRun ? '✓ dry-run' : '✓ uploaded'} ${selected.length} of ${ordered.length} declared packages at ${releaseTag}`
 )

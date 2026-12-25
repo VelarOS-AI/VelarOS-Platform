@@ -515,3 +515,46 @@ for (const [name, load] of [
     assert.equal(native.listenerCount('ready'), 0)
   })
 }
+
+for (const load of [desktop, ade])
+  test(
+    'session controls isolate failures, serialize deletion and keep the latest owner ' +
+      (load === desktop ? 'desktop' : 'ade'),
+    async () => {
+      const { ConversationLifecycle } = await load('ConversationLifecycle')
+      const lifecycle = new ConversationLifecycle()
+      const gate = Promise.withResolvers()
+      const order = []
+      const rejected = assert.rejects(
+        lifecycle.control('a', async () => {
+          await gate.promise
+          throw new Error('expected')
+        }),
+        /expected/
+      )
+      const next = lifecycle.control('a', async () => order.push('a'))
+      await lifecycle.control('b', async () => order.push('b'))
+      gate.resolve()
+      await Promise.all([next, rejected, lifecycle.drain()])
+      assert.deepEqual(order, ['b', 'a'])
+      const run = () => ({ controller: new AbortController(), completed: Promise.resolve() })
+      const old = run(),
+        current = run(),
+        other = run()
+      lifecycle.begin('a', old)
+      lifecycle.finish('a', old)
+      lifecycle.begin('a', current)
+      lifecycle.finish('a', old)
+      lifecycle.begin('b', other)
+      await lifecycle.cancelAll((key) => key === 'a')
+      assert(current.controller.signal.aborted)
+      assert(!other.controller.signal.aborted)
+      lifecycle.finish('a', current)
+      const first = lifecycle.remove('a', async () => order.push('delete'))
+      const second = lifecycle.remove('a', async () => order.push('duplicate'))
+      assert.throws(() => lifecycle.begin('a', run()))
+      await Promise.all([first, second])
+      assert.deepEqual(order, ['b', 'a', 'delete'])
+      assert(!lifecycle.deleting('a'))
+    }
+  )

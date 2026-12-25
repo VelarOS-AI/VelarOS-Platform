@@ -337,7 +337,7 @@ function runLockUpdate(consumerRoot, packageIdentities) {
   }
 }
 
-function normalizeLockRequirements(consumerRoot) {
+export function normalizeLockRequirements(consumerRoot) {
   const result = spawnSync('bun', ['install', '--lockfile-only', '--ignore-scripts'], {
     cwd: consumerRoot,
     env: process.env,

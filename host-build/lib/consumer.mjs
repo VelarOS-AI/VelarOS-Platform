@@ -18,6 +18,13 @@ function github(endpoint, asset = false) {
   return asset ? data : JSON.parse(data)
 }
 export async function readRelease(ref, request = github) {
+  return loadRelease(ref, request, false)
+}
+/** 显式的候选路径。常规同步仍只接受正式版本。 */
+export async function readCandidate(ref, request = github) {
+  return loadRelease(ref, request, true)
+}
+async function loadRelease(ref, request, candidate) {
   const match = /^(v|host-runtime@|host-build@|engineering@|ui@)(\d+\.\d+\.\d+)$/u.exec(ref)
   assert(match, 'Expected a stable Platform, host or UI tag')
   const [, prefix, version] = match
@@ -28,7 +35,10 @@ export async function readRelease(ref, request = github) {
   const api = 'repos/' + repository + '/'
   const release = await request(api + 'releases/tags/' + tag)
   assert.equal(release.tag_name, tag)
-  assert(!release.draft && !release.prerelease)
+  assert(
+    !release.draft && release.prerelease === candidate,
+    'Unexpected publication state (draft or prerelease) for ' + ref
+  )
   const { object } = await request(api + 'git/ref/tags/' + tag)
   assert.equal(object.type, 'commit')
   assert.match(object.sha, /^[a-f0-9]{40}$/u)

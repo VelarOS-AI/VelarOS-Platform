@@ -81,15 +81,25 @@ test('base archive consumption and its receipt guard precede upload and public r
   assert(receiptGuards.some((call) => call.pos > upload.pos && call.pos < publication.pos))
 })
 
-test('ordinary Platform pair consumption and persisted proof guard precede stable promotion', async () => {
+test('ordinary Platform pair consumption and persisted proof guard precede host acceptance', async () => {
   const { source, calls, named, releaseCall, hasFlag } = await publisherCalls()
   const candidate = calls.find(
     (call) =>
       releaseCall(call, 'edit') && hasFlag(call, '--draft=false') && hasFlag(call, '--prerelease')
   )
-  const stable = calls.find(
+  const hostCandidate = calls.find(
     (call) =>
-      releaseCall(call, 'edit') && hasFlag(call, '--prerelease=false') && hasFlag(call, '--latest')
+      call !== candidate &&
+      releaseCall(call, 'edit') &&
+      hasFlag(call, '--draft=false') &&
+      hasFlag(call, '--prerelease')
+  )
+  assert(
+    !calls.some(
+      (call) =>
+        releaseCall(call, 'edit') &&
+        (hasFlag(call, '--prerelease=false') || hasFlag(call, '--latest'))
+    )
   )
   const validation = calls.find((call) => named(call, 'validatePlatformRelease'))
   const uploaded = (name) =>
@@ -103,21 +113,15 @@ test('ordinary Platform pair consumption and persisted proof guard precede stabl
   const archive = uploaded('tarballPath')
   const receipt = uploaded('validationPath')
   const manifest = uploaded('manifestPath')
-  assert(candidate && stable && validation && archive && receipt && manifest)
-  assert(hasFlag(candidate, '--latest=false'))
-  assert(
-    !hasFlag(stable, '--draft=false'),
-    'Candidate exposure must not stand in for stable promotion'
-  )
-  for (const publication of [candidate, stable]) {
-    let branch = publication.parent
-    while (branch && !ts.isIfStatement(branch)) branch = branch.parent
-    assert(
-      branch && ts.isIdentifier(branch.expression) && branch.expression.text === 'platformPair'
-    )
-  }
+  assert(candidate && hostCandidate && validation && archive && receipt && manifest)
+  assert(hasFlag(candidate, '--latest=false') && hasFlag(hostCandidate, '--latest=false'))
+  let branch = candidate.parent
+  while (branch && !ts.isIfStatement(branch)) branch = branch.parent
+  assert(branch && ts.isIdentifier(branch.expression) && branch.expression.text === 'platformPair')
   assert(archive.pos < candidate.pos && candidate.pos < validation.pos)
-  assert(validation.pos < receipt.pos && receipt.pos < manifest.pos && manifest.pos < stable.pos)
+  assert(
+    validation.pos < receipt.pos && receipt.pos < manifest.pos && manifest.pos < hostCandidate.pos
+  )
 
   const assignment = validation.parent.parent
   assert(ts.isAwaitExpression(validation.parent))
@@ -149,12 +153,16 @@ test('ordinary Platform pair consumption and persisted proof guard precede stabl
     calls.some((call) => requiresPair(call) && validation.pos < call.pos && call.pos < receipt.pos)
   )
   assert(
-    calls.some((call) => requiresPair(call) && manifest.pos < call.pos && call.pos < stable.pos)
+    calls.some(
+      (call) => requiresPair(call) && manifest.pos < call.pos && call.pos < hostCandidate.pos
+    )
   )
   assert(
     calls.some(
       (call) =>
-        named(call, 'assertLocalIdentity') && manifest.pos < call.pos && call.pos < stable.pos
+        named(call, 'assertLocalIdentity') &&
+        manifest.pos < call.pos &&
+        call.pos < hostCandidate.pos
     )
   )
   assert(

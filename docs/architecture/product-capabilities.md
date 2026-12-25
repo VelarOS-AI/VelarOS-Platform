@@ -83,6 +83,8 @@ Computer 把输入、窗口、语义控件、截图和有界录像统一委托�
 
 ## Browser
 
+ElectronBrowserRuntime 管理页面和释放状态，BrowserSessionActionQueue 在读写动作入口统一核对宿主是否已释放与会话代次。清理路径仍允许在释放期间使用。
+
 Browser 通过宿主的已有站点资源操作页面。动作按会话串行，超期未收束时隔离资源；模型诊断和 CDP 会话与宿主各自持有生命周期，离站时清除模型的设置。截图按实际页面、区域与交图通道交付。[Browser 不变量](../../packages/velaros/browser/spec/invariants.md) · [Browser 与 Bridge](browser-scriptact-bridge.md)
 
 DOM 行为、完整页面截图和 CDP 隔离依赖真实 Electron。实现测试与真机验收分别记录，新增页面操作优先验证资源归属、截图坐标和取消。

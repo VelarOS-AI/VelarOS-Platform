@@ -28,6 +28,8 @@ export interface BrowserSessionActionQueueApi {
 class BrowserSessionActionQueue implements BrowserSessionActionQueueApi {
   private readonly states = new Map<string, BrowserSessionQueueState>()
 
+  /** 宿主的生命周期检查与会话代次检查共用同一入口。 */
+  public constructor(private readonly assertOpen?: () => void) {}
   public async run<T>(
     sessionId: string,
     action: () => Promise<T>,
@@ -87,6 +89,7 @@ class BrowserSessionActionQueue implements BrowserSessionActionQueueApi {
   }
 
   public assertAvailable(sessionId: string): void {
+    this.assertOpen?.()
     if (this.states.get(sessionId)?.invalidated)
       throw new AppError(
         'CLOSED',

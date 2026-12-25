@@ -178,6 +178,7 @@ import { workflowSteps } from '../utils/workflow-steps.js'
 import type { ContextMemoryApi } from './ContextMemory.js'
 import type { AutomaticContextApi } from './AutomaticContext.js'
 import { ContextMemory } from './ContextMemory.js'
+import { SessionExecutions } from './SessionExecutions.js'
 import { ExecutionQueue, type ExecutionQueueApi } from './ExecutionQueue.js'
 import { ExecutionProgress, type ExecutionProgressApi } from './ExecutionProgress.js'
 import { NativeTurnDecoder } from './NativeTurnDecoder.js'
@@ -545,18 +546,11 @@ export class RuntimeSession implements VelarosSession {
   public readonly executions: ExecutionsPort
   private readonly executionProgress: ExecutionProgressApi
   private readonly executionQueue: ExecutionQueueApi
-  private readonly progressWaiters = new Set<(id?: string, resultRef?: string) => void>()
+  private readonly registry = new SessionExecutions()
   private acceptedChildren: unknown
   private dispatchedStep?: number
   public readonly context: ContextRuntime
   public readonly view: ContextViewApi
-  private readonly active = new Map<
-    string,
-    { pending: Promise<CodeSurfaceOutcome>; controller: AbortController }
-  >()
-  private readonly jobs = new Map<string, { pending: Promise<void>; parallel: boolean }>()
-  private readonly batchControllers = new Set<AbortController>()
-  private readonly hostOperations = new Set<Promise<unknown>>()
   private backgroundFailure: unknown
   private readonly config
   private closed = false
@@ -726,7 +720,7 @@ export class RuntimeSession implements VelarosSession {
     this.executionProgress = new ExecutionProgress(this.programs, (error) => {
       this.backgroundFailure = error
       // 持久化失败需要主线处理；普通日志不触发业务决策。
-      for (const wake of [...this.progressWaiters]) wake()
+      this.registry.notify()
     })
     this.executions = {
       read: (input, signal) => this.readExecution(input, signal),
@@ -776,7 +770,7 @@ export class RuntimeSession implements VelarosSession {
       )
     const nativeTools =
       this.config.transport === 'tools' && Boolean(dependencies.model?.nativeTools)
-    const canFinishText = () => this.jobs.size === 0 && !dependencies.agents?.pending(id)
+    const canFinishText = () => !this.registry.busy() && !dependencies.agents?.pending(id)
     const observe =
       this.config.allowed.includes('observe') && !isFalse(this.config.observationPrograms)
     const snapshotPlans = observe
@@ -1046,20 +1040,20 @@ export class RuntimeSession implements VelarosSession {
               this.preparedFrameMarker,
               this.config,
               dependencies.inputs?.() ?? {},
-              () => this.jobs.size === 0 && !dependencies.agents?.pending(id),
+              () => !this.registry.busy() && !dependencies.agents?.pending(id),
               !dependencies.tool,
               this.promptLanguage
             )
           },
         },
         execution: {
-          pending: () => this.jobs.size > 0 || Boolean(dependencies.agents?.pending(id)),
+          pending: () => this.registry.busy() || Boolean(dependencies.agents?.pending(id)),
           wait: (signal) => this.waitExecution(signal),
           stop: async () => {
             try {
               await dependencies.agents?.cancelParent(id)
             } finally {
-              await this.stopPrograms()
+              await this.registry.stopPrograms()
             }
           },
           invoke: (input, signal, acceptedTurnId, calls, waitSignal) =>
@@ -1087,7 +1081,7 @@ export class RuntimeSession implements VelarosSession {
                     busy:
                       this.acceptedWork.busy ||
                       this.hasDecision() ||
-                      this.jobs.size > 0 ||
+                      this.registry.busy() ||
                       Boolean(dependencies.agents?.pending(id)) ||
                       Boolean(status.stall || status.overload),
                   }
@@ -1413,7 +1407,7 @@ export class RuntimeSession implements VelarosSession {
       const scope = await timers.withTimeout(
         options.probeTimeoutMs ?? ObservationReuseLimits.probeTimeoutMs,
         (currentSignal) => {
-          const pending = this.trackHostOperation(
+          const pending = this.registry.trackHostOperation(
             Promise.resolve().then(() => options.scope(this.id, currentSignal))
           )
           this.pendingObservationScope = pending
@@ -1632,7 +1626,7 @@ export class RuntimeSession implements VelarosSession {
       !reviewCandidate(text) ||
       this.routing.attempted ||
       agents.pending(this.id) ||
-      this.jobs.size ||
+      this.registry.busy() ||
       this.hasDecision()
     )
       return
@@ -2295,7 +2289,8 @@ export class RuntimeSession implements VelarosSession {
     try {
       combined.throwIfAborted()
       const progress: Array<Promise<unknown>> = []
-      if (this.jobs.size) progress.push(this.waitProgress(combined, options?.accept))
+      if (this.registry.busy() && !this.backgroundFailure)
+        progress.push(this.registry.waitProgress(combined, options?.accept))
       const agents = this.dependencies.agents
       if (agents && (options || agents.pending(this.id))) {
         const child = agents.waitAny(this.id, combined, !!options)
@@ -2327,7 +2322,7 @@ export class RuntimeSession implements VelarosSession {
     signal?: AbortSignal,
     options: RuntimeSubmitOptions = {}
   ): AsyncIterable<ActRunEvent> {
-    if (this.closed || this.active.size || this.controls.size)
+    if (this.closed || this.registry.activeNow() || this.controls.size)
       throw new AppError('CLOSED', '会话已关闭或已有活动程序')
     if (!this.agent) throw new AppError('UNAVAILABLE', '运行时尚未配置模型驱动')
     if (this.modelRunning) throw new AppError('CONFLICT', '会话已有活动模型运行')
@@ -2362,10 +2357,10 @@ export class RuntimeSession implements VelarosSession {
       }
       expire()
       combined.throwIfAborted()
-      await this.trackHostOperation(this.recoverInterrupted(combined))
+      await this.registry.trackHostOperation(this.recoverInterrupted(combined))
       combined.throwIfAborted()
       if (this.dependencies.automatic)
-        await this.trackHostOperation(this.dependencies.automatic.restoreTiming(combined))
+        await this.registry.trackHostOperation(this.dependencies.automatic.restoreTiming(combined))
       combined.throwIfAborted()
       this.runDeadline = Date.now() + this.dependencies.limits.timeoutMs
       this.runInputs.clear()
@@ -2443,42 +2438,33 @@ export class RuntimeSession implements VelarosSession {
 
   public async getGoal() {
     this.lifetime.signal.throwIfAborted()
-    return this.trackHostOperation(this.goal.get(this.lifetime.signal))
+    return this.registry.trackHostOperation(this.goal.get(this.lifetime.signal))
   }
   public async updateGoal(input: GoalUpdate) {
     this.lifetime.signal.throwIfAborted()
-    return this.trackHostOperation(this.goal.update(input, this.lifetime.signal))
+    return this.registry.trackHostOperation(this.goal.update(input, this.lifetime.signal))
   }
   public async controlGoal(input: GoalControl) {
     this.lifetime.signal.throwIfAborted()
-    return this.trackHostOperation(this.goal.control(input, this.lifetime.signal))
+    return this.registry.trackHostOperation(this.goal.control(input, this.lifetime.signal))
   }
 
   public async listNotes(input: { after?: string; limit?: number } = {}) {
     this.lifetime.signal.throwIfAborted()
-    return this.trackHostOperation(this.memory.list(input, this.lifetime.signal))
+    return this.registry.trackHostOperation(this.memory.list(input, this.lifetime.signal))
   }
   public async readNote(input: RuntimeNoteRead) {
     this.lifetime.signal.throwIfAborted()
-    return this.trackHostOperation(this.memory.readNote(input, this.lifetime.signal))
+    return this.registry.trackHostOperation(this.memory.readNote(input, this.lifetime.signal))
   }
   public async setNoteResident(input: RuntimeNoteRetention) {
     this.lifetime.signal.throwIfAborted()
-    return this.trackHostOperation(
+    return this.registry.trackHostOperation(
       this.memory.update(
         { key: input.key, baseRevision: input.baseRevision, resident: input.resident },
         this.lifetime.signal
       )
     )
-  }
-
-  private async trackHostOperation<T>(operation: Promise<T>): Promise<T> {
-    this.hostOperations.add(operation)
-    try {
-      return await operation
-    } finally {
-      this.hostOperations.delete(operation)
-    }
   }
 
   public async steer(input: string | ActInput) {
@@ -2622,7 +2608,7 @@ export class RuntimeSession implements VelarosSession {
         throw new AppError('SCRIPT_CALL_CONFLICT', '同一调用身份不能用于另一份输入')
       return running.pending
     }
-    if (this.closed || this.modelRunning || this.active.size || this.controls.size)
+    if (this.closed || this.modelRunning || this.registry.activeNow() || this.controls.size)
       throw new AppError('SCRIPT_BUSY', '会话已关闭或已有活动运行')
     const controller = new AbortController()
     const cancel = (): void => controller.abort(signal.reason)
@@ -3742,7 +3728,7 @@ export class RuntimeSession implements VelarosSession {
     timeoutMs?: number,
     executionControl?: NativeExecutionControl
   ): Promise<CodeSurfaceOutcome> {
-    if (this.closed || this.active.has(executionId))
+    if (this.closed || this.registry.activeNow(executionId))
       return Promise.reject(new AppError('CLOSED', '会话已关闭或执行身份已占用'))
     const controller = new AbortController()
     const cancel = (): void => controller.abort(signal?.reason)
@@ -3762,10 +3748,10 @@ export class RuntimeSession implements VelarosSession {
         executionControl
       )
     )
-    this.active.set(executionId, { pending, controller })
+    this.registry.activate(executionId, pending, controller)
     void pending
       .finally(() => {
-        this.active.delete(executionId)
+        this.registry.finish(executionId)
         signal?.removeEventListener('abort', cancel)
       })
       .catch(() => {
@@ -3820,7 +3806,7 @@ export class RuntimeSession implements VelarosSession {
     if (input.executionId === caller) throw new AppError('VALIDATION', '程序不能等待当前调用自身')
     const snapshot = await this.readExecution(input, signal)
     signal.throwIfAborted()
-    const pending = this.jobs.get(input.executionId)?.pending
+    const pending = this.registry.pending(input.executionId)
     if (snapshot.complete || snapshot.status === 'unknown' || !pending) return snapshot
     // 只订阅已有作业；只有明确指定等待窗口才启动计时器。取消订阅不取消目标。
     const settled = pending.then(
@@ -3839,36 +3825,6 @@ export class RuntimeSession implements VelarosSession {
     }
     signal.throwIfAborted()
     return this.readExecution(input, signal)
-  }
-
-  /** 只订阅当前决策窗口。用户插话只解除订阅，不向未结束进程附加永久 Promise 回调。 */
-  private async waitProgress(
-    signal: AbortSignal,
-    accept: (id: string, resultRef?: string) => boolean = () => true
-  ): Promise<void> {
-    signal.throwIfAborted()
-    if (!this.jobs.size || this.backgroundFailure) return
-    let wake!: (id?: string, resultRef?: string) => void
-    const event = new Promise<void>((resolve) => {
-      wake = (id, resultRef) => {
-        if (!id || accept(id, resultRef)) resolve()
-      }
-      this.progressWaiters.add(wake)
-    })
-    try {
-      await waitWithSignal(event, signal)
-    } finally {
-      this.progressWaiters.delete(wake)
-    }
-  }
-
-  private async stopPrograms(): Promise<void> {
-    for (const controller of this.batchControllers) controller.abort()
-    for (const item of this.active.values()) item.controller.abort()
-    await Promise.allSettled([
-      ...[...this.jobs.values()].map((job) => job.pending),
-      ...[...this.active.values()].map((item) => item.pending),
-    ])
   }
 
   private async invokeBatch(
@@ -3955,7 +3911,7 @@ export class RuntimeSession implements VelarosSession {
     // 在异步准备之前记录并行工作；准备期间完成的事件也必须唤醒本次等待。
     // wait 自己会交付目标结果，不能让目标或其批次收尾抢先触发另一次模型请求。
     const waiting = input.executions.find((item) => item.control?.kind === 'wait')?.control
-    const earlier = new Set(this.jobs.keys())
+    const earlier = this.registry.ids()
     const control = scriptControlIdentity(
       this.id,
       acceptedTurnId,
@@ -4049,7 +4005,7 @@ export class RuntimeSession implements VelarosSession {
       }
       const ids = executions.map((item) => item.receipt.executionId!)
       const plan = input.plan ? bindWorkPlan(task!.id!, input.plan, ids) : task?.plan
-      const hasParallel = [...this.jobs.values()].some((job) => job.parallel)
+      const hasParallel = this.registry.busy(true)
       const independent =
         hasParallel &&
         !!plan?.steps.length &&
@@ -4105,9 +4061,9 @@ export class RuntimeSession implements VelarosSession {
         const ready = wakeForWork?.() ?? !foreground.size
         if (
           !ready &&
-          ![...earlier].some((id) => id !== waiting?.executionId && !this.jobs.has(id))
+          ![...earlier].some((id) => id !== waiting?.executionId && !this.registry.pending(id))
         ) {
-          const finite = new Set([...this.jobs].filter(([, job]) => job.parallel).map(([id]) => id))
+          const finite = this.registry.ids(true)
           if (independent) finite.add(ids[0])
           await this.waitExecution(signal, {
             foreground: !join,
@@ -4130,7 +4086,7 @@ export class RuntimeSession implements VelarosSession {
       const cancel = (): void => controller.abort(signal.reason)
       signal.addEventListener('abort', cancel, { once: true })
       if (signal.aborted) cancel()
-      this.batchControllers.add(controller)
+      this.registry.attach(controller)
       let handedOff = false
       let failed = false
       const results: Array<ScriptControlReceipt | ScriptExecutionReceipt> = executions.map(
@@ -4273,7 +4229,7 @@ export class RuntimeSession implements VelarosSession {
         })
         .finally(() => {
           signal.removeEventListener('abort', cancel)
-          this.batchControllers.delete(controller)
+          this.registry.detach(controller)
         })
       pending.forEach((promise, index) => {
         const id = executions[index].receipt.executionId!
@@ -4283,12 +4239,11 @@ export class RuntimeSession implements VelarosSession {
             this.backgroundFailure ??= error
           })
           .finally(() => {
-            this.jobs.delete(id)
+            this.registry.settle(id)
             this.executionQueue.finish(id)
-            for (const notify of this.progressWaiters)
-              notify(this.backgroundFailure ? undefined : id, successes.get(id))
+            this.registry.notify(this.backgroundFailure ? undefined : id, successes.get(id))
           })
-        this.jobs.set(id, { pending: job, parallel: input.executions[index].async === true })
+        this.registry.register(id, job, input.executions[index].async === true)
       })
       start()
       await awaitBatch()
@@ -4457,7 +4412,7 @@ export class RuntimeSession implements VelarosSession {
           decision:
             mode === 'execute' && this.modelRunning && !executionControl
               ? (event) => {
-                  if (signal.aborted || !this.jobs.has(executionId))
+                  if (signal.aborted || !this.registry.pending(executionId))
                     throw new AppError('CANCELLED', '执行信号已失效')
                   if (event.handoff) {
                     this.decisions.delete(executionId)
@@ -4899,10 +4854,10 @@ export class RuntimeSession implements VelarosSession {
   }
 
   private async shutdown(): Promise<void> {
-    const wasRunning = Boolean(this.active.size || this.modelRunning || this.controls.size)
+    const wasRunning = Boolean(this.registry.activeNow() || this.modelRunning || this.controls.size)
     this.closed = true
     this.lifetime.abort(new AppError('CLOSED', '会话已关闭'))
-    await Promise.allSettled([...this.hostOperations])
+    await this.registry.drainHost()
     const failures: unknown[] = []
     try {
       await this.agent?.close()
@@ -4913,7 +4868,7 @@ export class RuntimeSession implements VelarosSession {
     try {
       this.controlController?.abort()
       await Promise.allSettled([...this.controls.values()].map((item) => item.pending))
-      await this.stopPrograms()
+      await this.registry.stopPrograms()
       await this.executionProgress.close()
     } catch (error) {
       Log.tag('ActRuntime').debug('RuntimeSession 已进入异常处理或降级分支')

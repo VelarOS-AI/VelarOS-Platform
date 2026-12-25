@@ -43,3 +43,5 @@
 ### 宿主发行与消费
 
 `scripts/release/host-build.mjs` 在隔离目录安装打包后的构建工具，并以两个宿主的资源规则验收。`bun run check:release-source` 覆盖宿主包和工程包。单包使用 `host-build@1.2.0` 、`engineering@1.1.0` 或 `host-runtime@1.2.0` 标签。消费端执行 `bun scripts/release/sync-platform-consumer.mjs --consumer <目录> --release-ref <标签>`，支持平台成对标签、三个独立包和 `ui@1.1.33`。追加 `--validate-only` 只校验。工具用 GitHub API 核验标签、归档和摘要，写入清单、锁文件与缓存。随后在消费仓执行冻结安装。
+
+`release/accept-hosts.mjs` 按 `release/host-versions.json` 执行[双宿主候选验收](../docs/engineering/platform-consumer-updates.md)，通过后才可显式晋升。

@@ -55,3 +55,13 @@ Project 的 Node 入口提供选址、候选、文件发现与依赖声明解析
 在 Platform 执行 `bun scripts/release/sync-platform-consumer.mjs --consumer /path/to/product --release-ref host-build@1.2.0`。按相同方式分别指定 `v1.0.18`、`host-runtime@1.2.0`、`engineering@1.1.0` 或 UI 版本。工具按产品已有的快照格式更新来源、工作区清单和冻结锁。追加 `--validate-only` 只校验。随后在产品目录冻结安装，验证入口与归档字节一致。安装前的下载与完整性校验由产品自行引导，不依赖尚未安装的包。
 
 `@velaros-ai/host-build/bundleSizes` 统一报告主进程入口、主进程脚本、首屏依赖、渲染脚本、样式和最大资源大小。两端分别传入 `index.mjs` 和 `index.js`。代码大小不影响构建结果，缺少入口或 HTML 引用的本地启动文件仍会失败。
+
+## 双宿主候选验收
+
+四仓的本地入口是 `bun run check:fast`。更新 `scripts/release/host-versions.json` 的目标组合后，Platform 工作流只上传候选。UI 候选也须先以非最新预发布提供。产品适配先在本地提交，验收只归档各自 HEAD，不上传宿主代码。
+
+```sh
+bun run release:accept --desktop /path/to/Desktop --ade /path/to/ADE --candidate v1.0.19 --candidate host-runtime@1.3.0 --candidate ui@1.1.34 --output /tmp/host-compatibility.json --promote
+```
+
+只给本次预发布的引用传 `--candidate`。其余包必须已正式发布。省略 `--promote` 仅验证。两套隔离目录共用归档验证、工作区锁文件同步、冻结安装、类型检查和真实控制台合同，各自补跑运行时适配器。晋升前复核 GitHub 标签和摘要，给每个候选附加 `host-compatibility.json`，记录两端提交、六包来源、哈希和逐项结果。晋升跨仓非原子，中断后核对已正式发布的标签，去掉对应候选参数，以同一组提交和新输出路径重试。通过后用常规同步入口更新两个产品并冻结安装。

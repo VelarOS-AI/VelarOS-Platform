@@ -588,7 +588,7 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
   /** 永久释放的准入状态；closeAllSessions 只退休当前页面，不改变它。 */
   private disposal: 'open' | 'disposing' | 'failed' | 'disposed' = 'open'
   /** 串行化同一个 session 的 WebContents 操作。 */
-  private readonly actionQueue = new BrowserSessionActionQueue()
+  private readonly actionQueue = new BrowserSessionActionQueue(() => this.assertOpen())
   /** 收集 console/load/render 诊断。 */
   private readonly diagnostics = new BrowserDiagnosticsRecorder()
   /** 处理导航和动作后的等待逻辑。 */
@@ -746,7 +746,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
       failedAt: number
     }>
   }> {
-    this.assertOpen()
     return this.actionQueue.runReadOnly(
       sessionId,
       async () => {
@@ -844,7 +843,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     context: BrowserSiteContext,
     abortSignal?: AbortSignal
   ): Promise<BrowserPageTargetsResult> {
-    this.assertOpen()
     return this.actionQueue.runReadOnly(
       sessionId,
       async () => {
@@ -889,7 +887,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserSwitchPageTargetOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserSwitchPageTargetResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       async () => {
@@ -952,7 +949,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     context: BrowserSiteContext,
     abortSignal?: AbortSignal
   ): Promise<void> {
-    this.assertOpen()
     await this.actionQueue.run(
       sessionId,
       async () => {
@@ -974,7 +970,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     context: BrowserSiteContext,
     abortSignal?: AbortSignal
   ): Promise<BrowserPageWindowState> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       async () => {
@@ -1091,7 +1086,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     behavior: { activate: boolean; visible: boolean },
     abortSignal?: AbortSignal
   ): Promise<BrowserPageWindowState> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       async () => {
@@ -1163,7 +1157,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
       disposePreviousHost?: LooseOptional<boolean>
     } = {}
   ): ExternalBrowserPageSession {
-    this.assertOpen()
     this.actionQueue.assertAvailable(sessionId)
     const previous = this.externalPageSessions.get(sessionId)
     if (previous?.driver === driver) {
@@ -1205,7 +1198,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
 
   /** 隐藏会话但不销毁 WebContents。 */
   public async hideSession(sessionId: string): Promise<BrowserPageWindowState> {
-    this.assertOpen()
     return this.actionQueue.run(sessionId, async () => {
       const externalSession = this.getExternalPageSession(sessionId)
       if (externalSession) {
@@ -1414,7 +1406,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserCaptureScreenshotOptions = {},
     abortSignal?: AbortSignal
   ): Promise<BrowserScreenshotArtifact> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.screenshot.captureScreenshot(sessionId, context, options, abortSignal),
@@ -1429,7 +1420,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: { maxWidth?: number; quality?: number } = {},
     abortSignal?: AbortSignal
   ): Promise<BrowserPagePreviewFrame> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.screenshot.capturePreviewFrame(sessionId, context, options, abortSignal),
@@ -1466,7 +1456,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserTargetActionOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserTargetActionResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.performTargetAction(sessionId, context, options, abortSignal),
@@ -1480,7 +1469,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserInsertTextOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserInsertTextResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.insertText(sessionId, context, options, abortSignal),
@@ -1494,7 +1482,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     input: BrowserKeyInput,
     abortSignal?: AbortSignal
   ): Promise<BrowserKeyResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.keyDown(sessionId, context, input, abortSignal),
@@ -1508,7 +1495,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     input: BrowserKeyInput,
     abortSignal?: AbortSignal
   ): Promise<BrowserKeyResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.keyUp(sessionId, context, input, abortSignal),
@@ -1522,7 +1508,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     input: BrowserMouseButtonInput,
     abortSignal?: AbortSignal
   ): Promise<BrowserMouseResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.mouseDown(sessionId, context, input, abortSignal),
@@ -1536,7 +1521,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     input: BrowserMouseButtonInput,
     abortSignal?: AbortSignal
   ): Promise<BrowserMouseResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.mouseUp(sessionId, context, input, abortSignal),
@@ -1550,7 +1534,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     input: BrowserWheelInput,
     abortSignal?: AbortSignal
   ): Promise<BrowserMouseResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.mouseWheel(sessionId, context, input, abortSignal),
@@ -1564,7 +1547,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserPressKeyOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserPressKeyResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.pressKey(sessionId, context, options, abortSignal),
@@ -1578,7 +1560,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserClickCoordinatesOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserClickCoordinatesResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.clickCoordinates(sessionId, context, options, abortSignal),
@@ -1592,7 +1573,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserDragOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserDragResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.dragTargets(sessionId, context, options, abortSignal),
@@ -1606,7 +1586,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserMoveMouseOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserMouseResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.moveMouse(sessionId, context, options, abortSignal),
@@ -1620,7 +1599,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserViewportOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserViewportResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.applyViewport(sessionId, context, options, abortSignal),
@@ -1658,7 +1636,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserPageZoomOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserPageZoomResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.interaction.setPageZoom(sessionId, context, options, abortSignal),
@@ -1673,7 +1650,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     abortSignal?: AbortSignal
   ): Promise<BrowserPageInspection> {
     // inspectPage 会触碰共享 WebContents，需要通过 runReadOnly 跟导航保持顺序。
-    this.assertOpen()
     return this.actionQueue.runReadOnly(
       sessionId,
       () => this.pageData.inspectPage(sessionId, context, options, abortSignal),
@@ -1687,7 +1663,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserEvaluateScriptOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserScriptOutcome> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.pageData.evaluateScript(sessionId, context, options, abortSignal),
@@ -1700,7 +1675,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     context: BrowserSiteContext,
     abortSignal?: AbortSignal
   ): Promise<BrowserFrameInfo[]> {
-    this.assertOpen()
     return this.actionQueue.runReadOnly(
       sessionId,
       () => this.pageData.listFrames(sessionId, context, abortSignal),
@@ -1714,7 +1688,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     command: CdpSendInput,
     abortSignal?: AbortSignal
   ): Promise<unknown> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () =>
@@ -1733,7 +1706,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     query: CdpEventsInput,
     abortSignal?: AbortSignal
   ): Promise<BrowserProtocolEvents> {
-    this.assertOpen()
     return this.actionQueue.runReadOnly(
       sessionId,
       () =>
@@ -1751,7 +1723,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     _context: BrowserSiteContext,
     abortSignal?: AbortSignal
   ): Promise<void> {
-    this.assertOpen()
     return this.actionQueue.run(sessionId, () => this.protocolSessions.close(sessionId), {
       signal: abortSignal,
       label: 'resetProtocolSession',
@@ -1781,7 +1752,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     input: { script: BrowserUserScriptRecord; code: string; force?: boolean },
     abortSignal?: AbortSignal
   ): Promise<BrowserUserScriptLastRun> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       async () => {
@@ -1851,7 +1821,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserFetchResourceOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserFetchResourceResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.pageData.fetchResource(sessionId, context, options, abortSignal),
@@ -1865,7 +1834,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserPageDiagnosticsOptions = {},
     abortSignal?: AbortSignal
   ): Promise<BrowserPageDiagnostics> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.pageData.getPageDiagnostics(sessionId, context, options, abortSignal),
@@ -1879,7 +1847,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserUploadFileOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserUploadFileResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.pageData.uploadFile(sessionId, context, options, abortSignal),
@@ -1893,7 +1860,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserExportPagePdfOptions = {},
     abortSignal?: AbortSignal
   ): Promise<BrowserExportPagePdfResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.pageData.exportPagePdf(sessionId, context, options, abortSignal),
@@ -1907,7 +1873,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserNetworkControlOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserNetworkControlResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.pageData.configureNetwork(sessionId, context, options, abortSignal),
@@ -1921,7 +1886,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserNetworkResponseBodyOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserNetworkResponseBodyResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.pageData.readNetworkResponseBody(sessionId, context, options, abortSignal),
@@ -1935,7 +1899,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserNetworkRequestDetailsOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserNetworkRequestDetailsResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.pageData.readNetworkRequestDetails(sessionId, context, options, abortSignal),
@@ -1949,7 +1912,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserPageWaitOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserPageWaitResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.pageData.waitForPage(sessionId, context, options, abortSignal),
@@ -1964,7 +1926,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserPageNavigationOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserPageNavigationResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       async () => {
@@ -2084,7 +2045,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     _context: BrowserSiteContext,
     abortSignal?: AbortSignal
   ): Promise<BrowserPendingEventsResult> {
-    this.assertOpen()
     return this.actionQueue.runReadOnly(
       sessionId,
       async () => {
@@ -2110,7 +2070,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserHandleDialogOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserHandleDialogResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       async () => {
@@ -2138,7 +2097,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserHandleDownloadOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserHandleDownloadResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       async () => {
@@ -2172,7 +2130,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserHandlePermissionOptions,
     abortSignal?: AbortSignal
   ): Promise<BrowserHandlePermissionResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       async () => {
@@ -2204,7 +2161,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserPerformanceTraceStartOptions = {},
     abortSignal?: AbortSignal
   ): Promise<BrowserPerformanceTraceStartResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.performance.startTrace(sessionId, context, options, abortSignal),
@@ -2218,7 +2174,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     context: BrowserSiteContext,
     abortSignal?: AbortSignal
   ): Promise<BrowserPerformanceTraceStopResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.performance.stopTrace(sessionId, context, abortSignal),
@@ -2244,7 +2199,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserHeapSnapshotOptions = {},
     abortSignal?: AbortSignal
   ): Promise<BrowserHeapSnapshotResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.performance.captureHeapSnapshot(sessionId, context, options, abortSignal),
@@ -2259,7 +2213,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserScreencastStartOptions = {},
     abortSignal?: AbortSignal
   ): Promise<BrowserScreencastStartResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.screenshot.startScreencast(sessionId, context, options, abortSignal),
@@ -2274,7 +2227,6 @@ class ElectronBrowserRuntime implements ElectronBrowserRuntimeApi {
     options: BrowserScreencastStopOptions = {},
     abortSignal?: AbortSignal
   ): Promise<BrowserScreencastStopResult> {
-    this.assertOpen()
     return this.actionQueue.run(
       sessionId,
       () => this.screenshot.stopScreencast(sessionId, context, options, abortSignal),

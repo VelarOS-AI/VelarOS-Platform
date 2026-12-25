@@ -419,7 +419,8 @@ test('INV-32 长任务连续 80 次状态推进，观察和租约保持有界，
   // 窗口较小，80 轮里会封几次段；观察到的计数跨段仍须逐轮正确
   const driver = {
     id: 'soak',
-    limits: { contextTokens: 40000, inputTokens: 30000, outputTokens: 4096 },
+    // 给基础协议和六次交付留出空间，确保同一用例覆盖段内续期和跨段重新登记。
+    limits: { contextTokens: 56000, inputTokens: 45000, outputTokens: 4096 },
     estimate: async (request) => ({
       tokens: Math.ceil(JSON.stringify(request).length / 3),
       precision: 'estimate',
@@ -727,4 +728,36 @@ test('Node canonical execution directory remains fixed across restore', async (t
   } finally {
     await changed.close()
   }
+})
+
+test('session executions distinguish finite work, filter progress and drain after cancellation', async () => {
+  const { SessionExecutions } = await import('../../../dist/act/runtime/impl/SessionExecutions.js')
+  const registry = new SessionExecutions()
+  const controller = new AbortController()
+  const pending = Promise.withResolvers()
+  registry.attach(controller)
+  registry.register('finite', pending.promise, true)
+  registry.register('service', Promise.resolve(), false)
+  assert.deepEqual([...registry.ids(true)], ['finite'])
+  let woke = false
+  const wait = registry
+    .waitProgress(controller.signal, (id) => id === 'finite')
+    .then(() => {
+      woke = true
+    })
+  registry.notify('service')
+  await Promise.resolve()
+  assert(!woke)
+  registry.notify('finite')
+  await wait
+  let drained = false
+  const stopping = registry.stopPrograms().then(() => {
+    drained = true
+  })
+  assert(controller.signal.aborted)
+  await Promise.resolve()
+  assert(!drained)
+  pending.resolve()
+  await stopping
+  assert(drained)
 })

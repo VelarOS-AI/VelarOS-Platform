@@ -126,6 +126,8 @@ export const GovernedModules = [
         'ContextPatchStore.ts',
         'SessionGoal.ts',
         'RuntimeSession.ts',
+        'SessionExecutions.ts',
+        'ProgramCatalog.ts',
         'ContextMemory.ts',
         'SessionNotes.ts',
         'SessionControl.ts',

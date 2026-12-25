@@ -95,3 +95,24 @@ void test('runtime forwards cancellation to queued read and write operations wit
     runtime.dispose()
   }
 })
+
+void test('released browser rejects both reads and writes, but cleanup remains idempotent', async () => {
+  let closed = false
+  let calls = 0
+  const queue = new BrowserSessionActionQueue(() => {
+    if (closed) throw new Error('closed')
+  })
+  await queue.run('a', async () => ++calls)
+  closed = true
+  queue.clearAll()
+  await assert.rejects(
+    queue.runReadOnly('a', async () => ++calls),
+    /closed/
+  )
+  await assert.rejects(
+    queue.run('b', async () => ++calls),
+    /closed/
+  )
+  queue.clearAll()
+  assert.equal(calls, 1)
+})
