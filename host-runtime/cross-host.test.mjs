@@ -593,6 +593,38 @@ for (const [name, load] of [
   ['Desktop', desktop],
   ['ADE', ade],
 ]) {
+  test(
+    name + ' binds each turn purpose without sharing learned limits or changing the work model',
+    async () => {
+      const { ConversationModelPool } = await load('ConversationModelDriver')
+      const { ConversationContextCapacity } = await load('ConversationContextCapacity')
+      const pool = new ConversationModelPool()
+      const seen = []
+      const resolved = {
+        providerId: 'velar-dev',
+        model: 'velar-dev/example',
+        modelRequestOptions: { runtimeContext: { trace: 'fixture' } },
+        provider: (model, options) => {
+          seen.push([model, options.purpose, options.runtimeContext])
+          return { specificationVersion: 'v3', provider: 'fixture', modelId: model }
+        },
+      }
+      const drivers = ['work', 'decision', 'auxiliary', 'work'].map((purpose) =>
+        pool.bind(resolved, 'session', new ConversationContextCapacity(128000), purpose)
+      )
+      assert.deepEqual(
+        seen,
+        [undefined, 'decision', 'auxiliary', undefined].map((p) => [
+          resolved.model,
+          p,
+          { trace: 'fixture', sessionId: 'session' },
+        ])
+      )
+      assert(drivers.every((d) => d.id === resolved.model))
+      assert.equal(new Set(drivers.map((d) => d.limits)).size, 4)
+      assert.deepEqual(resolved.modelRequestOptions, { runtimeContext: { trace: 'fixture' } })
+    }
+  )
   test(name + ' releases stalled preflight and ignores late decisions', async (t) => {
     const { TaskScheduler } = await load('TaskScheduler')
     const timeout = new AbortController()

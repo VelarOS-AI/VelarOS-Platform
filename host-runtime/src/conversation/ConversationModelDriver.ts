@@ -3,10 +3,48 @@ import type {
   ModelInputEstimate,
   ModelTurnDelta,
   ModelTurnRequest,
+  ResolvedAgentModelRuntime,
 } from '@velaros-ai/velaros/model'
-import { modelRequestDispatcher } from '@velaros-ai/velaros/model'
+import { createModelPool, type ModelPoolApi } from '@velaros-ai/velaros'
+import { createAiSdkModelDriver, modelRequestDispatcher } from '@velaros-ai/velaros/model'
 
 import type { ConversationContextCapacity } from './ConversationContextCapacity.js'
+
+/**
+ * 每个宿主复用一个连接池。即使助手跟随当前模型，也要独立绑定用途与上下文容量。
+ * Velar Dev 同账号并发两路，后台整理和工作请求共享相同的并发预算。
+ */
+export class ConversationModelPool {
+  private readonly pools = new Map<string, ModelPoolApi>()
+  public bind(
+    resolved: ResolvedAgentModelRuntime,
+    sessionId: string,
+    capacity: ConversationContextCapacity,
+    purpose: 'work' | 'decision' | 'auxiliary'
+  ): ModelDriver {
+    const { model, providerId, modelRequestOptions } = resolved
+    const pool =
+      this.pools.get(providerId) ??
+      createModelPool({ capacity: providerId === 'velar-dev' ? 2 : 4 })
+    this.pools.set(providerId, pool)
+    const driver = createAiSdkModelDriver({
+      id: model.startsWith(providerId + '/') ? model : providerId + '/' + model,
+      model: resolved.provider(model, {
+        ...modelRequestOptions,
+        ...(purpose === 'work' ? {} : { purpose }),
+        runtimeContext: { ...modelRequestOptions?.runtimeContext, sessionId },
+      }),
+      limits: {
+        contextTokens: capacity.contextTokens,
+        outputTokens: capacity.outputTokens,
+        inputTokens: capacity.inputTokens,
+      },
+    })
+    return pool.bind(
+      new ConversationModelDriver(driver, capacity, purpose === 'work' ? 'work' : 'maintenance')
+    )
+  }
+}
 
 /** 宿主的容量试探策略；请求编码和超限后的上下文重组由 Platform 负责。 */
 export class ConversationModelDriver implements ModelDriver {
