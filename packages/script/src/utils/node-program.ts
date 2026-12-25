@@ -17,6 +17,7 @@ import {
 import type { NodeRuntimeEnvironment } from '../types/environment.js'
 import type { CodeRunRequest } from '../types/runner.js'
 
+import { runtimePackageNames } from './runtime-package-names.js'
 import { createOutputCollector, validateOutputOptions } from './output-capture.js'
 import { normalizeNodeCapabilityImport } from './program.js'
 
@@ -158,7 +159,7 @@ export async function nodeProgramSource(
   const sources: Record<string, string> = Object.create(null)
   const url = (path: string) => pathToFileURL(path).href
   const packageParents: Record<string, string> = Object.create(null)
-  for (const name of NodeDefaultPackages)
+  for (const name of runtimePackageNames(packageDirectory))
     packageParents[name] = packageDirectory
       ? url(join(packageDirectory, 'package.json'))
       : import.meta.url

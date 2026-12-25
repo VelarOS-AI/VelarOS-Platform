@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path'
 import { isPlainObject, isString, optionalWhen } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 
-import { NodeDefaultPackages, NodeRuntimePackagePrefix } from '../contract/constants.js'
+import { runtimePackageNames } from '../utils/runtime-package-names.js'
+import { NodeRuntimePackagePrefix } from '../contract/constants.js'
 import type { NodeRuntimePackage, NodeRuntimePackageReference } from '../types/environment.js'
 import { shapeOperationFailure } from '../utils/capability-failure.js'
 
@@ -66,7 +67,7 @@ class NodeRuntimePackages implements NodeRuntimePackagesApi {
 
   public defaults(directory?: string): readonly NodeRuntimePackage[] {
     const require = createRequire(import.meta.url)
-    return NodeDefaultPackages.map((name) => {
+    return runtimePackageNames(directory).map((name) => {
       const paths = directory
         ? [join(directory, 'node_modules')]
         : (require.resolve.paths(name) ?? [])

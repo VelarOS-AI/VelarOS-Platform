@@ -64,6 +64,24 @@ after(async () => {
   for (const root of fixtureRoots) await rm(root, { recursive: true, force: true })
 })
 
+test('宿主可仅提供 npm，未声明的默认包不进入环境，已声明的包仍需完整安装', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'velaros-minimal-node-'))
+  fixtureRoots.add(root)
+  const manifest = join(root, 'package.json')
+  await writeFile(manifest, JSON.stringify({ dependencies: { npm: '11' } }))
+  assert.deepEqual(nodeRuntimePackages.defaults(root), [])
+  await writeFile(manifest, JSON.stringify({ dependencies: { execa: '9' } }))
+  assert.throws(() => nodeRuntimePackages.defaults(root), /execa/u)
+  await mkdir(join(root, 'node_modules/execa'), { recursive: true })
+  await writeFile(
+    join(root, 'node_modules/execa/package.json'),
+    JSON.stringify({ name: 'execa', version: '9.0.0' })
+  )
+  assert.deepEqual(nodeRuntimePackages.defaults(root), [
+    { name: 'execa', version: '9.0.0', directory: root },
+  ])
+})
+
 async function fixture(t, extra = {}, mode = 'danger-full-access') {
   const root = await mkdtemp(join(tmpdir(), 'velaros-native-'))
   fixtureRoots.add(root)
