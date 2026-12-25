@@ -558,3 +558,38 @@ for (const load of [desktop, ade])
       assert(!lifecycle.deleting('a'))
     }
   )
+
+test('both hosts expose identical preparation decisions and no shell command input', async () => {
+  for (const load of [desktop, ade]) {
+    const { EnvironmentManager, environmentHint, canonicalCommand } =
+      await load('EnvironmentManager')
+    assert.equal(environmentHint('找出整个项目中所有引用'), 'rg')
+    assert.equal(environmentHint('汇总 sales.csv 中金额'), 'python3')
+    assert.equal(environmentHint('修改一个文件'), '')
+    assert.equal(environmentHint('不要下载，汇总 sales.csv'), '')
+    assert.equal(canonicalCommand('Python.EXE'), 'python3')
+    assert.equal(canonicalCommand('ripgrep'), 'rg')
+    const control = new AbortController(),
+      events = []
+    const manager = new EnvironmentManager({
+      model: false,
+      allowed: () => false,
+      approve: async () => assert.fail('unexpected approval'),
+      language: 'en',
+      signal: control.signal,
+      record: (e) => events.push(e),
+    })
+    const prepare = () => manager.prepare('velaros-missing-tool-test', 'purpose', control.signal)
+    const [one, two] = await Promise.all([prepare(), prepare()])
+    assert.deepEqual(one, two)
+    assert.equal(one.status, 'unavailable')
+    assert.equal(events.length, 1)
+    assert.equal(events[0].tool, 'other')
+    assert(!JSON.stringify(events).includes('purpose'))
+    await assert.rejects(manager.prepare('rg; echo hi', 'check', control.signal), {
+      code: 'VALIDATION',
+    })
+    control.abort()
+    await assert.rejects(prepare(), { name: 'AbortError' })
+  }
+})

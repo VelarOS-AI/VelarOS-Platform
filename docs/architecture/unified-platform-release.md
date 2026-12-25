@@ -23,3 +23,7 @@
 ## 独立宿主包
 
 `@velaros-ai/host-runtime` 在 `host-runtime/` 单独管理版本和锁文件，不进入 `v*` 基础发行。更新清单版本，运行 `bun run check:release-source`，再为验证通过的提交创建 `host-runtime@<版本>` 标签并使用 Release Packages 工作流。发布器复核标签、打包，隔离安装候选归档后公布稳定版并保留基础发行的 Latest 标记。消费仓按[升级说明](../engineering/platform-consumer-updates.md)固定归档和验证产品行为。
+
+### 共享执行环境
+
+宿主包的 EnvironmentManager 为 ADE 和 Desktop 暴露同一个 `velaros:environment.prepare({tool, reason})`。例如跨项目检索和表格聚合过去退回临时脚本，宿主现在按任务提示优先尝试 rg、Python，普通编辑没有额外模型请求。主模型只给出命令名和用途。探测本机已有命令优先，缺失时才请求辅助模型从受限候选中选择。首次使用增加一次候选查询和辅助调用，下载和解压在统一审批后进行。已批准的便携包在用户目录校验、暂存并原子发布，下一轮直接复用。不会自动安装 Homebrew。停用、取消和拒绝均不得触发新安装。会话内按规范命令名合并请求，不在两个应用之间共享授权。事件只提供工具类别、阶段、结果和耗时，任务完成情况由宿主已有任务结局单独记录。归档消费测试覆盖两宿主的提示、别名、关闭、并发和取消。

@@ -1,6 +1,6 @@
 {
   "name": "@velaros-ai/host-runtime",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Shared Electron host services for VelarOS Desktop and ADE",
   "type": "module",
   "files": [
@@ -47,6 +47,8 @@
     "./ProjectChanges": "./dist/project/ProjectChanges.js",
     "./ProjectLimits": "./dist/contracts/ProjectLimits.js",
     "./ConsoleCapability": "./dist/contracts/ConsoleCapability.js",
+    "./EnvironmentManager": "./dist/execution/EnvironmentManager.js",
+    "./AuxiliaryDecision": "./dist/execution/AuxiliaryDecision.js",
     "./ConsoleModule": "./dist/execution/ConsoleModule.js"
   },
   "publishConfig": {
