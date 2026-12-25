@@ -110,7 +110,7 @@ test('short decisions isolate thinking opt-out and its rejection from ordinary t
     apiKey: 'fixture',
     reasoningLevel: 'high',
   })
-  for (const purpose of [undefined, 'decision', 'decision', undefined] as const) {
+  for (const purpose of [undefined, 'decision', 'decision', 'auxiliary', undefined] as const) {
     await expect(provider('alias', purpose ? { purpose } : {}).doGenerate(request)).rejects.toThrow(
       'fixture stop'
     )
@@ -120,6 +120,7 @@ test('short decisions isolate thinking opt-out and its rejection from ordinary t
     [undefined, { type: 'disabled' }],
     [undefined, undefined],
     [undefined, undefined],
+    ['low', undefined],
     ['high', undefined],
   ])
   for (const body of bodies) expect(body).not.toHaveProperty('purpose')
