@@ -228,7 +228,6 @@ export function platformWorkflow(
       | 'dev-edit'
       | 'project'
       | 'execa'
-      | 'ripgrep'
       | 'remember'
       | 'forget'
       | 'advanced-search'
@@ -298,13 +297,9 @@ export function platformWorkflow(
       })
     )
 
-  // 环境准备会产生副作用，仅在执行模式提供，随后按当前会话授权过滤。
+  // 检索工具由宿主按任务准备，通过动态工作流告知可用命令。
   if (node && (execute || observe)) {
     const commands = packages.find((pkg) => pkg.name === 'execa' && !pkg.error)
-    if (execute)
-      branches.push(
-        branch('ripgrep', 'investigate', { module: 'velaros:environment', operation: 'prepare' })
-      )
     if (projectsBound) {
       if (execute) branches.push(branch('dev-setup', 'orient'))
       branches.push(branch('dev', 'investigate'))

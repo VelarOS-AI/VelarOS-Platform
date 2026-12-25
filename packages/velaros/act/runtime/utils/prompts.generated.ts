@@ -952,14 +952,6 @@ const messages = {
     "zh": "用户要求记住或更新一条跨会话信息。",
     "en": "The user asks to remember or update information for future sessions."
   },
-  "runtime.workflow.tools.ripgrep.guidance": {
-    "zh": "用户允许按需安装时，跨文件检索可在执行模式调用 await prepare({tool:\"rg\",reason:\"检索项目文本\"})。返回 available 或 installed 后，用 node:child_process 的 execFile 执行返回的 executable，参数如 [\"-n\",\"-F\",\"--\",\"TODO(\",\".\"]。退出码 1 表示无匹配。拒绝后不再申请，可用 Node 读取。",
-    "en": "When installation is allowed, for cross-file searches use await prepare({tool:\"rg\",reason:\"Search project text\"}) in execute mode. On available or installed, pass the returned executable to execFile from node:child_process with arguments like [\"-n\",\"-F\",\"--\",\"TODO(\",\".\"]. Exit 1 means no match. Do not retry after denial. Node file reads remain available."
-  },
-  "runtime.workflow.tools.ripgrep.when": {
-    "zh": "检索本地文件和内容。",
-    "en": "Search local files and content."
-  },
   "runtime.workflow.tools.sessions.guidance": {
     "zh": "list 查近期任务。ask 逐次请求用户授权再派发，拒绝后不重发。tell 免确认，仅同步信息给活动会话。",
     "en": "list shows recent tasks. ask requires user approval each time. Respect refusals. tell only shares information with active sessions."

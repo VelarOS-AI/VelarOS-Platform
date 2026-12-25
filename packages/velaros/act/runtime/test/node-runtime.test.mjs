@@ -37,7 +37,7 @@ import {
   resolveNodeRuntimeBinding,
 } from '../../../dist/act/runtime/node.js'
 import { memoryFrameTail, memoryPrompt } from '../../../dist/act/runtime/utils/context-memory.js'
-import { platformWorkflow, visibleWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
+import { platformWorkflow } from '../../../dist/act/runtime/utils/inventory.js'
 import { createEnvironmentRegistry } from '../../../dist/act/system/index.js'
 import { createLocalShellHost } from '../../../dist/execution/local.js'
 import { skillCapabilityModules } from '../../../dist/skills/index.js'
@@ -2869,22 +2869,21 @@ test('native child status keeps actionable delivery metadata and recalls the imm
   }
 })
 
-test('ripgrep guidance follows environment permission in both languages with and without a project', () => {
-  const capability = [
-    { module: 'velaros:environment', operations: { prepare: 'Prepare a command' } },
-  ]
+test('task models never manage environment installation or assume bundled search tools', () => {
   for (const language of ['zh', 'en'])
     for (const projectsBound of [true, false]) {
-      const routes = (execute) =>
-        platformWorkflow(language, [], { node: true, execute, observe: true, projectsBound })
-      const search = (branches, modules) =>
-        visibleWorkflow(branches, modules).find((b) => b.id === 'platform/ripgrep')
-      assert.equal(search(routes(true), []), undefined)
-      assert.equal(search(routes(false), capability), undefined)
-      const { guidance } = search(routes(true), capability)
-      assert.match(guidance, /prepare\(\{tool:"rg"/)
-      assert.match(guidance, /executable/)
-      assert.doesNotMatch(JSON.stringify(routes(true)), /rgPath|@vscode\/ripgrep/)
+      for (const execute of [true, false]) {
+        const routes = platformWorkflow(language, [], {
+          node: true,
+          execute,
+          observe: true,
+          projectsBound,
+        })
+        assert.doesNotMatch(
+          JSON.stringify(routes),
+          /rgPath|@vscode\/ripgrep|velaros:environment|platform\/ripgrep/
+        )
+      }
     }
 })
 

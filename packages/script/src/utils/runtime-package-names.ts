@@ -4,7 +4,7 @@ import { isPlainObject } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
 import { NodeDefaultPackages } from '../contract/constants.js'
 
-// 自带资源的宿主可通过根清单缩减预装集合。未声明的依赖留给工作区解析。
+/** 自带资源的宿主可通过根清单缩减预装集合。未声明的依赖留给工作区解析。 */
 export function runtimePackageNames(directory?: string) {
   if (!directory) return NodeDefaultPackages
   const file = join(directory, 'package.json')
@@ -13,6 +13,6 @@ export function runtimePackageNames(directory?: string) {
   if (!isPlainObject(manifest) || manifest.dependencies === undefined) return NodeDefaultPackages
   const dependencies = manifest.dependencies
   if (!isPlainObject(dependencies))
-    throw new AppError('VALIDATION', 'Invalid Node runtime dependencies')
+    throw new AppError('VALIDATION', 'Node 运行环境依赖清单无效')
   return NodeDefaultPackages.filter((name) => Object.hasOwn(dependencies, name))
 }

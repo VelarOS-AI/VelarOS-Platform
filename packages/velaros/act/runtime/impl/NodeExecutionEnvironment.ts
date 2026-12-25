@@ -142,6 +142,7 @@ class NodeExecutionEnvironment implements NodeExecutionEnvironmentApi {
               sessionId: request.sessionId,
               executionId: request.executionId,
               source: stage.code,
+              binDirectories: request.binDirectories,
               language: stage.language,
               environment: {},
               mode: 'execute',

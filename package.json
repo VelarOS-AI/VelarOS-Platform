@@ -1,6 +1,6 @@
 {
   "name": "velaros-platform",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "private": true,
   "description": "The shared Kernel and reusable platform packages for the VelarOS personal AI operating system ecosystem.",
   "license": "Apache-2.0",
