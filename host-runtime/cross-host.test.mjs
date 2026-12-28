@@ -796,8 +796,17 @@ for (const [name, load] of [
         }),
       }),
     })
-    await scheduler.attachSession({ selectSnapshot: async () => ({ records: [{}] }) }, 'scope')
+    const attach = (metadata) =>
+      scheduler.attachSession(
+        { selectSnapshot: async () => ({ records: [{}], metadata }) },
+        'scope'
+      )
     const route = async () => JSON.stringify(await scheduler.workflow({ audience: 'main' }, signal))
+    await attach({ task: { status: 'completed' } })
+    assert.doesNotMatch(await route(), /current value|old value/)
+    await attach({ task: { status: 'context-blocked' } })
+    assert.match(await route(), /current value/)
+    await attach({ task: { status: 'completed' }, inputSummaries: [{}] })
     const state = await route()
     for (const phrase of Object.values(review).flat()) assert.ok(state.includes(phrase))
     assert.doesNotMatch(state, /private conversation|raw update|private answer/)
