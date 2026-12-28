@@ -72,6 +72,7 @@ declare module 'velaros:features' {
   /** 用户可安装、管理和选择的能力定义；Skill 正文和运行代码分别引用。 */
   interface FeatureDefinition extends LocalizedFeatureText {
     readonly schemaVersion: 1
+    readonly category?: FeatureCategory
     readonly id: string
     readonly version: string
     readonly prompt: string
@@ -93,6 +94,9 @@ declare module 'velaros:features' {
     readonly defaultLocale?: string
     readonly translations?: Readonly<Record<string, FeatureText>>
   }
+
+  /** 插件的主要用途。技能提供方法，工具提供操作，扩展改变宿主行为。 */
+  type FeatureCategory = 'skill' | 'tool' | 'extension'
 
   /** 同一语种的展示名称和对外说明。 */
   interface FeatureText {

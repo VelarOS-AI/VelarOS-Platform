@@ -234,6 +234,53 @@ async function nodeOptions(root: string): Promise<NodeCodeRunnerOptions> {
   }
 }
 
+test('a damaged builtin display definition cannot block unrelated skills', async () => {
+  const f = await fixture()
+  const directory = await source(f.root, 'broken-display')
+  await writeFile(join(directory, 'feature.json'), '{')
+  const registry = createSkillRegistry({
+    directory: f.store,
+    builtins: [directory],
+    lock: createExclusiveSqliteLock(() => new Database(join(f.store, 'lock.sqlite'))),
+    installer: {
+      install: async () => {
+        throw new Error('unexpected install')
+      },
+    },
+  })
+  expect((await registry.list()).map((item) => item.manifest.name)).toEqual(['broken-display'])
+  expect(
+    (await registry.validate(directory, new AbortController().signal)).category
+  ).toBeUndefined()
+})
+
+test('companion category survives validation, install and catalog reads without granting operations', async () => {
+  const f = await fixture()
+  const directory = await source(f.root, 'category-demo')
+  const signal = new AbortController().signal
+  const write = (category: string) =>
+    writeFile(
+      join(directory, 'feature.json'),
+      JSON.stringify({ schemaVersion: 1, id: 'category-demo', category })
+    )
+  await write('unknown')
+  expect((await f.registry.validate(directory, signal)).category).toBeUndefined()
+  await writeFile(
+    join(directory, 'feature.json'),
+    JSON.stringify({ schemaVersion: 1, id: 'other', category: 'tool' })
+  )
+  expect((await f.registry.validate(directory, signal)).category).toBeUndefined()
+  await write('tool')
+  expect((await f.registry.validate(directory, signal)).category).toBe('tool')
+  const record = await f.registry.install({ directory }, signal)
+  expect(record.manifest.category).toBe('tool')
+  expect(record.manifest.contribution.capabilities).toEqual([])
+  expect(
+    (await f.registry.list()).find((item) => item.manifest.name === 'category-demo')?.manifest
+      .category
+  ).toBe('tool')
+})
+
 test('INV-1 纯说明目录和标准 npm 包使用相同安装索引，来源目录保持原样', async () => {
   const f = await fixture()
   const directory = join(f.root, 'instructions')

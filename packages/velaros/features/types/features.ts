@@ -1,8 +1,9 @@
-import type { LocalizedFeatureText } from './manifest.js'
+import type { FeatureCategory, LocalizedFeatureText } from './manifest.js'
 
 /** @AgentView 用户可安装、管理和选择的能力定义；Skill 正文和运行代码分别引用。 */
 export interface FeatureDefinition extends LocalizedFeatureText {
   readonly schemaVersion: 1
+  readonly category?: FeatureCategory
   readonly id: string
   readonly version: string
   readonly prompt: string

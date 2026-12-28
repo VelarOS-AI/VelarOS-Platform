@@ -7,7 +7,11 @@ import { AppError } from '@velaros-ai/core/error'
 import { scriptContractCompiler } from '@velaros-ai/script'
 
 import type { SkillManifest, SkillReceipt } from '../types/skills.js'
-import { parseSkillManifest, skillInstructionsManifest } from '../utils/manifest.js'
+import {
+  parseSkillManifest,
+  skillInstructionsManifest,
+  withFeatureCategory,
+} from '../utils/manifest.js'
 import {
   containedSkillPath,
   readSkillText,
@@ -85,7 +89,14 @@ export class SkillPackageFiles implements SkillPackageFilesApi {
         await readSkillText(join(directory, capability.contract)),
         capability.module
       )
-    return manifest
+    // 展示文件由 Feature 层严格校验。纯 Skill 注册只采纳有效的分类提示。
+    try {
+      const header = await readSkillText(join(directory, 'feature.json'))
+      return withFeatureCategory(manifest, JSON.parse(header))
+    } catch (error) {
+      if (readErrnoCode(error) === 'ENOENT' || error instanceof SyntaxError) return manifest
+      throw error
+    }
   }
 
   public async receipt(

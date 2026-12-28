@@ -2,6 +2,8 @@
 
 Feature 提供产品能力的发现、加载与管理合同，安装分发及资源由产品宿主绑定。Skill 是能力内部的按需操作知识，npm 与模块由执行环境装配。
 
+主分类 `category` 使用 `FeatureCategories` 中的一个值。skill 提供方法和知识，tool 提供操作，extension 改变宿主界面或行为。清单可以混合声明多种贡献，分类不参与授权、加载、启停或安装判断。
+
 ## 用法
 
 ```ts
@@ -17,7 +19,7 @@ async function discover(context: FeaturesOperationContext) {
 import { assertBilingualFeature, featureManifestSdk, resolveFeatureText } from '@velaros-ai/velaros/features/contracts'
 
 const report = featureManifestSdk.parse({
-  schemaVersion: 2, id: 'project-report', name: '项目周报', description: '查看项目周报。',
+  schemaVersion: 2, category: 'extension', id: 'project-report', name: '项目周报', description: '查看项目周报。',
   defaultLocale: 'zh-CN',
   translations: { en: { name: 'Project report', description: 'View weekly project reports.' } },
   version: '1.0.0', hostApi: '^1.0.0',

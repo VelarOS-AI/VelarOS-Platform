@@ -1,3 +1,5 @@
+import type { FeatureCategory } from '@velaros-ai/velaros/features/contracts'
+
 /** Skill 提供的外部能力；contract 是带效果声明的 TypeScript 声明文件。 */
 export interface SkillCapability {
   readonly module: string
@@ -18,6 +20,8 @@ export interface SkillContribution {
 
 /** 静态校验后的包信息。 */
 export interface SkillManifest {
+  /** 随安装记录保存的插件主分类，独立于 Skill 贡献和授权。 */
+  readonly category?: FeatureCategory
   readonly name: string
   readonly version: string
   readonly description: string

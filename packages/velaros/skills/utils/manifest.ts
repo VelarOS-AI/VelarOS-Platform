@@ -7,6 +7,7 @@ import { z } from 'zod'
 
 import { isEmpty, isObject } from '@velaros-ai/core'
 import { AppError } from '@velaros-ai/core/error'
+import { FeatureCategories } from '@velaros-ai/velaros/features/contracts'
 import type { NodeRuntimeSkill } from '@velaros-ai/script'
 
 import { SkillLimits } from '../contract/constants.js'
@@ -81,8 +82,22 @@ const Manifest = z
   })
   .passthrough()
 
+const FeatureHeader = z.object({
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
+  category: z.enum(FeatureCategories).optional(),
+})
+
+/** 只投影同一安装包的分类，不从伴随文件引入任何能力或权限。 */
+export function withFeatureCategory(manifest: SkillManifest, value: unknown): SkillManifest {
+  const parsed = FeatureHeader.extend({ id: z.literal(manifest.name) }).safeParse(value)
+  if (!parsed.success) return manifest
+  const category = parsed.data.category ?? (parsed.data.schemaVersion === 2 ? 'extension' : 'skill')
+  return { ...manifest, category }
+}
+
 const InstalledManifest = z
   .object({
+    category: z.enum(FeatureCategories).optional(),
     name: Name,
     version: z.string().refine((value) => Boolean(valid(value))),
     description: z.string(),

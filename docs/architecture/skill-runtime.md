@@ -2,6 +2,8 @@
 
 产品能力管理使用 `@velaros-ai/capabilities/features` 的合同，模型入口是 `velaros:features`。本单元继续承担底层依赖、代码合同与租约适配；下面的 Skill 包描述属于这层内部运行机制。Feature 模块可以通过 `sdkCapabilities` 声明宿主 SDK，使用 `velaros:host.invoke` 派生调用，每次重新经过 Kernel 授权，沿用父身份、模式与取消，禁止只读操作转发写入。
 
+同包的 `feature.json` 可以声明主分类。注册时只在安装清单、收据和索引中保留身份匹配且分类有效的提示。无法解析的 JSON 和无效分类由 Feature 层校验，底层 Skill 注册忽略这些提示。未提供主分类的 v1 文件按技能处理，v2 作者清单默认归为扩展。纯 Skill 目录仍可只提供原有的包或说明文件。伴随清单不引入额外的操作、执行权限或依赖。
+
 Skill 是可以安装、升级和卸载的包。Agent 始终在标准 Node.js 中执行；Skill 按需要贡献标准 npm 包、说明、资源和外部能力。
 
 ```mermaid

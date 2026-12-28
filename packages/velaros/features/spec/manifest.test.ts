@@ -5,6 +5,7 @@ import browserFeature from '../../skills/resources/browser/feature.json'
 
 import {
   assertBilingualFeature,
+  FeatureCategories,
   FeatureContributionPoints,
   featureLocalizationFields,
   featureManifestSdk as sdk,
@@ -485,4 +486,13 @@ test('INV-8 对外 API 只能显式引用本包真实导出的操作，合同拒
       contributes: { api: [{ ...api, call: { ...api.call, module: 'feature:other' } }] },
     })
   ).toThrow('本包')
+})
+
+test('one explicit display category is independent of contributions and permissions', () => {
+  expect(FeatureCategories).toEqual(['skill', 'tool', 'extension'])
+  for (const category of FeatureCategories)
+    expect(sdk.parse({ ...metrics, category })).toEqual({ ...sdk.parse(metrics), category })
+  for (const category of ['other', ['tool', 'extension'], null])
+    expect(() => sdk.parse({ ...metrics, category })).toThrow()
+  expect(browserFeature.category).toBe('tool')
 })

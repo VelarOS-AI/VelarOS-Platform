@@ -8,6 +8,8 @@ Features 向模型提供产品能力发现和按需加载。`list` 读取宿主�
 
 分发来源和安装成本由宿主决定。扩展目录时应验证取消后的迟到结果、初始上下文和显式加载使用同一身份。
 
+分类通过 `FeatureCategory` 和 `FeatureCategories` 统一。v1 定义、v2 作者清单、目录摘要和模型声明携带同名的可选 `category`，其值为 skill、tool 或 extension。宿主用主分类组织目录。页面、模块和权限仍按各自的贡献合同处理，主分类不参与执行授权。官方目录发布时应显式填写该字段。
+
 ### v2 作者清单与注册
 
 `featureManifestSdk.parse` 接收已解码的 `feature.json`，返回可移植的 `FeatureManifestV2`。`id` 沿用小写 npm 风格，可带 scope。`schemaVersion: 2` 选择作者格式，`version` 是包的完整语义版本，`hostApi` 是宿主 API 的 npm semver 范围。`runtime.modules` 沿用 `{ module, entry, contract }`，纯工具包可以省略 `instructions`。`packages`、`hostCapabilities`、`sdkCapabilities` 和 `permissions` 分别声明包、模型能力、宿主 SDK 能力与权限请求。v1 `FeatureDefinition`、`FeatureSummary` 和 `features.load` 继续描述本轮宿主投影。

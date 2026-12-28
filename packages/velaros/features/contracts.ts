@@ -1,4 +1,4 @@
-export { FeatureContributionPoints } from './contract/constants.js'
+export { FeatureCategories, FeatureContributionPoints } from './contract/constants.js'
 export {
   assertBilingualFeature,
   featureLocalizationFields,
@@ -13,6 +13,7 @@ export type {
   FeatureActionResult,
   FeatureActionSlot,
   FeatureApiContribution,
+  FeatureCategory,
   FeatureContributionKind,
   FeatureContributions,
   FeatureDependency,

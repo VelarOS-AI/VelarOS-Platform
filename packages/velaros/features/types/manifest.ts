@@ -1,4 +1,7 @@
-import type { FeatureContributionPoints } from '../contract/constants.js'
+import type { FeatureCategories, FeatureContributionPoints } from '../contract/constants.js'
+
+/** @AgentView 插件的主要用途。技能提供方法，工具提供操作，扩展改变宿主行为。 */
+export type FeatureCategory = (typeof FeatureCategories)[number]
 
 /** @AgentView 同一语种的展示名称和对外说明。 */
 export interface FeatureText {
@@ -99,6 +102,7 @@ export interface FeatureManifestRuntime {
 /** 作者的 feature.json v2。交付来源、启用状态和安装代次由宿主另行持有。 */
 export interface FeatureManifestV2 extends LocalizedFeatureText {
   readonly schemaVersion: 2
+  readonly category?: FeatureCategory
   readonly id: string
   readonly version: string
   readonly hostApi: string

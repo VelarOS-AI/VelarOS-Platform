@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { FeatureContributionPoints } from '../contract/constants.js'
+import { FeatureCategories, FeatureContributionPoints } from '../contract/constants.js'
 import type { FeatureManifestV2 } from '../types/manifest.js'
 import {
   ArchivePath,
@@ -72,6 +72,7 @@ const Runtime = z.strictObject({
 })
 const Manifest = z.strictObject({
   schemaVersion: z.literal(2),
+  category: z.enum(FeatureCategories).optional(),
   id: FeatureId,
   name: Label,
   description: z.string(),

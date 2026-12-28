@@ -13,6 +13,9 @@ export const FeatureLimits = Object.freeze({
   pathChars: 4096,
 })
 
+/** 插件的主要用途，仅用于目录展示，不授予能力。 */
+export const FeatureCategories = Object.freeze(['skill', 'tool', 'extension'] as const)
+
 /** hostApi 1.x 的声明式贡献词汇；作者类型与清单校验共用。 */
 export const FeatureContributionPoints = Object.freeze({
   kinds: Object.freeze(['page', 'action', 'service', 'api'] as const),
