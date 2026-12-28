@@ -559,6 +559,23 @@ for (const load of [desktop, ade])
     }
   )
 
+test('both hosts separate task tools from platform-specific installers', async () => {
+  for (const load of [desktop, ade]) {
+    const { environmentPackageManager, environmentTools, inspectEnvironment } =
+      await load('EnvironmentManager')
+    assert.equal(environmentPackageManager('win32'), 'winget')
+    assert.equal(environmentPackageManager('darwin'), 'brew')
+    assert.equal(environmentPackageManager('linux'), 'brew')
+    assert.equal(environmentPackageManager('freebsd'), undefined)
+    const tools = (await inspectEnvironment()).map(({ tool }) => tool)
+    for (const name of ['brew', 'winget']) {
+      assert.ok(environmentTools.includes(name))
+      assert.ok(!tools.includes(name))
+    }
+    assert.ok(tools.includes('jq') && tools.includes('python3') && tools.includes('rg'))
+  }
+})
+
 test('both hosts expose identical preparation decisions and no shell command input', async () => {
   for (const load of [desktop, ade]) {
     const { EnvironmentManager, canonicalCommand } = await load('EnvironmentManager')
