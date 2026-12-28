@@ -265,7 +265,19 @@ export function memoryTaskHistory(
         role: 'user' as const,
         content: [
           prompt(promptLanguage, 'context.history.input'),
-          JSON.stringify({ record, totalChars, offset, shownChars: text.length }),
+          // 召回使用记录引用。底层对象身份保留在存储和审计帧，不在每轮用户消息里重复。
+          JSON.stringify({
+            record: {
+              ref: record.ref,
+              sequence: record.sequence,
+              createdAt: record.createdAt,
+              title: record.title || undefined,
+              sources: record.sources?.length ? record.sources : undefined,
+            },
+            totalChars,
+            offset,
+            shownChars: text.length,
+          }),
           text,
         ].join('\n'),
         cacheBreakpoint: true,
@@ -773,6 +785,38 @@ export function memoryProofCarriers(
   return [...messages].map(([message, proofs]) => ({ message, proofs: [...proofs.values()] }))
 }
 
+/** 只合并已在本次历史中完整交付、同会话的旧输入前缀。保留顺序、引用与长度，当前和分页项原样展示。 */
+function compactEarlierGoals(goals: readonly Record<string, unknown>[]) {
+  const rows: unknown[][] = []
+  let sessionId: string | undefined
+  for (const goal of goals) {
+    if (
+      !isTrue(goal.earlier) ||
+      !isTrue(goal.bodyInHistory) ||
+      goal.offset !== 0 ||
+      goal.shownChars !== goal.totalChars ||
+      !isPlainObject(goal.ref) ||
+      !isString(goal.ref.sessionId)
+    )
+      break
+    sessionId ??= goal.ref.sessionId
+    if (sessionId !== goal.ref.sessionId) break
+    rows.push([goal.ref.id, goal.sequence, goal.totalChars])
+  }
+  if (rows.length < 2) return goals
+  return [
+    {
+      earlier: true,
+      bodyInHistory: true,
+      sessionId,
+      offset: 0,
+      columns: ['id', 'sequence', 'totalChars'],
+      rows,
+    },
+    ...goals.slice(rows.length),
+  ]
+}
+
 /** 一帧按展示口径整理好的当前状态与正文身份。 */
 function frameDisplay(body: string, promptLanguage?: 'en' | 'zh'): MemoryFrameDisplay {
   const frame = JSON.parse(body)
@@ -791,23 +835,21 @@ function frameDisplay(body: string, promptLanguage?: 'en' | 'zh'): MemoryFrameDi
     frame.memoryStatus.footprint.runtime = JSON.stringify(runtime).length
   const { source, text, blocks: _blocks, ...observed } = observation
   const { notes, ...workspaceState } = workspace
-  const taskDisplay = {
-    ...task,
-    goals: task.goals.map(
-      (goal: ContextContent & { bodyInHistory?: boolean; earlier?: boolean }) =>
-        goal.bodyInHistory
-          ? {
-              ref: goal.record.ref,
-              sequence: goal.record.sequence,
-              earlier: Boolean(goal.earlier),
-              bodyInHistory: true,
-              offset: goal.offset,
-              shownChars: goal.text.length,
-              totalChars: goal.totalChars,
-            }
-          : goal
-    ),
-  }
+  const goals = task.goals.map(
+    (goal: ContextContent & { bodyInHistory?: boolean; earlier?: boolean }) =>
+      goal.bodyInHistory
+        ? {
+            ref: goal.record.ref,
+            sequence: goal.record.sequence,
+            earlier: Boolean(goal.earlier),
+            bodyInHistory: true,
+            offset: goal.offset,
+            shownChars: goal.text.length,
+            totalChars: goal.totalChars,
+          }
+        : goal
+  )
+  const taskDisplay = { ...task, goals: compactEarlierGoals(goals) }
   const mandatory = memoryReadGroups(
     runtime.mandatory.map((item: ContextFeedback & { detailInHistory?: string }) => {
       if (!item.detailInHistory) return item

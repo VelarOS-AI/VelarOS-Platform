@@ -1393,6 +1393,52 @@ test('INV-62 task text stays once in a stable chronological prefix while the fra
   assert.equal(f.requests.length, 3)
 })
 
+test('INV-62 only coalesces complete earlier input snapshots in order and in one session', () => {
+  const goal = (sequence) => ({
+    record: { ref: { sessionId: 'one', id: 'ref-' + sequence }, sequence },
+    earlier: true,
+    text: 'example',
+    offset: 0,
+    totalChars: 7,
+    bodyInHistory: true,
+  })
+  const display = (goals) => {
+    const text = memoryPrompt(
+      JSON.stringify({
+        partitions: {
+          task: { goals },
+          workspace: { notes: [] },
+          observation: {},
+          recent: { results: [] },
+          runtime: { mandatory: [] },
+        },
+        memoryStatus: {},
+      })
+    )
+    return JSON.parse(text.split('\n').find((line) => line.startsWith('{"goals":'))).goals
+  }
+  const inputs = [goal(12), goal(14), { ...goal(17), earlier: false }]
+  const [group, current] = display(inputs)
+  assert.deepEqual(group, {
+    earlier: true,
+    bodyInHistory: true,
+    sessionId: 'one',
+    offset: 0,
+    columns: ['id', 'sequence', 'totalChars'],
+    rows: [
+      ['ref-12', 12, 7],
+      ['ref-14', 14, 7],
+    ],
+  })
+  assert.equal(current.ref.id, 'ref-17')
+  assert.equal(current.earlier, false)
+  assert.equal(display([goal(12), { ...goal(14), totalChars: 10 }])[1].shownChars, 7)
+  assert.equal(display([goal(12), { ...goal(14), bodyInHistory: false }])[1].text, 'example')
+  const other = goal(16)
+  other.record.ref.sessionId = 'two'
+  assert.equal(display([goal(12), other])[1].ref.sessionId, 'two')
+})
+
 test('INV-62 later user corrections follow earlier responses and task/reset boundaries exclude old bodies', async (t) => {
   const first = 'TASK_FIRST_UNIQUE: implement a parser'
   const correction = 'TASK_CORRECTION_UNIQUE: only inspect; preserve all files'
@@ -1610,6 +1656,9 @@ test('INV-62 task excerpts retain their range and full original remains recallab
   const lines = message.content.split('\n')
   const meta = JSON.parse(lines[1])
   assert.deepEqual(meta.record.ref, goal.record.ref)
+  assert.equal(meta.record.sequence, goal.record.sequence)
+  assert.equal(meta.record.createdAt, goal.record.createdAt)
+  assert.equal(meta.record.objectId, undefined)
   assert.equal(meta.totalChars, task.length)
   assert.equal(meta.offset, goal.offset)
   assert.equal(meta.shownChars, goal.text.length)
