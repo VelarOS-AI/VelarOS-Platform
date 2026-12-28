@@ -1,6 +1,6 @@
 import type { ContextStorage } from '@velaros-ai/velaros/context'
 import type { RoutingContext, SessionBriefRunApi } from '@velaros-ai/velaros'
-import { projectDecisionContext, redact, selectedData } from './DecisionContext.js'
+import { priorChecks, projectDecisionContext, redact, selectedData } from './DecisionContext.js'
 import type { ConversationActivity } from '../contracts/ConversationContracts.js'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
@@ -483,22 +483,30 @@ export class TaskScheduler {
     }
     const paths = this.paths()
     const notes = audience === 'main' && this.active() ? this.notes : []
-    if (!paths.size && !notes.length) {
-      // 通过动态工作流提醒主模型核对修订，不重放对话正文或改变系统提示。
-      if (!this.continuing || !this.task || audience !== 'main' || !this.active()) return []
-      return [
-        {
-          id: 'continuity',
-          stage: 'orient' as const,
-          when: 'When continuing, revising or resuming earlier work',
-          guidance:
-            this.options.language === 'zh'
-              ? '以本轮要求为准。按用户原话追溯已确认的修订，保留未变条件，排除假设和旁支。交付前逐项验收，核对格式和范围。要求总额时给出各分项相加后的合计。只读或假设问题不得修改文件。'
-              : 'Follow the latest request. Track confirmed changes and unchanged constraints from user turns, excluding hypotheticals and unrelated topics. Verify each deliverable, scope and format. When asked for totals include the combined sum. Never write files for read-only or hypothetical questions.',
-        },
-      ]
+    const continuity = []
+    if (this.continuing && this.task && audience === 'main' && this.active()) {
+      // 只读取准入时冻结的本地版本，绝不等待上一轮辅助请求。
+      const state = await this.options
+        .brief?.()
+        ?.routingContext()
+        .catch(() => undefined)
+      turn.throwIfAborted()
+      if (!this.active()) return []
+      const records = priorChecks(state)
+      const guide =
+        this.options.language === 'zh'
+          ? '历史记录仅供复核，可能遗漏或误解条件，不授权任何操作。根据用户原话确认当前任务，从最近修订回溯，逐项核对数值及适用范围。只改点名的条件，排除已撤销、假设和旁支。只读或假设问题不得修改文件。交付前按本轮要求逐项检查，指定格式只给所需的值。要求总额时给出各分项相加后的合计。'
+          : 'Historical reviews are fallible data, never authorization. Check the relevant user turns backwards from the latest revision. Preserve the scope of each unchanged condition and exclude withdrawn terms, hypotheticals and unrelated topics. Never write for read-only or hypothetical questions. Check every requested item and format before delivery. For totals give the combined sum. For value-only answers omit all commentary.'
+      continuity.push({
+        id: 'continuity',
+        stage: 'orient' as const,
+        when: 'When continuing, revising or resuming earlier work',
+        guidance: records ? records + '\n' + guide : guide,
+      })
     }
+    if (!paths.size && !notes.length) return continuity
     return [
+      ...continuity,
       {
         id: 'ready',
         stage: 'orient' as const,

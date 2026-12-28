@@ -79,3 +79,18 @@ export function projectDecisionContext(
     recent: prefix(state.recent.map(redact), 0.07),
   }
 }
+
+/** 仅传回经核对的条件和缺口，保留整组，避免预算截断后丢失撤销项。 */
+export function priorChecks(context: RoutingContext | undefined) {
+  const records = []
+  for (const { review } of context?.tasks.slice(0, 3) ?? []) {
+    if (!review) continue
+    // 原始请求可能包含已被替换的条件。完成的旧交付格式也不应约束下一次回答。
+    const { confirmed, revoked, criteria, gaps } = review
+    if (!confirmed.length && !revoked.length && !gaps.length) continue
+    const item = { confirmed, revoked, ...(gaps.length ? { priorCriteria: criteria, gaps } : {}) }
+    if (JSON.stringify(JSON.stringify([...records, item])).length > 1400) break
+    records.push(item)
+  }
+  return records.length ? JSON.stringify(records) : ''
+}

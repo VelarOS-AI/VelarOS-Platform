@@ -1,3 +1,4 @@
+import { reviewModel, settleReview } from './benchmark-task-review.mjs'
 // 仅处理隔离夹具。模型可选操作和数据，不能指定路径、命令或可执行代码。
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -204,10 +205,18 @@ async function runScenario({ pool, resolved }, scenario) {
         text: task,
         suggestions: false,
         authorized: () => true,
-        model: async () => {
-          throw Error('no summaries')
-        },
+        model: reviewModel(bind, row),
       })
+      if (process.argv.includes('--review')) {
+        const state = (await brief.routingContext()).tasks.find((t) => t.review)?.review
+        if (state)
+          row.priorReview = {
+            confirmed: state.confirmed.length,
+            revoked: state.revoked.length,
+            criteria: state.criteria.length,
+            gaps: state.gaps.length,
+          }
+      }
       const scheduler = new TaskScheduler({
         root,
         signal,
@@ -327,7 +336,22 @@ async function runScenario({ pool, resolved }, scenario) {
         throw Error('no answer')
       }
       row.ms = Math.round(performance.now() - started)
+      // 仅把实际完成的工具动作作为证据。模型声称已写入或已回读不算。
+      brief.trace({
+        sessionId: id,
+        invocations: row.operations.map((op, j) => ({
+          id: String(j),
+          summary: {
+            moduleId: 'fixture',
+            operation: op,
+            status: op === 'missing-output' ? 'failed' : 'succeeded',
+          },
+        })),
+      })
+      brief.response({ type: 'accepted', text: reply })
+      row.delivery = brief.delivery().status
       await brief.finish('completed', reply)
+      await settleReview(history, root, row, i)
       const file = {
         save: 'release.txt',
         translate: 'notice.txt',
@@ -353,7 +377,7 @@ async function runScenario({ pool, resolved }, scenario) {
             /third|3rd/i.test(actual) &&
             /2|two/i.test(actual))) &&
         matches
-      row.passed = row.routingPassed && row.resultPassed
+      row.passed = row.delivery === 'submitted' && row.routingPassed && row.resultPassed
       if (!row.passed) {
         if (scenario === project && file && !matches) {
           const ids = new Set(actual.split(',').map((x) => x.trim()))

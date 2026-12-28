@@ -1,3 +1,4 @@
+import type { BriefCheckpoint, SessionBriefRunApi } from '@velaros-ai/velaros'
 import type { ConversationActivity } from '../contracts/ConversationContracts.js'
 import type { ActTurnTrace } from '@velaros-ai/velaros/contracts'
 import { join } from 'node:path'
@@ -42,7 +43,7 @@ interface CaptureOptions {
   allowed: () => boolean
   approve: (message: string) => Promise<boolean>
   signal: AbortSignal
-  result: string
+  result: string | { brief: SessionBriefRunApi; checkpoint: () => Promise<BriefCheckpoint> }
   actions: readonly { operation: string; status: string }[]
 }
 
@@ -51,7 +52,17 @@ export async function captureSkill(options: CaptureOptions) {
     const { root, actions, signal, allowed, language } = options
     if (!allowed() || signal.aborted || actions.filter((a) => a.status === 'succeeded').length < 2)
       return
-    const result = options.result
+    // 懒读末轮检查点。未启用、普通问答和没有复用价值的单次动作不额外读取。
+    const source = options.result
+    let answer
+    if (typeof source === 'string') answer = source
+    else {
+      source.brief.checkpoint(await source.checkpoint())
+      const delivery = source.brief.delivery()
+      if (delivery.status !== 'submitted' || signal.aborted || !allowed()) return
+      answer = delivery.answer
+    }
+    const result = answer
       .split(/\r?\n/u)
       .filter((s) => !sensitive.test(s))
       .join(' ')

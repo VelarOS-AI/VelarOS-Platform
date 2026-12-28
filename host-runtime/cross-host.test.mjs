@@ -744,6 +744,70 @@ for (const [name, load] of [
       assert.doesNotMatch(JSON.stringify(samples), /报告|方案|销售|导航|fixture/)
     }
   )
+  test(name + ' skips skill review for missing or unfinished deliveries', async () => {
+    const { captureSkill } = await load('SkillCapture')
+    for (const status of ['missing', 'unfinished']) {
+      let checks = 0,
+        reviews = 0
+      await captureSkill({
+        actions: [{ status: 'succeeded' }, { status: 'succeeded' }],
+        allowed: () => true,
+        signal: new AbortController().signal,
+        result: {
+          brief: { checkpoint: () => checks++, delivery: () => ({ status, answer: 'progress' }) },
+          checkpoint: async () => ({}),
+        },
+        existing: async () => {
+          reviews++
+          return []
+        },
+      })
+      assert.equal(checks, 1)
+      assert.equal(reviews, 0)
+    }
+  })
+  test(name + ' checks task revisions locally without waking the auxiliary model', async () => {
+    const { TaskScheduler } = await load('TaskScheduler')
+    const signal = new AbortController().signal
+    let calls = 0,
+      allowed = true
+    const review = {
+      confirmed: ['current value'],
+      revoked: ['old value'],
+      criteria: ['write report'],
+      gaps: ['missing evidence'],
+    }
+    const scheduler = new TaskScheduler({
+      root: process.cwd(),
+      signal,
+      task: 'Continue',
+      language: 'en',
+      allowed: () => false,
+      approve: async () => false,
+      model: async () => {
+        calls++
+        throw Error('unexpected model call')
+      },
+      brief: () => ({
+        routingContext: async () => ({
+          tasks: allowed ? [{ goal: 'report', updates: ['raw update'], review }] : [],
+          turns: [{ user: 'private conversation', assistant: 'private answer' }],
+          recent: [],
+        }),
+      }),
+    })
+    await scheduler.attachSession({ selectSnapshot: async () => ({ records: [{}] }) }, 'scope')
+    const route = async () => JSON.stringify(await scheduler.workflow({ audience: 'main' }, signal))
+    const state = await route()
+    for (const phrase of Object.values(review).flat()) assert.ok(state.includes(phrase))
+    assert.doesNotMatch(state, /private conversation|raw update|private answer/)
+    review.gaps = []
+    assert.doesNotMatch(await route(), /write report|missing evidence/)
+    assert.deepEqual(await scheduler.workflow({ audience: 'worker' }, signal), [])
+    allowed = false
+    assert.doesNotMatch(await route(), /current value|old value/)
+    assert.equal(calls, 0)
+  })
   test(
     name + ' skips preflight on reopen, fork and missing metadata but retains repair',
     async () => {

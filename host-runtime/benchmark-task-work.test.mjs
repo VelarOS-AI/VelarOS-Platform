@@ -1,3 +1,4 @@
+import { checkDeliverables } from './benchmark-task-review.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runWork } from './benchmark-task-work.mjs'
@@ -40,6 +41,8 @@ test('a missing output in a parallel inspect is recoverable and never counts as 
   }
   const rows = await runWork({ project: true, pool: { bind: () => driver } })
   assert.equal(rows.length, 8)
+  assert.ok(rows.every((row) => row.delivery === 'submitted'))
+  assert.equal(rows[6].resultPassed, false)
   assert.ok(rows[0].operations.includes('missing-output'))
   assert.equal(rows[0].readRelease, undefined)
   assert.equal(rows[0].workInput, 600)
@@ -49,4 +52,14 @@ test('a missing output in a parallel inspect is recoverable and never counts as 
     rows.filter((x) => !x.passed).map((x) => [x.step, x.failure]),
     [[6, 'missing-read']]
   )
+})
+
+test('a subtotal, decimal fraction or embedded digits cannot satisfy a missing total', () => {
+  const expected = [51, 3296, /云溪/u]
+  assert.deepEqual(checkDeliverables('1751, 3296.8 云溪', expected), { total: 3, missing: [0, 1] })
+  assert.deepEqual(checkDeliverables('运费51，总额3,296.00 云溪', expected), {
+    total: 3,
+    missing: [],
+  })
+  assert.deepEqual(checkDeliverables('运费51 北1570 南1726 云溪', expected).missing, [1])
 })
