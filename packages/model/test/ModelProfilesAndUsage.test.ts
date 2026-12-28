@@ -260,3 +260,16 @@ test('SDK JSON response bodies override transient HTTP status with permanent pro
     )?.kind
   ).toBe('rate-limit')
 })
+
+test('server errors bound whole-request retries independently of rate limits and permanent errors', () => {
+  for (const status of [500, 502, 503, 504]) {
+    const error = { status, message: 'internal service error' }
+    expect(modelProviderRetry.plan(error, { retryIndex: 2 })).toMatchObject({
+      kind: 'provider',
+      maxRetries: 2,
+    })
+    expect(modelProviderRetry.plan(error, { retryIndex: 3 })).toBeNull()
+  }
+  expect(modelProviderRetry.plan({ status: 429 }, { retryIndex: 3 })?.kind).toBe('rate-limit')
+  expect(modelProviderRetry.plan({ status: 401 }, { retryIndex: 1 })).toBeNull()
+})

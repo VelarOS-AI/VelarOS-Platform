@@ -213,6 +213,8 @@ export const TaskMaterialLimits = Object.freeze({
 
 /** 后台记忆整理使用独立、有限的运行预算。 */
 export const MemoryConsolidationLimits = Object.freeze({
+  /** 私有库单次定向探查键数，语言和表达方式各预留一项。 */
+  privateLookups: 4,
   /** 单次作业包含解析模型的总时限。 */
   timeoutMs: 12_000,
   /** 只核对完整短输入。 */

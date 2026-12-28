@@ -326,6 +326,18 @@ export function memoryPrompt(
     current.presentation === 'node'
       ? nodeFrameState({ ...current, runtime, status: memoryStatus }, before)
       : null
+  // 只合并唯一引用的未变条目。重复引用需逐项保留顺序和对应关系。
+  const shownResults = recent.results.map((item) => item.ref)
+  const unchanged =
+    node && before?.presentation === 'node' && new Set(shownResults).size === shownResults.length
+      ? recent.results.filter((item) =>
+          same(
+            item,
+            before.recent.results.find((candidate) => candidate.ref === item.ref)
+          )
+        )
+      : []
+  const grouped = unchanged.length > 1
   const taskLines = [
     node
       ? prompt(promptLanguage, 'context.frame.node-task')
@@ -374,11 +386,13 @@ export function memoryPrompt(
             : prompt(promptLanguage, 'context.frame.recent'),
           JSON.stringify({
             historyState: recent.historyState,
-            shownResults: recent.results.map((item) => item.ref),
+            shownResults,
+            unchangedInEarlierFrame: grouped ? unchanged.map((item) => item.ref) : undefined,
           }),
         ]
       : []),
     ...recent.results.flatMap((item) => {
+      if (grouped && unchanged.includes(item)) return []
       if (!before || resultBodyChanged(item, before.recent.results))
         return resultLines(item, promptLanguage)
       const old = before.recent.results.find((candidate) => candidate.ref === item.ref)!

@@ -21,21 +21,14 @@ export const pythonPackages: Record<string, string> = {
   requests: 'requests',
   lxml: 'lxml',
 }
-export function dependencyHint(stderr: string, stdout: string, failed: boolean) {
-  if (failed) {
-    const missing = stderr.match(/ModuleNotFoundError: No module named ['"]([\w]+)['".]/u)?.[1]
-    if (missing && Object.hasOwn(pythonPackages, missing)) return 'missing:python:' + missing
-    const command =
-      stderr.match(
-        /(?:spawn(?:Sync)? |Command failed with ENOENT: )([a-z][\w.+-]*)(?: ENOENT|\s|$)/iu
-      )?.[1] ?? stderr.match(/(?:^|\s)([a-z][\w.+-]*): (?:command )?not found/mu)?.[1]
-    if (command) return 'missing:' + command
-  } else {
-    const names = [...stdout.matchAll(/^(?:from|import) (\w+)\b/gmu)]
-      .map((m) => m[1])
-      .filter((name) => Object.hasOwn(pythonPackages, name))
-    if (names.length) return 'imports:' + [...new Set(names)].sort().join(',')
-  }
+export function dependencyHint(stderr: string) {
+  const missing = stderr.match(/ModuleNotFoundError: No module named ['"]([\w]+)['".]/u)?.[1]
+  if (missing && Object.hasOwn(pythonPackages, missing)) return 'missing:python:' + missing
+  const command =
+    stderr.match(/spawn(?:Sync)? ([a-z][\w.+-]*) ENOENT\b/iu)?.[1] ??
+    stderr.match(/Command failed with ENOENT: ([a-z][\w.+-]*)(?:\s|$)/iu)?.[1] ??
+    stderr.match(/(?:^|\s)([a-z][\w.+-]*): (?:command )?not found/mu)?.[1]
+  if (command) return 'missing:' + command
 }
 /** 只为明确批准的库创建独立环境。固定参数和上游，项目文件不能提供安装命令。 */
 export async function prepareLibraries(

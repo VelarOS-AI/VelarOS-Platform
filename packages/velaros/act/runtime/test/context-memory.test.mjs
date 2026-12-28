@@ -4426,6 +4426,16 @@ test('INV-74 unchanged Node result cards are compact but retain ordered membersh
   }
   const reference = { ref: 'reference', text: '', source: '', bodyIncluded: false }
   const mixed = body([original, reference])
+  const extra = { ...original, ref: 'fresh', text: 'new result' }
+  const grouped = memoryPrompt(body([reference, extra, original]), mixed)
+  const header = JSON.parse(grouped.split('\n').find((line) => line.includes('"shownResults"')))
+  assert.deepEqual(header.shownResults, [reference.ref, extra.ref, original.ref])
+  assert.deepEqual(header.unchangedInEarlierFrame, [reference.ref, original.ref])
+  assert.deepEqual(
+    cards(grouped).map((card) => card.ref),
+    [extra.ref]
+  )
+  assert(grouped.includes(extra.text))
   const reordered = memoryPrompt(body([reference, original, reference]), mixed)
   assert.deepEqual(
     cards(reordered).map((card) => card.ref),

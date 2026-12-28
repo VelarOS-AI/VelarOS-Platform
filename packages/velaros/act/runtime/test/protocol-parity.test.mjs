@@ -456,6 +456,27 @@ test('plain replies enter completion validation, tool identities stay unique, an
   assert.equal(decoder.finish().message, 'Verified')
 })
 
+test('native preview and accepted text share one final reply regardless of channel order', () => {
+  for (const toolFirst of [true, false]) {
+    const decoder = new NativeTurnDecoder()
+    for (const [body, message, expected] of [
+      ['A\nA', 'A\nA', 'A\nA'],
+      ['A\n', ' A ', 'A\n'],
+      ['A', 'AB', 'A\nAB'],
+      ['', 'only message', 'only message'],
+    ]) {
+      decoder.reset()
+      const done = () => decoder.acceptTool({ id: 'd', name: 'done', input: { message } })
+      const previews = toolFirst ? [...done()] : []
+      for (const chunk of body) previews.push(...decoder.push(chunk))
+      if (!toolFirst) previews.push(...done())
+      const result = decoder.finish()
+      assert.equal([...previews, ...result.events].map((e) => e.text).join(''), expected)
+      assert.equal(result.message, expected)
+    }
+  }
+})
+
 test('native completion requires a visible reply while internal deliveries may remain silent', () => {
   const completion = 'The execution receipts confirm the requested work is complete.'
   for (const message of [undefined, '', ' \n\t ']) {

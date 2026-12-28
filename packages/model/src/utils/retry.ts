@@ -156,6 +156,14 @@ export function planProviderRetry(
       ? '服务商返回了心跳帧而不是响应，正在重试'
       : retryMessage(kind, facts.messages[0]),
   }
+  if (
+    !gatewayStreamReset &&
+    !rateLimited &&
+    [...facts.statuses].some((status) => status >= 500 && status < 600)
+  ) {
+    const maxRetries = ModelTuning.retry.serverMaxRetries
+    return options.retryIndex > maxRetries ? null : { ...decision, maxRetries }
+  }
   return gatewayStreamReset
     ? { ...decision, maxRetries: ModelTuning.retry.gatewayStreamResetMaxRetries }
     : decision

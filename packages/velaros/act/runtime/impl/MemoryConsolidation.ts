@@ -186,10 +186,12 @@ class MemoryConsolidation implements MemoryConsolidationApi {
               await memory.reclaim(signal)
             return
           }
+          const occupied = new Set<string>()
           if (topics && !shadow)
             for (const topic of topics) {
               const prior = await memory.readConvention('auto-rule-' + topic, signal)
               if (prior && sameStatement(prior.content, text)) return
+              if (prior && topic.startsWith('subject-')) occupied.add(topic)
             }
           // 明确更正先暂停旧值。普通分类等标签确定后才预留，避免误判停用有效偏好。
           const reserveFirst = !topics || evidence.correction
@@ -227,6 +229,11 @@ class MemoryConsolidation implements MemoryConsolidationApi {
                 return
               }
               if (typeof decision === 'object') {
+                // 普通词相同不能证明新陈述替代旧偏好。
+                if (occupied.has(decision.topic)) {
+                  outcome = 'skipped'
+                  return
+                }
                 id = 'auto-rule-' + decision.topic
                 if (!shadow && !reservation)
                   reservation = await memory.reserveSuggestion(

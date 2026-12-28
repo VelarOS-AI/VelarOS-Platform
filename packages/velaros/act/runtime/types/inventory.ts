@@ -60,6 +60,8 @@ export type WorkflowHook = (selection: WorkflowSelection) => Optional<WorkflowCu
 
 /** 宿主按当前会话读取适用资源，每个工作帧重新求值。 */
 export interface WorkflowRequest {
+  /** 当前工作帧包含调度前不可见的约定、计划或活动目标，答复必须使用主任务上下文。 */
+  readonly requiresMain?: true
   readonly sessionId: string
   readonly audience: 'main' | 'worker'
   readonly language: 'en' | 'zh'

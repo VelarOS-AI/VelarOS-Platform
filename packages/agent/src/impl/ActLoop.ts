@@ -227,6 +227,9 @@ export class ActLoop implements ActLoopApi {
         }
       )
       let sinceRenewal = 0
+      // 仅在本次输入内比较完整提交。模型调用 ID、说明文字不代表新的操作。
+      let previousSubmission: string | undefined
+      let repeatedSubmission = false
       this.stallBase = undefined
       turns: for (
         let turn = 0;
@@ -244,6 +247,7 @@ export class ActLoop implements ActLoopApi {
           yield { type: 'renewed', runId, cause }
         }
         sinceRenewal++
+        const guidance = this.options.control?.pending()
         await this.options.control?.beforeTurn(controller.signal)
         const preparationStarted = performance.now()
         const preparationSignal = this.options.control?.turnSignal()
@@ -254,6 +258,11 @@ export class ActLoop implements ActLoopApi {
         )
         // 观察等待期间到达的引导先合入本轮，不重做已完成的采集。
         if (preparationSignal?.aborted) await this.options.control?.beforeTurn(controller.signal)
+        if (guidance || preparationSignal?.aborted) {
+          previousSubmission = undefined
+          repeatedSubmission = false
+          this.stallBase = undefined
+        }
         const observationMs = performance.now() - preparationStarted
         const projectionStarted = performance.now()
         const decoder = this.options.protocol.open()
@@ -285,6 +294,7 @@ export class ActLoop implements ActLoopApi {
         }
         let compiled: CompiledModelRequest = frame
         let protocolRepair = false
+        let repeatRepair = false
         const contextMs = performance.now() - projectionStarted
         let decoded: Optional<ActDecodedTurn>
         let acceptedTurnId = ''
@@ -296,11 +306,11 @@ export class ActLoop implements ActLoopApi {
         let truncations = 0
         let outputFallbacks = 0
         let outputCeiling = Number.MAX_SAFE_INTEGER
-        const initialRequest = frame.request
-        const initialOutputTokens = initialRequest.outputTokens
+        let initialRequest = frame.request
+        let initialOutputTokens = initialRequest.outputTokens
         const outputTiers = [initialOutputTokens]
         let outputTier = 0
-        const baseProtocol = initialRequest.protocol || decoder.instructions
+        let baseProtocol = initialRequest.protocol || decoder.instructions
         const retryPrompt = () =>
           truncations > 1
             ? ('frame.truncated.minimal' as const)
@@ -581,7 +591,27 @@ export class ActLoop implements ActLoopApi {
               if (!received && isEmpty(calls))
                 throw new AppError('MODEL_EMPTY', '模型返回为空，程序没有执行')
               // 引导仅排入下一轮；完整响应仍接纳，显式取消由运行信号处理。
-              decoded = decoder.finish()
+              const candidate = decoder.finish()
+              const submission = isUndefined(candidate.submission)
+                ? undefined
+                : JSON.stringify(candidate.submission)
+              // 已执行两次且整帧证据未变时，第三次相同操作不再派发。后台工作和新的引导仍需重新观察。
+              if (
+                submission &&
+                repeatedSubmission &&
+                submission === previousSubmission &&
+                frame.repeatedSteps > 0 &&
+                !frame.observed &&
+                !this.options.execution.pending() &&
+                !this.options.control?.pending()
+              )
+                throw new AppError(
+                  'REPEATED_SUBMISSION',
+                  `REPEATED_SUBMISSION: ${prompt('en', 'context.status.stall')}`
+                )
+              decoded = candidate
+              repeatedSubmission = Boolean(submission && submission === previousSubmission)
+              previousSubmission = submission
               for (const preview of decoded.events) yield { ...preview, runId }
               // 先保存完整状态，再让已接受响应引用它；中断或协议拒绝都不能使状态进入历史。
               const continuationRecord = continuation
@@ -932,25 +962,45 @@ export class ActLoop implements ActLoopApi {
                 if (!repaired) throw error
                 frame = repaired
                 compiled = repaired
+                // 后续截断或输出回退只能从已恢复的上下文出发，不能重新引入服务商拒绝的旧帧。
+                initialRequest = repaired.request
+                initialOutputTokens = initialRequest.outputTokens
+                baseProtocol = initialRequest.protocol || decoder.instructions
+                outputTiers.splice(0, outputTiers.length, initialOutputTokens)
+                outputTier = 0
                 protocolRepair = false
                 continue
               }
+              const repeated = error instanceof AppError && error.code === 'REPEATED_SUBMISSION'
+              if (controller.signal.aborted) throw error
+              if (repeated && (repeatRepair || recovery >= 2)) {
+                yield {
+                  type: 'stalled',
+                  runId,
+                  repeatedSteps: frame.repeatedSteps,
+                  message: error.message,
+                }
+                yielded = true
+                yield { type: 'state', runId, status: 'waiting' }
+                return
+              }
               if (
-                controller.signal.aborted ||
-                (error as { code?: string }).code !== 'SCRIPT_PROTOCOL' ||
-                recovery >= 2
+                !repeated &&
+                ((error as { code?: string }).code !== 'SCRIPT_PROTOCOL' || recovery >= 2)
               )
                 throw error
+              if (repeated) repeatRepair = true
               const message = error instanceof Error ? error.message : String(error)
               await this.options.context.append(
                 {
                   kind: 'event',
-                  title: 'protocol-rejected',
+                  title: repeated ? 'repeat-rejected' : 'protocol-rejected',
                   body: JSON.stringify({ frame: audit.ref.id, executed: false, message }),
                 },
                 controller.signal
               )
-              yield { type: 'error', runId, message: `协议未通过，正在修复：${message}` }
+              if (!repeated)
+                yield { type: 'error', runId, message: `协议未通过，正在修复：${message}` }
               protocolRepair = true
               compiled = await waitWithSignal(
                 this.compiler.compileModelTurn(
@@ -1420,6 +1470,7 @@ export class ActLoop implements ActLoopApi {
       const layout = modelRequestEncoder.layout(compiled.request)
       return {
         publication: cycle,
+        observed: state?.observed,
         journal:
           scope && state
             ? {
@@ -1846,6 +1897,7 @@ export class ActLoop implements ActLoopApi {
       },
       segment: current.segment,
       repeatedSteps,
+      observed: current.observed,
       logical: current.logical,
       body: current.body,
       images: current.images,

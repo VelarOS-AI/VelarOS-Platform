@@ -469,7 +469,11 @@ class ComposedRuntime implements VelarosRuntime {
     return selected && structuredClone(selected)
   }
 
-  private async workflow(sessionId: string, signal: AbortSignal): Promise<WorkflowBranch[]> {
+  private async workflow(
+    sessionId: string,
+    signal: AbortSignal,
+    requiresMain?: true
+  ): Promise<WorkflowBranch[]> {
     const kind = this.scopes.get(sessionId)?.kind
     if (kind !== 'main' && kind !== 'agent') return []
     const language = this.options.promptLanguage ?? 'en'
@@ -477,7 +481,10 @@ class ComposedRuntime implements VelarosRuntime {
     const entries = await Promise.all(
       [...this.workflowProviders].map(async ([id, provider]) => {
         try {
-          const branches = await provider({ sessionId, language, audience }, signal)
+          const branches = await provider(
+            { sessionId, language, audience, ...(requiresMain ? { requiresMain } : {}) },
+            signal
+          )
           signal.throwIfAborted()
           if (new Set(branches.map((branch) => branch.id)).size !== branches.length)
             throw new AppError('CONFLICT', `工作流分支 ID 重复：${id}`)
@@ -670,7 +677,7 @@ class ComposedRuntime implements VelarosRuntime {
         stores: this.stores.get(job.sessionId),
         packages: (modules) => [systemPackage(modules)],
         workflowCustomization: this.selectWorkflow(job.sessionId, 'worker'),
-        workflow: (signal) => this.workflow(job.sessionId, signal),
+        workflow: (signal, requiresMain) => this.workflow(job.sessionId, signal, requiresMain),
         allowedModules: () => this.allowedModuleIds(job.sessionId),
         agents: this.agents,
         settleModelTools: (executionId) =>
@@ -988,7 +995,7 @@ class ComposedRuntime implements VelarosRuntime {
           stores: this.stores.get(id),
           packages: (modules) => [systemPackage(modules)],
           workflowCustomization: this.selectWorkflow(id, 'main'),
-          workflow: (signal) => this.workflow(id, signal),
+          workflow: (signal, requiresMain) => this.workflow(id, signal, requiresMain),
           allowedModules: () => this.allowedModuleIds(id),
           agents: this.agents,
           settleModelTools: (executionId) =>

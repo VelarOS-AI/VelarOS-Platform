@@ -1252,14 +1252,14 @@ export class ContextMemory implements ContextMemoryApi {
           ? memoryOutput(text, item.outputFormat === 'text' ? 'text' : 'json')
           : text
       const fullMaterial = fullMaterials.get(item.ref)
+      const fullyRetained =
+        !item.structuredOutput &&
+        fullMaterial &&
+        materialCoverage &&
+        fullMaterial === (materialCoverage as { identity: string }).identity
       if (
         !isTrue(item.bodyInHistory) &&
-        !(
-          !item.structuredOutput &&
-          fullMaterial &&
-          materialCoverage &&
-          fullMaterial === (materialCoverage as { identity: string }).identity
-        ) &&
+        !fullyRetained &&
         historyOutputs.get(item.ref) !==
           scriptOutputs.hash([this.id, item.ref, toNullable(item.sourceRef), encoded])
       )
@@ -1271,14 +1271,14 @@ export class ContextMemory implements ContextMemoryApi {
               truncated: true,
             }
           : displayed
-      // 同一来源的本次编码表示已经逐字进入历史；表示的截断状态与原值缺口独立保留。
+      // 完整原文已在历史中时，本帧零预算引用的省略不表示正文缺失。其他情况保留真实缺口。
       // 同一个 ref 仍可经 materials.read 读取完整原文。
       return {
         ref: item.ref,
         remainingTurns: item.remainingTurns,
         bodyInHistory: true,
         bodyIncluded: true,
-        ...(item.truncated
+        ...(item.truncated && !fullyRetained
           ? {
               truncated: true,
               representation: item.representation,

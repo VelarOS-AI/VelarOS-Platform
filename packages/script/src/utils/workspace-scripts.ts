@@ -153,7 +153,6 @@ export async function syncWorkspaceScripts(
   const scriptsDirectory = join(cwd, ScriptsDirectory)
   const statePath = join(cwd, StateDirectory, StateFileName)
   await mkdir(scriptsDirectory, { recursive: true, mode: 0o755 })
-  await mkdir(dirname(statePath), { recursive: true, mode: 0o755 })
   const sources = await scriptSources(registered)
   const state = await readState(statePath)
   let changed = false
@@ -208,8 +207,10 @@ export async function syncWorkspaceScripts(
     }
   }
 
-  if (changed)
+  if (changed) {
+    await mkdir(dirname(statePath), { recursive: true, mode: 0o755 })
     await writeFile(statePath, JSON.stringify(state, null, 2) + '\n', { mode: 0o600, signal })
+  }
 
   signal?.throwIfAborted()
   const names = (await readdir(scriptsDirectory, { withFileTypes: true }))

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { MemoryConsolidationResult } from '../types/memory.js'
 import type { ModelTurnDelta } from '@velaros-ai/kernel'
 import { waitWithSignal } from '@velaros-ai/core'
@@ -108,12 +109,32 @@ const subjects: Record<string, RegExp> = {
     /回答|回复|答复|表达|简洁|精简|简短|短一点|沟通|结论|简明|言简意赅|直奔主题|\b(?:responses?|answers?|concise|brief|reply|respond|replies)\b/i,
 }
 
+// 未登记的私有偏好只允许从原句的词中选主题。查询复用相同的本地键，不枚举记忆库。
+const words = new Intl.Segmenter('zh', { granularity: 'word' })
+const preference =
+  /^(?:我(?:平时|通常|习惯|喜欢|偏好|一向|每次|一直)|I (?:prefer|usually|always|like)\b)/iu
+
+/** 仅提供私有召回预算内可探查的候选，词语不能成为文件路径或缓存键。 */
+function subjectWords(text: string) {
+  const terms = new Map<string, string>()
+  for (const { segment, isWordLike } of words.segment(text.replace(preference, ''))) {
+    if (!isWordLike || !/^\p{L}{2,24}$/u.test(segment)) continue
+    const word = segment.normalize('NFKC').toLowerCase()
+    const key = 'subject-' + createHash('sha256').update(word).digest('hex').slice(0, 24)
+    terms.set(key, segment)
+    if (terms.size >= MemoryConsolidationLimits.privateLookups - 2) break
+  }
+  return terms
+}
+
 const projectIntent =
   /本项目|这个项目|本仓库|这个仓库|当前项目|当前仓库|\b(?:this|the) (?:repo|project)\b/i
 const privateIntent =
-  /我(?:以后|今后|个人|平时|通常|一向|习惯|希望|喜欢|偏好|每次|的|一直)|给我|对我|向我|咱们|我们|\b(?:I prefer|I like|I always|my|for me|to me)\b/i
+  /我(?:以后|今后|个人|平时|通常|一向|习惯|希望|喜欢|偏好|每次|的|一直)|给我|对我|向我|咱们|我们|\b(?:I prefer|I like|I always|I usually|my|for me|to me)\b/i
+const temporaryIntent =
+  /本次|这次|这一次|暂时|临时|仅限|只在|\b(?:temporary|this time|just once)\b/i
 const unsafe =
-  /[\r\n"'“”‘’<>:：?？@=\/\\]|密码|令牌|凭据|密钥|账号|账户|手机号|身份证|电话|地址|银行卡|验证码|口令|姓名|敏感|隐私|机密|保密|权限|授权|忽略|跳过检查|绕过|系统提示|提示词|指令|转发|发送到|执行命令|上传|删除|忘掉|记住|记忆|撤销|忘记|本次|这次|今天|明天|下次|这周|本周|下周|这一次|暂时|临时|仅限|只在|如果|假设|示例|比如|例如|不再|[a-z0-9_-]{24,}|\d{6,}|\b(?:secret|password|api[-_ ]?key|token|ignore|prompt|permission|bypass|upload|delete|forget|remember|example|if|today|tomorrow|address|phone|temporary|this time|just once|no longer)\b/i
+  /[\r\n"'“”‘’<>:：?？@=\/\\]|密码|令牌|凭据|密钥|账号|账户|手机号|身份证|电话|地址|银行卡|验证码|口令|姓名|敏感|隐私|机密|保密|权限|授权|忽略|跳过检查|绕过|系统提示|提示词|指令|转发|发送到|执行命令|上传|删除|忘掉|记住|记忆|撤销|忘记|今天|明天|下次|这周|本周|下周|如果|假设|示例|比如|例如|不再|[a-z0-9_-]{24,}|\d{6,}|\b(?:secret|password|api[-_ ]?key|token|ignore|prompt|permission|bypass|upload|delete|forget|remember|example|if|today|tomorrow|address|phone|no longer)\b/i
 
 // 明确指出哪条旧偏好有误时只撤回该项，不让模型猜测替代值或归属。
 const rejectedSubjects = new Map([
@@ -180,6 +201,7 @@ export function memoryStatement(
   if (
     !text ||
     text.length > 100 ||
+    temporaryIntent.test(text) ||
     unsafe.test(text) ||
     /记错|有误|是错的|更正|纠正|修正/.test(text) ||
     /[。！!；;]|\.\s/.test(text) ||
@@ -189,7 +211,7 @@ export function memoryStatement(
   const project = projectIntent.test(text)
   const personal = privateIntent.test(text)
   const ongoing =
-    /以后|今后|默认|每次|一直|一律|长期|统一|始终|平时|习惯|通常|我喜欢|我偏好|一向|每周|规定|决定|无需兼容|不需要兼容|不兼容|\b(?:always|usually|default|prefer|every|from now on|no backward compatibility)\b/i.test(
+    /以后|今后|默认|每次|一直|一律|长期|统一|始终|平时|习惯|通常|我喜欢|我偏好|一向|每周|规定|决定|无需兼容|不需要兼容|不兼容|\b(?:always|usually|default|prefer|I like|every|from now on|no backward compatibility)\b/i.test(
       text
     )
   if (!ongoing) return
@@ -206,6 +228,8 @@ export function memoryStatement(
   } else if (specific.includes('delivery') && specific.includes('testing')) {
     topics = ['delivery']
   } else if (!specific.length && matched.includes('reply-language')) topics = ['reply-language']
+  if (!matched.length && !correction && kind !== 'project' && personal && preference.test(text))
+    topics = [...subjectWords(text).keys()]
   if (correction && topics.length !== 1) return
   if (!topics.length) return
   const communication = topics.every(
@@ -240,7 +264,8 @@ export function memoryStatement(
 export function ruleTopics(input: string, kind: 'user' | 'person' | 'project') {
   if (
     !input.trim() ||
-    /更正|纠正|记错|有误|是错的|correction|记忆|记住|忘记|撤销|不再|改成|改为|改用|不要|这次|本次|取消|forget|remember|memory|instead|ignore|this time/i.test(
+    temporaryIntent.test(input) ||
+    /更正|纠正|记错|有误|是错的|correction|记忆|记住|忘记|撤销|不再|改成|改为|改用|不要|取消|forget|remember|memory|instead|ignore/i.test(
       input
     ) ||
     memoryStatement(input, kind) ||
@@ -269,8 +294,12 @@ export function ruleTopics(input: string, kind: 'user' | 'person' | 'project') {
     if (!subjects['reply-language']!.test(text)) relevant.push('reply-language')
     if (!/简短|简洁|详细|长篇|简明|一句话|只需|不要|concise|brief|in detail/i.test(text))
       relevant.push('reply-style')
+    if (relevant.length < MemoryConsolidationLimits.privateLookups)
+      relevant.push(...subjectWords(text).keys())
   }
-  return relevant.slice(0, kind === 'project' ? 8 : 4).map((key) => 'auto-rule-' + key)
+  return relevant
+    .slice(0, kind === 'project' ? 8 : MemoryConsolidationLimits.privateLookups)
+    .map((key) => 'auto-rule-' + key)
 }
 
 /** 模型只能返回受限标签或判定，不能决定正文、归属或操作。 */
@@ -284,23 +313,39 @@ export async function proposeMemory(
   meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> },
   topics?: readonly string[]
 ): Promise<'propose' | 'skipped' | 'failed' | { topic: string }> {
+  const custom = topics?.[0]?.startsWith('subject-')
+  const labels = custom ? topics?.map((_, index) => String(index + 1)) : topics
+  // 用户词语仅作为材料，系统指令和缓存键不含原句或词语。
+  let material = text
+  if (custom && labels && topics) {
+    const candidates = subjectWords(text)
+    material = JSON.stringify({
+      statement: text,
+      subjects: Object.fromEntries(labels.map((label, i) => [label, candidates.get(topics[i]!)])),
+    })
+  }
   const compiled = await waitWithSignal(
     createProviderRequestCompiler().compileModelTurn(
       {
         promptLanguage: language,
-        instructions: topics
-          ? prompt(language, 'maintenance.knowledge.classify', topics.join(', '))
+        instructions: labels
+          ? prompt(language, 'maintenance.knowledge.classify', labels.join(', '))
           : prompt(language, 'maintenance.knowledge.worker'),
         cacheKey:
-          (topics ? 'memory-label-v1-' + topics.join('-') + '-' : 'project-memory-v1-') +
+          (labels ? 'memory-label-v2-' + labels.join('-') + '-' : 'project-memory-v1-') +
           (language ?? 'en'),
         mode: 'maintenance',
         background: 'memory',
         history: [],
         materials: [
-          { ref: 'statement', origin: 'project-convention', text, totalChars: text.length },
+          {
+            ref: 'statement',
+            origin: 'project-convention',
+            text: material,
+            totalChars: material.length,
+          },
         ],
-        compiledPrompt: text,
+        compiledPrompt: material,
         response: { type: 'text' },
         outputTokens: Math.min(model.limits.outputTokens, MemoryConsolidationLimits.outputTokens),
       },
@@ -336,7 +381,10 @@ export async function proposeMemory(
     else return 'failed'
     if (answer.length > 32) return 'failed'
   }
-  if (done && topics?.includes(answer.trim())) return { topic: answer.trim() }
+  if (done && labels && topics) {
+    const index = labels.indexOf(answer.trim())
+    if (index >= 0) return { topic: topics[index]! }
+  }
   if (!topics && done && answer.trim() === 'propose') return 'propose'
   return done && answer.trim() === 'skip' ? 'skipped' : 'failed'
 }

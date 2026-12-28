@@ -169,6 +169,9 @@ test('INV-69 retained raw output returns its budget to fresh results for both re
     for (const ref of refs) {
       assert.equal(retained(next, ref).text, retained(first, ref).text)
       assert.equal(current(next, ref).bodyInHistory, true)
+      assert.equal(current(next, ref).truncated, undefined)
+      assert.equal(current(next, ref).omitted, undefined)
+      assert.equal(current(next, ref).representation, undefined)
     }
     assert(retained(next, fresh).text.includes('line 99: const freshEvidence'))
     assert.equal(current(next, fresh).bodyInHistory, true)

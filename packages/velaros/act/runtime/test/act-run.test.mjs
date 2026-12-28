@@ -580,7 +580,7 @@ test('a host deadline cancels after renewal and does not leak into the next subm
         environment: 'node',
         run: async () => {
           checkpoints++
-          return { ok: true, value: 'checkpoint', logs: [] }
+          return { ok: true, value: 'checkpoint ' + checkpoints, logs: [] }
         },
       },
     }
@@ -697,37 +697,45 @@ test('INV-51 a renewing main run still cancels a turn stuck for a second clock p
   assert(!events.some((event) => event.type === 'renewed'))
 })
 
-test('INV-51 a run without progress reflects, then pauses for the user, and the next input gets a fresh allowance', async (t) => {
-  let calls = 0
-  let reflected = false
-  const stalls = []
+test('INV-51 repeated submissions reuse unchanged evidence, then pause and reset on new input', async (t) => {
+  const sent = []
   const f = await setup(t, async function* (request) {
-    calls++
-    stalls.push(request.contextStatus.stall?.repeatedSteps ?? 0)
-    if (request.protocol.includes('已连续 2 步没有进展。不要重复同一读取')) reflected = true
-    // 安全阀：暂停失效时让测试失败而不是一直跑
-    if (calls > 40) {
-      yield* done(request)
-      return
-    }
+    sent.push(request)
+    if (sent.length > 9) return yield* done(request)
     yield { type: 'text', text: block(request, "import {output} from 'velaros';output('same');") }
     yield finish
   })
+  for (const text of ['loop forever', 'try another way']) {
+    const before = sent.length
+    const events = []
+    for await (const event of f.session.submit(text)) events.push(event)
+    assert.equal(events.at(-1).status, 'waiting')
+    assert.equal(events.filter((e) => e.type === 'accepted').length, 2)
+    assert.equal(sent.length - before, 4)
+    assert.match(sent.at(-1).protocol, /REPEATED_SUBMISSION/)
+    assert.ok(events.some((e) => e.type === 'stalled'))
+  }
+})
+
+test('INV-51 after two identical results a different check can finish without dispatching the repeated program', async (t) => {
+  let calls = 0
+  const f = await setup(t, async function* (request) {
+    calls++
+    if (calls > 4) return yield* done(request)
+    yield {
+      type: 'text',
+      text: block(
+        request,
+        "import {output} from 'velaros';output('" + (calls === 4 ? 'new' : 'same') + "');"
+      ),
+    }
+    yield finish
+  })
   const events = []
-  for await (const event of f.session.submit('loop forever')) events.push(event)
-  const stalled = events.find((event) => event.type === 'stalled')
-  assert(
-    stalled,
-    JSON.stringify(events.filter((event) => !['text', 'program'].includes(event.type)))
-  )
-  assert(stalled.repeatedSteps >= 9)
-  assert.equal(events.at(-1).status, 'waiting')
-  assert(reflected)
-  assert(stalls.some((count) => count >= 3 && count < 9))
-  const before = calls
-  for await (const event of f.session.submit('try another way')) void event
-  // 新的输入重新起算：先有模型调用，而不是一进来就暂停
-  assert(calls > before + 1)
+  for await (const event of f.session.submit('verify')) events.push(event)
+  assert.equal(events.at(-1).status, 'completed')
+  assert.equal(events.filter((e) => e.type === 'rejected').length, 1)
+  assert.equal(events.filter((e) => e.type === 'accepted').length, 4)
 })
 
 test('equal guidance texts retain distinct refs and apply once after cold trace recovery', async (t) => {

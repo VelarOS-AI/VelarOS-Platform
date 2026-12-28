@@ -137,7 +137,11 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       try {
         const rows = await records
         if (!current() || signal.aborted) return
-        const suggest = record.status === 'completed' && options.suggestions && !options.origin
+        const suggest =
+          record.status === 'completed' &&
+          delivery() !== 'missing' &&
+          options.suggestions &&
+          !options.origin
         const sameTask =
           rows[1]?.taskId === taskId &&
           rows[1].scope === scope &&
@@ -210,8 +214,9 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
             suggest,
           })
         }
+        const config = { ...options, suggestions: suggest }
         await waitWithSignal(
-          generateBrief(options, taskId, text, signal, (brief, suggestions, continues, review) => {
+          generateBrief(config, taskId, text, signal, (brief, suggestions, continues, review) => {
             if (!current() || signal.aborted) return false
             if (!record.brief && continues && sameTask && rows[1]?.brief) {
               record.startedAt = rows[1].startedAt

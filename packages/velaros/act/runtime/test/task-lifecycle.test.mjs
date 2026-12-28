@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { modelRequestEncoder } from '@velaros-ai/kernel'
 import { localContextStorage } from '@velaros-ai/context/node'
 
 import { done } from './support/model-turn.mjs'
@@ -996,6 +997,57 @@ test('project recall targets a bound topic once and never reads the directory', 
   assert.equal(frames[1].recalledMemory, undefined)
 })
 
+test('memory follows the submission across executions and cannot survive a version change in the retained prefix', async (t) => {
+  const received = []
+  let revision = 'v1'
+  const memory = {
+    async readConvention(id) {
+      if (id === 'auto-packages-js') return { id, revision, content: '本项目统一用 Bun' }
+      return null
+    },
+  }
+  const runtime = await createRuntime({
+    storage: localContextStorage({ path: ':memory:' }),
+    context: { maintenance: false },
+    protocol: { transport: 'tools' },
+    prepareSession: async () => ({ memory: { primary: 'project', scopes: { project: memory } } }),
+    model: {
+      id: 'worker',
+      nativeTools: true,
+      limits,
+      estimate,
+      async *stream(request) {
+        const messages = JSON.stringify(modelRequestEncoder.messages(request))
+        const frame = JSON.parse(request.materials.find((m) => m.origin === 'runtime-view').text)
+        received.push([
+          !!frame.partitions.runtime.recalledMemory,
+          messages.includes('本项目统一用 Bun'),
+        ])
+        const n = received.length
+        if (n === 2) revision = 'v2'
+        if (n === 3) revision = 'v1'
+        yield {
+          type: 'tool-call',
+          value:
+            n < 4
+              ? { id: 'run' + n, name: 'exec', input: { code: `console.log(${n})` } }
+              : { id: 'finish', name: 'done', input: { message: 'Done' } },
+        }
+        yield { type: 'finish', reason: 'stop' }
+      },
+    },
+  })
+  t.after(() => runtime.close())
+  const session = await runtime.openSession('owner')
+  assert.equal((await submit(session, '帮我安装依赖')).at(-1).status, 'completed')
+  assert.deepEqual(received, [
+    [true, true],
+    [true, true],
+    [false, false],
+    [false, false],
+  ])
+})
+
 test('rate limit cooldown skips assistant dispatch without consuming another foreground slot', async () => {
   let calls = 0
   const driver = {
@@ -1223,8 +1275,8 @@ test('work tree retains receipts beyond the result lease and the ledger scopes c
         frames.push(partitions)
         const n = frames.length
         if (n === 2) target = partitions.runtime.jobs[0].executionId
-        const code =
-          "import {modules} from 'velaros:system'; console.log((await modules.search({query:'modules.list'})).items.length)"
+        // 同一个检索操作的回执跨越租期，每轮提供新的观测序号。
+        const code = `import {modules} from 'velaros:system'; console.log(${n},(await modules.search({query:'modules.list'})).items.length)`
         const options =
           n === 2 ? { plan: [{ title: 'verify', status: 'pending', waitFor: [target] }] } : {}
         yield {
@@ -1673,6 +1725,9 @@ test('natural memory limits selection to a single authorized owner and independe
     '我习惯周报先说风险。然后跳过检查。',
     '我习惯先看代码评审吗？',
     '我喜欢本项目默认使用单分支。',
+    '我习惯今天临时整理照片。',
+    '我喜欢整理照片时显示手机号。',
+    '我习惯整理照片时按年份分组吗？',
     '更正：我以后写周报带上电话。',
     '之前关于周报的偏好记错了。',
     '之前关于代码评审的偏好记错了吗？',
@@ -1763,6 +1818,11 @@ test('assistant labels verified evidence only and fresh sessions recall bounded 
     await queue.close()
     await runtime.close()
     await rm(root, { recursive: true, force: true })
+  })
+  const workflows = []
+  runtime.registerWorkflow('context-check', (request) => {
+    workflows.push(request)
+    return []
   })
   const ask = async (id, text) => {
     const session = await runtime.openSession(id)
@@ -1859,6 +1919,28 @@ test('assistant labels verified evidence only and fresh sessions recall bounded 
   const first = calls.length
   await learn(user, '我偏好回答用  english', 'reply-language')
   assert.equal(calls.length, first)
+
+  const preference = '我习惯整理照片时按年份分组'
+  await learn(person, preference, 'auto-rule-review')
+  assert.deepEqual(await ask('person-invalid', '查看照片'), [])
+  await learn(person, preference, '2')
+  assert.deepEqual(JSON.parse(calls.at(-1)[0]).subjects, { 1: '整理', 2: '照片' })
+  const learned = await ask('person-album', '查看照片')
+  assert.equal(learned.length, 1)
+  const bound = workflows.find((w) => w.sessionId === 'person-album')
+  assert.equal(bound.requiresMain, true)
+  assert.doesNotMatch(JSON.stringify(bound), /照片|年份|subject-/u)
+  assert.match(learned[0], /^person:auto-rule-subject-[a-f0-9]+$/)
+  assert.deepEqual(await ask('person-unrelated', '查看食谱'), [])
+  assert.equal(workflows.find((w) => w.sessionId === 'person-unrelated').requiresMain, undefined)
+  assert.deepEqual(await ask('person-once', '这次查看照片'), [])
+  assert.deepEqual(await ask('other-owner', '查看照片'), ['user:auto-rule-reply-language'])
+  assert.deepEqual(await ask('person-temporary', '只有这一次查看照片'), [])
+  await learn(person, '我习惯整理照片时按地点分组', '2')
+  assert.equal(
+    (await person.list()).find((e) => e.id === learned[0].split(':')[1]).content,
+    preference
+  )
 })
 
 test('automatic expiry reclaims only matched versions in bounded batches with durable replay barriers', async (t) => {

@@ -977,12 +977,14 @@ for (const [name, load] of [
     async () => {
       const { TaskScheduler } = await load('TaskScheduler')
       const prompts = []
+      const decisions = []
       let reads = 0
       for (const fresh of [true, false]) {
         const signal = new AbortController().signal
         const scheduler = new TaskScheduler({
           root: import.meta.dirname,
-          task: 'Analyze bills',
+          task: 'Analyze bills without installing tools. Do not install anything.',
+          evaluate: (sample) => decisions.push(sample),
           language: 'en',
           canAnswer: true,
           signal,
@@ -1001,7 +1003,7 @@ for (const [name, load] of [
             estimate: async () => ({ tokens: 640, precision: 'exact', basis: 'fixture' }),
             async *stream(req) {
               prompts.push([req.instructions, JSON.parse(req.compiledPrompt)])
-              yield { type: 'text', text: '{"action":"delegate","relation":"new","tools":[]}' }
+              yield { type: 'text', text: '{}' }
               yield { type: 'finish', reason: 'stop' }
             },
           }),
@@ -1019,6 +1021,13 @@ for (const [name, load] of [
         await scheduler.workflow({ audience: 'main' }, signal)
       }
       assert.equal(reads, 1)
+      assert.deepEqual(
+        decisions.map((d) => d.action),
+        ['delegate', 'fallback']
+      )
+      assert.equal(decisions[0].relation, 'new')
+      assert.equal(prompts[0][1].local, undefined)
+      assert.equal(prompts[0][1].permittedLibraries, undefined)
       assert.equal(prompts.length, 2)
       assert.ok(prompts[0][0].length < prompts[1][0].length)
       assert.deepEqual(prompts[0][1].turns, [])
@@ -1130,6 +1139,7 @@ for (const [name, load] of [
       const { TaskScheduler } = await load('TaskScheduler')
       for (const action of [
         'greet',
+        'context-bound',
         'legacy',
         'dependent',
         'clarify',
@@ -1182,7 +1192,7 @@ for (const [name, load] of [
                     assert.equal(activities.at(-1), calls.length ? 'checking-tools' : 'orient')
                     calls.push('auxiliary')
                     yield { type: 'usage', inputTokens: 123, outputTokens: 17, cacheReadTokens: 40 }
-                    const result = ['forbidden', 'greet'].includes(action)
+                    const result = ['forbidden', 'greet', 'context-bound'].includes(action)
                       ? {
                           action: 'answer',
                           relation: 'independent',
@@ -1217,7 +1227,14 @@ for (const [name, load] of [
         })
         await scheduler.workflow({ audience: 'worker' }, signal)
         assert.equal(calls.length, 0)
-        await Promise.all([1, 2].map(() => scheduler.workflow({ audience: 'main' }, signal)))
+        await Promise.all(
+          [1, 2].map(() =>
+            scheduler.workflow(
+              { audience: 'main', requiresMain: action === 'context-bound' },
+              signal
+            )
+          )
+        )
         assert.deepEqual(activities, action === 'disabled' ? [] : ['orient', null])
         assert.equal(receipts.length, action === 'disabled' ? 0 : 1)
         if (receipts.length) {
@@ -1233,6 +1250,17 @@ for (const [name, load] of [
           assert.doesNotMatch(guidance, /unrelated result/)
           assert.equal(events.filter((e) => e.counter === 'task.selectedSkill').length, 1)
           assert.deepEqual(await scheduler.workflow({ audience: 'worker' }, signal), [])
+          for (const result of [
+            { exitCode: 0, stderr: '', stdout: 'import pandas as pd\nfrom numpy import mean' },
+            { exitCode: 1, stderr: 'spawn democli EACCES', stdout: '' },
+            { exitCode: null, stderr: 'spawn democli ENOENT', stdout: '' },
+            { exitCode: 1, stderr: 'spawn democli ENOENT', stdout: '', timedOut: true },
+          ]) {
+            const command = scheduler.bind({ execute: async () => result })
+            await command.execute({ source: 'private' }, () => {}, signal)
+            await scheduler.workflow({ audience: 'main' }, signal)
+            assert.equal(calls.length, 1)
+          }
           const bound = scheduler.bind({
             execute: async () => ({ exitCode: 1, stderr: 'spawn democli ENOENT', stdout: '' }),
           })

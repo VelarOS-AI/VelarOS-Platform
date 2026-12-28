@@ -45,6 +45,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
   private records: ScriptProtocolRecord[] = []
   private done = false
   private completion?: string
+  private finalMessage?: string
   private chars = 0
   private ended = false
   private previewIndex = 0
@@ -150,6 +151,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     this.records = []
     this.done = false
     this.completion = undefined
+    this.finalMessage = undefined
     this.chars = 0
     this.ended = false
     this.previewIndex = 0
@@ -214,11 +216,8 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
         )
       this.done = true
       this.completion = completion?.trim()
-      if (message) {
-        const text = `${this.text && !this.text.endsWith('\n') ? '\n' : ''}${message}`
-        this.text += text
-        return [{ type: 'text', text }]
-      }
+      // 流式文本可能在工具事件之前或之后到达，响应结束后才合并两个正文来源。
+      this.finalMessage = message
       return []
     }
     const previews: ActPreview[] = []
@@ -275,6 +274,13 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
   public finish(): ActDecodedTurn {
     this.consume(0)
     this.ended = true
+    const events: ActPreview[] = []
+    const final = this.finalMessage
+    if (final?.trim() && final.trim() !== this.text.trim()) {
+      const text = `${this.text && !this.text.endsWith('\n') ? '\n' : ''}${final}`
+      this.text += text
+      events.push({ type: 'text', text })
+    }
     // 验收依据不会展示给用户；完整响应缺少答复时先修复，不能静默完成任务。
     if (this.done && this.allowPlainReply && !this.text.trim())
       throw protocolFailure(prompt(this.promptLanguage, 'protocol.native-validation.final-reply'))
@@ -325,7 +331,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
       completion: this.completion,
       // 每个原生调用都需要持久配对回执，包括只含 blobs/done 的响应。
       submission: optionalWhen(!isEmpty(this.calls), submission),
-      events: [],
+      events,
     }
   }
 

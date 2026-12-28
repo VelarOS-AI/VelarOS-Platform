@@ -256,6 +256,8 @@ export type ActComposedFrame = {
   readonly segment?: ActFrameSegment
   /** 本次运行里连续没有进展的步数。 */
   readonly repeatedSteps: number
+  /** 本帧含外部观察，重复操作可能是在等待观察源变化。 */
+  readonly observed?: boolean
   /** 投影给出的逻辑历史，出线历史可能在它前面保留了此前的帧。 */
   readonly logical: readonly ModelHistoryMessage[]
   /** 本帧运行时材料正文，下一帧据此渲染变化。 */

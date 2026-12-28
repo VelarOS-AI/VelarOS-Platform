@@ -233,7 +233,11 @@ for (const transport of ['tools', 'text']) {
       assert(time.observedAt <= Date.now())
       assert.equal(time.runWindowRenewable, true)
       assert(time.runWindowDeadline > time.observedAt)
-      assert.deepEqual(JSON.parse(request.dynamic.text).runtime.executionTime, time)
+      const wire = JSON.parse(request.dynamic.text)
+      const previous = f.frames.at(-2)?.executionTime
+      const delivered = wire.runtime?.executionTime ??
+        wire.replace?.executionTime ?? { ...previous, ...wire.update?.executionTime }
+      assert.deepEqual(delivered, time)
       if (f.requests.length === 1)
         return [{ code: "console.log('checkpoint');", options: { async: false } }]
     })
@@ -1727,7 +1731,7 @@ for (const transport of ['tools', 'text']) {
       )
       await pause(1450)
       assert.equal(f.requests.length, 1)
-      assert.equal(f.session.progressWaiters.size, 1)
+      assert.equal(f.session.registry.progressWaiters.size, 1)
     } finally {
       await writeFile(join(f.root, 'release'), 'go')
       await running
@@ -1737,7 +1741,7 @@ for (const transport of ['tools', 'text']) {
       f.frames[1].jobs.map((job) => job.status),
       ['succeeded', 'succeeded']
     )
-    assert.equal(f.session.progressWaiters.size, 0)
+    assert.equal(f.session.registry.progressWaiters.size, 0)
   })
 
   for (const linked of [true, false]) {
@@ -1855,7 +1859,7 @@ test('a plan-only update can suspend on the existing job without publishing anot
   const running = f.collect()
   try {
     await waitFile(f.root, 'started')
-    await until(async () => f.requests.length >= 2 && f.session.progressWaiters.size === 1)
+    await until(async () => f.requests.length >= 2 && f.session.registry.progressWaiters.size === 1)
     assert.equal(f.requests.length, 2)
     assert.equal((await f.programs.state()).jobs.length, 1)
   } finally {

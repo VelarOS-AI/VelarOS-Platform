@@ -415,7 +415,7 @@ test('paused goals survive normal submissions and cancellation never completes a
   const removed = await session.execute({
     source: `import {goal} from 'velaros:system';await goal.update({baseRevision:3,status:JSON.parse('"removed"')});`,
   })
-  assert.match(removed.result.failed.message, /status 只能是/)
+  assert.match(removed.result.failed.message, /status must be one of.*"active".*"cancelled"/)
   assert.equal((await session.getGoal()).status, 'active')
 })
 test('INV-48 automatic done publishes goal and task completion in the same CAS', async (t) => {

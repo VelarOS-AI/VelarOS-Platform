@@ -327,7 +327,7 @@ export interface RuntimeSessionDependencies {
   /** 从本次授权模块投影虚拟包，由声明与运行器共同使用。 */
   packages(allowedModules: readonly string[]): readonly ScriptPackageDefinition[]
   /** 读取当前会话的宿主工作分支，随后按实际操作授权筛选。 */
-  workflow?(signal: AbortSignal): Promise<readonly WorkflowBranch[]>
+  workflow?(signal: AbortSignal, requiresMain?: true): Promise<readonly WorkflowBranch[]>
   /** 当前宿主范围中的模块；发现、检查和执行共用它。 */
   allowedModules(): readonly string[]
   /** 同一子运行调度器。 */
@@ -567,6 +567,7 @@ export class RuntimeSession implements VelarosSession {
     scope: 'user' | 'person' | 'project'
     id: string
     memory: MemoryScopeApi
+    revision?: string
   }[] = []
   private readonly runInputs = new Set<string>()
   private readonly routingCache = {
@@ -1291,7 +1292,8 @@ export class RuntimeSession implements VelarosSession {
   /** 每次模型请求重新读授权和依赖事实，首帧无需执行探索脚本。 */
   private async inventory(
     signal: AbortSignal,
-    version?: (value: string) => void
+    version?: (value: string) => void,
+    requiresMain?: true
   ): Promise<RuntimeInventory> {
     let packages: RuntimeInventory['packages'] = []
     let skills: RuntimeInventory['skills'] = []
@@ -1337,7 +1339,7 @@ export class RuntimeSession implements VelarosSession {
     }
     const custom = this.dependencies.workflowCustomization
     const replacing = custom?.mode === 'replace'
-    const registered = replacing ? [] : await this.dependencies.workflow?.(signal)
+    const registered = replacing ? [] : await this.dependencies.workflow?.(signal, requiresMain)
     const allowedModules = this.dependencies.allowedModules()
     const execute = this.config.allowed.includes('execute')
     const observe =
@@ -1573,11 +1575,11 @@ export class RuntimeSession implements VelarosSession {
   private async readConventions(signal: AbortSignal) {
     const entries = []
     let projects = 0
-    for (const { scope, id, memory } of this.conventionTopics) {
+    for (const { scope, id, memory, revision } of this.conventionTopics) {
       if (scope === 'project' && projects === 3) continue
       try {
         const entry = await memory.readConvention(id, signal)
-        if (!entry || entry.id !== id) continue
+        if (!entry || entry.id !== id || (revision && entry.revision !== revision)) continue
         const original = memoryStatement(entry.content, scope)
         if (!original || original.withdraw) continue
         if (
@@ -1886,22 +1888,33 @@ export class RuntimeSession implements VelarosSession {
     if (this.executionRunner.environment === 'node' && !isUndefined(cwd)) environment.cwd = cwd
     if (this.dependencies.parentTask) environment.parentTask = this.dependencies.parentTask
     let environmentVersion: string | undefined
-    const inventory = await this.inventory(signal, (value) => {
-      environmentVersion = value
-    })
+    // 同一工作帧的调度和正文使用同一次读取。工作流只接收是否需要主上下文，不接收私有内容。
+    const plan = this.dependencies.tool ? undefined : (await this.view.inspect())?.plan
+    const recalledMemory = await this.readConventions(signal)
+    const requiresMain =
+      recalledMemory?.length ||
+      plan?.steps.some((step) => step.status !== 'done') ||
+      (goal && ['active', 'paused', 'blocked'].includes(goal.status))
+    const inventory = await this.inventory(
+      signal,
+      (value) => {
+        environmentVersion = value
+      },
+      requiresMain ? true : undefined
+    )
     return {
       stores,
       goal,
       goalControl,
       environment,
       inventory,
-      plan: this.dependencies.tool ? undefined : (await this.view.inspect())?.plan,
+      plan,
       seenOperations: new Map(this.seenOperations),
       receipts: dynamicState.receipts,
       previousVisible: dynamicState.previousVisible,
       environmentVersion,
       decisions: this.decisionFrame(),
-      recalledMemory: await this.readConventions(signal),
+      recalledMemory,
       observationHistory: history,
       observationScope,
       observationLease: dynamicState.observationLease,
@@ -2210,6 +2223,8 @@ export class RuntimeSession implements VelarosSession {
         environment.projects,
         environment.workspace,
         projected.authorizationReset,
+        // 仅在相同授权和记忆版本下沿用包含动态约定的请求。撤销后不从旧前缀恢复正文。
+        stable.recalledMemory?.map(({ id, revision }) => [id, revision]),
       ]),
       observationScope:
         stable.observationScope && observation.sourceRef && stable.observationLease
@@ -3671,7 +3686,13 @@ export class RuntimeSession implements VelarosSession {
             ? pending[0]
             : undefined
         await this.programs.consume(frame.frameId, signal)
-        this.conventionTopics = []
+        // 后续工作帧只复核本次已实际交付的键和版本，不增加候选，不保留原文。
+        const delivered: readonly { id: string; revision: string }[] =
+          frame.partitions.runtime.recalledMemory ?? []
+        this.conventionTopics = this.conventionTopics.flatMap((topic) => {
+          const entry = delivered.find((item) => item.id === topic.scope + ':' + topic.id)
+          return entry ? [{ ...topic, revision: entry.revision }] : []
+        })
         for (const item of frame.partitions.runtime.decisions ?? []) {
           const current = this.decisions.get(item.executionId)
           if (current?.revision === item.revision) this.decisions.delete(item.executionId)

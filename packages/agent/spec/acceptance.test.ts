@@ -4730,7 +4730,15 @@ test.each(['available', 'forecast', 'capacity'] as const)(
   }
 )
 
-test.each(['fits', 'overflow', 'window', 'provider-reject', 'timeout', 'abort'] as const)(
+test.each([
+  'fits',
+  'overflow',
+  'window',
+  'provider-reject',
+  'provider-truncated',
+  'timeout',
+  'abort',
+] as const)(
   'INV-50 protocol repair preserves calibrated admission and execution boundaries: %s',
   async (mode) => {
     const f = runFixture()
@@ -4739,6 +4747,8 @@ test.each(['fits', 'overflow', 'window', 'provider-reject', 'timeout', 'abort'] 
     let executed = 0
     let folded = false
     let folds = 0
+    if (mode === 'provider-truncated')
+      f.frame.project = async () => ({ body: JSON.stringify({ folded }), images: [] })
     let abortTimer: Optional<ReturnType<typeof setTimeout>>
     const sent: ModelTurnRequest[] = []
     f.options.limits = { ...f.options.limits, timeoutMs: mode === 'timeout' ? 100 : 2000 }
@@ -4759,7 +4769,12 @@ test.each(['fits', 'overflow', 'window', 'provider-reject', 'timeout', 'abort'] 
     f.options.model.stream = async function* (request) {
       calls++
       sent.push(request)
-      if (mode === 'provider-reject' && calls === 2) {
+      if (mode === 'provider-truncated' && calls === 3) {
+        yield { type: 'text', text: 'partial' }
+        yield { type: 'finish', reason: 'length' }
+        return
+      }
+      if ((mode === 'provider-reject' || mode === 'provider-truncated') && calls === 2) {
         yield { type: 'error', code: 'context-limit', message: 'synthetic provider rejection' }
         return
       }
@@ -4783,7 +4798,7 @@ test.each(['fits', 'overflow', 'window', 'provider-reject', 'timeout', 'abort'] 
     f.options.execution.invoke = async () => {
       executed++
     }
-    if (mode === 'provider-reject')
+    if (mode === 'provider-reject' || mode === 'provider-truncated')
       f.options.frames.fold = async (reason) => {
         expect(reason).toBe('provider')
         folded = true
@@ -4814,7 +4829,7 @@ test.each(['fits', 'overflow', 'window', 'provider-reject', 'timeout', 'abort'] 
       ).not.toContain('unaccepted response')
       expect(requests[1].requestAudit.inputTokens).toBe(Math.ceil(12000 * ((100 / 1000) * 1.1)))
       expect(responses[1].status).toBe('rejected')
-      if (mode !== 'provider-reject')
+      if (mode !== 'provider-reject' && mode !== 'provider-truncated')
         expect(responses[1].usage).toEqual({ inputTokens: 1000, outputTokens: 1 })
       if (mode === 'fits') {
         expect(calls).toBe(3)
@@ -4828,8 +4843,13 @@ test.each(['fits', 'overflow', 'window', 'provider-reject', 'timeout', 'abort'] 
       } else if (mode === 'overflow' || mode === 'window') {
         expect(calls).toBe(2)
         expect(events.at(-1)).toMatchObject({ type: 'state', status: 'context_blocked' })
-      } else if (mode === 'provider-reject') {
-        expect(calls).toBe(3)
+      } else if (mode === 'provider-reject' || mode === 'provider-truncated') {
+        expect(calls).toBe(mode === 'provider-truncated' ? 4 : 3)
+        if (mode === 'provider-truncated') {
+          expect(sent[3]!.history).toEqual(sent[2]!.history)
+          expect(sent[3]!.compiledPrompt).toEqual(sent[2]!.compiledPrompt)
+          expect(sent[3]!.compiledPrompt).not.toEqual(sent[1]!.compiledPrompt)
+        }
         expect(folds).toBe(1)
         expect(requests[2].requestAudit.basis).not.toContain('校准')
         expect(responses[1]).not.toHaveProperty('usage')

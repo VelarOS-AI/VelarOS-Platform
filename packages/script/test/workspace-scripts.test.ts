@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'bun:test'
@@ -45,6 +45,19 @@ test('source upgrades refresh only scripts still owned by the installer', async 
     expect(await readFile(file('edited.js'), 'utf8')).toBe('my edit')
     expect(await readFile(file('restored.js'), 'utf8')).toBe('my replacement')
     expect(await readFile(file('managed.js'), 'utf8')).toBe('v2')
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+test('reading the empty script catalog does not leave a state directory', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'workspace-scripts-'))
+  try {
+    expect(await syncWorkspaceScripts(cwd)).toEqual([])
+    expect(await readdir(cwd)).toEqual(['scripts'])
+    await writeFile(join(cwd, 'scripts', 'helper.js'), 'export const helper = 1')
+    expect((await syncWorkspaceScripts(cwd))[0].exports).toEqual(['helper'])
+    expect(await readdir(cwd)).toEqual(['scripts'])
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }
