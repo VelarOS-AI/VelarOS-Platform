@@ -12,7 +12,7 @@ import type {
 
 import { briefFacts, generateBrief, readBriefs, writeBriefs } from '../utils/session-brief.js'
 import { briefText } from '../utils/brief-text.js'
-import { routingTurnText, advanceTasks } from '../utils/decision-context.js'
+import { routingTurnText, advanceTasks, applyReview } from '../utils/decision-context.js'
 import { createHash } from 'node:crypto'
 import type { RoutingContext, TaskRelation } from '../types/session-brief.js'
 import { BriefLimits } from '../utils/tuning.js'
@@ -70,6 +70,14 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
     }
     let relation: TaskRelation | undefined
     let updateTask = false
+    let accepted: string | undefined
+    let unfinished = false
+    const delivery = () =>
+      !accepted?.trim()
+        ? ('missing' as const)
+        : unfinished
+          ? ('unfinished' as const)
+          : ('submitted' as const)
     const directions: string[] = []
     const snapshot: RoutingContext = { turns: [], tasks: [], recent: [] }
     const record: BriefRecord = {
@@ -144,6 +152,17 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
             rows[1]?.taskId === taskId &&
             rows[1].scope === scope &&
             !['new', 'independent', 'resume', 'correction'].includes(relation?.relation ?? '')
+          const reviewable =
+            final &&
+            !!record.routing &&
+            canRoute() &&
+            (record.status === 'completed' || record.status === 'waiting') &&
+            !!routingTurnText(options.text)
+          // 首个目标可能由前置判断直接回答。为它提供本轮原话作为唯一合法候选。
+          const user = routingTurnText(options.text)
+          const topics: RoutingContext['tasks'] = snapshot.tasks.length
+            ? snapshot.tasks
+            : [{ goal: briefText(user, 480), updates: [] }]
           const text = (compact: boolean) =>
             JSON.stringify({
               previous: compact ? record.brief?.summary : record.brief,
@@ -158,6 +177,16 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
                 BriefLimits.textChars
               ),
               status: record.status,
+              topics: reviewable
+                ? topics.slice(0, 3).map(({ goal, review }) => ({
+                    goal,
+                    confirmed: review?.confirmed,
+                    revoked: review?.revoked,
+                    gaps: review?.gaps,
+                  }))
+                : undefined,
+              directions: reviewable && directions.length ? directions : undefined,
+              delivery: reviewable ? delivery() : undefined,
               work: compact
                 ? {
                     ready: work?.ready,
@@ -172,22 +201,42 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
               suggest,
             })
           await waitWithSignal(
-            generateBrief(options, taskId, final, text, signal, (brief, suggestions, continues) => {
-              if (!current() || revision !== version || signal.aborted) return false
-              if (!record.brief && continues && sameTask && rows[1]?.brief) {
-                record.startedAt = rows[1].startedAt
-                rows.splice(1, 1)
-                if (displaced) rows.push(displaced)
+            generateBrief(
+              options,
+              taskId,
+              final,
+              text,
+              signal,
+              (brief, suggestions, continues, review) => {
+                if (!current() || revision !== version || signal.aborted) return false
+                if (!record.brief && continues && sameTask && rows[1]?.brief) {
+                  record.startedAt = rows[1].startedAt
+                  rows.splice(1, 1)
+                  if (displaced) rows.push(displaced)
+                }
+                if (final && updateTask && record.routing?.tasks[0] && canRoute())
+                  record.routing.tasks[0].brief = brief
+                if (reviewable && record.routing && canRoute()) {
+                  if (updateTask)
+                    applyReview(record.routing.tasks, review, user, directions, true, brief)
+                  else if (!relation || relation.relation === 'independent') {
+                    // 抢占或非法输出不得恢复未经核对的旧状态；明确插话保持原任务。
+                    const candidate = structuredClone(snapshot.tasks)
+                    if (
+                      review === null ||
+                      applyReview(candidate, review, user, directions, false, brief)
+                    )
+                      record.routing.tasks = candidate
+                  }
+                }
+                record.brief = brief
+                record.summary = brief.summary
+                record.suggestions = suggest ? suggestions : []
+                record.stale = false
+                changes.clear()
+                return true
               }
-              if (final && updateTask && record.routing?.tasks[0] && canRoute())
-                record.routing.tasks[0].brief = brief
-              record.brief = brief
-              record.summary = brief.summary
-              record.suggestions = suggest ? suggestions : []
-              record.stale = false
-              changes.clear()
-              return true
-            }),
+            ),
             signal
           )
         } catch {
@@ -241,8 +290,18 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       recordRelation: (selection) => {
         if (!ended && !relation && canRoute()) relation = { ...selection }
       },
+      response: (event) => {
+        if (!ended && current()) accepted = event.type === 'accepted' ? event.text : ''
+      },
+      delivery: () => ({ status: delivery(), answer: accepted ?? '' }),
       checkpoint: (state) => {
         if (ended || state.taskId !== taskId) return
+        unfinished = !!(
+          state.plan?.steps.some((step) => step.status !== 'done') ||
+          state.collaboration?.running ||
+          state.collaboration?.awaitingReply ||
+          Object.keys(state.blocked ?? {}).length
+        )
         const next = {
           steps: state.plan?.steps.slice(0, BriefLimits.facts).map((step) => ({
             title: briefText(step.title, BriefLimits.summary),
@@ -279,6 +338,7 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         version++
         timers.dispose()
         controller?.abort()
+        accepted ??= text
         record.status = status
         record.stale = true
         await records
@@ -287,13 +347,14 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         if (record.routing && (status === 'completed' || status === 'waiting')) {
           const user = routingTurnText(options.text)
           if (user) {
-            const assistant = routingTurnText(text)
+            const assistant = routingTurnText(accepted)
             record.routing.turns.push({ user, assistant })
             record.routing.turns = record.routing.turns.slice(-6)
             updateTask = advanceTasks(record.routing.tasks, relation, user, directions)
+            if (!relation) for (const task of record.routing.tasks) delete task.review
           }
         }
-        answer = briefText(text, BriefLimits.textChars)
+        answer = briefText(accepted, BriefLimits.textChars)
         await persist()
         if (!current() || !options.model) release()
         else schedule(true)

@@ -1,5 +1,11 @@
 import { isArray, isPlainObject } from '@velaros-ai/core'
-import type { BriefRecord, RoutingTask, TaskRelation, WorkBrief } from '../types/session-brief.js'
+import type {
+  BriefRecord,
+  RoutingTask,
+  TaskReview,
+  TaskRelation,
+  WorkBrief,
+} from '../types/session-brief.js'
 import { briefText } from './brief-text.js'
 
 /** 可见对话的短窗口，不复制代码块、内部协议、工具输出或附件。过滤先于截断。 */
@@ -37,6 +43,7 @@ export function readRoutingState(
         .map((u) => briefText(u))
         .filter(Boolean),
       brief: parse(t.brief),
+      review: readReview(t.review),
     })
   }
   return { turns, tasks }
@@ -59,6 +66,7 @@ export function advanceTasks(
     tasks.splice(6)
   }
   const task = tasks[0]!
+  delete task.review
   if (
     relation === 'correction' &&
     replace !== undefined &&
@@ -72,5 +80,58 @@ export function advanceTasks(
     if (relation === 'correction') delete task.brief
   }
   task.updates = [...new Set([...task.updates, ...directions].filter(Boolean))].slice(-6)
+  return true
+}
+
+/** 私有核对项按整组验证，字段损坏时不把缺失项当成已验收。 */
+export function readReview(value: unknown): TaskReview | undefined {
+  if (!isPlainObject(value)) return
+  const result: TaskReview = { confirmed: [], revoked: [], criteria: [], gaps: [] }
+  for (const key of ['confirmed', 'revoked', 'criteria', 'gaps'] as const) {
+    const list = value[key]
+    if (!isArray(list) || list.length > 8) return
+    for (const item of list) {
+      const text = routingTurnText(item)
+      if (!text || text.length > 120) return
+      if (!result[key].includes(text)) result[key].push(text)
+    }
+  }
+  if (!result.criteria.length) return
+  result.confirmed = result.confirmed.filter((item) => !result.revoked.includes(item))
+  return result
+}
+
+/** 仅允许更新展示过的目标，模型不得自造用户原话或引用未提供的任务。 */
+export function applyReview(
+  tasks: RoutingTask[],
+  value: unknown,
+  user: string,
+  directions: string[],
+  selected: boolean,
+  brief: WorkBrief
+) {
+  const review = readReview(value)
+  if (!review || !isPlainObject(value) || !user) return false
+  if (!selected) {
+    const topic =
+      typeof value.topic === 'string' && /^[012]$/u.test(value.topic)
+        ? Number(value.topic)
+        : value.topic
+    if (topic === 'new' || (topic === 0 && !tasks.length))
+      advanceTasks(tasks, { relation: 'new' }, user, directions)
+    else if (
+      typeof topic === 'number' &&
+      Number.isInteger(topic) &&
+      topic >= 0 &&
+      topic < 3 &&
+      tasks[topic]
+    )
+      advanceTasks(tasks, { relation: 'resume', topic }, user, directions)
+    else return false
+  }
+  const task = tasks[0]
+  if (!task) return false
+  task.brief = brief
+  task.review = review
   return true
 }

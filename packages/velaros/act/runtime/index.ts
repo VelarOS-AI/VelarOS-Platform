@@ -188,6 +188,7 @@ export type {
   SessionBriefRunApi,
   TaskRelation,
   RoutingTask,
+  TaskReview,
   RoutingContext,
   WorkBrief,
   BriefSuggestion,

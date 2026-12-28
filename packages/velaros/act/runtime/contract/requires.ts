@@ -613,7 +613,10 @@ export interface SessionBriefOptions {
   /** 其他会话交接时的来源身份。 */
   origin?: string
   /** 从宿主解析辅助驱动，禁用时只记录状态。 */
-  model?: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>) | false
+  model?:
+    | ModelDriver
+    | ((signal: AbortSignal, purpose?: 'decision') => Promise<ModelDriver>)
+    | false
   /** 输出语言。 */
   language: 'zh' | 'en'
   /** 是否在收尾时同时生成用户侧建议。 */

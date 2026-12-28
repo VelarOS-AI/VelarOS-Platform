@@ -33,7 +33,16 @@ export interface TaskRelation {
   replace?: number
 }
 
+/** 后台核对的用户约束。仅是复核提示，不是执行授权或成功证明。 */
+export interface TaskReview {
+  confirmed: string[]
+  revoked: string[]
+  criteria: string[]
+  gaps: string[]
+}
+
 export interface RoutingTask {
+  review?: TaskReview
   goal: string
   updates: string[]
   brief?: WorkBrief
@@ -73,6 +82,10 @@ export interface SessionBriefRunApi {
   routingContext(): Promise<RoutingContext>
   /** 只接纳本轮前置判断一次，不接受模型生成的任意指令文本。 */
   recordRelation(selection: TaskRelation): void
+  /** 每轮清空候选，仅保留最后一次被接纳的答复。 */
+  response(event: { type: 'turn' | 'rejected' } | { type: 'accepted'; text: string }): void
+  /** 仅校验交付载体与执行状态，不判定自然语言内容正确性。 */
+  delivery(): { status: 'missing' | 'unfinished' | 'submitted'; answer: string }
   checkpoint(state: BriefCheckpoint): void
   trace(trace: ActTurnTrace): void
   steer(text: string): void

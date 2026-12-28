@@ -176,11 +176,17 @@ export async function generateBrief(
   final: boolean,
   evidence: (compact: boolean) => string,
   signal: AbortSignal,
-  adopt: (brief: WorkBrief, suggestions: BriefSuggestion[], continues: boolean) => boolean
+  adopt: (
+    brief: WorkBrief,
+    suggestions: BriefSuggestion[],
+    continues: boolean,
+    review: unknown
+  ) => boolean
 ) {
   const { model, language, authorized } = options
   if (!model || !authorized()) return
-  const driver = typeof model === 'function' ? await waitWithSignal(model(signal), signal) : model
+  const driver =
+    typeof model === 'function' ? await waitWithSignal(model(signal, 'decision'), signal) : model
   signal.throwIfAborted()
   const compile = (text: string) =>
     waitWithSignal(
@@ -188,7 +194,7 @@ export async function generateBrief(
         {
           promptLanguage: language,
           instructions: prompt(language, 'maintenance.routing.brief'),
-          cacheKey: 'session-brief-v4-' + language,
+          cacheKey: 'session-brief-v5-' + language,
           mode: 'maintenance',
           background: final ? 'brief' : 'progress',
           history: [],
@@ -246,7 +252,12 @@ export async function generateBrief(
     const data: unknown = JSON.parse(answer)
     const brief = parseBrief(data)
     if (brief && isPlainObject(data))
-      adopted = adopt(brief, readSuggestions(data.suggestions), data.continues === true)
+      adopted = adopt(
+        brief,
+        readSuggestions(data.suggestions),
+        data.continues === true,
+        data.review
+      )
   } finally {
     if (meter.dispatched)
       await saveMaintenanceReceipt(options.ledgerDirectory, options.sessionId, taskId, {

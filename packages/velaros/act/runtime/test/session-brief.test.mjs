@@ -393,3 +393,75 @@ test('INV-97 私有调度窗口过滤代码与凭据，取消、权限撤回和�
   const e = step('5', { routingScope: 'other' })
   assert.deepEqual(await e.routingContext(), { recent: [], tasks: [], turns: [] })
 })
+
+test('INV-97 跨任务身份的确认、撤销、假设和切回由收尾核对，不污染公开简报', async (t) => {
+  let review
+  const { begin, suggestions, history, directory, calls } = await fixture(t, () => ({
+    ...brief('核对'),
+    review,
+  }))
+  async function step(i, text, topic, confirmed, revoked = []) {
+    review =
+      topic === null
+        ? null
+        : { topic, confirmed, revoked, criteria: ['列合计'], gaps: ['未列总数'] }
+    const run = begin(String(i), { taskId: String(i), routingScope: 'owner', text })
+    const before = await run.routingContext()
+    run.response({ type: 'accepted', text: '中间说明' })
+    run.response({ type: 'turn' })
+    assert.equal(run.delivery().status, 'missing')
+    run.response({ type: 'accepted', text: '最终分项' })
+    assert.deepEqual(run.delivery(), { status: 'submitted', answer: '最终分项' })
+    await run.finish('completed', '中间说明和最终分项')
+    await suggestions(String(i))
+    return before.tasks
+  }
+  await step(1, '运费5元', 0, ['运费5元'])
+  assert.equal(calls[0].input.topics[0].goal, '运费5元')
+  await step(2, '改3元', 0, ['运费3元', '运费5元'], ['运费5元'])
+  const amended = await step(3, '如果免运费呢', null)
+  assert.deepEqual(amended[0].review.confirmed, ['运费3元'])
+  assert.deepEqual(amended[0].review.revoked, ['运费5元'])
+  assert.equal(calls[2].input.answer, '最终分项')
+  assert.deepEqual(calls[2].input.topics[0].gaps, ['未列总数'])
+  const unchanged = await step(4, '改做排期', 'new', ['明天交付'])
+  assert.deepEqual(unchanged, amended)
+  await step(5, '回到订单', 1, ['运费3元'])
+  const resumed = await step(6, '越界引用', 7, ['错误'])
+  assert.deepEqual(
+    resumed.map((x) => x.goal),
+    ['运费5元', '改做排期']
+  )
+  assert.doesNotMatch(JSON.stringify(await history.detail(directory)), /运费|明天交付|未列总数/)
+  const safe = await step(7, '无效数据', 'new', ['secret=hidden'])
+  assert.ok(safe.every((t) => !t.review))
+  assert.doesNotMatch(
+    await readFile(join(directory, 'work-briefs.json'), 'utf8'),
+    /secret=hidden|错误/
+  )
+  assert.equal(calls.length, 7)
+})
+test('INV-97 收尾检查包括超出简报条数的计划、协作及最后被接纳的回答', async (t) => {
+  const { begin, calls, suggestions } = await fixture(t)
+  const run = begin('x', { routingScope: 'owner' })
+  run.response({ type: 'accepted', text: '完成' })
+  const steps = Array.from({ length: 30 }, () => ({ title: 'a', status: 'done' }))
+  run.checkpoint({
+    taskId: 'shared',
+    plan: { steps: [...steps, { title: 'b', status: 'pending' }] },
+  })
+  assert.equal(run.delivery().status, 'unfinished')
+  run.checkpoint({
+    taskId: 'shared',
+    plan: { steps },
+    collaboration: { running: 0, delivered: 1, awaitingReply: 1 },
+  })
+  assert.equal(run.delivery().status, 'unfinished')
+  run.checkpoint({ taskId: 'shared', plan: { steps } })
+  assert.equal(run.delivery().status, 'submitted')
+  run.response({ type: 'rejected' })
+  await run.finish('completed', '投影中的旧消息')
+  await suggestions('x')
+  assert.equal(calls[0].input.delivery, 'missing')
+  assert.equal(calls[0].input.answer, '')
+})
