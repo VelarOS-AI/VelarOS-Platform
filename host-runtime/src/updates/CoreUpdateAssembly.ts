@@ -1,11 +1,14 @@
 import type { Nullable } from '../contracts/Common.js'
 import { execFile } from 'node:child_process'
-import { createReadStream } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { type FileHandle, lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { promisify } from 'node:util'
+import { inflateRawSync } from 'node:zlib'
 
 import { Log } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
@@ -14,6 +17,9 @@ import { openPromise } from 'yauzl'
 import {
   CoreUpdateBlockSize,
   CoreUpdateMaximumFileSize,
+  FrameworkHeaderBytes,
+  FrameworkTailBytes,
+  FrameworkReplacementBytes,
   type CoreUpdateReuseEntry,
   hashCoreUpdateBlocks,
 } from './CoreUpdateReuse.js'
@@ -40,6 +46,51 @@ interface ReusableRange {
   end: number
 }
 
+async function compressWithReleasedFrameworkEdges(
+  source: string,
+  sourceSize: number,
+  temporaryZip: string,
+  entry: CoreUpdateReuseEntry,
+  signal: AbortSignal
+): Promise<Nullable<LocalBytes>> {
+  const replacement = entry.frameworkReplacement
+  const middleEnd = entry.sourceSize - FrameworkTailBytes
+  if (!replacement || sourceSize < middleEnd) return null
+
+  const repaired = temporaryZip + '.framework'
+  try {
+    const edges = inflateRawSync(Buffer.from(replacement.compressedEdges, 'base64'), {
+      maxOutputLength: FrameworkReplacementBytes,
+    })
+    if (edges.length !== FrameworkReplacementBytes) return null
+
+    const middle = createHash('sha256')
+    async function* releasedBytes() {
+      yield edges.subarray(0, FrameworkHeaderBytes)
+      for await (const chunk of createReadStream(source, {
+        start: FrameworkHeaderBytes,
+        end: middleEnd - 1,
+        signal,
+      })) {
+        middle.update(chunk)
+        yield chunk
+      }
+      yield edges.subarray(FrameworkHeaderBytes)
+    }
+    await pipeline(Readable.from(releasedBytes()), createWriteStream(repaired, { flags: 'wx' }), {
+      signal,
+    })
+    if (middle.digest('hex') !== replacement.middleSha256) return null
+    return await compressLocalFile(repaired, temporaryZip, entry, signal)
+  } catch (error) {
+    signal.throwIfAborted()
+    log.debug('无法按发布包重组 Electron Framework，继续检查原始文件', { error })
+    return null
+  } finally {
+    await rm(repaired, { force: true })
+  }
+}
+
 async function localEntryBytes(
   app: string,
   entry: CoreUpdateReuseEntry,
@@ -56,9 +107,17 @@ async function localEntryBytes(
   ) {
     return null
   }
-  return entry.method === 0
-    ? { path: source, offset: 0, size: info.size }
-    : compressLocalFile(source, temporaryZip, entry, signal)
+  if (entry.method === 0) return { path: source, offset: 0, size: info.size }
+  const repaired = await compressWithReleasedFrameworkEdges(
+    source,
+    info.size,
+    temporaryZip,
+    entry,
+    signal
+  )
+  if (repaired) return repaired
+  await rm(temporaryZip, { force: true })
+  return compressLocalFile(source, temporaryZip, entry, signal)
 }
 
 /** 只有压缩后字节相同的块才能复用，相邻匹配块合并为一次读取。 */

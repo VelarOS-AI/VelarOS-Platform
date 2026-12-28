@@ -1,14 +1,26 @@
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { findPackageJSON } from 'node:module'
 import { ConversationScriptBoard } from '@velaros-ai/host-runtime/ConversationScripts'
 import { interactionView } from '@velaros-ai/host-runtime/ConversationInteractions'
 
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 
 import { conversationExecution } from '@velaros-ai/host-runtime/ConversationExecution'
-import { CoreUpdateBlockSize, hashCoreUpdateBlocks } from '@velaros-ai/host-runtime/CoreUpdateReuse'
+import {
+  CoreUpdateBlockSize,
+  ElectronFrameworkPath,
+  FrameworkHeaderBytes,
+  FrameworkTailBytes,
+  hashCoreUpdateBlocks,
+  readCoreUpdateReuse,
+} from '@velaros-ai/host-runtime/CoreUpdateReuse'
+import { readMacCoreUpdateReuse } from '@velaros-ai/host-runtime/macCoreUpdateReuse.mjs'
+import { UpdateDownloadCache } from '@velaros-ai/host-runtime/UpdateDownloadCache'
 import { HostReleaseFeedServer } from '@velaros-ai/host-runtime/HostReleaseFeedServer'
 import { ReleaseUpdateEvents } from '@velaros-ai/host-runtime/ReleaseUpdateEvents'
 
@@ -27,6 +39,96 @@ void test('ZIP block digests follow entry offsets across irregular read chunks',
     digest(CoreUpdateBlockSize, CoreUpdateBlockSize * 2),
     digest(CoreUpdateBlockSize * 2, data.length),
   ])
+})
+
+void test('reuses a re-signed Electron Framework and preserves the exact release ZIP', {
+  skip: process.platform !== 'darwin',
+}, async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'velaros-framework-test-')))
+  const target = join(root, 'VelarOS.app', ElectronFrameworkPath)
+  const localApp = join(root, 'Installed.app')
+  const local = join(localApp, ElectronFrameworkPath)
+  const zip = join(root, 'release.zip')
+  const middle = Buffer.concat([Buffer.alloc(1024 * 1024), randomBytes(3 * 1024 * 1024)])
+  const header = randomBytes(FrameworkHeaderBytes)
+  const tail = randomBytes(FrameworkTailBytes)
+  const previous = Buffer.concat([
+    Buffer.alloc(FrameworkHeaderBytes, 42),
+    middle,
+    Buffer.alloc(131072),
+  ])
+  try {
+    await Promise.all([
+      mkdir(dirname(target), { recursive: true }),
+      mkdir(dirname(local), { recursive: true }),
+    ])
+    await writeFile(target, Buffer.concat([header, middle, tail]))
+    await writeFile(local, previous)
+    execFileSync('/usr/bin/zip', ['-q', '-7', zip, 'VelarOS.app/' + ElectronFrameworkPath], {
+      cwd: root,
+      env: { ...process.env, ZIPOPT: '' },
+    })
+    const archive = await readFile(zip)
+    const published = await readMacCoreUpdateReuse(zip, 'VelarOS.app')
+    assert.ok(published?.frameworkReplacement)
+    const { frameworkReplacement, ...reuse } = published
+    const legacy = readCoreUpdateReuse(reuse, archive.length)
+    assert.equal(legacy.length, 1)
+    assert.equal(legacy[0]?.frameworkReplacement, undefined)
+    const entries = readCoreUpdateReuse({ reuse, frameworkReplacement }, archive.length)
+    assert.ok(entries[0]?.frameworkReplacement)
+
+    async function run(label: string) {
+      const directory = join(root, label)
+      const cache = new UpdateDownloadCache(directory, {
+        version: '1.0.0',
+        pendingDirectory: directory,
+        reusableApp: localApp,
+      })
+      let transferred = 0
+      const prepared = await cache.download(
+        {
+          version: '1.0.1',
+          platform: 'darwin',
+          arch: 'arm64',
+          artifactRole: 'update-package',
+          fileName: 'release.zip',
+          sizeBytes: archive.length,
+          sha256: createHash('sha256').update(archive).digest('hex'),
+        },
+        async (init) => {
+          const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init.headers).get('Range') ?? '')
+          if (!range) {
+            transferred += archive.length
+            return new Response(new Uint8Array(archive))
+          }
+          const start = Number(range[1])
+          const end = Number(range[2])
+          const chunk = archive.subarray(start, end + 1)
+          transferred += chunk.length
+          return new Response(new Uint8Array(chunk), {
+            status: 206,
+            headers: { 'Content-Range': `bytes ${start}-${end}/${archive.length}` },
+          })
+        },
+        AbortSignal.timeout(60_000),
+        () => undefined,
+        entries
+      )
+      assert.deepEqual(await readFile(prepared), archive)
+      return transferred
+    }
+
+    assert.ok((await run('matching')) < archive.length / 20)
+    assert.deepEqual(await readFile(local), previous)
+    const changed = Buffer.from(previous)
+    changed[FrameworkHeaderBytes] ^= 0xff
+    await writeFile(local, changed)
+    assert.equal(await run('different'), archive.length)
+    assert.deepEqual(await readFile(local), changed)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 void test('metadata HEAD and GET use the verified transformation and bypass package cache', async () => {
