@@ -173,8 +173,7 @@ export async function writeBriefs(
 export async function generateBrief(
   options: SessionBriefOptions,
   taskId: string,
-
-  evidence: (compact: boolean) => string,
+  evidence: (detail: 'full' | 'compact' | 'essential' | 'excerpt') => string,
   signal: AbortSignal,
   adopt: (
     brief: WorkBrief,
@@ -188,13 +187,17 @@ export async function generateBrief(
   const driver =
     typeof model === 'function' ? await waitWithSignal(model(signal, 'decision'), signal) : model
   signal.throwIfAborted()
+  let essential = false
   const compile = (text: string, output: number = BriefLimits.finalOutputTokens) =>
     waitWithSignal(
       createProviderRequestCompiler().compileModelTurn(
         {
           promptLanguage: language,
-          instructions: prompt(language, 'maintenance.routing.brief'),
-          cacheKey: 'session-brief-v6-' + language,
+          instructions: prompt(
+            language,
+            essential ? 'maintenance.routing.summary' : 'maintenance.routing.brief'
+          ),
+          cacheKey: (essential ? 'session-summary-v1-' : 'session-brief-v6-') + language,
           mode: 'maintenance',
           background: 'brief',
           history: [],
@@ -209,12 +212,20 @@ export async function generateBrief(
       signal
     )
   // 长任务只重算本地估算，压缩后仍超预算则不派发。
-  let compiled = await compile(evidence(false))
-  if (!compiled.okToSend || compiled.estimate.tokens > BriefLimits.inputTokens)
-    compiled = await compile(evidence(true))
+  let material = evidence('full')
+  let compiled = await compile(material)
+  const overBudget = () => !compiled.okToSend || compiled.estimate.tokens > BriefLimits.inputTokens
+  for (const detail of ['compact', 'essential', 'excerpt'] as const) {
+    if (!overBudget()) break
+    signal.throwIfAborted()
+    if (!authorized()) return
+    material = evidence(detail)
+    essential = detail !== 'compact'
+    compiled = await compile(material)
+  }
   if (!compiled.okToSend && compiled.request.outputTokens > BriefLimits.outputTokens)
-    compiled = await compile(evidence(true), BriefLimits.outputTokens)
-  if (!compiled.okToSend || compiled.estimate.tokens > BriefLimits.inputTokens) return
+    compiled = await compile(material, BriefLimits.outputTokens)
+  if (overBudget()) return
   const requestId = crypto.randomUUID(),
     start = performance.now()
   const meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> } = {
@@ -259,7 +270,13 @@ export async function generateBrief(
     const brief = parseBrief(data)
     if (brief && isPlainObject(data)) {
       const suggestions = readSuggestions(data.suggestions)
-      adopted = adopt(brief, suggestions, data.continues === true, data.review)
+      // 极简材料未携带完整历史，禁止根据它合并旧目标或改写约定。
+      adopted = adopt(
+        brief,
+        suggestions,
+        !essential && data.continues === true,
+        essential ? undefined : data.review
+      )
       if (adopted && options.suggestions && !options.origin) suggestionCount = suggestions.length
     }
   } finally {

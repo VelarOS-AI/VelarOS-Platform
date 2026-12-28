@@ -152,8 +152,31 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         const topics: RoutingContext['tasks'] = snapshot.tasks.length
           ? snapshot.tasks
           : [{ goal: briefText(user, 480), updates: [] }]
-        const text = (compact: boolean) =>
-          JSON.stringify({
+        const request = briefText(
+          options.origin ? options.text.replace(options.origin, '…') : options.text,
+          BriefLimits.textChars
+        )
+        const text = (detail: 'full' | 'compact' | 'essential' | 'excerpt') => {
+          // 未知分词器按 UTF-8 字节估算。先去掉重复目标，保留已脱敏的首尾和最新证据。
+          if (detail === 'essential' || detail === 'excerpt') {
+            const excerpt = (value: string) =>
+              detail === 'essential' || value.length <= BriefLimits.summary * 2
+                ? value
+                : value.slice(0, BriefLimits.summary) + '…' + value.slice(-BriefLimits.summary)
+            const latest = [...changes.values()].at(-1)
+            return JSON.stringify({
+              request: excerpt(request),
+              answer: excerpt(answer),
+              status: record.status,
+              delivery: delivery(),
+              suggest,
+              directions:
+                reviewable && directions.length ? [excerpt(directions.at(-1)!)] : undefined,
+              changes: latest && detail === 'essential' ? [JSON.parse(latest)] : [],
+            })
+          }
+          const compact = detail === 'compact'
+          return JSON.stringify({
             previous: compact ? record.brief?.summary : record.brief,
             priorTask:
               !record.brief && sameTask && rows[1]
@@ -161,10 +184,7 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
                   ? rows[1].brief?.summary
                   : rows[1].brief
                 : undefined,
-            request: briefText(
-              options.origin ? options.text.replace(options.origin, '…') : options.text,
-              BriefLimits.textChars
-            ),
+            request,
             status: record.status,
             topics: reviewable
               ? topics.slice(0, 3).map(({ goal, review }) => ({
@@ -189,43 +209,37 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
             answer,
             suggest,
           })
+        }
         await waitWithSignal(
-          generateBrief(
-            options,
-            taskId,
-
-            text,
-            signal,
-            (brief, suggestions, continues, review) => {
-              if (!current() || signal.aborted) return false
-              if (!record.brief && continues && sameTask && rows[1]?.brief) {
-                record.startedAt = rows[1].startedAt
-                rows.splice(1, 1)
-                if (displaced) rows.push(displaced)
-              }
-              if (updateTask && record.routing?.tasks[0] && canRoute())
-                record.routing.tasks[0].brief = brief
-              if (reviewable && record.routing && canRoute()) {
-                if (updateTask)
-                  applyReview(record.routing.tasks, review, user, directions, true, brief)
-                else if (!relation || relation.relation === 'independent') {
-                  // 抢占或非法输出不得恢复未经核对的旧状态；明确插话保持原任务。
-                  const candidate = structuredClone(snapshot.tasks)
-                  if (
-                    review === null ||
-                    applyReview(candidate, review, user, directions, false, brief)
-                  )
-                    record.routing.tasks = candidate
-                }
-              }
-              record.brief = brief
-              record.summary = brief.summary
-              record.suggestions = suggest ? suggestions : []
-              record.stale = false
-              changes.clear()
-              return true
+          generateBrief(options, taskId, text, signal, (brief, suggestions, continues, review) => {
+            if (!current() || signal.aborted) return false
+            if (!record.brief && continues && sameTask && rows[1]?.brief) {
+              record.startedAt = rows[1].startedAt
+              rows.splice(1, 1)
+              if (displaced) rows.push(displaced)
             }
-          ),
+            if (updateTask && record.routing?.tasks[0] && canRoute())
+              record.routing.tasks[0].brief = brief
+            if (reviewable && review !== undefined && record.routing && canRoute()) {
+              if (updateTask)
+                applyReview(record.routing.tasks, review, user, directions, true, brief)
+              else if (!relation || relation.relation === 'independent') {
+                // 抢占或非法输出不得恢复未经核对的旧状态；明确插话保持原任务。
+                const candidate = structuredClone(snapshot.tasks)
+                if (
+                  review === null ||
+                  applyReview(candidate, review, user, directions, false, brief)
+                )
+                  record.routing.tasks = candidate
+              }
+            }
+            record.brief = brief
+            record.summary = brief.summary
+            record.suggestions = suggest ? suggestions : []
+            record.stale = false
+            changes.clear()
+            return true
+          }),
           signal
         )
       } catch {

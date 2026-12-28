@@ -523,3 +523,59 @@ test('INV-97 跳过开场判断不计请求，简报与建议只结算一次', a
   assert.equal(after.totals.brief.calls, 1)
   assert.equal(after.totals.auxiliary.calls, 0)
 })
+
+test('INV-97 压缩后仍超预算只用最新证据生成建议，不接受局部材料重写目标', async (t) => {
+  const { begin, model, calls, suggestions } = await fixture(t, () => ({
+    ...brief('已核验', true),
+    review: { topic: 'new', confirmed: ['错误改写'], revoked: [], criteria: [], gaps: [] },
+  }))
+  let estimates = 0
+  model.estimate = async () => ({
+    tokens: ++estimates <= 2 ? 6800 : 3500,
+    precision: 'estimate',
+    basis: 'test',
+  })
+  const run = begin('large', { routingScope: 'owner', text: '请核验批次' })
+  run.trace({
+    sessionId: 'session',
+    executions: ['首次', '最终核对一致'].map((processOutput, i) => ({
+      executionId: String(i),
+      status: 'succeeded',
+      processOutput,
+    })),
+  })
+  await run.finish('completed', '全部一致，后续要评估延误')
+  assert.deepEqual(await suggestions('large'), [suggestion])
+  assert.equal(calls.length, 1)
+  const { input, request } = calls[0]
+  assert.equal(input.answer, '全部一致，后续要评估延误')
+  assert.deepEqual(
+    input.changes.map((c) => c.output),
+    ['最终核对一致']
+  )
+  assert.equal(input.topics, undefined)
+  assert.match(request.cacheKey, /session-summary/)
+  assert.doesNotMatch(
+    JSON.stringify(await begin('next', { routingScope: 'owner' }).routingContext()),
+    /错误改写/
+  )
+})
+
+test('INV-97 极小预算仅保留脱敏首尾，仍不足时不派发', async (t) => {
+  const { begin, model, calls, suggestions } = await fixture(t)
+  let estimates = 0
+  model.estimate = async () => ({
+    tokens: ++estimates === 4 ? 4100 : 7500,
+    precision: 'estimate',
+    basis: 'test',
+  })
+  const text = '起始 secret=hidden ' + '核对。'.repeat(160) + '结束'
+  await begin('short', { text }).finish('completed', text.replace('secret=hidden', ''))
+  assert.deepEqual(await suggestions('short'), [suggestion])
+  assert.equal(calls.length, 1)
+  assert.match(calls[0].input.answer, /^起始.*….*结束$/)
+  assert.doesNotMatch(calls[0].request.compiledPrompt, /hidden/)
+  await begin('oversize', { text }).finish('completed', text)
+  assert.deepEqual(await suggestions('oversize'), [])
+  assert.equal(calls.length, 1)
+})
