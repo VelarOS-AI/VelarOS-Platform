@@ -18,6 +18,8 @@ console.log = console.error
 const providerId = 'volcengine'
 const model = process.env.ARK_MODEL ?? 'doubao-seed-2-1-pro-260915'
 const long = process.argv.includes('--long')
+const mainReasoning = process.env.ARK_MAIN_REASONING ?? 'medium'
+assert(['low', 'medium', 'high'].includes(mainReasoning), 'Invalid ARK_MAIN_REASONING')
 let previous, prefixBytes
 const composition = createModelRuntimeComposition({
   fetch: async (input, init) => {
@@ -44,22 +46,40 @@ const provider = composition.modelAdapterRegistry.createLanguageModelFactory({
   provider: providerId,
   apiKey: key,
   baseURL: 'https://ark.cn-beijing.volces.com/api/v3',
-  reasoningLevel: 'medium',
+  reasoningLevel: mainReasoning,
 })
 const pool = new ConversationModelPool()
+const started = performance.now()
 if (long) {
   const { runLong } = await import('./benchmark-task-long.mjs')
   const baseline = process.argv.includes('--baseline')
   const report = await runLong({ pool, resolved: { providerId, model, provider }, baseline })
   process.stdout.write(
-    JSON.stringify({ model, baseline, mainReasoning: 'medium', report }, null, 2)
+    JSON.stringify(
+      {
+        model,
+        baseline,
+        mainReasoning,
+        elapsedMs: Math.round(performance.now() - started),
+        report,
+      },
+      null,
+      2
+    )
   )
   if (report.length !== 18 || report.some((row) => !row.passed)) process.exitCode = 1
 } else if (process.argv.includes('--work')) {
   const { runWork } = await import('./benchmark-task-work.mjs')
-  const report = await runWork({ pool, resolved: { providerId, model, provider } })
-  process.stdout.write(JSON.stringify({ model, report }, null, 2))
-  if (report.some((row) => !row.passed)) process.exitCode = 1
+  const project = process.argv.includes('--project')
+  const report = await runWork({ pool, resolved: { providerId, model, provider }, project })
+  process.stdout.write(
+    JSON.stringify(
+      { model, mainReasoning, elapsedMs: Math.round(performance.now() - started), report },
+      null,
+      2
+    )
+  )
+  if (report.length !== 8 || report.some((row) => !row.passed)) process.exitCode = 1
 } else {
   const cases = [
     [

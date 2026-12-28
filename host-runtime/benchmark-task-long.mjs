@@ -19,7 +19,7 @@ async function replay({ pool, resolved, baseline }, plan) {
   const bind = (purpose) =>
     pool.bind(resolved, plan, new ConversationContextCapacity(128000), purpose)
   const main = bind('work')
-  let scheduler, current, answer, runtime, first
+  let scheduler, current, runtime, first
   const reports = []
   const driver = {
     id: main.id,
@@ -35,14 +35,22 @@ async function replay({ pool, resolved, baseline }, plan) {
       current.continuityInDelta = req.dynamic?.text?.includes('continuity') ?? false
       const bound = scheduler.driver(main)
       for await (const delta of bound.stream(req, signal, cb)) {
-        if (delta.type === 'tool-call' && delta.value.name === 'done')
-          answer = delta.value.input.message
-        if (delta.type === 'usage')
-          current.usage = {
-            input: delta.inputTokens,
-            output: delta.outputTokens,
-            cached: delta.cacheReadTokens,
+        if (delta.type === 'usage') {
+          const usage = (current.usage ??= {
+            input: 0,
+            output: 0,
+            calls: 0,
+            measured: 0,
+            cached: 0,
+          })
+          usage.input += delta.inputTokens
+          usage.output += delta.outputTokens
+          usage.calls++
+          if (delta.cacheReadTokens !== undefined) {
+            usage.measured += delta.inputTokens
+            usage.cached += delta.cacheReadTokens
           }
+        }
         yield delta
       }
     },
@@ -109,7 +117,6 @@ async function replay({ pool, resolved, baseline }, plan) {
       const started = performance.now()
       current = { plan, i }
       reports.push(current)
-      answer = null
       const brief = history.begin({
         directory: cwd,
         ledgerDirectory: cwd,
@@ -146,6 +153,8 @@ async function replay({ pool, resolved, baseline }, plan) {
       })
       if (!baseline) await scheduler.attachSession(storage, plan)
       const events = await Array.fromAsync(session.submit(task))
+      // 接纳事件覆盖纯文本与 done 两条交付路径。未接纳的增量不是最终答案。
+      const answer = events.findLast((e) => e.type === 'accepted')?.text
       current.status = events.at(-1)?.status
       current.ms = Math.round(performance.now() - started)
       current.passed =
@@ -155,11 +164,11 @@ async function replay({ pool, resolved, baseline }, plan) {
         current.status === 'completed' &&
         current.stable &&
         (baseline || i === 0 ? !!current.action : !current.action)
-      if (!current.passed && plan === 'ledger')
+      if (!current.passed)
         current.reportedNumbers = answer?.replaceAll(',', '').match(/\d+/gu)?.map(Number)
       await brief.finish(current.status, answer ?? '')
       if (!answer) {
-        current.errors = events.map((e) => e.type)
+        current.errors = [...new Set(events.map((e) => e.type))]
         break
       }
     }

@@ -827,6 +827,61 @@ for (const [name, load] of [
       }
     }
   )
+  test(
+    name +
+      ' uses a short opening contract and keeps full context for a new task in an existing session',
+    async () => {
+      const { TaskScheduler } = await load('TaskScheduler')
+      const prompts = []
+      let reads = 0
+      for (const fresh of [true, false]) {
+        const signal = new AbortController().signal
+        const scheduler = new TaskScheduler({
+          root: import.meta.dirname,
+          task: 'Analyze bills',
+          language: 'en',
+          canAnswer: true,
+          signal,
+          allowed: () => false,
+          approve: async () => false,
+          brief: () => ({
+            routingContext: async () => {
+              reads++
+              return { turns: [{ user: 'old', assistant: 'value' }], tasks: [], recent: [] }
+            },
+            recordRelation: () => {},
+          }),
+          model: async () => ({
+            id: 'fixture',
+            limits: { contextTokens: 32768, inputTokens: 24000, outputTokens: 1024 },
+            estimate: async () => ({ tokens: 640, precision: 'exact', basis: 'fixture' }),
+            async *stream(req) {
+              prompts.push([req.instructions, JSON.parse(req.compiledPrompt)])
+              yield { type: 'text', text: '{"action":"delegate","relation":"new","tools":[]}' }
+              yield { type: 'finish', reason: 'stop' }
+            },
+          }),
+        })
+        await scheduler.attachSession(
+          {
+            selectSnapshot: async () => ({
+              records: fresh ? [] : [{}],
+              metadata: { task: { status: 'completed' } },
+            }),
+          },
+          'test',
+          { files: true }
+        )
+        await scheduler.workflow({ audience: 'main' }, signal)
+      }
+      assert.equal(reads, 1)
+      assert.equal(prompts.length, 2)
+      assert.ok(prompts[0][0].length < prompts[1][0].length)
+      assert.deepEqual(prompts[0][1].turns, [])
+      assert.equal(prompts[1][1].turns[0].user, 'old')
+      assert.ok(prompts.every(([, data]) => data.canAnswer === false))
+    }
+  )
   test(name + ' trims optional context locally before making one dispatch', async () => {
     const { TaskScheduler } = await load('TaskScheduler')
     const signal = new AbortController().signal
