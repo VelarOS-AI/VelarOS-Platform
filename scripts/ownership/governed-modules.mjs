@@ -103,6 +103,7 @@ export const GovernedModules = [
     directory: 'velaros',
     unit: 'act/runtime',
     name: '@velaros-ai/velaros/act/runtime',
+    diagnosticLanguage: 'en',
     design: 'docs/architecture/platform-runtime.md#act-runtime',
     contract: 'act/runtime/contract',
     types: 'act/runtime/types',
@@ -786,6 +787,7 @@ export const GovernedModules = [
     directory: 'script',
     environmentTable: 'NodeEnvironmentVariables',
     name: '@velaros-ai/script',
+    diagnosticLanguage: 'en',
     design: 'docs/architecture/runtime-components.md#script',
     // Script 执行引擎：检查、精确编辑、隔离执行与 Kernel 能力桥；模型入口由 Velaros 装配
     contract: 'src/contract',
@@ -822,6 +824,7 @@ export const GovernedModules = [
   {
     directory: 'kernel',
     name: '@velaros-ai/kernel',
+    diagnosticLanguage: 'en',
     design: 'docs/architecture/runtime-components.md#kernel',
     // 没有模型面工具：不登记 toolsFile、toolDefiner、hostPort（同 platform）
     contract: 'src/contract',

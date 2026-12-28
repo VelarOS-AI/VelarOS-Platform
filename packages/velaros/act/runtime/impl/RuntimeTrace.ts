@@ -977,7 +977,8 @@ export class RuntimeTrace implements RuntimeTraceApi {
       historySchedule: request.automatic === true ? request.historySchedule : undefined,
       dispatched: decoded?.dispatched,
       runId: request.runId,
-      turn: request.turn,
+      // 自动整理原始审计从 1 编号，公开追踪与工作回合统一从 0 开始。
+      turn: request.automatic === true ? request.turn - 1 : request.turn,
       repair: request.repair,
       timing: {
         observationMs: toNullable(request.preparation?.observationMs),

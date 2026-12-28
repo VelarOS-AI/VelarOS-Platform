@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { readTaskLedger } from '../../../dist/act/runtime/utils/task-ledger.js'
 import { createSessionTaskHistory } from '../../../dist/act/runtime/index.js'
 
 const suggestion = { title: '重试', reason: '回归失败', prompt: '修复后再测试', confidence: 0.9 }
@@ -243,30 +244,24 @@ test('INV-97 大量证据只在本地缩减预算，保留最近回执且只派�
   assert.equal(calls[0].input.changes.at(-1).output, '错误29')
 })
 
-test('INV-97 进度节流，收尾抢占在途更新，不等待模型完成', async (t) => {
+test('INV-97 长任务的进度只在本地更新，收尾一次生成简报与建议', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
-  const pending = Promise.withResolvers()
-  const started = Promise.withResolvers()
-  const { begin, directory, history, calls, suggestions } = await fixture(t, (_, n) => {
-    if (n !== 1) return brief('最终进展')
-    started.resolve()
-    return pending.promise
-  })
+  const { begin, calls, model, suggestions } = await fixture(t)
+  model.limits.outputTokens = 4096
   const run = begin('one')
-  run.steer('准备')
-  run.steer('开始')
-  t.mock.timers.tick(29999)
+  for (let n = 0; n < 20; n++) {
+    run.steer('步骤' + n)
+    t.mock.timers.tick(60000)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
   assert.equal(calls.length, 0)
-  t.mock.timers.tick(1)
-  await started.promise
-  assert.equal(calls[0].input.suggest, false)
-  assert.deepEqual(calls[0].input.changes, [{ direction: '开始' }])
-  await run.finish('completed', '收尾')
-  assert.equal(calls[0].signal.aborted, true)
-  pending.resolve(brief('旧进度'))
+  await run.finish('completed', '完成')
+  await run.finish('completed', '重复事件')
   assert.deepEqual(await suggestions('one'), [suggestion])
-  assert.equal(calls.length, 2)
-  assert.equal((await history.detail(directory)).summary, '最终进展')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].request.outputTokens, 2048)
+  assert.equal(calls[0].input.suggest, true)
+  assert.deepEqual(calls[0].input.changes, [{ direction: '步骤19' }])
 })
 
 test('INV-97 删除取消在途维护，异步回执不能重建目录', async (t) => {
@@ -464,4 +459,67 @@ test('INV-97 收尾检查包括超出简报条数的计划、协作及最后被�
   await suggestions('x')
   assert.equal(calls[0].input.delivery, 'missing')
   assert.equal(calls[0].input.answer, '')
+})
+
+test('host auxiliary calls persist only accounting fields under the current task', async (t) => {
+  const { begin, directory } = await fixture(t)
+  const run = begin('aux')
+  await run.recordAuxiliary({
+    purpose: 'task-decision',
+    model: 'assistant',
+    durationMs: 8,
+    finishReason: 'length',
+    input: 'PRIVATE',
+    usage: {
+      coverage: 'known',
+      inputTokens: 44,
+      outputTokens: 11,
+      cacheReadTokens: 8,
+      cacheWriteTokens: null,
+      text: 'PRIVATE',
+    },
+  })
+  const file = (await readdir(directory)).find((name) => name.startsWith('memory-usage-'))
+  const raw = await readFile(join(directory, file), 'utf8')
+  assert.doesNotMatch(raw, /PRIVATE/)
+  const data = JSON.parse(raw)
+  assert.equal(data.role, 'auxiliary')
+  assert.equal(data.usage.inputTokens, 44)
+  assert.equal(data.finishReason, 'length')
+})
+
+test('INV-97 跳过开场判断不计请求，简报与建议只结算一次', async (t) => {
+  const { begin, directory, suggestions } = await fixture(t)
+  const run = begin('follow')
+  await run.skipPreflight('continuation')
+  const ledger = () =>
+    readTaskLedger(
+      'session',
+      {
+        load: async () => ({
+          version: 1,
+          task: { id: 'shared', status: 'completed' },
+          records: [],
+        }),
+        loadMetadata: async () => ({ version: 1 }),
+      },
+      async () => ({
+        branches: [],
+        turns: [],
+        nextAfter: null,
+        sessionActivity: { entries: [], nextAfter: null },
+      }),
+      directory,
+      {}
+    )
+  const before = await ledger()
+  assert.equal(before.skippedPreflight, 'continuation')
+  assert.equal(before.requests.length, 0)
+  await run.finish('completed', '完成')
+  await suggestions('follow')
+  const after = await ledger()
+  assert.equal(after.requests.length, 1)
+  assert.equal(after.requests[0].suggestions, 1)
+  assert.equal(after.totals.brief.calls, 1)
+  assert.equal(after.totals.auxiliary.calls, 0)
 })

@@ -66,7 +66,7 @@ export class KernelInvocationPort implements KernelInvocationPortApi {
   ): Promise<CodeCapabilityOutcome> {
     try {
       const binding = this.bindings.get(call.namespace)
-      if (!binding) throw new AppError('NOT_FOUND', `本次程序没有模块绑定 ${call.namespace}`)
+      if (!binding) throw new AppError('NOT_FOUND', `Missing module binding: ${call.namespace}`)
       const receipt = await this.runtime.invoke(
         {
           mode: this.mode,
@@ -84,7 +84,7 @@ export class KernelInvocationPort implements KernelInvocationPortApi {
             attachments: receipt.attachments,
             error: {
               code: receipt.error.code,
-              message: `${receipt.error.message}（调用 ${receipt.invocation.id}，效果 ${receipt.effect}）`,
+              message: `${receipt.error.message} (call ${receipt.invocation.id}, effect ${receipt.effect})`,
             },
           }
         : { value: receipt.value, attachments: receipt.attachments }

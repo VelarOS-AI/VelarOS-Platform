@@ -430,11 +430,23 @@ export type TaskModelRole =
   | 'memory'
   | 'brief'
   | 'routing'
+  | 'auxiliary'
 
 /** 按调用身份去重后的模型计量，不含材料正文。 */
 export interface TaskModelReceipt {
   readonly requestId: string
+  /** 收尾简报同时交付的建议条数。关闭或未生成时省略。 */
+  readonly suggestions?: number
   readonly role: TaskModelRole
+  readonly purpose?:
+    | 'task-decision'
+    | 'task-repair'
+    | 'environment-setup'
+    | 'skill-capture'
+    | 'progress'
+    | 'brief'
+  readonly finishReason?: ActModelAccounting['finishReason']
+  readonly outcome?: ActModelAccounting['outcome']
   readonly model: Nullable<string>
   readonly durationMs: Nullable<number>
   readonly usage: ActModelAccounting['usage']
@@ -476,6 +488,8 @@ export interface TaskRoutingEvaluation {
 
 /** 当前任务或其继续运行的累计实测账本。 */
 export interface TaskLedger {
+  /** 没有发起前置请求的原因，不计入模型调用数。 */
+  readonly skippedPreflight?: 'continuation' | 'inherited' | 'disabled' | 'unavailable'
   readonly taskId: string
   readonly status: string
   readonly elapsedMs: Nullable<number>

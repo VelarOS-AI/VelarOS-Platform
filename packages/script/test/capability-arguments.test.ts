@@ -15,7 +15,7 @@ test('native imports distinguish callable exports from declaration-only types', 
   const preflight = (source: string, typescript = false) =>
     diagnoseSyntax({ source, declarations: capabilities, nativeImports: true }, typescript)
   const result = preflight("import { SessionAskInput } from 'velaros:sessions'")
-  expect(result).toMatchObject([{ code: 2305, message: expect.stringContaining('只用于类型') }])
+  expect(result).toMatchObject([{ code: 2305, message: expect.stringContaining('only as a type') }])
   expect(preflight("import type { SessionAskInput } from 'velaros:sessions'", true)).toEqual([])
   expect(preflight("import { ask, type SessionAskInput } from 'velaros:sessions'", true)).toEqual(
     []
@@ -107,10 +107,10 @@ test('import recovery includes bounded call signatures from the actual binding',
   expect(defaultImport).not.toContain('privateOption')
   expect(
     message("import {labels as l} from 'velaros:labels'; const key = 'read'; l[key]({})")
-  ).not.toContain('调用签名')
+  ).not.toContain('Signatures:')
   expect(
     message("import {labels as l} from 'velaros:labels'; function nested(l) { l.read({}) }")
-  ).not.toContain('调用签名')
+  ).not.toContain('Signatures:')
   expect(
     message(
       "import {locate as point} from 'velaros:map'; point({})",
@@ -119,7 +119,7 @@ test('import recovery includes bounded call signatures from the actual binding',
       declare module 'feature:survey' { export function locate(input: {map: string}): void }
     `
     )
-  ).not.toContain('调用签名')
+  ).not.toContain('Signatures:')
   const manyFields = Array.from({ length: 60 }, (_, index) => `field${index}: string;`).join(' ')
   const compact = message(
     "import {locate as point} from 'velaros:map'; point({})",
@@ -157,13 +157,17 @@ test('argument errors carry only provably missing nested fields from the authori
       false
     )[0]?.message
   expect(wrongImport("{rows:[{path:'a'}], target:{}}")).toContain(
-    '嵌套参数缺少必填字段：rows[0].key、rows[0].purpose、target.id'
+    'Missing required nested fields: rows[0].key, rows[0].purpose, target.id'
   )
   expect(wrongImport("{rows:[{path:'a'}], target:{}}")).not.toMatch(
     /settings\.region|target\.preset|target\.path/
   )
-  expect(wrongImport('{rows:[{...fromInput}], settings:fromInput}')).not.toContain('嵌套参数缺少')
-  expect(wrongImport("{rows:[{path:'a',key:'x',purpose:'read'}]}")).not.toContain('嵌套参数缺少')
+  expect(wrongImport('{rows:[{...fromInput}], settings:fromInput}')).not.toContain(
+    'Missing required nested'
+  )
+  expect(wrongImport("{rows:[{path:'a',key:'x',purpose:'read'}]}")).not.toContain(
+    'Missing required nested'
+  )
   const calls = diagnoseCapabilityCalls(
     {
       source:
@@ -173,7 +177,7 @@ test('argument errors carry only provably missing nested fields from the authori
     },
     false
   )
-  expect(calls[0]?.message).toContain('rows[0].purpose、rows[1].key、rows[1].purpose')
+  expect(calls[0]?.message).toContain('rows[0].purpose, rows[1].key, rows[1].purpose')
 })
 
 test('capability calls with the declared shape pass, including values the checker cannot see', () => {
@@ -183,20 +187,23 @@ test('capability calls with the declared shape pass, including values the checke
   expect(check("import { ask } from 'velaros:sessions'\nawait ask(JSON.parse('{}'))")).toEqual([])
 })
 
-test('wrong capability arguments are rejected before execution with the right call', () => {
+test('wrong capability arguments are rejected before execution without redundant signatures', () => {
   const extra = check("import { list } from 'velaros:sessions'\nawait list({ x: 1 })")
   expect(extra).toHaveLength(1)
-  expect(extra[0]!.message).toContain('list() 不需要参数：await list()')
+  expect(extra[0]!.message).toContain('Expected 0 arguments')
   expect(extra[0]!.line).toBe(2)
 
   const missing = check("import { ask } from 'velaros:sessions'\nawait ask({})")
   expect(missing).toHaveLength(1)
-  expect(missing[0]!.message).toContain('正确写法：ask(input: { to: string; task: string })')
+  expect(missing[0]!.message).toContain('missing the following properties')
 
   const unknown = check(
     "import { ask } from 'velaros:sessions'\nawait ask({ to: 'a', task: 'b', extra: 1 })"
   )
   expect(unknown.map((item) => item.code)).toEqual([2353])
+  expect(unknown[0]!.message).toContain("'extra' does not exist")
+  expect(unknown[0]!.message.match(/SessionAskInput/g)).toHaveLength(1)
+  expect(unknown[0]!.message).not.toMatch(/\p{Script=Han}/u)
 
   expect(
     check("import { ask } from 'velaros:sessions'\nawait ask()").map((item) => item.code)
@@ -229,8 +236,10 @@ test('known capability namespaces reject invented operations without blocking sh
 test('native JavaScript checks local references without guessing runtime object shapes', () => {
   const native = (source: string) =>
     diagnoseSyntax({ source, declarations: '', nativeImports: true }, false)
-  expect(native('const n=1; console.log(amtVP+n)')[0]?.message).toContain('未定义变量 amtVP')
-  expect(native('console.log({missing})')[0]?.message).toContain('未定义变量 missing')
+  expect(native('const n=1; console.log(amtVP+n)')[0]?.message).toContain(
+    'Undefined variable amtVP'
+  )
+  expect(native('console.log({missing})')[0]?.message).toContain('Undefined variable missing')
   expect(native('const f=x=>x+1; {let n=2; console.log(f(n))}')).toEqual([])
   expect(
     native('console.log(typeof (maybe), process.platform, Buffer, globalThis.notKnown)')
@@ -248,7 +257,7 @@ test('aliased operations flag invented fields in named inputs and literal type e
   ]) {
     const result = check(start + call)
     expect(result).toHaveLength(1)
-    expect(result[0]?.message).toContain('正确写法：ask')
+    expect(result[0]?.message).not.toMatch(/[\p{Script=Han}]|ask\(input/u)
   }
   expect(check(start + "const input={to:'a', task:'b'};dispatch(input)")).toEqual([])
 })

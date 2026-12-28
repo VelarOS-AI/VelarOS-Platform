@@ -148,14 +148,14 @@ export function missingNestedArgumentFields(
 
 /** 在原错误预算内展示完整字段路径，截断时不截断字段名。 */
 export function nestedArgumentHint(paths: readonly string[], budget: number): string {
-  const prefix = ' 嵌套参数缺少必填字段：'
+  const prefix = ' Missing required nested fields: '
   const fields: string[] = []
   let remaining = Math.min(budget, CodeSurfaceTuning.nestedArgumentChars) - prefix.length - 1
   for (const path of new Set(paths)) {
-    const cost = path.length + (fields.length ? 1 : 0)
+    const cost = path.length + (fields.length ? 2 : 0)
     if (cost > remaining) break
     fields.push(path)
     remaining -= cost
   }
-  return fields.length ? prefix + fields.join('、') + '。' : ''
+  return fields.length ? prefix + fields.join(', ') + '.' : ''
 }

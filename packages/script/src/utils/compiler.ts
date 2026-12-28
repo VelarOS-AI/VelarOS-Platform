@@ -347,7 +347,7 @@ export function diagnoseSyntax(
               file,
               d.start,
               d.code,
-              `未定义变量 ${name}。核对拼写和作用域，先在本段声明或导入，exec 之间不共享局部变量。`,
+              `Undefined variable ${name}. Declare or import it here. Local variables are not shared across executions.`,
               mainFile
             ),
           ]
@@ -592,7 +592,7 @@ export function diagnoseOutputTypes(
                 file,
                 start: value.getStart(file),
                 length: value.getWidth(file),
-                messageText: `输出值与声明类型不匹配：${requiresString ? 'text/code 要求字符串' : 'list 要求数组'}；对象或混合结果省略 type，或使用 type="json"。`,
+                messageText: `Invalid output type. ${requiresString ? 'text/code requires a string' : 'list requires an array'}. Omit type or use type="json" for objects or mixed results.`,
               },
               parsed.mainFile
             )
@@ -618,7 +618,7 @@ const MissingPropertyCodes: ReadonlySet<number> = new Set([2741, 2739, 2740])
 const LibraryFiles = new Map<string, ts.SourceFile>()
 
 /**
- * 能力调用的参数在执行前对着声明核一遍：参数个数不对、多了不认识的字段、缺了必填字段，当场拒绝并附上正确写法。
+ * 能力调用的参数在执行前对着声明核一遍：参数个数不对、多了不认识的字段、缺了必填字段，当场拒绝并保留具体原因。
  * 只看从授权能力模块导入的函数；普通 JS 的类型推断（空数组、字面量拓宽）不在这里挑，那一类仍交给运行时 schema。
  * 无参操作与运行时同一条宽松规则：`list()`、`list({})`、`list(null)`、`list(undefined)` 都放行。
  */
@@ -762,13 +762,7 @@ export function diagnoseCapabilityCalls(
               )
             : ''
         diagnostics.push(
-          located(
-            file,
-            start,
-            diagnostic.code,
-            `能力调用的参数不对：${detail}${message}。${capabilityUsage(owner.declaration, checker)}`,
-            parsed.mainFile
-          )
+          located(file, start, diagnostic.code, `${message}.${detail}`, parsed.mainFile)
         )
       }
       for (const { node, declaration } of calls) {
@@ -809,7 +803,7 @@ export function diagnoseCapabilityCalls(
               file,
               arg.getStart(file),
               2353,
-              `能力调用的参数不对：未知字段 ${extra.name.getText()}。${capabilityUsage(declaration, checker)}`,
+              `Unknown field ${extra.name.getText()}.`,
               parsed.mainFile
             )
           )
@@ -939,27 +933,6 @@ function isEmptyInput(argument: ts.Expression): boolean {
   if (ts.isObjectLiteralExpression(argument)) return isEmpty(argument.properties)
   if (argument.kind === ts.SyntaxKind.NullKeyword || ts.isVoidExpression(argument)) return true
   return ts.isIdentifier(argument) && argument.text === 'undefined'
-}
-
-/** 附在诊断后的正确写法：无参写成 `list() 不需要参数：await list()`，其余把入参类型展开成字段。 */
-function capabilityUsage(declaration: ts.SignatureDeclaration, checker: ts.TypeChecker): string {
-  const name = declaration.name?.getText() ?? 'call'
-  if (isEmpty(declaration.parameters)) return `${name}() 不需要参数：await ${name}()`
-  const parameters = declaration.parameters.map((parameter) => {
-    const type = checker.getTypeAtLocation(parameter)
-    const fields = type.getProperties().map((property) => {
-      const optional = property.flags & ts.SymbolFlags.Optional ? '?' : ''
-      const field = checker.typeToString(checker.getTypeOfSymbolAtLocation(property, parameter))
-      return `${property.name}${optional}: ${field}`
-    })
-    const shape =
-      type.isClassOrInterface() || (type.flags & ts.TypeFlags.Object && !isEmpty(fields))
-        ? `{ ${fields.join('; ')} }`
-        : checker.typeToString(type)
-    return `${parameter.name.getText()}${parameter.questionToken ? '?' : ''}: ${shape}`
-  })
-  const usage = `${name}(${parameters.join(', ')})`
-  return `正确写法：${usage.length > CodeSurfaceTuning.usageChars ? `${usage.slice(0, CodeSurfaceTuning.usageChars)}…` : usage}`
 }
 
 /** 追踪真实导入及不可重赋值的别名，避免把局部同名函数当成标准 output。 */
@@ -1248,7 +1221,7 @@ function readProgramFiles(
               code: CodeSurfaceDiagnosticCodes.missingExport,
               repair,
               message: typeOnly
-                ? `'${specifier.text}' 中的 ${name} 只用于类型。可用的具名值导出：${module.listed.join('、')}。`
+                ? `'${specifier.text}' exports ${name} only as a type. Available values: ${module.listed.join(', ')}.`
                 : missingExportMessage(
                     target,
                     name,
@@ -1280,9 +1253,9 @@ function readProgramFiles(
             ? `modules.search({query: ${JSON.stringify(name)}})`
             : 'modules.list()'
           const direction = systemDirectory
-            ? `从 'velaros:system' 导入 modules，用 ${lookup} 核对真实模块名。`
-            : '核对 VELAROS_HOST_DIR/index.json 中的已授权模块。'
-          message = `找不到模块 '${specifier.text}'。${repair?.advice ?? direction}`
+            ? `Import modules from 'velaros:system' and check the module name with ${lookup}.`
+            : 'Check the authorized modules in VELAROS_HOST_DIR/index.json.'
+          message = `Cannot find module '${specifier.text}'. ${repair?.advice ?? direction}`
         }
         unresolved(file, specifier, message, repair)
         if (isNotNull(namespace) && !missing.includes(namespace)) missing.push(namespace)
@@ -1329,7 +1302,7 @@ function nativeImportCorrection(
         surface: namespace ? modules.get(namespace) : info,
         member: namespace ? name : undefined,
         operation: namespace ? undefined : name,
-        advice: `用 import { ${alias} } from ${JSON.stringify(specifier)}。`,
+        advice: `Use import { ${alias} } from ${JSON.stringify(specifier)}.`,
       })
     }
     if (readCapabilityNamespace(specifier) === name && !info.values.has(name))
@@ -1337,7 +1310,7 @@ function nativeImportCorrection(
         binding,
         module: specifier,
         surface: info,
-        advice: `用 import * as ${local} from ${JSON.stringify(specifier)}。`,
+        advice: `Use import * as ${local} from ${JSON.stringify(specifier)}.`,
       })
     if (memberName) {
       const target = modules.get(info.namespaces.get(memberName) ?? '')
@@ -1348,7 +1321,7 @@ function nativeImportCorrection(
           surface: target,
           member: memberName,
           operation: name,
-          advice: `用 import { ${memberName} } from ${JSON.stringify(specifier)}，再调用 ${memberName}.${name}。`,
+          advice: `Use import { ${memberName} } from ${JSON.stringify(specifier)} and call ${memberName}.${name}.`,
         })
     }
   }
@@ -1450,13 +1423,13 @@ function importCallUsage(
       )
       return `${head}(${args.join(', ')})`
     })
-    return ` 调用签名：${formatted.join('；')}。`
+    return ` Signatures: ${formatted.join('; ')}.`
   }
   const expanded = render(true)
   if (expanded.length <= remaining) return detail + expanded
   const lookup = systemDirectory
-    ? ` 按需读取 modules.describe(${JSON.stringify({ module: repair.module, exports: [...exports] })})。`
-    : ' 按需核对 VELAROS_HOST_DIR/index.json 中的已授权合同。'
+    ? ` See modules.describe(${JSON.stringify({ module: repair.module, exports: [...exports] })}).`
+    : ' See the authorized contracts in VELAROS_HOST_DIR/index.json.'
   const compact = render(false)
   if (compact.length + lookup.length <= remaining) return detail + compact + lookup
   if (compact.length <= remaining) return detail + compact
@@ -1547,11 +1520,11 @@ function parseScript(fileName: string, text: string): ts.SourceFile {
 function unresolvedMessage(specifier: string, target: Nullable<string>): string {
   if (isRelativeSpecifier(specifier))
     return isNull(target)
-      ? `找不到模块 '${specifier}'：库里的脚本路径要落在库根之内、以 .js 结尾。`
-      : `找不到模块 '${specifier}'：库里没有 ${target}。`
+      ? `Cannot find module '${specifier}': script paths must stay inside the library and end in .js.`
+      : `Cannot find module '${specifier}': ${target} is missing from the library.`
   return isNull(readCapabilityNamespace(specifier))
-    ? `找不到模块 '${specifier}'：脚本只能 import velaros 的能力模块和库里的脚本（./ 或 ../ 开头）。`
-    : `找不到模块 '${specifier}'：这一轮没有这个能力模块。`
+    ? `Cannot find module '${specifier}': only VelarOS modules and library scripts (./ or ../) are available.`
+    : `Cannot find module '${specifier}': this module is unavailable in this turn.`
 }
 
 /** 模块在、名字不在时说给模型的那句：连同它实际导出了什么。 */
@@ -1563,15 +1536,15 @@ function missingExportMessage(
   correction?: string
 ): string {
   if (name === 'default')
-    return `'${specifier}' 没有默认导出。用 import * as ${local} from '${specifier}'，或按需导入具名成员${listed.length ? ` ${listed.join('、')}` : ''}。`
-  if (correction) return `'${specifier}' 没有导出 ${name}。${correction}`
+    return `'${specifier}' has no default export. Use import * as ${local} from '${specifier}', or use named imports${listed.length ? ` ${listed.join(', ')}` : ''}.`
+  if (correction) return `'${specifier}' does not export ${name}. ${correction}`
   const catalog =
     specifier.startsWith('velaros:') && ['help', 'describe', 'list', 'search'].includes(name)
-      ? ' 查询能力请从 velaros:system 导入 modules，再调用 modules.search({query}) 或 modules.describe({module,exports})。'
+      ? ' Import modules from velaros:system and call modules.search({query}) or modules.describe({module,exports}).'
       : ''
   return listed.length === 0
-    ? `'${specifier}' 没有导出 ${name}。${catalog}`
-    : `'${specifier}' 没有导出 ${name}；它导出 ${listed.join('、')}。${catalog}`
+    ? `'${specifier}' does not export ${name}.${catalog}`
+    : `'${specifier}' does not export ${name}. Available exports: ${listed.join(', ')}.${catalog}`
 }
 
 /**

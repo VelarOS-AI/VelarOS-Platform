@@ -86,6 +86,7 @@ export async function captureSkill(options: CaptureOptions) {
           auxiliaryDecision(
             {
               ...options,
+              ledger: typeof source === 'string' ? undefined : source.brief,
               usage: (value) => options.record?.({ measure: 'task.auxTokens', value }),
             },
             'skill-capture',

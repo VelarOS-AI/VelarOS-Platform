@@ -2108,7 +2108,7 @@ test('a malformed gap is rejected at the call naming the wrong field and can be 
       ).partitions.runtime.modelTool.items[0]
       assert(evidence)
       // 写错形状的结论在调用时被入参校验拒绝，报错指出哪个字段错在哪
-      if (f.calls === 3) assert.match(modelText(request), /gaps\[0\] 应当是 object/)
+      if (f.calls === 3) assert.match(modelText(request), /gaps\[0\] must be of type object/)
       const gaps =
         f.calls === 2
           ? ['Not all related paths have been verified']

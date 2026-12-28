@@ -2017,7 +2017,7 @@ test('timeout and cancellation terminate real Node and retain failure output', a
     () => {}
   )
   assert.equal(timeout.error.code, 'TIMEOUT')
-  assert.match(timeout.error.message, new RegExp(`程序计时时限 ${timeoutMs} ms`, 'u'))
+  assert.match(timeout.error.message, new RegExp(`timeout ${timeoutMs} ms`, 'u'))
   assert.match(timeout.process.stdout, /before-timeout/)
   const childSource = 'console.log("child-started"); setInterval(()=>{},1000)'
   const childTimeout = await runner.run(
@@ -2029,7 +2029,7 @@ test('timeout and cancellation terminate real Node and retain failure output', a
     () => {}
   )
   assert.equal(childTimeout.error.code, 'TIMEOUT')
-  assert.match(childTimeout.error.message, new RegExp(`程序计时时限 ${timeoutMs} ms`, 'u'))
+  assert.match(childTimeout.error.message, new RegExp(`timeout ${timeoutMs} ms`, 'u'))
   assert.match(childTimeout.process.stdout, /child-started/u)
   assert.equal(childTimeout.process.cleanupIncomplete, false)
   const controller = new AbortController()
@@ -2092,7 +2092,8 @@ test('runtime delivers native output to the next model turn with a small standar
   const instructionReview = {
     // 无项目/子任务能力的基准场景；仅作评审预算。必要说明增长时可说明原因并调整，不截断运行时指令。
     // 允许完整说明原文隔离和预检修复，不压缩示例。
-    maxChars: 4200,
+    // 通用会话脚本复用说明覆盖未绑定项目的工作。
+    maxChars: 4400,
     // 按权限展示的环境准备和 execa 示例，单独保留评审空间。
     nativeToolExampleChars: 150,
   }
@@ -2104,6 +2105,8 @@ test('runtime delivers native output to the next model turn with a small standar
   assert.ok(!requests[0].instructions.includes(JSON.stringify(f.cwd)))
   // 可编辑脚本源码放在当轮数据里，不是系统指令。
   const baseInstructions = requests[0].instructions
+  assert.match(baseInstructions, /encapsulate once and reuse|先封装、再复用/)
+  assert.match(baseInstructions, /scriptWorkspace\/scripts/)
   assert.doesNotMatch(baseInstructions, /export function project/)
   assert.ok(
     baseInstructions.length <=
@@ -3351,11 +3354,15 @@ test('a task-specific session script may be edited or deleted freely', async (t)
         'export const answer = 42',
         '',
       ].join('\n'))
-      console.log('helper-ready')`,
+      const {pathToFileURL}=await import('node:url')
+      console.log((await import(pathToFileURL(join(scriptWorkspace,'scripts','demo.js')).href)).answer)`,
   })
-  assert.equal(setup.result.process.stdout.trim(), 'helper-ready', JSON.stringify(setup.result))
+  assert.equal(setup.result.process.stdout.trim(), '42', JSON.stringify(setup.result))
   const run = await session.execute({
-    source: "import {answer} from './scripts/demo.js'; console.log(answer)",
+    source: `import {readFile} from 'node:fs/promises'
+        const {standard}=JSON.parse(await readFile(process.env.VELAROS_HOST_DIR+'/index.json','utf8'))
+        const helper=standard.find(entry=>entry.exports.includes('answer'))
+        console.log((await import(helper.module)).answer)`,
   })
   assert.equal(run.result.process.stdout.trim(), '42', JSON.stringify(run.result))
 })
@@ -3639,7 +3646,7 @@ test('shared language grants keep the loaded valid owner after another owner is 
     const denied = await f.query('PERMISSION_DENIED')
     assert.match(
       denied.error.message,
-      /^语言 Skill 授权已失效：project:language:jsts（调用 [\da-f-]+:\d+，效果 none）$/u
+      /^语言 Skill 授权已失效：project:language:jsts \(call [\da-f-]+:\d+, effect none\)$/u
     )
     assert.deepEqual(activations, [])
     assert.equal(f.queries.length, 2)
@@ -3703,7 +3710,7 @@ test('a revoked later language grant prevents activation of an earlier valid own
     const denied = await f.query('PERMISSION_DENIED')
     assert.match(
       denied.error.message,
-      /^语言 Skill 授权已失效：project:language:python（调用 [\da-f-]+:\d+，效果 none）$/u
+      /^语言 Skill 授权已失效：project:language:python \(call [\da-f-]+:\d+, effect none\)$/u
     )
     assert.deepEqual(activations, [])
     assert.equal(f.queries.length, 0)
@@ -4099,7 +4106,7 @@ try { await commit(JSON.parse('{"edits":[]}')) }
 catch (error) { console.log(error.code, error.message) }`,
   })
   assert.equal(invalid.result.failed, undefined)
-  assert.match(invalid.result.process.stdout, /INPUT_SCHEMA.*缺少必填字段 changes/u)
+  assert.match(invalid.result.process.stdout, /INPUT_SCHEMA.*missing required field changes/u)
   assert.equal(await readFile(join(f.cwd, 'note.txt'), 'utf8'), 'initial\n')
   const valid = await session.execute({
     source: `import {commit} from 'velaros://project';

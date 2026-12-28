@@ -108,19 +108,19 @@ test('parameterless operations still reject non-empty input and name the right c
   try {
     const result = await runtime.invoke(call('list', { x: 1 }) as never).catch((error) => error)
     const message = String(result?.error?.message ?? result?.message)
-    expect(message).toContain('list() 不需要参数：await list()')
+    expect(message).toContain('Invalid input for list: expected no arguments')
   } finally {
     await runtime.dispose()
   }
 })
 
-test('schema errors append the declared signature', async () => {
+test('schema errors identify the failing field without restating the contract', async () => {
   const { runtime, call } = fixture()
   try {
     const result = await runtime.invoke(call('ask', {}) as never).catch((error) => error)
     const message = String(result?.error?.message ?? result?.message)
-    expect(message).toContain('正确写法：ask(input: {')
-    expect(message).toContain('"to": string')
+    expect(message).toContain('Invalid input for ask: missing required field to')
+    expect(message).not.toContain('ask(')
   } finally {
     await runtime.dispose()
   }

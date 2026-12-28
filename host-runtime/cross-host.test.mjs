@@ -766,6 +766,77 @@ for (const [name, load] of [
       assert.equal(reviews, 0)
     }
   })
+  test(name + ' gates only work while an opening decision is in flight', async () => {
+    const { TaskScheduler } = await load('TaskScheduler')
+    const { signal } = new AbortController()
+    const gate = Promise.withResolvers(),
+      entered = Promise.withResolvers(),
+      events = []
+    const fixture = {
+      id: 'fixture',
+      limits: { contextTokens: 32768, inputTokens: 24000, outputTokens: 1024 },
+      estimate: async () => ({ tokens: 90, precision: 'exact', basis: 'test' }),
+    }
+    const scheduler = new TaskScheduler({
+      task: 'fixture',
+      root: import.meta.dirname,
+      signal,
+      language: 'en',
+      allowed: () => false,
+      onActivity: (phase) => events.push(phase),
+      model: async () => ({
+        ...fixture,
+        async *stream() {
+          entered.resolve()
+          await gate.promise
+          yield { type: 'text', text: '{"action":"continue"}' }
+          yield { type: 'finish', reason: 'stop' }
+        },
+      }),
+    })
+    const driver = scheduler.driver({
+      ...fixture,
+      async *stream(request) {
+        events.push(request.mode)
+        yield { type: 'finish', reason: 'stop' }
+      },
+    })
+    const run = async (mode) =>
+      Array.fromAsync(driver.stream({ mode, response: { type: 'text' } }, signal))
+    const preparing = scheduler.workflow({ audience: 'main' }, signal)
+    await entered.promise
+    const main = run('work')
+    await run('maintenance')
+    assert.deepEqual(events, ['orient', 'maintenance'])
+    gate.resolve()
+    await Promise.all([main, preparing])
+    assert.deepEqual(events, ['orient', 'maintenance', null, 'work'])
+  })
+  test(name + ' renders one English location without duplicate call metadata', async () => {
+    const { ConversationScriptBoard } = await load('ConversationScripts')
+    const events = []
+    const board = new ConversationScriptBoard((e) => events.push(e))
+    board.trace({
+      runId: 'r',
+      turnId: 't',
+      invocations: [],
+      observation: {},
+      executions: [
+        {
+          position: 0,
+          executionId: 'exec',
+          source: 'task()',
+          status: 'failed',
+          failure: {
+            code: 'SCRIPT_CHECK',
+            line: 12,
+            message: 'column 144: Unknown field. (call example, effect read)',
+          },
+        },
+      ],
+    })
+    assert.equal(events.at(-1).error, 'Line 12, column 144: Unknown field.')
+  })
   test(name + ' checks task revisions locally without waking the auxiliary model', async () => {
     const { TaskScheduler } = await load('TaskScheduler')
     const signal = new AbortController().signal
@@ -1077,12 +1148,14 @@ for (const [name, load] of [
           limits: { contextTokens: 32768, inputTokens: 24000, outputTokens: 1024 },
           estimate: async () => ({ tokens: 600, precision: 'exact', basis: 'fixture' }),
         }
-        const activities = []
+        const activities = [],
+          receipts = []
         const scheduler = new TaskScheduler({
           root: import.meta.dirname,
           task: action === 'greet' ? 'Howdy there!' : 'fixture',
           onActivity: (activity) => activities.push(activity),
           brief: () => ({
+            recordAuxiliary: async (receipt) => receipts.push(receipt),
             routingContext: async () => ({
               turns: [],
               tasks: [],
@@ -1106,7 +1179,9 @@ for (const [name, load] of [
                   ...fixture,
                   async *stream() {
                     assert.equal(purpose, 'decision')
+                    assert.equal(activities.at(-1), calls.length ? 'checking-tools' : 'orient')
                     calls.push('auxiliary')
+                    yield { type: 'usage', inputTokens: 123, outputTokens: 17, cacheReadTokens: 40 }
                     const result = ['forbidden', 'greet'].includes(action)
                       ? {
                           action: 'answer',
@@ -1144,6 +1219,13 @@ for (const [name, load] of [
         assert.equal(calls.length, 0)
         await Promise.all([1, 2].map(() => scheduler.workflow({ audience: 'main' }, signal)))
         assert.deepEqual(activities, action === 'disabled' ? [] : ['orient', null])
+        assert.equal(receipts.length, action === 'disabled' ? 0 : 1)
+        if (receipts.length) {
+          assert.equal(receipts[0].purpose, 'task-decision')
+          assert.equal(receipts[0].usage.cacheReadTokens, 40)
+          assert.equal(receipts[0].finishReason, 'stop')
+          assert.doesNotMatch(JSON.stringify(receipts), /Howdy|previous result|old value/)
+        }
         if (action === 'delegate') {
           const guidance = JSON.stringify(await scheduler.workflow({ audience: 'main' }, signal))
           assert.match(guidance, /previous result/)
@@ -1161,6 +1243,10 @@ for (const [name, load] of [
           assert.equal(events.filter((e) => e.counter === 'task.repair').length, 1)
           assert.deepEqual(activities, ['orient', null, 'checking-tools', null])
           assert.equal(calls.length, 2)
+          assert.deepEqual(
+            receipts.map((r) => r.purpose),
+            ['task-decision', 'task-repair']
+          )
           calls.pop()
         }
         const deltas = []

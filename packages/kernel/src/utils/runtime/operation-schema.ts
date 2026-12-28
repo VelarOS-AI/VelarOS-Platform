@@ -1,4 +1,3 @@
-import { KernelTuning } from '../tuning.js'
 import type { ErrorObject } from 'ajv'
 
 import { isFalse, isUndefined, sha256Hex } from '@velaros-ai/core'
@@ -249,20 +248,6 @@ function isNumberOrBoolean(value: unknown): value is number | boolean {
 }
 
 /**
- * 在入参错误后附上有界签名。schema 只覆盖可验证的形状，实际取值以操作合同为准。
- */
-export function operationUsage(name: string, schema: OperationSchema): string {
-  if (isParameterlessOperation(schema)) return `${name}() 不需要参数：await ${name}()`
-  const optional = schema.anyOf?.some((branch) => branch.type === 'null') ? '?' : ''
-  const type = operationSchemaType(schema)
-  const shown =
-    type.length > KernelTuning.usageTypeChars
-      ? `${type.slice(0, KernelTuning.usageTypeChars)}…`
-      : type
-  return `正确写法：${name}(input${optional}: ${shown})`
-}
-
-/**
  * 把 schema 校验的错误写成一句读得懂的话：哪个字段、错在哪（`gaps[0] 应当是 object；多了不认识的字段 targetChars`）。
  * 脚本执行之前只查语法，入参形状全靠这里当场报；原样的 Ajv JSON 要模型自己拆，常量联合还会一个分支报一条——
  * 同一位置的常量分支并成「只能是 …」。最多列 8 条，余下的只说还有几条。
@@ -287,28 +272,30 @@ export function describeSchemaErrors(errors: Optional<Nullable<readonly ErrorObj
     const choices = allowed.get(error.instancePath)
     if (error.keyword === 'const') {
       if (!all.some((item) => item.keyword === 'anyOf' && item.instancePath === error.instancePath))
-        add(`${at}只能是 ${(choices ?? []).map((value) => JSON.stringify(value)).join(' / ')}`)
+        add(
+          `${at}must be one of ${(choices ?? []).map((value) => JSON.stringify(value)).join(' / ')}`
+        )
     } else if (error.keyword === 'anyOf')
       add(
         choices
-          ? `${at}只能是 ${choices.map((value) => JSON.stringify(value)).join(' / ')}`
-          : `${at}不符合任何一种允许的写法`
+          ? `${at}must be one of ${choices.map((value) => JSON.stringify(value)).join(' / ')}`
+          : `${at}does not match any allowed shape`
       )
     else if (error.keyword === 'additionalProperties')
-      add(`${at}多了不认识的字段 ${String(params.additionalProperty)}`)
+      add(`${at}unknown field ${String(params.additionalProperty)}`)
     else if (error.keyword === 'required')
-      add(`${at}缺少必填字段 ${String(params.missingProperty)}`)
-    else if (error.keyword === 'type') add(`${at}应当是 ${String(params.type)}`)
+      add(`${at}missing required field ${String(params.missingProperty)}`)
+    else if (error.keyword === 'type') add(`${at}must be of type ${String(params.type)}`)
     else if (error.keyword === 'enum')
       add(
-        `${at}只能是 ${(params.allowedValues as unknown[]).map((value) => JSON.stringify(value)).join(' / ')}`
+        `${at}must be one of ${(params.allowedValues as unknown[]).map((value) => JSON.stringify(value)).join(' / ')}`
       )
     else add(`${at}${error.message ?? error.keyword}`)
   }
   const shown = lines.slice(0, 8)
   return lines.length > shown.length
-    ? `${shown.join('；')}；还有 ${lines.length - shown.length} 处`
-    : shown.join('；')
+    ? `${shown.join('; ')}; ${lines.length - shown.length} more`
+    : shown.join('; ')
 }
 
 /** JSON Pointer 写成程序里的样子：`/files/0/path` → `files[0].path`；整个入参是空串。 */

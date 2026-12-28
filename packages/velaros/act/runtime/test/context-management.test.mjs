@@ -1077,7 +1077,11 @@ test('automatic history: actual missed seals only advance warm preparation for v
         yield* done(request)
         return
       }
-      const program = block(request, "import {output} from 'velaros';output('x'.repeat(1000));")
+      // 每步交付不同的证据，避免重复程序触发停滞反思并主动重建请求前缀。
+      const program = block(
+        request,
+        `import {output} from 'velaros';output('step-${work}:' + 'x'.repeat(1000));`
+      )
       const options = {
         plan: [
           { title: 'Inspect', status: 'in_progress' },
@@ -1389,6 +1393,8 @@ for (const mode of [
   'default',
   'lazy',
   'unavailable',
+  'length',
+  'roomy',
   'disabled',
 ]) {
   test(`automatic history: independent maintenance without extra work turns (${mode})`, async (t) => {
@@ -1436,6 +1442,11 @@ for (const mode of [
         firstRef = ref
         if (['apply', 'reset', 'steer'].includes(mode)) await first.promise
         const read = mode === 'read' && calls === 1
+        if (mode === 'length') {
+          yield { type: 'usage', inputTokens: 1100, outputTokens: request.outputTokens }
+          yield { type: 'finish', reason: 'length' }
+          return
+        }
         if (mode === 'overflow') {
           for (let i = 0; i < 5; i++)
             yield { type: 'tool-call', value: { name: 'read', id: 'r' + i, input: { ref } } }
@@ -1482,7 +1493,8 @@ for (const mode of [
             title: 'search:history-reset',
             body: '{}',
           })
-        if (work === 5 && mode === 'steer') await f.session.steer('Preserve the public interface')
+        if (work === 5 && (mode === 'steer' || mode === 'roomy'))
+          await f.session.steer('Preserve the public interface')
         if (work === 6) first.resolve()
         if (mode === 'warm')
           yield { type: 'usage', inputTokens: 17000, outputTokens: 60, cacheReadTokens: 16100 }
@@ -1562,7 +1574,14 @@ for (const mode of [
         nativeTools: mode !== 'missing',
         limits: { contextTokens: 40000, inputTokens: 24000, outputTokens: 2048 },
         estimate: async (request) => ({
-          tokens: request.mode === 'maintenance' ? 1700 : work >= 7 ? 19900 : 17400,
+          tokens:
+            request.mode === 'maintenance'
+              ? 1700
+              : mode === 'roomy'
+                ? 1300 + work * 160
+                : work >= 7
+                  ? 19900
+                  : 17400,
           precision: 'exact',
           basis: 'work',
         }),
@@ -1570,6 +1589,11 @@ for (const mode of [
     )
     await run(f, 'Fix the parser')
     assert.equal(work, 9)
+    if (mode === 'roomy') {
+      assert.equal(calls, 0)
+      assert.equal((await f.session.taskLedger()).totals.history.calls, 0)
+      return
+    }
     assert.equal(
       calls,
       ['missing', 'serial', 'budget', 'disabled', 'unavailable'].includes(mode)
@@ -1609,6 +1633,19 @@ for (const mode of [
       )
       assert.equal(ledger.totals.history.knownInput, 1100 * calls)
       if (mode === 'shadow') assert.equal(receipts[0].mode, 'shadow')
+    }
+    if (mode === 'length') {
+      const ledger = await f.session.taskLedger()
+      const id = ledger.historyJobs[0].requestIds[0]
+      assert.ok(id)
+      const root = await f.runtime.trace('s')
+      const branch = root.branches.find((b) => b.kind === 'context')
+      const page = await f.runtime.trace('s', { sessionId: branch.sessionId, fullContent: true })
+      assert.equal(page.turns[0].turn, 0)
+      assert.equal(ledger.requests.find((r) => r.requestId === id).finishReason, 'length')
+      const decision = JSON.parse(page.turns[0].decision.body)
+      assert.equal(decision.error.code, 'OUTPUT_LIMIT')
+      assert.match(decision.error.message, /2048 tokens/)
     }
     const expectedJobs = {
       apply: 'adopted',

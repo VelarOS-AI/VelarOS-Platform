@@ -88,13 +88,18 @@ export function executionDuration(result: unknown): Nullable<number> {
 /** 结果里的失败原因：没过检查、导入了没授权的模块、脚本抛错、调用没落定、中断或被拒绝。 */
 function executionFailure(result: Record<string, unknown>): Nullable<ActExecutionFailure> {
   if (result.code === 'INTERRUPTED')
-    return { code: 'INTERRUPTED', message: '运行被中断，脚本没有重跑', line: null }
+    return {
+      code: 'INTERRUPTED',
+      message: 'Execution interrupted. The script was not retried.',
+      line: null,
+    }
   if (result.status === 'rejected' || (isString(result.code) && !('checked' in result))) {
     // 没过检查的控制回执带着诊断：第一条比回执的提示更能说明哪里错了
     const diagnostic = firstDiagnostic(result.diagnostics)
     return {
       code: isString(result.code) ? result.code : 'SCRIPT_FAILED',
-      message: diagnostic?.message ?? (isString(result.message) ? result.message : '脚本没有运行'),
+      message:
+        diagnostic?.message ?? (isString(result.message) ? result.message : 'Script did not run'),
       line: toNullable(diagnostic?.line),
     }
   }
@@ -103,7 +108,7 @@ function executionFailure(result: Record<string, unknown>): Nullable<ActExecutio
     if (isArray(modules))
       return {
         code: 'NEEDS_MODULES',
-        message: `导入了没有授权的模块：${modules.join('、')}`,
+        message: `Unauthorized module imports: ${modules.join(', ')}`,
         line: null,
       }
     const diagnostic = firstDiagnostic(
@@ -111,7 +116,7 @@ function executionFailure(result: Record<string, unknown>): Nullable<ActExecutio
     )
     return {
       code: 'SCRIPT_CHECK',
-      message: diagnostic?.message ?? '脚本没有通过检查',
+      message: diagnostic?.message ?? 'Script validation failed',
       line: toNullable(diagnostic?.line),
     }
   }
@@ -128,7 +133,7 @@ function executionFailure(result: Record<string, unknown>): Nullable<ActExecutio
   if (outcome?.unsettled?.length)
     return {
       code: 'UNSETTLED',
-      message: `脚本结束时还有调用没有落定：${outcome.unsettled.join('、')}`,
+      message: `Unsettled calls at script exit: ${outcome.unsettled.join(', ')}`,
       line: null,
     }
   return null
@@ -141,7 +146,7 @@ function firstDiagnostic(diagnostics: unknown): Optional<{ line: number; message
     ? {
         line: first.line,
         message: isFiniteNumber(first.column)
-          ? `第 ${first.column} 列：${first.message}`
+          ? `column ${first.column}: ${first.message}`
           : first.message,
       }
     : undefined

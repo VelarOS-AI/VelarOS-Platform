@@ -1,7 +1,11 @@
 import { Log, waitWithSignal } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 import { z } from 'zod'
-import { auxiliaryDecision, type AuxiliaryModel } from './AuxiliaryDecision.js'
+import {
+  auxiliaryDecision,
+  type AuxiliaryModel,
+  type AuxiliaryLedger,
+} from './AuxiliaryDecision.js'
 import { installedCommand, toolDirectory } from './LocalEnvironment.js'
 import { installArchive, releaseAssets } from './ToolArchive.js'
 export { installedCommand, findExecutable } from './LocalEnvironment.js'
@@ -63,6 +67,7 @@ export interface EnvironmentOptions {
   language: 'en' | 'zh'
   signal: AbortSignal
   record?: (event: EnvironmentEvent) => void
+  ledger?: () => AuxiliaryLedger | undefined
   usage?: (tokens: number) => void
   run?: (command: string, signal: AbortSignal) => Promise<boolean>
 }
@@ -143,7 +148,7 @@ export class EnvironmentManager {
       })
       const answer = await waitWithSignal(
         auxiliaryDecision(
-          { language: o.language, model: o.model, allowed, usage: o.usage },
+          { language: o.language, model: o.model, allowed, usage: o.usage, ledger: o.ledger?.() },
           'environment-setup',
           instructions,
           text,

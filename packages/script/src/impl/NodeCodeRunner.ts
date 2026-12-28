@@ -100,7 +100,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     return (
       this.options.observationSupport?.() ?? {
         available: false,
-        reason: '宿主未声明只读程序约束支持',
+        reason: 'The host does not support read-only execution.',
       }
     )
   }
@@ -169,7 +169,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         !request.pipe.length ||
         request.pipe.length > CodeSurfaceLimits.pipeSteps)
     )
-      return failure('VALIDATION', '当前执行不支持该 pipe')
+      return failure('VALIDATION', 'Unsupported pipe for this execution.')
     for (const name of [language, ...(request.pipe ?? []).map((step) => step.language)]) {
       if (name !== 'node' && !(name === 'python' ? this.python : this.interpreters?.includes(name)))
         return failure('UNAVAILABLE', unavailableLanguage(name, this))
@@ -178,13 +178,16 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       external &&
       (request.mode === 'observe' || Object.keys(request.modules).length || request.path)
     )
-      return failure('VALIDATION', '非 Node 程序仅支持一次性执行，不支持 JS 模块')
+      return failure(
+        'VALIDATION',
+        'Non-Node programs cannot use JavaScript modules or persistent execution.'
+      )
     if (signal?.aborted) {
       const stopped = shapeExecutionStop(signal.reason)
       return failure(stopped.code, stopped.message)
     }
     if (!Number.isFinite(request.timeoutMs) || request.timeoutMs <= 0)
-      return failure('TIMEOUT', '需要有限的执行时限。')
+      return failure('TIMEOUT', 'A finite timeout is required.')
     const controller = new AbortController()
     const cancel = () => controller.abort(signal?.reason)
     signal?.addEventListener('abort', cancel, { once: true })
@@ -232,7 +235,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
     const collectOutput = async () => {
       if (!outputFile) return
       if ((await stat(outputFile)).size > NodeExecutionLimits.outputBytes)
-        throw new AppError('TOO_LARGE', '结构化输出超过采集上限')
+        throw new AppError('TOO_LARGE', 'Structured output exceeded the capture limit.')
       for (const line of (await readFile(outputFile, 'utf8')).split('\n').filter(Boolean)) {
         const event = JSON.parse(line)
         if (event.config) output.output.configure(event.config)
@@ -248,7 +251,9 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       started = performance.now()
       timer = timers.after(Math.max(0, remaining), () => {
         timedOut = true
-        controller.abort(new AppError('TIMEOUT', `Node 程序达到执行时限 ${request.timeoutMs} ms。`))
+        controller.abort(
+          new AppError('TIMEOUT', `Node execution timed out after ${request.timeoutMs} ms.`)
+        )
       })
     }
     const holdClock = () => {
@@ -272,7 +277,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           response.writeHead(413, { 'content-type': 'application/json' })
           response.end(
             JSON.stringify({
-              error: { code: 'LIMIT', message: '能力结果超过传输预算，请缩小查询。' },
+              error: { code: 'LIMIT', message: 'Response too large. Narrow the query.' },
             })
           )
         } else {
@@ -287,7 +292,9 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         (incoming.url === '/packages' && packagesPublished) ||
         incoming.headers.authorization !== `Bearer ${token}`
       ) {
-        reply(403, { error: { code: 'PERMISSION', message: '当前执行没有此能力桥授权。' } })
+        reply(403, {
+          error: { code: 'PERMISSION', message: 'Bridge access denied for this execution.' },
+        })
         incoming.resume()
         return
       }
@@ -298,7 +305,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       }
       if (incoming.url === '/packages') packagesPublished = true
       if (incoming.url === '/' && (++calls > NodeExecutionLimits.calls || pending.size >= 32)) {
-        reply(429, { error: { code: 'LIMIT', message: '能力调用超过本次预算。' } })
+        reply(429, { error: { code: 'LIMIT', message: 'Call budget exceeded.' } })
         incoming.resume()
         return
       }
@@ -310,7 +317,9 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       incoming.on('data', (chunk: string) => {
         bytes += Buffer.byteLength(chunk)
         if (bytes > NodeExecutionLimits.requestBytes) {
-          reply(413, { error: { code: 'LIMIT', message: '能力参数超过传输预算。' } })
+          reply(413, {
+            error: { code: 'LIMIT', message: 'Arguments exceed the transport budget.' },
+          })
           incoming.destroy()
         } else body += chunk
       })
@@ -324,12 +333,14 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         try {
           input = JSON.parse(body)
         } catch {
-          reply(400, { error: { code: 'VALIDATION', message: '需要 JSON 请求。' } })
+          reply(400, { error: { code: 'VALIDATION', message: 'Expected a JSON request.' } })
           return
         }
         if (incoming.url === '/decision') {
           if (request.mode !== 'execute' || !onDecision) {
-            reply(403, { error: { code: 'PERMISSION', message: '仅支持模型执行内的状态更新' } })
+            reply(403, {
+              error: { code: 'PERMISSION', message: 'Status updates require a model execution.' },
+            })
             return
           }
           if (
@@ -339,7 +350,9 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
             (!input.handoff &&
               (!Object.hasOwn(input, 'state') || ++updates > NodeExecutionLimits.decisionUpdates))
           ) {
-            reply(400, { error: { code: 'LIMIT', message: '执行状态无效或超限' } })
+            reply(400, {
+              error: { code: 'LIMIT', message: 'Invalid or oversized execution status.' },
+            })
             return
           }
           if (input.handoff) {
@@ -372,7 +385,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
                     (pkg, index) => !isPlainObject(pkg) || pkg.name !== catalog.packages[index].name
                   )
                 )
-                  throw new AppError('VALIDATION', '依赖发现目录与本次运行环境不匹配')
+                  throw new AppError('VALIDATION', 'Package directory does not match the runtime.')
                 const execution = input.execution
                 if (
                   !isPlainObject(execution) ||
@@ -382,7 +395,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
                   !isArray(execution.path) ||
                   !execution.path.every(isString)
                 )
-                  throw new AppError('VALIDATION', '执行环境发现缺少实际 Node 身份或命令路径')
+                  throw new AppError('VALIDATION', 'Missing Node identity or executable path.')
                 await writeFile(
                   path,
                   stringifyPretty({
@@ -406,7 +419,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           try {
             if (incoming.url === '/result') {
               if (JSON.stringify(input).length > ScriptOutputLimits.rawChars)
-                throw new AppError('TOO_LARGE', '程序返回值超过归档上限')
+                throw new AppError('TOO_LARGE', 'Return value exceeded the archive limit.')
               value = input.value
               if (isPlainObject(input.error))
                 programError = {
@@ -438,7 +451,9 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
           !Object.hasOwn(request.operations, input.namespace) ||
           !request.operations[input.namespace]!.includes(input.operation)
         ) {
-          reply(403, { error: { code: 'PERMISSION', message: '操作不在当前会话的授权目录。' } })
+          reply(403, {
+            error: { code: 'PERMISSION', message: 'Operation not authorized in this session.' },
+          })
           return
         }
         pending.add(callId)
@@ -478,7 +493,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       if (bridgeEnabled && process.platform === 'win32' && process.versions.bun && !pipeServer)
         throw new AppError(
           'UNAVAILABLE',
-          '当前 Bun 不支持通过本地命名管道处理 HTTP 连接；请使用 Node 宿主或支持此连接处理器的 Bun。'
+          'This Bun runtime does not support HTTP over local named pipes. Use Node or a compatible Bun runtime.'
         )
       controller.signal.throwIfAborted()
       // 准备不使用运行期的停表时钟；控制调用取消后不得继续生成整份能力目录。
@@ -486,7 +501,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
         Math.min(request.timeoutMs, CodeSurfaceLimits.timeoutMs),
         () => {
           timedOut = true
-          controller.abort(new AppError('TIMEOUT', 'Node 执行环境准备超过时限。'))
+          controller.abort(new AppError('TIMEOUT', 'Node setup timed out.'))
         }
       )
       if (!external) runtimeLease = await this.options.acquireRuntime?.(controller.signal)
@@ -720,7 +735,9 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
             logBytes += stored.length
             if (stored.length < buffer.length) {
               logTruncated = true
-              controller.abort(new AppError('LIMIT', '输出归档达到上限，程序已停止。'))
+              controller.abort(
+                new AppError('LIMIT', 'Execution stopped at the output archive limit.')
+              )
             }
             onLog(text, stream)
           } catch (error) {
@@ -835,7 +852,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
               ? describeChildExit(result.exitCode, result.stderr)
               : {
                   code,
-                  message: `${diagnostic ? `${diagnostic}\n` : ''}${request.pipe ? 'pipe' : language === 'node' ? 'Node' : language === 'python' ? 'Python' : language} 执行失败：${code}${timedOut ? `（程序计时时限 ${request.timeoutMs} ms，直接等待子进程也计时）` : ''}；exitCode=${result.exitCode}；signal=${result.signal ?? 'none'}。完整输出见 ${logPath}。`,
+                  message: `${diagnostic ? `${diagnostic}\n` : ''}${request.pipe ? 'pipe' : language === 'node' ? 'Node' : language === 'python' ? 'Python' : language} execution failed: ${code}${timedOut ? ` (timeout ${request.timeoutMs} ms including child process waits)` : ''}, exitCode=${result.exitCode}, signal=${result.signal ?? 'none'}. Full output: ${logPath}`,
                 })
         ),
       }
@@ -852,7 +869,7 @@ class NodeCodeRunner implements NodeCodeRunnerApi {
       stopping = true
       timers.dispose()
       signal?.removeEventListener('abort', cancel)
-      controller.abort(new AppError('CANCELLED', '执行已经结束。'))
+      controller.abort(new AppError('CANCELLED', 'Execution ended.'))
       for (const connection of pipeConnections) connection.destroy()
       server.closeAllConnections()
       if (listener.listening) await new Promise<void>((resolve) => listener.close(() => resolve()))

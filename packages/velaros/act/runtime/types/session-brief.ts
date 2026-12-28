@@ -1,4 +1,4 @@
-import type { ActTurnTrace } from './trace.js'
+import type { ActTurnTrace, TaskModelReceipt } from './trace.js'
 import type { TaskPlan } from '@velaros-ai/context'
 /** 给目录的有限投影，不暴露任务身份、对话、内部证据或私有建议。 */
 export interface BriefOverview {
@@ -78,6 +78,14 @@ export interface BriefCheckpoint {
 
 /** 一次准入拥有证据更新权，跨运行延续同一个逻辑任务。 */
 export interface SessionBriefRunApi {
+  /** 明确跳过前置调度时单独记录原因，不伪造模型用量。 */
+  skipPreflight?(reason: 'continuation' | 'inherited' | 'disabled' | 'unavailable'): Promise<void>
+  /** 仅记录宿主辅助请求的计量字段，不写入输入、回答或工具材料。 */
+  recordAuxiliary?(
+    receipt: Pick<TaskModelReceipt, 'model' | 'durationMs' | 'finishReason' | 'usage'> & {
+      purpose: 'task-decision' | 'task-repair' | 'environment-setup' | 'skill-capture'
+    }
+  ): Promise<void>
   /** 当前输入的私有调度快照，与跨会话简报隔离。 */
   routingContext(): Promise<RoutingContext>
   /** 只接纳本轮前置判断一次，不接受模型生成的任意指令文本。 */

@@ -1,4 +1,4 @@
-import { TimerScope } from '@velaros-ai/core/utils/TimerScope'
+import { saveMaintenanceReceipt } from '../utils/task-ledger.js'
 import { Log, waitWithSignal } from '@velaros-ai/core'
 import { createKeyedSerialQueue } from '@velaros-ai/core/utils/KeyedSerialQueue'
 import type { SessionBriefOptions } from '../contract/requires.js'
@@ -91,11 +91,7 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       stale: true,
       suggestions: [],
     }
-    const timers = new TimerScope({ name: 'SessionTaskHistory' })
-    let version = 0,
-      timer: ReturnType<typeof timers.after> | undefined,
-      controller: AbortController | undefined
-    let earliest = Date.now() + BriefLimits.intervalMs
+    let controller: AbortController | undefined
     let ended = false
     const current = () => !this.closed && this.jobs.get(directory) === job
     let displaced: BriefRecord | undefined
@@ -120,7 +116,6 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       return rows
     })
     const release = () => {
-      timers.dispose()
       controller?.abort()
       if (this.jobs.get(directory) === job) this.jobs.delete(directory)
       done.resolve()
@@ -134,131 +129,115 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         if (current()) await writeBriefs(directory, rows, current)
       })
     }
-    const schedule = (final: boolean) => {
-      if (!current() || !options.model || (!final && (controller || timer))) return
-      const generate = async () => {
-        timer = undefined
-        if (!current()) return
-        const revision = version
-        const active = new AbortController()
-        controller = active
-        const signal = AbortSignal.any([active.signal, AbortSignal.timeout(BriefLimits.timeoutMs)])
-        try {
-          const rows = await records
-          if (!current() || signal.aborted) return
-          const suggest =
-            final && record.status === 'completed' && options.suggestions && !options.origin
-          const sameTask =
-            rows[1]?.taskId === taskId &&
-            rows[1].scope === scope &&
-            !['new', 'independent', 'resume', 'correction'].includes(relation?.relation ?? '')
-          const reviewable =
-            final &&
-            !!record.routing &&
-            canRoute() &&
-            (record.status === 'completed' || record.status === 'waiting') &&
-            !!routingTurnText(options.text)
-          // 首个目标可能由前置判断直接回答。为它提供本轮原话作为唯一合法候选。
-          const user = routingTurnText(options.text)
-          const topics: RoutingContext['tasks'] = snapshot.tasks.length
-            ? snapshot.tasks
-            : [{ goal: briefText(user, 480), updates: [] }]
-          const text = (compact: boolean) =>
-            JSON.stringify({
-              previous: compact ? record.brief?.summary : record.brief,
-              priorTask:
-                !record.brief && sameTask && rows[1]
-                  ? compact
-                    ? rows[1].brief?.summary
-                    : rows[1].brief
-                  : undefined,
-              request: briefText(
-                options.origin ? options.text.replace(options.origin, '…') : options.text,
-                BriefLimits.textChars
-              ),
-              status: record.status,
-              topics: reviewable
-                ? topics.slice(0, 3).map(({ goal, review }) => ({
-                    goal,
-                    confirmed: review?.confirmed,
-                    revoked: review?.revoked,
-                    gaps: review?.gaps,
-                  }))
+    // 执行期间只累积本地证据，收尾一次生成简报、交付复核与建议。
+    const generate = async () => {
+      const active = new AbortController()
+      controller = active
+      const signal = AbortSignal.any([active.signal, AbortSignal.timeout(BriefLimits.timeoutMs)])
+      try {
+        const rows = await records
+        if (!current() || signal.aborted) return
+        const suggest = record.status === 'completed' && options.suggestions && !options.origin
+        const sameTask =
+          rows[1]?.taskId === taskId &&
+          rows[1].scope === scope &&
+          !['new', 'independent', 'resume', 'correction'].includes(relation?.relation ?? '')
+        const reviewable =
+          !!record.routing &&
+          canRoute() &&
+          (record.status === 'completed' || record.status === 'waiting') &&
+          !!routingTurnText(options.text)
+        // 首个目标可能由前置判断直接回答。为它提供本轮原话作为唯一合法候选。
+        const user = routingTurnText(options.text)
+        const topics: RoutingContext['tasks'] = snapshot.tasks.length
+          ? snapshot.tasks
+          : [{ goal: briefText(user, 480), updates: [] }]
+        const text = (compact: boolean) =>
+          JSON.stringify({
+            previous: compact ? record.brief?.summary : record.brief,
+            priorTask:
+              !record.brief && sameTask && rows[1]
+                ? compact
+                  ? rows[1].brief?.summary
+                  : rows[1].brief
                 : undefined,
-              directions: reviewable && directions.length ? directions : undefined,
-              delivery: reviewable ? delivery() : undefined,
-              work: compact
-                ? {
-                    ready: work?.ready,
-                    collaboration: work?.collaboration,
-                    steps: work?.steps?.slice(-4),
-                  }
-                : work,
-              changes: [...changes.values()]
-                .slice(compact ? -4 : 0)
-                .map((value) => JSON.parse(value)),
-              answer,
-              suggest,
-            })
-          await waitWithSignal(
-            generateBrief(
-              options,
-              taskId,
-              final,
-              text,
-              signal,
-              (brief, suggestions, continues, review) => {
-                if (!current() || revision !== version || signal.aborted) return false
-                if (!record.brief && continues && sameTask && rows[1]?.brief) {
-                  record.startedAt = rows[1].startedAt
-                  rows.splice(1, 1)
-                  if (displaced) rows.push(displaced)
-                }
-                if (final && updateTask && record.routing?.tasks[0] && canRoute())
-                  record.routing.tasks[0].brief = brief
-                if (reviewable && record.routing && canRoute()) {
-                  if (updateTask)
-                    applyReview(record.routing.tasks, review, user, directions, true, brief)
-                  else if (!relation || relation.relation === 'independent') {
-                    // 抢占或非法输出不得恢复未经核对的旧状态；明确插话保持原任务。
-                    const candidate = structuredClone(snapshot.tasks)
-                    if (
-                      review === null ||
-                      applyReview(candidate, review, user, directions, false, brief)
-                    )
-                      record.routing.tasks = candidate
-                  }
-                }
-                record.brief = brief
-                record.summary = brief.summary
-                record.suggestions = suggest ? suggestions : []
-                record.stale = false
-                changes.clear()
-                return true
-              }
+            request: briefText(
+              options.origin ? options.text.replace(options.origin, '…') : options.text,
+              BriefLimits.textChars
             ),
-            signal
-          )
-        } catch {
-          if (current() && !active.signal.aborted)
-            Log.tag('WorkBrief').debug('简报维护未完成，保留上一版')
-        } finally {
-          if (controller === active) controller = undefined
-          if (current() && revision === version) await persist()
-          if (final) release()
-          else if (current() && !ended && revision !== version) schedule(false)
-        }
-      }
-      if (final) void generate()
-      else {
-        timer = timers.after(
-          Math.max(0, earliest - Date.now()),
-          () => {
-            earliest = Date.now() + BriefLimits.intervalMs
-            void generate()
-          },
-          { unref: true }
+            status: record.status,
+            topics: reviewable
+              ? topics.slice(0, 3).map(({ goal, review }) => ({
+                  goal,
+                  confirmed: review?.confirmed,
+                  revoked: review?.revoked,
+                  gaps: review?.gaps,
+                }))
+              : undefined,
+            directions: reviewable && directions.length ? directions : undefined,
+            delivery: reviewable ? delivery() : undefined,
+            work: compact
+              ? {
+                  ready: work?.ready,
+                  collaboration: work?.collaboration,
+                  steps: work?.steps?.slice(-4),
+                }
+              : work,
+            changes: [...changes.values()]
+              .slice(compact ? -4 : 0)
+              .map((value) => JSON.parse(value)),
+            answer,
+            suggest,
+          })
+        await waitWithSignal(
+          generateBrief(
+            options,
+            taskId,
+
+            text,
+            signal,
+            (brief, suggestions, continues, review) => {
+              if (!current() || signal.aborted) return false
+              if (!record.brief && continues && sameTask && rows[1]?.brief) {
+                record.startedAt = rows[1].startedAt
+                rows.splice(1, 1)
+                if (displaced) rows.push(displaced)
+              }
+              if (updateTask && record.routing?.tasks[0] && canRoute())
+                record.routing.tasks[0].brief = brief
+              if (reviewable && record.routing && canRoute()) {
+                if (updateTask)
+                  applyReview(record.routing.tasks, review, user, directions, true, brief)
+                else if (!relation || relation.relation === 'independent') {
+                  // 抢占或非法输出不得恢复未经核对的旧状态；明确插话保持原任务。
+                  const candidate = structuredClone(snapshot.tasks)
+                  if (
+                    review === null ||
+                    applyReview(candidate, review, user, directions, false, brief)
+                  )
+                    record.routing.tasks = candidate
+                }
+              }
+              record.brief = brief
+              record.summary = brief.summary
+              record.suggestions = suggest ? suggestions : []
+              record.stale = false
+              changes.clear()
+              return true
+            }
+          ),
+          signal
         )
+      } catch {
+        if (current() && !active.signal.aborted)
+          Log.tag('WorkBrief').debug('简报维护未完成，保留上一版')
+      } finally {
+        if (controller === active) controller = undefined
+        try {
+          if (current()) await persist()
+        } finally {
+          release()
+        }
       }
     }
     let work:
@@ -277,10 +256,29 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       changes.set(id, value)
       if (changes.size > BriefLimits.facts) changes.delete(changes.keys().next().value!)
       record.stale = true
-      version++
-      schedule(false)
     }
     return {
+      skipPreflight: async (skippedPreflight) => {
+        if (current() && options.ledgerDirectory)
+          await saveMaintenanceReceipt(options.ledgerDirectory, options.sessionId, taskId, {
+            requestId: 'preflight',
+            skippedPreflight,
+          })
+      },
+      recordAuxiliary: async ({ purpose, model, durationMs, finishReason, usage }) => {
+        if (!options.ledgerDirectory) return
+        const { coverage, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = usage
+        await saveMaintenanceReceipt(options.ledgerDirectory, options.sessionId, taskId, {
+          requestId: crypto.randomUUID(),
+          role: 'auxiliary',
+          purpose,
+          model,
+          durationMs,
+          finishReason,
+          usage: { coverage, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens },
+          adopted: null,
+        })
+      },
       routingContext: async () => {
         await records
         return !ended && canRoute()
@@ -314,11 +312,6 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         }
         if (JSON.stringify(next) === JSON.stringify(work)) return
         work = next
-        if (state.plan || state.collaboration) {
-          record.stale = true
-          version++
-          schedule(false)
-        }
       },
       trace: (trace) => {
         if (trace.sessionId !== options.sessionId) return
@@ -335,8 +328,6 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       finish: async (status, text) => {
         if (ended || !current()) return
         ended = true
-        version++
-        timers.dispose()
         controller?.abort()
         accepted ??= text
         record.status = status
@@ -357,7 +348,10 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         answer = briefText(accepted, BriefLimits.textChars)
         await persist()
         if (!current() || !options.model) release()
-        else schedule(true)
+        else
+          void generate().catch((error) =>
+            Log.tag('WorkBrief').debug('Failed to persist brief', error)
+          )
       },
     }
   }

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   normalizeOperationInput,
-  operationUsage,
+  describeSchemaErrors,
 } from '../../src/utils/runtime/operation-schema.js'
 
 const search = {
@@ -47,24 +47,12 @@ describe('normalizeOperationInput', () => {
   })
 })
 
-describe('operationUsage', () => {
-  test('describes required fields using the declared schema', () => {
-    const usage = operationUsage('search', search)
-    expect(usage).toContain('正确写法：search(input:')
-    expect(usage).toContain('"query": string')
-  })
-
-  test('does not present an empty array as a valid commit argument', () => {
-    const usage = operationUsage('commit', {
-      type: 'object',
-      required: ['changes'],
-      properties: { changes: { type: 'array', items: { type: 'object' } } },
-    })
-    expect(usage).toContain('"changes": Array<')
-    expect(usage).not.toContain('await commit(')
-  })
-
-  test('explains parameterless operations without an example call', () => {
-    expect(operationUsage('list', { type: 'null' })).toBe('list() 不需要参数：await list()')
-  })
+test('schema diagnostics identify nested fields and collapse duplicates', () => {
+  const missing = {
+    keyword: 'required',
+    instancePath: '/items/1',
+    schemaPath: '',
+    params: { missingProperty: 'name' },
+  }
+  expect(describeSchemaErrors([missing, missing])).toBe('items[1] missing required field name')
 })

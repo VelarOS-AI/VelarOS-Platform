@@ -28,10 +28,12 @@ export async function saveMaintenanceReceipt(
   directory: string,
   session: string,
   task: string,
-  receipt: TaskModelReceipt
+  receipt:
+    | TaskModelReceipt
+    | { requestId: 'preflight'; skippedPreflight: NonNullable<TaskLedger['skippedPreflight']> }
 ) {
   const file = join(directory, (await receiptPrefix(session, task)) + receipt.requestId + '.json')
-  const tmp = file + '.tmp'
+  const tmp = file + '.' + crypto.randomUUID() + '.tmp'
   try {
     await writeFile(tmp, JSON.stringify(receipt), { flag: 'wx', mode: 0o600 })
     await rename(tmp, file)
@@ -235,6 +237,8 @@ export async function readTaskLedger(
           usage: turn.modelAccounting.usage,
           adopted: turn.automatic ? used.has(id) : null,
           history: turn.history,
+          outcome: turn.modelAccounting.outcome,
+          finishReason: turn.modelAccounting.finishReason,
         })
       }
       for (const entry of page.sessionActivity.entries) {
@@ -252,15 +256,29 @@ export async function readTaskLedger(
       else activityAfter = next
     }
   }
+  let skippedPreflight: TaskLedger['skippedPreflight']
   if (directory) {
     const prefix = await receiptPrefix(session, task.id)
     for (const name of await readdir(directory)) {
       if (!name.startsWith(prefix) || !name.endsWith('.json')) continue
+      if (name === prefix + 'preflight.json') {
+        const { skippedPreflight: reason } = JSON.parse(
+          await readFile(join(directory, name), { encoding: 'utf8', signal: options.signal })
+        )
+        if (
+          reason === 'continuation' ||
+          reason === 'inherited' ||
+          reason === 'disabled' ||
+          reason === 'unavailable'
+        )
+          skippedPreflight = reason
+        continue
+      }
       const receipt: TaskModelReceipt = JSON.parse(
         await readFile(join(directory, name), { encoding: 'utf8', signal: options.signal })
       )
       if (
-        (receipt.role !== 'memory' && receipt.role !== 'brief') ||
+        (receipt.role !== 'memory' && receipt.role !== 'brief' && receipt.role !== 'auxiliary') ||
         name !== prefix + receipt.requestId + '.json'
       )
         throw new AppError('VALIDATION', '记忆用量身份不一致')
@@ -279,6 +297,7 @@ export async function readTaskLedger(
     'memory',
     'brief',
     'routing',
+    'auxiliary',
   ] as const)
     totals[role] = {
       calls: 0,
@@ -384,6 +403,7 @@ export async function readTaskLedger(
     : null
   return {
     taskId: task.id,
+    skippedPreflight,
     status: task.status,
     elapsedMs,
     historyJobs,

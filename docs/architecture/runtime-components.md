@@ -101,3 +101,5 @@ Act Agents 将业务子任务与模型请求的交互挂到父任务。业务子
 Act Bridge 把外部模型驱动接到 ScriptAct。请求有独立租约，网关信封校验身份、大小和形状；供应商完整结束后才受理原文，取消后的迟到回复不得复用。驱动统一编码历史与附件顺序，再向宿主交付。[接入链路](browser-scriptact-bridge.md) · [Act Bridge 不变量](../../packages/velaros/act/bridge/spec/invariants.md)
 
 外部宿主持有实际接口和取消资源。下一步性能验证应覆盖含图长历史、顺序保持和取消竞态，按真实请求与回执核对。
+
+能力入参预检保留 TypeScript 诊断、位置和可证明的嵌套字段路径。动态参数由 Kernel 返回具体字段原因。二者统一英文并移除错误末尾的重复调用签名，导入纠错及按需合同发现仍可用。通过 capability-arguments、operation-input 及脚本验收测试验证。

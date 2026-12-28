@@ -173,7 +173,7 @@ export async function writeBriefs(
 export async function generateBrief(
   options: SessionBriefOptions,
   taskId: string,
-  final: boolean,
+
   evidence: (compact: boolean) => string,
   signal: AbortSignal,
   adopt: (
@@ -188,20 +188,20 @@ export async function generateBrief(
   const driver =
     typeof model === 'function' ? await waitWithSignal(model(signal, 'decision'), signal) : model
   signal.throwIfAborted()
-  const compile = (text: string) =>
+  const compile = (text: string, output: number = BriefLimits.finalOutputTokens) =>
     waitWithSignal(
       createProviderRequestCompiler().compileModelTurn(
         {
           promptLanguage: language,
           instructions: prompt(language, 'maintenance.routing.brief'),
-          cacheKey: 'session-brief-v5-' + language,
+          cacheKey: 'session-brief-v6-' + language,
           mode: 'maintenance',
-          background: final ? 'brief' : 'progress',
+          background: 'brief',
           history: [],
           materials: [{ ref: 'work', origin: 'work-brief', text, totalChars: text.length }],
           compiledPrompt: text,
           response: { type: 'text' },
-          outputTokens: Math.min(driver.limits.outputTokens, BriefLimits.outputTokens),
+          outputTokens: Math.min(driver.limits.outputTokens, output),
         },
         driver,
         VelarosRunLimits.safetyTokens
@@ -212,12 +212,16 @@ export async function generateBrief(
   let compiled = await compile(evidence(false))
   if (!compiled.okToSend || compiled.estimate.tokens > BriefLimits.inputTokens)
     compiled = await compile(evidence(true))
+  if (!compiled.okToSend && compiled.request.outputTokens > BriefLimits.outputTokens)
+    compiled = await compile(evidence(true), BriefLimits.outputTokens)
   if (!compiled.okToSend || compiled.estimate.tokens > BriefLimits.inputTokens) return
   const requestId = crypto.randomUUID(),
     start = performance.now()
   const meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> } = {
     dispatched: false,
   }
+  let suggestionCount: Optional<number>
+  let finishReason: 'length' | 'stop' | null = null
   let answer = '',
     done = false,
     adopted = false
@@ -241,6 +245,8 @@ export async function generateBrief(
         meter.usage = delta
         continue
       }
+      if (delta.type === 'finish' && (delta.reason === 'stop' || delta.reason === 'length'))
+        finishReason = delta.reason
       if (delta.type === 'reasoning' || delta.type === 'continuation') continue
       if (done) return
       if (delta.type === 'text') answer += delta.text
@@ -251,17 +257,18 @@ export async function generateBrief(
     if (!done || signal.aborted || !authorized()) return
     const data: unknown = JSON.parse(answer)
     const brief = parseBrief(data)
-    if (brief && isPlainObject(data))
-      adopted = adopt(
-        brief,
-        readSuggestions(data.suggestions),
-        data.continues === true,
-        data.review
-      )
+    if (brief && isPlainObject(data)) {
+      const suggestions = readSuggestions(data.suggestions)
+      adopted = adopt(brief, suggestions, data.continues === true, data.review)
+      if (adopted && options.suggestions && !options.origin) suggestionCount = suggestions.length
+    }
   } finally {
     if (meter.dispatched)
       await saveMaintenanceReceipt(options.ledgerDirectory, options.sessionId, taskId, {
         role: 'brief',
+        purpose: 'brief',
+        finishReason,
+        suggestions: suggestionCount,
         requestId,
         model: driver.id,
         adopted,

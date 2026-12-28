@@ -1,5 +1,5 @@
 import type { ContextStorage } from '@velaros-ai/velaros/context'
-import type { RoutingContext, SessionBriefRunApi } from '@velaros-ai/velaros'
+import type { RoutingContext } from '@velaros-ai/velaros'
 import { priorChecks, projectDecisionContext, redact, selectedData } from './DecisionContext.js'
 import type { ConversationActivity } from '../contracts/ConversationContracts.js'
 import { randomUUID } from 'node:crypto'
@@ -12,7 +12,7 @@ import {
   type ModelDriver,
   type ModelTurnDelta,
 } from '@velaros-ai/velaros/model'
-import { auxiliaryDecision } from './AuxiliaryDecision.js'
+import { auxiliaryDecision, type AuxiliaryLedger } from './AuxiliaryDecision.js'
 export type { AuxiliaryModel } from './AuxiliaryDecision.js'
 import {
   canonicalCommand,
@@ -76,7 +76,7 @@ interface Options extends Omit<EnvironmentOptions, 'record'> {
   root: string
   canAnswer?: boolean
   enabled?: () => boolean
-  brief?: () => SessionBriefRunApi | undefined
+  brief?: () => AuxiliaryLedger | undefined
   /** 本地评测只接收枚举、下标与计量值，不携带提示、路径或回复。 */
   evaluate?: (sample: DecisionSample) => void
   context?: (signal: AbortSignal) => Promise<TaskContext>
@@ -174,11 +174,14 @@ export class TaskScheduler {
   private readonly repairs = new Set<string>()
   private readonly notes: string[] = []
   private readonly hints = new Set<string>()
-  private initial?: Promise<void>
+  private initialized = false
+  private foreground?: Promise<void>
   private answer?: string
   private first = true
   private continuing = false
   private needsReview = false
+  private skipReason?: 'continuation' | 'inherited' | 'disabled' | 'unavailable'
+  private skipRecorded = false
   private opening = false
   private allowShortcut = true
   /** 提交前只查最近一条用户记录是否存在，不分析正文，也不依赖后台简报。 */
@@ -194,6 +197,7 @@ export class TaskScheduler {
     this.continuing = true
     this.needsReview = false
     this.allowShortcut = !entry.inherited && !entry.files && !entry.goal
+    this.skipReason = entry.inherited ? 'inherited' : !this.active() ? 'disabled' : undefined
     if (entry.inherited || !this.task || !this.active()) return
     try {
       const snapshot = await storage.selectSnapshot(sessionId, [{ kind: 'user', latest: true }])
@@ -203,6 +207,7 @@ export class TaskScheduler {
         return
       }
       // 已有上下文时普通消息始终直接交给主模型。新材料或新目标才重新检查执行条件。
+      this.skipReason = 'continuation'
       this.allowShortcut = false
       const task = snapshot.metadata?.task
       // 主会话已有原话时不反复注入模型概括。只在恢复未完任务或用户输入已被压缩时补齐。
@@ -214,8 +219,10 @@ export class TaskScheduler {
       const goal = await entry.getGoal?.()
       if (goal && ['active', 'paused', 'blocked'].includes(goal.status)) return
       this.continuing = false
+      this.skipReason = undefined
     } catch (error) {
       this.options.signal.throwIfAborted()
+      this.skipReason = 'unavailable'
       Log.tag('TaskScheduler').debug('Unable to verify an empty session; skipping preflight', {
         name: error instanceof Error ? error.name : 'unknown',
       })
@@ -234,6 +241,7 @@ export class TaskScheduler {
       ...options,
       allowed: (name) => this.active() && this.permitted && options.allowed(name),
       usage: this.usage,
+      ledger: options.brief,
     })
   }
   private active = () =>
@@ -291,6 +299,7 @@ export class TaskScheduler {
               model: o.model,
               allowed: this.active,
               usage: this.usage,
+              ledger: o.brief?.(),
               meter: (input, output, cached) => {
                 sample.inputTokens = input
                 sample.outputTokens = output
@@ -467,25 +476,46 @@ export class TaskScheduler {
     }
     o.record?.({ measure: 'task.setupMs', value: Math.round(performance.now() - began) })
   }
+  /** 只有前台判断和环境修复会阻塞当前工作的派发。并发读工作帧时共享同一次准备。 */
+  private async prepareForeground(signal: AbortSignal) {
+    try {
+      if (!this.continuing && !this.initialized) {
+        this.initialized = true
+        await this.assess(undefined, signal)
+      }
+      for (const hint of this.hints) {
+        this.hints.delete(hint)
+        if (this.recheck.has(hint)) continue
+        this.recheck.add(hint)
+        if (hint.startsWith('missing:')) this.count('repair')
+        await this.assess(hint, signal)
+      }
+    } catch (error) {
+      signal.throwIfAborted()
+      Log.tag('TaskScheduler').debug('Preparation failed', {
+        name: error instanceof Error ? error.name : 'unknown',
+      })
+      this.count('fallback')
+    }
+  }
   readonly workflow = async ({ audience }: { audience: string }, turn: AbortSignal) => {
+    if (audience === 'main' && this.task && !this.skipRecorded && this.skipReason) {
+      const brief = this.options.brief?.()
+      if (brief?.skipPreflight) {
+        this.skipRecorded = true
+        await brief
+          .skipPreflight(this.skipReason)
+          .catch((error) => Log.tag('TaskScheduler').debug('Failed to record preflight', error))
+      }
+    }
     if (audience === 'main' && this.task && this.active()) {
       const signal = AbortSignal.any([turn, this.options.signal])
-      try {
-        if (!this.continuing) await (this.initial ??= this.assess(undefined, signal))
-        for (const hint of this.hints) {
-          this.hints.delete(hint)
-          if (this.recheck.has(hint)) continue
-          this.recheck.add(hint)
-          if (hint.startsWith('missing:')) this.count('repair')
-          await this.assess(hint, signal)
-        }
-      } catch (error) {
-        signal.throwIfAborted()
-        Log.tag('TaskScheduler').debug('Preparation failed', {
-          name: error instanceof Error ? error.name : 'unknown',
+      if (!this.foreground && ((!this.continuing && !this.initialized) || this.hints.size)) {
+        this.foreground = this.prepareForeground(signal).finally(() => {
+          this.foreground = undefined
         })
-        this.count('fallback')
       }
+      if (this.foreground) await waitWithSignal(this.foreground, signal)
     }
     const paths = this.paths()
     const notes = audience === 'main' && this.active() ? this.notes : []
@@ -570,6 +600,8 @@ export class TaskScheduler {
       dispatchAware: true,
       estimate: (request) => driver.estimate(request),
       async *stream(request, signal, beforeDispatch): AsyncIterable<ModelTurnDelta> {
+        if (request.mode === 'work' && self.foreground)
+          await waitWithSignal(self.foreground, signal)
         const first = self.first && request.mode === 'work'
         if (first) self.first = false
         const answer = first && self.active() && !request.images?.length && self.answer

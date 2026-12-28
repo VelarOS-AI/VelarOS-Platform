@@ -368,7 +368,7 @@ export default first.path)`)
         line: 1,
         code: 2305,
         message:
-          "'velaros:demo' 没有导出 readFile；它导出 read、write、danger、bulk、refuse、slow、hang。",
+          "'velaros:demo' does not export readFile. Available exports: read, write, danger, bulk, refuse, slow, hang.",
       },
     ])
   })
@@ -385,9 +385,13 @@ export default first.path)`)
       [
         1,
         2307,
-        "找不到模块 'node:fs'：脚本只能 import velaros 的能力模块和库里的脚本（./ 或 ../ 开头）。",
+        "Cannot find module 'node:fs': only VelarOS modules and library scripts (./ or ../) are available.",
       ],
-      [2, 2307, "找不到模块 './lib/missing.js'：库里没有 lib/missing.js。"],
+      [
+        2,
+        2307,
+        "Cannot find module './lib/missing.js': lib/missing.js is missing from the library.",
+      ],
     ])
   })
 

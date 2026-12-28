@@ -32,7 +32,7 @@
 //      impl 的模块级只放日志与导出的实例，类里固定用的写成 private static readonly；impl 与 utils 里不许散写数字缺省值
 //      （模块级数字常量、`?? 数字`、参数缺省写数字、名字像超时/上限/缓冲的属性写数字；0 与 1 除外）；
 //      工具定义里的数字引常量表（示例与 1000、1024 这类单位换算除外），说明文字里不写两位以上的裸数字。
-//  13. 模型和用户看得到的文字用中文：报错文字与 message、suggestedNextAction、note 字段不许是纯英文句子。
+//  13. 用户提示用中文，执行诊断可由模块明确选择英文。
 import { existsSync, readdirSync, readFileSync as nativeReadFileSync, statSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import {
@@ -1363,7 +1363,7 @@ export function checkModuleOwnership({
     }
 
     // ── 5c. 模型和用户看得到的文字用中文 ─────────────────────────────────
-    // 报错（new XxxError / super 的文字）与 message、suggestedNextAction、note 字段的文字不许是纯英文句子；命令、路径、错误码、字段名可以夹在中文里。
+    // 执行诊断可沿用编译器语言。用户提示和未声明的模块仍要求中文。
     const EnglishSentence = /[A-Za-z]{2,}[\s,;:'()-]+[A-Za-z]{2,}[\s,;:'()-]+[A-Za-z]{2,}/u
     const textsOf = (node) => {
       if (!node) return []
@@ -1386,7 +1386,8 @@ export function checkModuleOwnership({
       (path) => inside(path, implRoot) || inside(path, utilsRoot)
     )) {
       const sourceFile = parse(file)
-      const check = (node) => {
+      const check = (node, diagnostic = true) => {
+        if (diagnostic && module.diagnosticLanguage === 'en') return
         for (const text of textsOf(node)) {
           if (ChinesePattern.test(text) || !EnglishSentence.test(text)) continue
           const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile))
@@ -1411,7 +1412,7 @@ export function checkModuleOwnership({
           ts.isPropertyAssignment(node) &&
           /^(message|suggestedNextAction|note)$/u.test(node.name.getText(sourceFile))
         ) {
-          check(node.initializer)
+          check(node.initializer, node.name.getText(sourceFile) === 'message')
         }
         ts.forEachChild(node, visitTexts)
       }

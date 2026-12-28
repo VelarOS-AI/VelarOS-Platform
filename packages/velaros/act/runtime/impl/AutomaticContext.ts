@@ -233,8 +233,7 @@ export class AutomaticContext implements AutomaticContextApi {
       !(lead && work?.continuing) &&
       (status.runway?.turns ?? Infinity) > runway &&
       (status.inputTokens < status.inputLimit * ratio || !status.runway?.growthPerTurn) &&
-      (segment.faults ?? 0) < HistoryTuning.faults &&
-      segment.turns < this.keep
+      (segment.faults ?? 0) < HistoryTuning.faults
     )
       return
     const start = () => {
@@ -364,12 +363,8 @@ export class AutomaticContext implements AutomaticContextApi {
                   (work?.taskId === task.id && work.planKey === scriptOutputs.hash(task.plan)))
               ? 'latency'
               : 'boundary'
-    if (
-      trigger === 'boundary' &&
-      task.goals.length <= segment.goals &&
-      (task.capsule.nextObjective ?? '') === segment.objective
-    )
-      return
+    // 目标变更本身不消耗模型。状态变化导致提前量失效时也继续沿用当前窗口。
+    if (trigger === 'boundary') return
     const through = await history.cut(segment, this.keep, signal)
     if (isUndefined(through)) return
     const seen = (reason: string) =>
@@ -711,6 +706,7 @@ export class AutomaticContext implements AutomaticContextApi {
       await sha256Hex(JSON.stringify(['history', this.id, reset, model.id, this.instructions]))
     ).slice(0, 32)
     let remaining = this.policy.maxTokensPerJob
+    let outputLimit = Math.min(HistoryTuning.outputTokens, model.limits.outputTokens)
     let history: ModelHistoryMessage[] = []
     let size = Math.min(
       HistoryTuning.entryChars,
@@ -756,7 +752,7 @@ export class AutomaticContext implements AutomaticContextApi {
                 schema: schemas[name],
               })),
             },
-            outputTokens: Math.min(HistoryTuning.outputTokens, model.limits.outputTokens),
+            outputTokens: outputLimit,
           },
           model,
           VelarosRunLimits.safetyTokens
@@ -764,6 +760,15 @@ export class AutomaticContext implements AutomaticContextApi {
         signal
       )
       const tokens = compiled.estimate.tokens + compiled.request.outputTokens
+      // 小窗口或自定义作业预算优先缩减输出预留，不挤掉原来能容纳的输入。
+      if (
+        (!compiled.okToSend || tokens > remaining) &&
+        outputLimit > HistoryTuning.compactOutputTokens
+      ) {
+        outputLimit = HistoryTuning.compactOutputTokens
+        turn--
+        continue
+      }
       if (
         !compiled.okToSend ||
         tokens > remaining ||
@@ -811,6 +816,7 @@ export class AutomaticContext implements AutomaticContextApi {
       let accepted = false
       let dispatched = false
       let overflow = false
+      let failure: Optional<{ code: string; message: string }>
       try {
         for await (const part of model.stream(
           {
@@ -917,6 +923,22 @@ export class AutomaticContext implements AutomaticContextApi {
           { role: 'assistant', content: '', toolExchange: { text: '', calls, results } },
         ]
         accepted = true
+      } catch (error) {
+        // 只存分类和固定说明，避免把模型输出或原始异常复制到审计记录。
+        failure = signal.aborted
+          ? { code: 'CANCELLED', message: 'Context preparation cancelled.' }
+          : finish?.reason === 'length'
+            ? {
+                code: 'OUTPUT_LIMIT',
+                message: `Context summary truncated at the output limit (${compiled.request.outputTokens} tokens).`,
+              }
+            : overflow
+              ? { code: 'LIMIT', message: 'Too many context reads.' }
+              : {
+                  code: error instanceof AppError ? error.code : 'UNAVAILABLE',
+                  message: 'Context preparation failed before a valid submission.',
+                }
+        throw error
       } finally {
         await context.append({
           kind: 'audit',
@@ -926,6 +948,7 @@ export class AutomaticContext implements AutomaticContextApi {
             runId: id,
             turnId: audit.ref.id,
             status: accepted ? 'accepted' : 'rejected',
+            error: failure,
             dispatched,
             history: {
               mode: this.apply ? 'apply' : 'shadow',
