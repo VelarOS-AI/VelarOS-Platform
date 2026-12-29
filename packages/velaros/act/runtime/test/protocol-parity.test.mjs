@@ -72,6 +72,24 @@ test('both tool transports disclose the execution output page bounds', () => {
 })
 
 for (const mode of ['tools', 'text']) {
+  test(`${mode}: a progress update and its action are accepted together without finishing`, () => {
+    const decoder =
+      mode === 'tools' ? new NativeTurnDecoder() : new ScriptTurnDecoder(marker, {}, {}, () => true)
+    const progress = '两份数据的日期口径不同，我会核对跨月记录。'
+    const code = '// 核对记录\nconsole.log(1)'
+    decoder.push(progress + '\n')
+    if (mode === 'tools') {
+      decoder.acceptTool({ id: 'step', name: 'exec', input: { code } })
+    } else {
+      decoder.push(encode([{ kind: 'execute', code }]))
+    }
+    const result = decoder.finish()
+    assert.equal(result.message.trim(), progress)
+    assert.equal(result.done, false)
+    assert.equal(result.submission.executions.length, 1)
+    assert.equal(result.submission.executions[0].program.source, code)
+  })
+
   for (const idle of [true, false]) {
     test(`${mode}: ordinary text survives without a control and ${idle ? 'requests validation' : 'waits for background work'}`, () => {
       const decoder =

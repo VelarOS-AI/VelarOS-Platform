@@ -854,6 +854,8 @@ export class RuntimeSession implements VelarosSession {
             const step = steps[stage]
             if (step) rules.push(step)
             if (stage === 'orient') {
+              if (!dependencies.tool && audience === 'main' && (execute || observe))
+                rules.push(prompt(this.promptLanguage, 'runtime.workflow.progress'))
               if (audience === 'worker')
                 rules.push(prompt(this.promptLanguage, 'runtime.workflow.worker'))
               if (!dependencies.tool && execute && depth !== 'low')

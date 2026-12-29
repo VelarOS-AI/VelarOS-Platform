@@ -235,6 +235,8 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
     inventory(parentFrames[0]).capabilities.some((item) => item.module === 'velaros:office')
   )
   assert.ok(childFrames.length > 0)
+  assert.match(parentFrames[0].instructions, /与用户协作：/)
+  assert.doesNotMatch(childFrames[0].instructions, /与用户协作：/)
   assert.match(childFrames[0].instructions, /Check the assigned evidence/)
   assert.doesNotMatch(parentFrames[0].instructions, /Check the assigned evidence/)
   for (const frame of [parentFrames[0], childFrames[0]]) {
@@ -1690,7 +1692,7 @@ test('workflow hides script operations and command examples when the session onl
   const tree = inventory(frame)
   assert.equal(tree.totals.capabilities, 0)
   assert.equal(tree.totals.branches, 0)
-  assert.doesNotMatch(frame.instructions, /task\.plan/)
+  assert.doesNotMatch(frame.instructions, /task\.plan|与用户协作：/)
 })
 
 test('the model maintains a durable plan in both transports, and a new task starts empty', async (t) => {
@@ -1906,6 +1908,7 @@ for (const [executionDepth, expected] of [
       .blocks.find((block) => block.id === 'platform.runtime.workflow')
     assert.match(workflow.condition, new RegExp(`executionDepth=${executionDepth ?? 'high'}`))
     assert(workflow.text.length <= InstructionReviewBudgets.workflowChars)
+    assert.match(workflow.text, /多步或耗时任务.*同一响应的正文.*简单任务和例行步骤直接执行/)
     assert.match(text, /高风险或不可逆操作先查影响和授权/)
     assert.match(text, /只调查会改变方案的未知/)
     assert.match(text, /区分假设与已核实证据/)
@@ -1976,6 +1979,10 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     const [initial, repaired, next] = frames
     const repairText = zh ? /本帧上次响应未通过校验/ : /The previous response failed validation/
     assert.match(initial.instructions, zh ? /工作目录见当前/ : /for the working directory/)
+    assert.match(
+      initial.instructions,
+      zh ? /同一响应的正文/ : /before the action in the same response/
+    )
     assert.match(initial.instructions, /宿主原文 \/ host source/)
     assert.match(initial.instructions, zh ? /固定流程不要单独预读/ : /skip separate probes/)
     assert.match(
@@ -1983,6 +1990,10 @@ test('Platform prompt language reaches English and Chinese requests and expires 
       zh ? /连续任务简报本次结果/ : /For recurring tasks briefly report/
     )
     assert.match(initial.compiledPrompt, zh ? /当前运行状态/ : /Current runtime state/)
+    assert.match(
+      initial.instructions,
+      zh ? /代码块仅供展示/ : /Code blocks in prose are for display only/
+    )
     assert.match(initial.protocol, zh ? /当前帧标记/ : /Current frame marker/)
     const { messages, retainablePrefixLength } = modelRequestEncoder.layout(initial)
     const status = zh ? /运行时状态（ContextStatus）/ : /Runtime ContextStatus/

@@ -525,6 +525,7 @@ test('Windows discovers and runs search without an observation backend', {
   let calls = 0
   const search = searchOptions(async function* (request) {
     calls++
+    assert.doesNotMatch(request.instructions, /与用户协作：/)
     assert.match(request.instructions, /只通过 velaros:evidence 取证/)
     yield* report(request)
   })

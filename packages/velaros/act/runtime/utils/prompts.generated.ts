@@ -313,8 +313,8 @@ const messages = {
     "en": "{0} accepts an optional completion evidence string of 1 to {1} characters."
   },
   "protocol.decision.continue": {
-    "zh": "需要继续工作时，第一行直接输出：\n{0} {1}()",
-    "en": "To continue work, start with this first line:\n{0} {1}()"
+    "zh": "继续工作时，控制头独占一行：\n{0} {1}()",
+    "en": "To continue work, put this header on its own line:\n{0} {1}()"
   },
   "protocol.decision.continue-body": {
     "zh": "随后写本轮实际需要运行的{0}程序，最后独立一行写闭合标记：\n{1}",
@@ -361,8 +361,8 @@ const messages = {
     "en": "The preceding {0} block is unclosed. Blocks cannot be nested. The closing line must be exactly:\n{1}\nThe next control header cannot close a block. Close the existing block before the next header and resubmit the complete response."
   },
   "protocol.decision.plain-header": {
-    "zh": "需要执行操作时从控制头开始输出，普通文本不需要控制头。",
-    "en": "Start with a control header when executing an operation. Plain text needs no control header."
+    "zh": "普通文本不需要控制头。需要动手时可先写进度，再在同一回复另起一行写控制头。",
+    "en": "Plain text needs no control header. An update may precede the action. Start the header on a new line in the same response."
   },
   "protocol.decision.plain-or-deliver": {
     "zh": "请给出普通文本答复，或按需提交",
@@ -421,8 +421,8 @@ const messages = {
     "en": "Read-only source is unavailable: {0}. Only history (default {1}, max {2} items, default {3}, max {4} chars) and clear are available."
   },
   "protocol.native-tools.plain": {
-    "zh": "文字答复直接写正文；需要动手时照常调用 {1}，不要只用文字描述计划；完成目标用 {0} 提交依据。调用 {0} 时，必须在同一响应正文或 message 中给出用户答复；completion 只用于内部验收，不会展示给用户。",
-    "en": "Answer in prose directly; when work is needed, call {1} as usual instead of only describing it in text; to complete an active goal, submit evidence with {0}. When calling {0}, include a user reply in the same response text or message. completion is internal acceptance evidence and is not shown to the user."
+    "zh": "文字答复直接写正文。需要动手时调用 {1}，有进度说明就写在同一响应的调用前，不要只描述计划。完成目标用 {0} 提交依据。调用 {0} 时，必须在同一响应正文或 message 中给出用户答复；completion 只用于内部验收，不会展示给用户。",
+    "en": "Answer directly in prose. When work is needed, call {1} in the same response after any prose. A plan alone does not execute work. To complete an active goal, submit evidence with {0}. When calling {0}, include a user reply in the same response text or message. completion is internal acceptance evidence and is not shown to the user."
   },
   "protocol.native-tools.python-source": {
     "zh": "按任务选 options.language=\"python\" 或 \"node\" 等可用语言，code 直接传对应源码，不嵌套工具。",
@@ -609,8 +609,8 @@ const messages = {
     "en": "When finished, use a single-line {0}(\"completion evidence\"), then write the user reply."
   },
   "protocol.text.header": {
-    "zh": "控制头独占一行：帧标记、空格、声明；载荷末尾独立一行用同一标记闭合，不可嵌套。",
-    "en": "Put the control header on its own line: frame marker, space, declaration. Close with the same marker on its own line. Do not nest blocks."
+    "zh": "正文中的代码块仅供展示。执行操作须在同一响应中另起一行写控制头：帧标记、空格、声明；载荷末尾独立一行用同一标记闭合，不可嵌套。",
+    "en": "Code blocks in prose are for display only. To act, put the control header on its own line in the same response: frame marker, space, declaration. Close with the same marker on its own line. Do not nest blocks."
   },
   "protocol.text.history": {
     "zh": "空段历史选择：{0}({history:{kind:\"list\"}})，cursor 续页，limit 默认 {1}、最多 {2} 项；按目录身份补片段：{3}({history:{kind:\"read\",snapshotId:\"目录返回的快照身份\",pointer:\"/result\",offset:0,limit:{4}}})，read 最多 {5} 字符。history 必须是唯一头选项，只在下一帧 dynamic 交付，不替换当前观察，不附源码、blobs、snapshot、refresh 或 clear；超限时缩小片段，普通大材料用执行结果。",
@@ -845,8 +845,12 @@ const messages = {
     "en": "Identify the deliverable and its direct impact. Break the work into steps when needed."
   },
   "runtime.workflow.plan": {
-    "zh": "边界明确、步骤短的任务直接执行并按回执交付，无需建计划。复杂任务才维护一份 task.plan，随实际操作更新有变化的步骤，无需为了报进度或收尾单独开一轮。用执行选项 plan 替换整份 {title,status} 数组，最多 {0} 步，每项标题最多 {1} 字符。状态为 pending、in_progress、done、blocked。可选 after 列前置步骤号（从 1 开始），waitFor 列已有执行或子任务 ID，@1 表示同批第一个执行，依此类推。work.ready 表示依赖已满足。无需建计划也能看 work.focus，按 step 或 id 回复、复查或验收。waiting 时先做独立工作，避免轮询。历史建议仅供参考，核实后再标完成。空源码可单改计划，空数组清除。",
-    "en": "For short, well-scoped tasks, act directly and report the receipt without a plan. Maintain one task.plan for complex work. Attach changed statuses to actual actions and avoid turns dedicated only to progress or administrative closeout. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Optional after lists earlier step numbers (1-based). waitFor takes execution or child IDs, or @1, @2 etc. for this batch’s executions. Even without a plan, work.focus points to a step or ID for reply, review or verification. When waiting, do independent work without polling. Verify results before marking work.ready steps done. Empty code updates only the plan. [] clears it."
+    "zh": "边界明确、步骤短的任务直接执行并按回执交付，无需建计划。复杂任务才维护一份 task.plan，随实际操作更新有变化的步骤，避免单独开一轮维护计划。用执行选项 plan 替换整份 {title,status} 数组，最多 {0} 步，每项标题最多 {1} 字符。状态为 pending、in_progress、done、blocked。可选 after 列前置步骤号（从 1 开始），waitFor 列已有执行或子任务 ID，@1 表示同批第一个执行，依此类推。work.ready 表示依赖已满足。无需建计划也能看 work.focus，按 step 或 id 回复、复查或验收。waiting 时先做独立工作，避免轮询。历史建议仅供参考，核实后再标完成。空源码可单改计划，空数组清除。",
+    "en": "For short, well-scoped tasks, act directly and report the receipt without a plan. Maintain one task.plan for complex work. Attach changed statuses to actual actions. Avoid separate turns for plan updates. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Optional after lists earlier step numbers (1-based). waitFor takes execution or child IDs, or @1, @2 etc. for this batch’s executions. Even without a plan, work.focus points to a step or ID for reply, review or verification. When waiting, do independent work without polling. Verify results before marking work.ready steps done. Empty code updates only the plan. [] clears it."
+  },
+  "runtime.workflow.progress": {
+    "zh": "与用户协作：多步或耗时任务开始前，先用一句话说明切入点。每次收到结果，先判断它是否改变了用户对问题或方案的理解。若有新发现、阻碍或取舍，先告诉用户发现了什么、对后续有什么影响，再继续动手。把说明写在同一响应的正文中，放在操作之前。简单任务和例行步骤直接执行，避免重复脚本标题。",
+    "en": "For multi-step or lengthy work, tell the user in one sentence where you will start. Consider whether a result changes how the user understands the problem or approach. For new findings, blockers or trade-offs, explain what you learned and how it affects the next step. Put this update in prose before the action in the same response. Handle simple tasks and routine steps directly. Avoid repeating script titles."
   },
   "runtime.workflow.tools.advanced-search.guidance": {
     "zh": "import {search} from \"velaros:search\"。从 search({query}) 直接开始，默认档位由宿主选。保留结果的 ref、status 和 gaps，缺口影响交付且 continuation 为 available 时用 search({resume:ref})。",

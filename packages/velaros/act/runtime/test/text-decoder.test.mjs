@@ -350,7 +350,8 @@ test('internal delivery requirement is checked at finish and respects configured
     (error) => {
       assert.equal(error.code, 'SCRIPT_PROTOCOL')
       assert.match(error.message, /run \/ finish/)
-      assert(error.message.includes(`第一行直接输出：\n${marker} run()`))
+      assert.match(error.message, /内部工具须从控制头开始/)
+      assert(error.message.includes(`控制头独占一行：\n${marker} run()`))
       assert(error.message.includes(`独立一行写闭合标记：\n${marker}`))
       assert(error.message.includes(`${marker} finish("完成依据")`))
       assert.doesNotMatch(error.message, /observe|execute|done/)
@@ -360,6 +361,18 @@ test('internal delivery requirement is checked at finish and respects configured
   const plain = chineseDecoder(marker)
   plain.push('Markdown remains parseable.')
   assert.equal(plain.finish().message, 'Markdown remains parseable.')
+})
+
+test('decision repair keeps the control header on its own line after optional progress', () => {
+  const decoder = chineseDecoder(marker, {}, {}, () => true)
+  assert.throws(
+    () => decoder.finish(),
+    (error) => {
+      assert.match(error.message, /可先写进度.*另起一行写控制头/)
+      assert.doesNotMatch(error.message, /第一行直接输出/)
+      return true
+    }
+  )
 })
 
 test('decision repair only suggests controls allowed in the current scope', () => {
