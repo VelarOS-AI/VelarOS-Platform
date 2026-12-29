@@ -7,6 +7,7 @@ import { mergeSnapshot, checkLock, readRelease, syncRelease } from '@velaros-ai/
 import { installedPackage, archivedOfficeFile } from '@velaros-ai/host-build/archive'
 import {
   assertNodeRuntimePackageFiles,
+  inventory,
   prepareNodeRuntimePackages,
 } from '@velaros-ai/host-build/nodeRuntime'
 import { reportBundleSizes } from '@velaros-ai/host-build/bundleSizes'
@@ -120,6 +121,16 @@ for (const schemaVersion of [1, 2]) {
     await access(join(output, 'node_modules/entry/node_modules/nested/package.json'))
     const { packages } = await assertNodeRuntimePackageFiles(output, ['entry'])
     assert.equal(packages.entry, '1.0.0')
+    // Simulate a self-consistent inventory whose root omits a packaged import.
+    const manifestPath = join(output, 'manifest.json')
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    await writeFile(
+      join(output, 'package.json'),
+      JSON.stringify({ dependencies: manifest.installers })
+    )
+    manifest.files = await inventory(output)
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    await assert.rejects(assertNodeRuntimePackageFiles(output, ['entry']), /runtime dependencies/)
     await writeFile(join(output, 'extra.js'), 'bad')
     await assert.rejects(assertNodeRuntimePackageFiles(output, ['entry']), /文件缺失/)
   })

@@ -149,5 +149,12 @@ export async function assertNodeRuntimePackageFiles(directory, packages) {
     assert.equal(installed.version, version)
   }
   assert.deepEqual(Object.keys(manifest.installers), ['npm'])
+  // 运行时按根依赖声明筛选模型可见的包，字节正确也不能漏掉声明。
+  const root = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
+  assert.deepEqual(
+    root.dependencies,
+    { ...manifest.packages, ...manifest.installers },
+    'Node runtime dependencies do not match the packaged inventory'
+  )
   return manifest
 }
