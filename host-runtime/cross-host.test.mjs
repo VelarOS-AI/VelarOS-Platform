@@ -854,6 +854,45 @@ for (const [name, load] of [
     })
     assert.equal(events.at(-1).error, 'Line 12, column 144: Unknown field.')
   })
+  test(name + ' keeps prepared tool hints independent of the Node command runner', async (t) => {
+    const { TaskScheduler } = await load('TaskScheduler')
+    const { EnvironmentManager } = await load('EnvironmentManager')
+    const signal = new AbortController().signal
+    const paths = {
+      rg: join(import.meta.dirname, 'rg'),
+      python3: join(import.meta.dirname, 'python3'),
+    }
+    t.mock.method(EnvironmentManager.prototype, 'prepare', async (tool) => ({
+      status: 'available',
+      executable: paths[tool],
+    }))
+    const scheduler = new TaskScheduler({
+      root: import.meta.dirname,
+      signal,
+      task: 'Inspect project files',
+      language: 'en',
+      allowed: (tool) => Object.hasOwn(paths, tool),
+      approve: async () => assert.fail('unexpected installation'),
+      model: async () => ({
+        id: 'fixture',
+        limits: { contextTokens: 32768, inputTokens: 24000, outputTokens: 1024 },
+        estimate: async () => ({ tokens: 640, precision: 'exact', basis: 'fixture' }),
+        async *stream() {
+          yield {
+            type: 'text',
+            text: JSON.stringify({ action: 'delegate', tools: Object.keys(paths) }),
+          }
+          yield { type: 'finish', reason: 'stop' }
+        },
+      }),
+    })
+    const routes = await scheduler.workflow({ audience: 'main' }, signal)
+    const ready = routes.find((route) => route.id === 'ready')
+    assert.deepEqual(JSON.parse(scheduler.environment().preparedTools), paths)
+    assert.match(ready.guidance, /rg.*exit code 1 means no matches/)
+    assert.match(ready.guidance, /"-I","-c"/)
+    assert.doesNotMatch(ready.guidance, /node:child_process|execFile|execa/)
+  })
   test(name + ' checks task revisions locally without waking the auxiliary model', async () => {
     const { TaskScheduler } = await load('TaskScheduler')
     const signal = new AbortController().signal

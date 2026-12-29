@@ -571,12 +571,10 @@ export class TaskScheduler {
                 'Use the selected executable for its corresponding task unless the user or permissions prevent it. Use the absolute path below even if an earlier snapshot says unavailable.',
                 ...(paths.has('python3')
                   ? [
-                      'From Node call execFileSync(python3, ["-I","-c",program], {encoding:"utf8"}) with node:child_process.',
+                      'For inline Python, pass ["-I","-c",program] to the prepared python3 executable.',
                     ]
                   : []),
-                ...(paths.has('rg')
-                  ? ['Use node:child_process.execFile with rg. Exit 1 means no matches.']
-                  : []),
+                ...(paths.has('rg') ? ['For rg, exit code 1 means no matches.'] : []),
               ]
             : []),
           JSON.stringify(Object.fromEntries(paths)),
