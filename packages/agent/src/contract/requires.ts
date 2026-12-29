@@ -193,6 +193,8 @@ export interface ActProtocolPort {
 }
 /** 主干循环由 Velaros 统一装配。 */
 export interface ActLoopOptions {
+  /** 主会话收到新指示或连续静默执行时启用单轮回应提醒，默认关闭。 */
+  readonly progressUpdates?: boolean
   /** 平台内建的模型提示词语言，缺省为英文。 */
   readonly promptLanguage?: 'en' | 'zh'
 

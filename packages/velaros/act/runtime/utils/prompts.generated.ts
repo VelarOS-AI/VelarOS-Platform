@@ -421,8 +421,8 @@ const messages = {
     "en": "Read-only source is unavailable: {0}. Only history (default {1}, max {2} items, default {3}, max {4} chars) and clear are available."
   },
   "protocol.native-tools.plain": {
-    "zh": "文字答复直接写正文。需要动手时调用 {1}，有进度说明就写在同一响应的调用前，不要只描述计划。完成目标用 {0} 提交依据。调用 {0} 时，必须在同一响应正文或 message 中给出用户答复；completion 只用于内部验收，不会展示给用户。",
-    "en": "Answer directly in prose. When work is needed, call {1} in the same response after any prose. A plan alone does not execute work. To complete an active goal, submit evidence with {0}. When calling {0}, include a user reply in the same response text or message. completion is internal acceptance evidence and is not shown to the user."
+    "zh": "文字答复直接写正文。需要动手时调用 {1}，可直接调用，也可在同一响应正文后调用。完成目标用 {0} 提交依据。调用 {0} 时，必须在同一响应正文或 message 中给出用户答复；completion 只用于内部验收，不会展示给用户。",
+    "en": "Answer directly in prose. When work is needed, call {1} directly or after prose in the same response. To complete an active goal, submit evidence with {0}. When calling {0}, include a user reply in the same response text or message. completion is internal acceptance evidence and is not shown to the user."
   },
   "protocol.native-tools.python-source": {
     "zh": "按任务选 options.language=\"python\" 或 \"node\" 等可用语言，code 直接传对应源码，不嵌套工具。",
@@ -849,8 +849,8 @@ const messages = {
     "en": "For short, well-scoped tasks, act directly and report the receipt without a plan. Maintain one task.plan for complex work. Attach changed statuses to actual actions. Avoid separate turns for plan updates. The execution option plan replaces the {title,status} array. Use up to {0} steps with titles up to {1} characters and status pending, in_progress, done, or blocked. Optional after lists earlier step numbers (1-based). waitFor takes execution or child IDs, or @1, @2 etc. for this batch’s executions. Even without a plan, work.focus points to a step or ID for reply, review or verification. When waiting, do independent work without polling. Verify results before marking work.ready steps done. Empty code updates only the plan. [] clears it."
   },
   "runtime.workflow.progress": {
-    "zh": "与用户协作：多步或耗时任务开始前，先用一句话说明切入点。每次收到结果，先判断它是否改变了用户对问题或方案的理解。若有新发现、阻碍或取舍，先告诉用户发现了什么、对后续有什么影响，再继续动手。把说明写在同一响应的正文中，放在操作之前。简单任务和例行步骤直接执行，避免重复脚本标题。",
-    "en": "For multi-step or lengthy work, tell the user in one sentence where you will start. Consider whether a result changes how the user understands the problem or approach. For new findings, blockers or trade-offs, explain what you learned and how it affects the next step. Put this update in prose before the action in the same response. Handle simple tasks and routine steps directly. Avoid repeating script titles."
+    "zh": "与用户协作：首次动手前用一句话说明切入点，写在同一响应的正文中，随后执行。后续执行默认只提交操作，不逐轮汇报。仅在回应用户新指示、收到本轮进度提醒或需要用户介入时补充说明。普通问答和最终交付直接回答。",
+    "en": "Before the first action, briefly tell the user where you will start. Put this before the action in the same response. Then submit actions without narration. Update the user only for new directions, a progress reminder for this turn or a need for their input. Give direct answers to questions and at completion."
   },
   "runtime.workflow.tools.advanced-search.guidance": {
     "zh": "import {search} from \"velaros:search\"。从 search({query}) 直接开始，默认档位由宿主选。保留结果的 ref、status 和 gaps，缺口影响交付且 continuation 为 available 时用 search({resume:ref})。",

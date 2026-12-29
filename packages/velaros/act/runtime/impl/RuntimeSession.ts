@@ -796,6 +796,12 @@ export class RuntimeSession implements VelarosSession {
     const execute = this.config.allowed.includes('execute')
     const steps =
       !dependencies.tool && (execute || observe) ? workflowSteps(this.promptLanguage, depth) : {}
+    const progressUpdates =
+      !dependencies.tool &&
+      audience === 'main' &&
+      (execute || observe) &&
+      dependencies.workflowCustomization?.mode !== 'replace' &&
+      isUndefined(dependencies.workflowCustomization?.stages?.orient)
     const canDelegate =
       !dependencies.tool && audience === 'main' && execute && modules.includes(AgentsModuleId)
     const assembly = assembleInstructionManifest([
@@ -854,7 +860,7 @@ export class RuntimeSession implements VelarosSession {
             const step = steps[stage]
             if (step) rules.push(step)
             if (stage === 'orient') {
-              if (!dependencies.tool && audience === 'main' && (execute || observe))
+              if (progressUpdates)
                 rules.push(prompt(this.promptLanguage, 'runtime.workflow.progress'))
               if (audience === 'worker')
                 rules.push(prompt(this.promptLanguage, 'runtime.workflow.worker'))
@@ -1025,6 +1031,7 @@ export class RuntimeSession implements VelarosSession {
     }
     if (dependencies.model)
       this.agent = createActRunService({
+        progressUpdates,
         sessionId: id,
         storage: dependencies.storage,
         view: this.view,

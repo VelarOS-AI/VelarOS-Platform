@@ -1695,6 +1695,69 @@ test('workflow hides script operations and command examples when the session onl
   assert.doesNotMatch(frame.instructions, /task\.plan|与用户协作：/)
 })
 
+for (const transport of ['text', 'tools']) {
+  test(`${transport}: only accepted silent actions trigger a single progress reminder`, async (t) => {
+    const frames = []
+    const f = await fixture(t, {
+      limits: { turns: 16 },
+      protocol: { transport },
+      model: {
+        ...driver(async function* (request) {
+          const index = frames.push(request)
+          if (index === 1) yield { type: 'text', text: '我先核对数据。\n' }
+          if (index === 5) {
+            // 被拒绝的预览不能清零，重发也不单独计一轮。
+            yield { type: 'text', text: '这段预览不会被接纳。\n' }
+            if (transport === 'tools')
+              yield { type: 'tool-call', value: { id: 'bad', name: 'exec', input: { code: 42 } } }
+            else yield { type: 'text', text: marker(request) + ' execute({input:variable})\n' }
+          } else if (index === 12) {
+            yield { type: 'text', text: '核对完成。' }
+          } else {
+            if (index === 11) yield { type: 'text', text: '已经完成核对，正在复查。\n' }
+            for (let i = 0; i < (index === 2 ? 2 : 1); i++) {
+              const code = '// 操作标题\nconsole.log(' + (10 * index + i) + ')'
+              if (transport === 'tools')
+                yield {
+                  type: 'tool-call',
+                  value: { id: 'exec-' + index + '-' + i, name: 'exec', input: { code } },
+                }
+              else
+                yield {
+                  type: 'text',
+                  text: turn(request, { execute: { source: code } }).text + '\n',
+                }
+            }
+          }
+          yield { type: 'finish', reason: 'stop' }
+        }),
+        nativeTools: transport === 'tools',
+      },
+    })
+    const accepted = []
+    const errors = []
+    for await (const event of f.session.submit('核对所有数据')) {
+      if (event.type === 'error') errors.push(event.message)
+      if (event.type === 'accepted') accepted.push(event.text.trim())
+    }
+    assert.equal(errors.length, 1)
+    assert.match(errors[0], /协议未通过/)
+    assert.equal(frames.length, 12)
+    const notice = '本轮进度提醒：'
+    assert.deepEqual(
+      frames.flatMap((frame, i) => (frame.protocol?.includes(notice) ? [i + 1] : [])),
+      [11]
+    )
+    assert.ok(JSON.stringify(modelRequestEncoder.messages(frames[10])).includes(notice))
+    assert.ok(!JSON.stringify(modelRequestEncoder.messages(frames[11])).includes(notice))
+    assert.deepEqual(accepted.filter(Boolean), [
+      '我先核对数据。',
+      '已经完成核对，正在复查。',
+      '核对完成。',
+    ])
+  })
+}
+
 test('the model maintains a durable plan in both transports, and a new task starts empty', async (t) => {
   for (const transport of ['text', 'tools']) {
     await t.test(transport, async (t) => {
@@ -1908,7 +1971,7 @@ for (const [executionDepth, expected] of [
       .blocks.find((block) => block.id === 'platform.runtime.workflow')
     assert.match(workflow.condition, new RegExp(`executionDepth=${executionDepth ?? 'high'}`))
     assert(workflow.text.length <= InstructionReviewBudgets.workflowChars)
-    assert.match(workflow.text, /多步或耗时任务.*同一响应的正文.*简单任务和例行步骤直接执行/)
+    assert.match(workflow.text, /首次动手前.*后续执行默认只提交操作.*用户新指示.*本轮进度提醒/)
     assert.match(text, /高风险或不可逆操作先查影响和授权/)
     assert.match(text, /只调查会改变方案的未知/)
     assert.match(text, /区分假设与已核实证据/)
@@ -1981,7 +2044,7 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.match(initial.instructions, zh ? /工作目录见当前/ : /for the working directory/)
     assert.match(
       initial.instructions,
-      zh ? /同一响应的正文/ : /before the action in the same response/
+      zh ? /同一响应的正文/ : /before the action in the same response.*without narration/
     )
     assert.match(initial.instructions, /宿主原文 \/ host source/)
     assert.match(initial.instructions, zh ? /固定流程不要单独预读/ : /skip separate probes/)

@@ -358,6 +358,52 @@ function runFixture() {
   return { store, context, view, options, frame }
 }
 
+test('INV-54 progress nudges count accepted silent turns, merge steering and reset on user-visible text', async () => {
+  const f = runFixture()
+  f.options.progressUpdates = true
+  f.options.limits = { ...f.options.limits, turns: 40, timeoutMs: 10000 }
+  const updates: number[] = []
+  const directions: number[] = []
+  let step = 0
+  f.options.model.stream = async function* (request) {
+    step++
+    if (request.protocol?.includes('Progress reminder for this turn')) updates.push(step)
+    if (request.protocol?.includes('New user directions')) directions.push(step)
+    if (step === 28) {
+      await service.steer('Include archived records.')
+      await service.steer('List them separately.')
+    }
+    yield { type: 'text', text: 'operation ' + step }
+    yield { type: 'finish', reason: 'stop' }
+  }
+  f.options.protocol.open = () => ({
+    instructions: 'fixture',
+    reset() {},
+    push() {
+      return []
+    },
+    finish() {
+      if (step === 30) return { message: 'complete', done: true, events: [] }
+      return {
+        message: step === 17 || step === 20 ? 'A finding' : '  ',
+        done: false,
+        events: [],
+        submission: { step },
+      }
+    },
+  })
+  const service = createActRunService(f.options)
+  try {
+    for await (const event of service.submit('Review records')) expect(event.type).not.toBe('error')
+    // 第九轮没回应也不连续催促。第二十轮主动说明后，第二十八轮到达的引导优先。
+    expect(step).toBe(30)
+    expect(updates).toEqual([9, 17])
+    expect(directions).toEqual([29])
+  } finally {
+    await service.close()
+  }
+})
+
 for (const phase of ['model', 'refresh'] as const)
   test(`waiting refreshes unseen results completed during ${phase}, without polling or leaking subscriptions`, async () => {
     const f = runFixture()

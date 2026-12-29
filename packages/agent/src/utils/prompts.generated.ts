@@ -24,9 +24,17 @@ const messages = {
     "zh": "\n上次完成检查尚未通过：{0}。先处理原因；修复或补充证据，不要自动重放存在未知效果的脚本。",
     "en": "\nThe previous completion check did not pass: {0}. Address the reason first. Correct the submission or provide evidence. Do not automatically replay a script whose effects are unknown."
   },
+  "frame.feedback.progress": {
+    "zh": "\n本轮进度提醒：若还需继续，先用一句话向用户概括已确认的进展和下一步，再在同一响应中执行。可以交付时直接给结果。",
+    "en": "\nProgress reminder for this turn: if more work remains, briefly tell the user what is confirmed and what comes next, then act in the same response. If ready, give the final answer directly."
+  },
   "frame.feedback.stall": {
     "zh": "\n已连续 {0} 步没有进展。不要重复同一读取或仅调整输出长度。回执已验证交付就收尾，未验证则只补缺失证据。",
     "en": "\nNo progress for {0} consecutive steps. Do not repeat a read or just vary its length. Finish if receipts verify delivery, otherwise check only missing evidence."
+  },
+  "frame.feedback.steering": {
+    "zh": "\n本轮有用户新指示。继续执行前，先在回复正文中用一句话回应新要求，说明具体调整，随后在同一响应中调用工具。若只是提问，直接回答。",
+    "en": "\nNew user directions this turn. Before continuing, use one sentence in the reply to acknowledge the latest request and explain the adjustment. Then call the tool in the same response. For a question alone, answer directly."
   },
   "frame.heading.text": {
     "zh": "本帧协议（宿主生成；控制标记以最后出现的这一段为准）：",

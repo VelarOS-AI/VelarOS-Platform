@@ -57,6 +57,8 @@ export class ActLoop implements ActLoopApi {
   private readonly planner
   private cache: ModelContextStatus['cache']
   private stallBase?: number
+  private silentTurns = 0
+  private respondingToGuidance = false
   public constructor(
     private readonly options: ActLoopOptions & Pick<ActRunServiceOptions, 'sessionId'>,
     private readonly prefix: ActRequestPrefix
@@ -140,6 +142,7 @@ export class ActLoop implements ActLoopApi {
 
   public async *submit(input: string | ActInput, signal?: AbortSignal): AsyncIterable<ActRunEvent> {
     if (this.controller) throw new AppError('CONFLICT', '这个会话已有活动运行')
+    this.silentTurns = 0
     const controller = new AbortController()
     this.controller = controller
     const cancel = (): void => controller.abort(signal?.reason)
@@ -258,10 +261,15 @@ export class ActLoop implements ActLoopApi {
         )
         // 观察等待期间到达的引导先合入本轮，不重做已完成的采集。
         if (preparationSignal?.aborted) await this.options.control?.beforeTurn(controller.signal)
-        if (guidance || preparationSignal?.aborted) {
+        // beforeTurn 也可能恢复尚未送达的用户引导。一个请求合并回应本轮全部新增输入。
+        this.respondingToGuidance = Boolean(
+          this.options.progressUpdates && this.options.control?.pending()
+        )
+        if (guidance || preparationSignal?.aborted || this.respondingToGuidance) {
           previousSubmission = undefined
           repeatedSubmission = false
           this.stallBase = undefined
+          this.silentTurns = 0
         }
         const observationMs = performance.now() - preparationStarted
         const projectionStarted = performance.now()
@@ -1033,6 +1041,11 @@ export class ActLoop implements ActLoopApi {
         // 已接受响应的程序必须派发；追加引导只影响下一次决策。
         if (!decoded) throw new AppError('PROTOCOL', '没有可接受的完整响应')
         await this.options.frames.acknowledge(compiled.request, controller.signal)
+        // 只按接纳后的整轮正文计数。脚本、工具数量、预览和失败重发均不单独计数。
+        if (this.options.progressUpdates) {
+          if (decoded.message.trim() || decoded.done) this.silentTurns = 0
+          else if (!isUndefined(decoded.submission)) this.silentTurns++
+        }
         controller.signal.throwIfAborted()
         this.planner.accept(
           compiled.estimate.tokens,
@@ -1344,6 +1357,11 @@ export class ActLoop implements ActLoopApi {
       { maxChars: limits.projectionChars, visibleExecutionIds: await frames.visibleExecutions() },
       signal
     )
+    const reminder = this.respondingToGuidance
+      ? 'frame.feedback.steering'
+      : this.silentTurns > 0 && this.silentTurns % AgentTuning.silentTurnsPerUpdate === 0
+        ? 'frame.feedback.progress'
+        : undefined
     const completionStatus = this.completionFeedback
       ? {
           completed: this.completionFeedback.completed,
@@ -1437,7 +1455,7 @@ export class ActLoop implements ActLoopApi {
         continued
       )
       const body = reconciled.body
-      const request = framedRequest(
+      const base = framedRequest(
         {
           history,
           instructions: this.options.instructions,
@@ -1461,6 +1479,13 @@ export class ActLoop implements ActLoopApi {
         this.options.promptLanguage,
         continued && decoder.response?.type === 'tools'
       )
+      // 原生增量帧可省略固定协议，单轮提醒仍须进入实际请求及预算。
+      const request = reminder
+        ? {
+            ...base,
+            protocol: (base.protocol ?? '') + prompt(this.options.promptLanguage, reminder),
+          }
+        : base
       const compiled = await this.compiler.compileModelTurn(
         request,
         model,
@@ -1481,6 +1506,7 @@ export class ActLoop implements ActLoopApi {
                   ? state.observationScope
                   : retained?.journal?.observationScope,
                 append:
+                  !reminder &&
                   !state.transient &&
                   (!state.observed || Boolean(state.observationScope)) &&
                   !reconciled.dynamic?.exchanges?.length &&
@@ -1888,6 +1914,7 @@ export class ActLoop implements ActLoopApi {
         ...(current.phase.promptIds ?? []),
         ...(completionRecovery ? ['frame.feedback.completion'] : []),
         ...(reflection ? ['frame.feedback.stall'] : []),
+        ...(reminder ? [reminder] : []),
       ],
       projection: {
         revision: evidence.scope.revision,
