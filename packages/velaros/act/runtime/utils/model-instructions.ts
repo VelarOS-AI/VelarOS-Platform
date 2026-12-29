@@ -4,9 +4,61 @@ import type { ModuleDescription } from '@velaros-ai/kernel'
 import { scriptPackageCompiler } from '@velaros-ai/script'
 
 import { ScriptLeaseLimits, SystemMembers } from '../../system/contract/constants.js'
+import type { SessionMemoryAccess } from '../../system/contract/requires.js'
 import type { VelarosRuntimeOptions } from '../contract/requires.js'
-
+import type { WorkflowBranch } from '../types/inventory.js'
+import { nativeObservationExamples, nativeToolName } from './native-protocol.js'
+import type { protocolConfig } from './script-protocol.js'
 import { prompt } from './prompts.generated.js'
+
+/** 只介绍已挂载的记忆范围。范围由宿主给定，不从输入内容推断。 */
+export function memoryInstructions(access: SessionMemoryAccess | undefined, language: 'en' | 'zh') {
+  const scopes = (['user', 'project', 'person'] as const)
+    .filter((scope) => access?.scopes[scope])
+    .map((scope) => prompt(language, `runtime.workflow.memory-${scope}`))
+  if (!scopes.length) return []
+  return [
+    prompt(language, 'runtime.workflow.memory', scopes.join(' / ')),
+    ...(scopes.length > 1 ? [prompt(language, 'runtime.workflow.memory-multiple')] : []),
+  ]
+}
+
+/** 实际有可操作对象时，通过工作树的动态分支交付细节，稳定前缀保留首次调用所需的语法。 */
+export function activeProtocolGuidance(
+  config: ReturnType<typeof protocolConfig>,
+  language: 'en' | 'zh',
+  state: { native: boolean; plan: boolean; jobs: boolean; observation: boolean; history: boolean }
+): WorkflowBranch[] {
+  const branches: WorkflowBranch[] = []
+  const add = (kind: 'plan' | 'jobs' | 'observation' | 'history', guidance: string) => {
+    branches.push({
+      id: `platform/protocol-${kind}`,
+      stage: 'execute',
+      when: prompt(language, `protocol.active.${kind}`),
+      guidance,
+    })
+  }
+  if (config.allowed.includes('execute')) {
+    if (state.plan) add('plan', prompt(language, 'protocol.active.steps'))
+    if (state.jobs) add('jobs', prompt(language, 'protocol.active.wait'))
+  }
+  if (config.allowed.includes('observe')) {
+    if (state.observation && config.observationPrograms !== false) {
+      const name = config.names.observe
+      add(
+        'observation',
+        state.native
+          ? nativeObservationExamples(nativeToolName('observe', config), language)
+          : [
+              prompt(language, 'protocol.active.edit', name),
+              prompt(language, 'protocol.text.refresh', name),
+            ].join('\n')
+      )
+    }
+    if (state.history) add('history', prompt(language, 'protocol.active.page'))
+  }
+  return branches
+}
 
 /** 从当前授权模块的正式声明选取常驻合同；完整模块覆盖其导出，重复项只交付一次。 */
 export function residentContracts(

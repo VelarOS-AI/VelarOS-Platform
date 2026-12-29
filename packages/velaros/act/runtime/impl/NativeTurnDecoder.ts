@@ -81,9 +81,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
       throw protocolFailure('原生工具名称必须唯一')
     const descriptions = {
       execute:
-        (this.config.python
-          ? prompt(promptLanguage, 'protocol.native-tools.python-source') + ' '
-          : '') +
+        (languages.length > 1 ? prompt(promptLanguage, 'protocol.native-tools.source') + ' ' : '') +
         prompt(
           promptLanguage,
           'protocol.native-tools.execute',
@@ -128,9 +126,13 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     this.instructions = [
       this.config.allowed.includes('done')
         ? allowPlainReply
-          ? prompt(promptLanguage, 'protocol.native-tools.plain', name('done'), actionNames)
+          ? actionNames
+            ? prompt(promptLanguage, 'protocol.native-tools.plain', name('done'), actionNames)
+            : prompt(promptLanguage, 'protocol.native-tools.answer', name('done'))
           : prompt(promptLanguage, 'protocol.native-tools.finish', name('done'))
         : '',
+      (this.config.allowed.includes('execute') ||
+        (this.config.allowed.includes('observe') && !isFalse(this.config.observationPrograms))) &&
       !isEmpty(Object.keys(this.inputs))
         ? prompt(
             promptLanguage,

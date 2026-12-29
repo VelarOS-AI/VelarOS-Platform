@@ -205,6 +205,9 @@ for (const transport of ['tools', 'text']) {
         return body.status === 'accepted' && body.decoded?.done === true
       })
       await pause(80)
+      assert.doesNotMatch(f.requests[0].dynamic.text, /platform\/protocol-jobs/)
+      assert.match(f.requests[1].dynamic.text, /platform\/protocol-jobs/)
+      assert.equal(f.requests[0].instructions, f.requests[1].instructions)
       assert.equal(finished, false, 'done cannot detach or terminate a running service')
       const target = (await f.programs.state()).jobs[0].executionId
       const signal = new AbortController().signal
@@ -1897,7 +1900,20 @@ test('preflight prevents writes before undefined locals and guessed capability c
     await assert.rejects(readFile(join(f.root, 'unsafe' + i)), { code: 'ENOENT' })
 })
 
-for (const transport of ['tools', 'text'])
+for (const transport of ['tools', 'text']) {
+  test(transport + ': Bash guidance reaches the model and direct Bash source runs', async (t) => {
+    const f = await fixture(t, transport, async (f, request) => {
+      assert.match(request.instructions, /优先选 language="bash"/)
+      if (f.requests.length === 1)
+        return [{ code: 'echo "bash-$BASH_VERSION"', options: { language: 'bash' } }]
+    })
+    if (!f.session.executionRunner.interpreters?.includes('bash')) return t.skip('No bash')
+    await f.collect()
+    const trace = await f.session.trace(f.events.find((e) => e.type === 'turn').turnId)
+    assert.equal(trace.executions[0].language, 'bash')
+    assert.match(trace.executions[0].processOutput, /bash-\d+\./)
+  })
+
   test(
     transport + ': negotiated non-JS code reaches the interpreter and pipe in a model turn',
     async (t) => {
@@ -1925,3 +1941,4 @@ for (const transport of ['tools', 'text'])
       assert.match(trace.executions[0].processOutput, /42/)
     }
   )
+}

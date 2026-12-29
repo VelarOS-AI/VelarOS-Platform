@@ -8,6 +8,10 @@ import {
 } from '../../../dist/act/runtime/contract/surface.js'
 import { NativeTurnDecoder } from '../../../dist/act/runtime/impl/NativeTurnDecoder.js'
 import { ScriptTurnDecoder } from '../../../dist/act/runtime/impl/ScriptTurnDecoder.js'
+import {
+  activeProtocolGuidance,
+  memoryInstructions,
+} from '../../../dist/act/runtime/utils/model-instructions.js'
 import { nativeProtocolRules } from '../../../dist/act/runtime/utils/native-protocol.js'
 import { protocolConfig, protocolRules } from '../../../dist/act/runtime/utils/script-protocol.js'
 import { checkScriptSubmission } from '../../../dist/act/runtime/utils/script-submission.js'
@@ -780,7 +784,13 @@ test('native observation and execution expose only their own options', () => {
   assert(execution.async)
   for (const key of ['retain', 'format', 'language', 'inputRef'])
     assert.equal(execution[key], undefined)
+  const execDescription = (instance) =>
+    instance.response.tools.find((tool) => tool.name === 'exec').description
+  assert.doesNotMatch(execDescription(decoder), /options\.language/)
+  const bash = new NativeTurnDecoder({ interpreters: ['bash'] })
+  assert.match(execDescription(bash), /options\.language/)
   const py = new NativeTurnDecoder({ python: true })
+  assert.equal(execDescription(py), execDescription(bash))
   assert(
     py.response.tools.find((t) => t.name === 'exec').schema.properties.options.properties.language
   )
@@ -831,7 +841,7 @@ test('native raw-text guidance produces self-contained executable calls for scop
     const submission = decoder.finish().submission
     const program = kind === 'execute' ? submission.executions[0].program : submission.observe
     assert.equal(program.blobs.content, raw)
-    assert.match(program.source, /import \{blobs\} from "velaros:program"/)
+    assert.match(program.source, /import \{blobs\} from "velaros:program"\nconsole\.log/)
   }
 })
 
@@ -869,15 +879,73 @@ test('snapshot instructions follow the session provider list without losing refr
   }
 })
 
+test('protocol details follow active objects, permissions and transport in both languages', () => {
+  for (const language of ['zh', 'en'])
+    for (const native of [true, false]) {
+      const active = { native, jobs: true, plan: true, observation: true, history: true }
+      const help = (options, state) =>
+        activeProtocolGuidance(protocolConfig(options), language, state)
+      assert.deepEqual(help({}, { native }), [])
+      assert.deepEqual(help({ allowed: ['done'] }, active), [])
+      const enabled = help({ names: { observe: 'watch' } }, active)
+      assert.equal(enabled.length, 4)
+      const guide = enabled.map((x) => x.guidance).join(' ')
+      assert.match(guide, /work\.ready/)
+      assert.match(guide, /waitMs/)
+      assert.match(guide, /pointer/)
+      assert.match(guide, /watch/)
+      assert.match(guide, native ? /"edits":/ : /watch\(\{edits:/)
+      const limited = help({ allowed: ['observe'], observationPrograms: false }, active)
+      assert.deepEqual(
+        limited.map((x) => x.id),
+        ['platform/protocol-history']
+      )
+      assert.doesNotMatch(limited[0].guidance, /refresh|edits/)
+    }
+})
+
+test('memory instructions name only authorized scopes and distinguish mixed stores', () => {
+  for (const language of ['zh', 'en']) {
+    assert.deepEqual(memoryInstructions(undefined, language), [])
+    const single = memoryInstructions({ scopes: { user: {} } }, language)
+    assert.equal(single.length, 1)
+    assert.match(single[0], /user/)
+    assert.doesNotMatch(single[0], /project|person\s*\(/)
+    const mixed = memoryInstructions({ scopes: { person: {}, project: {} } }, language)
+    assert.equal(mixed.length, 2)
+    assert.match(mixed[0], /project.*person/)
+    assert.doesNotMatch(mixed[0], /user/)
+  }
+})
+
+test('final answers do not advertise unavailable tools or host input bindings', () => {
+  for (const language of ['zh', 'en']) {
+    const decoder = new NativeTurnDecoder(
+      { allowed: ['done'], names: { done: 'finish' } },
+      { hidden: 1 },
+      () => true,
+      true,
+      language
+    )
+    assert.match(decoder.instructions, /finish/)
+    assert.doesNotMatch(decoder.instructions, /host:hidden|inputRef|call  directly|调用 ，/)
+  }
+})
+
 test('native observation examples are valid calls and respect scoped tool names', () => {
   const options = { allowed: ['observe', 'done'], names: { observe: 'watch', done: 'finish' } }
   const rules = nativeProtocolRules(options, 'zh')
   assert.doesNotMatch(rules, /控制头|空段|闭合|@@|options\.async|options\.retain|blobs 用|\bexec\b/)
   assert.match(rules, /options\.blobs/)
   assert.match(rules, /watch.*整体替换当前观察/)
-  const examples = [...rules.matchAll(/参数[：:]\s*(\{[^\n]+\})[；。]/gu)].map((match) =>
-    JSON.parse(match[1])
-  )
+  assert.doesNotMatch(rules, /局部修改参数|强制刷新参数/)
+  const details = activeProtocolGuidance(protocolConfig(options), 'zh', {
+    native: true,
+    observation: true,
+  })
+  const examples = [
+    ...[rules, details[0].guidance].join('\n').matchAll(/参数[：:]\s*(\{[^\n]+\})[；。]/gu),
+  ].map((match) => JSON.parse(match[1]))
   assert.equal(examples.length, 3)
   for (const [index, input] of examples.entries()) {
     const decoder = new NativeTurnDecoder(options)

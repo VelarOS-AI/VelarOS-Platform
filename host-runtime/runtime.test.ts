@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { findPackageJSON } from 'node:module'
+import { findPackageJSON, syncBuiltinESMExports } from 'node:module'
+import files from 'node:fs/promises'
+import { EnvironmentManager, inspectEnvironment } from '@velaros-ai/host-runtime/EnvironmentManager'
 import { ConversationScriptBoard } from '@velaros-ai/host-runtime/ConversationScripts'
 import { interactionView } from '@velaros-ai/host-runtime/ConversationInteractions'
 
@@ -23,6 +25,66 @@ import { readMacCoreUpdateReuse } from '@velaros-ai/host-runtime/macCoreUpdateRe
 import { UpdateDownloadCache } from '@velaros-ai/host-runtime/UpdateDownloadCache'
 import { HostReleaseFeedServer } from '@velaros-ai/host-runtime/HostReleaseFeedServer'
 import { ReleaseUpdateEvents } from '@velaros-ai/host-runtime/ReleaseUpdateEvents'
+
+void test('Bash setup reuses local tools and verifies an approved install before reporting ready', async (t) => {
+  const windows = process.platform === 'win32'
+  if (!windows && process.platform !== 'darwin' && process.platform !== 'linux') return t.skip()
+  const root = await mkdtemp(join(tmpdir(), 'velaros-bash-'))
+  const originalPath = process.env.PATH
+  const bash = join(root, windows ? 'bash.exe' : 'bash')
+  const manager = join(root, windows ? 'winget.exe' : 'brew')
+  const command = windows ? 'winget install --exact --id Git.Git' : 'brew install bash'
+  const stat = files.stat
+  try {
+    process.env.PATH = root
+    await writeFile(manager, '', { mode: 0o755 })
+    // Hide real installations outside the fixture without invoking a package manager.
+    t.mock.method(files, 'stat', async (path: string) => {
+      if (path === bash || path === manager) return stat(path)
+      throw Object.assign(new Error('outside fixture'), { code: 'ENOENT' })
+    })
+    syncBuiltinESMExports()
+    const signal = new AbortController().signal
+    const runs: string[] = []
+    let approvals = 0
+    const prepare = (enabled: boolean, approve: boolean, install: boolean) =>
+      new EnvironmentManager({
+        signal,
+        language: 'en',
+        allowed: () => enabled,
+        model: async () => assert.fail('Bash has a fixed package'),
+        approve: async (message) => {
+          approvals++
+          assert.ok(message.includes(command))
+          return approve
+        },
+        run: async (value) => {
+          runs.push(value)
+          if (install) await writeFile(bash, '', { mode: 0o755 })
+          return true
+        },
+      }).prepare('bash', 'Run a Bash script', signal)
+    const ready = async () =>
+      (await inspectEnvironment()).find((row) => row.tool === 'bash')?.available
+    assert.equal(await ready(), false)
+    assert.equal((await prepare(false, true, true)).status, 'unavailable')
+    assert.equal(approvals, 0)
+    assert.equal((await prepare(true, false, true)).status, 'declined')
+    assert.deepEqual(runs, [])
+    assert.equal((await prepare(true, true, false)).status, 'failed')
+    assert.deepEqual(await prepare(true, true, true), { status: 'installed', executable: bash })
+    assert.equal(await ready(), true)
+    assert.deepEqual(await prepare(false, false, false), { status: 'available', executable: bash })
+    assert.deepEqual(runs, [command, command])
+    assert.equal(approvals, 3)
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+    if (originalPath === undefined) delete process.env.PATH
+    else process.env.PATH = originalPath
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 void test('ZIP block digests follow entry offsets across irregular read chunks', async () => {
   const data = Buffer.alloc(CoreUpdateBlockSize * 2 + 13, 0xab)

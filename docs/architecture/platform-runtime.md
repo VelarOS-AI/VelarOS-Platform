@@ -167,9 +167,19 @@ Desktop 与 Workbench 在主会话接纳输入后开始记录。运行时通过 
 
 ## 执行与协议
 
+### 按需交付系统提示
+
+稳定前缀保留首次调用语法、权限边界、执行和完成规则。Runtime 按当前授权、工具别名、执行语言和记忆范围组装提示。仅允许答复时省略程序操作说明。Desktop 和 ADE 主会话按客户端语言选择中英文，同一语言在开发版和正式版使用相同规则。
+
+过去每轮都携带计划维护、后台等待、观察编辑和历史翻页的详细示例。现在有对应状态时才通过 `runtime.inventory.workflow.execute` 交付，状态撤销后下一帧移除。宿主替换工作流时沿用宿主配置。预检修复说明随失败回执返回。这些变化复用现有帧和回执，不增加工具或模型调用。动态分支仍受目录展示空间限制，首次使用所需的入口保留在前缀。
+
+`host-instructions.test.mjs` 和 `protocol-parity.test.mjs` 核对权限、语言、协议及计划切换，`execution-observability.test.mjs` 和 `observation-reuse.test.mjs` 检查实际工作帧中的后台任务和观察提示。
+
 ### 多语言调用示例
 
 在 `createNodeExecutionEnvironment` 中，`pythonExecutable` 可指定 Python 3 绝对路径，省略时查 PATH，false 禁用。额外语言按已安装命令发现，包括 sh、bash、ruby、perl、lua、php、swift、typescript（Bun）、go、c、cpp、rust、Rscript 和 julia。可用 `interpreters: { custom: { executable: "/opt/bin/tool", args: ["run"], extension: "src" }, bash: false }` 扩展或禁用。设 `interpreters: false` 关闭扩展和串联。
+
+宿主允许执行且可用语言包含 `bash` 时，系统提示建议直接用 Bash 完成文件检索、环境检查、Git、构建、测试和命令管道。原先外部命令一律推荐 execa，容易让模型用 Node 包装简单命令。现在 execa 指引仅针对 Node，原生工具按实际可选语言提示填写 `options.language`。两种协议共用这条按需提示，省略语言仍执行 Node，授权和调度保持不变。中英文提示和无 Bash 环境的验收见 `host-instructions.test.mjs`，原生工具说明见 `protocol-parity.test.mjs`。
 
 以下原生调用把 Python 的输出交给 Node，直接提交代码即可。其他文件型语言的入口从 stdin 读取 `{input,blobs}` JSON。后续步骤只读上一步的标准输出，不继承入口能力。
 

@@ -49,22 +49,14 @@ export function nativeProtocolRules(
           'protocol.native.raw-content',
           allowed.includes('execute') ? name('execute') : name('observe'),
           JSON.stringify({
-            code: 'import {blobs} from "velaros:program"; console.log(blobs.content)',
+            code: 'import {blobs} from "velaros:program"\nconsole.log(blobs.content)',
             options: { blobs: { content: prompt(promptLanguage, 'protocol.native.example-raw') } },
           })
         )
       : '',
     hasProgram ? prompt(promptLanguage, 'protocol.native.source-reuse') : '',
     allowed.includes('execute')
-      ? prompt(
-          promptLanguage,
-          'protocol.native.execute',
-          name('execute'),
-          JSON.stringify({
-            code: '',
-            options: { control: { kind: 'wait', executionId: '<executionId>' } },
-          })
-        )
+      ? prompt(promptLanguage, 'protocol.native.execute', name('execute'))
       : '',
     observationPrograms ? prompt(promptLanguage, 'protocol.native.observe', name('observe')) : '',
     allowed.includes('observe')
@@ -73,38 +65,6 @@ export function nativeProtocolRules(
           'protocol.native.observe-clear',
           name('observe'),
           JSON.stringify({ code: '', options: { clear: true } })
-        )
-      : '',
-    observationPrograms
-      ? prompt(
-          promptLanguage,
-          'protocol.native.observe-edits',
-          name('observe'),
-          JSON.stringify({
-            code: '',
-            options: {
-              edits: [
-                {
-                  oldText: prompt(promptLanguage, 'protocol.native.example-old'),
-                  newText: prompt(promptLanguage, 'protocol.native.example-new'),
-                },
-              ],
-            },
-          })
-        )
-      : '',
-    observationPrograms
-      ? prompt(
-          promptLanguage,
-          'protocol.native.observe-refresh',
-          name('observe'),
-          JSON.stringify({
-            code: '',
-            options: {
-              sourceRef: prompt(promptLanguage, 'protocol.native.example-source'),
-              refresh: true,
-            },
-          })
         )
       : '',
     observationPrograms && snapshots ? prompt(promptLanguage, 'protocol.native.snapshot') : '',
@@ -132,4 +92,38 @@ export function nativeProtocolRules(
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+/** 观察已登记后才展示局部编辑和刷新示例，沿用当前会话的工具名。 */
+export function nativeObservationExamples(name: string, promptLanguage?: 'en' | 'zh') {
+  return [
+    prompt(
+      promptLanguage,
+      'protocol.native.observe-edits',
+      name,
+      JSON.stringify({
+        code: '',
+        options: {
+          edits: [
+            {
+              oldText: prompt(promptLanguage, 'protocol.native.example-old'),
+              newText: prompt(promptLanguage, 'protocol.native.example-new'),
+            },
+          ],
+        },
+      })
+    ),
+    prompt(
+      promptLanguage,
+      'protocol.native.observe-refresh',
+      name,
+      JSON.stringify({
+        code: '',
+        options: {
+          sourceRef: prompt(promptLanguage, 'protocol.native.example-source'),
+          refresh: true,
+        },
+      })
+    ),
+  ].join('\n')
 }

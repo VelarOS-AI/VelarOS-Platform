@@ -30,7 +30,7 @@ export function canonicalCommand(name: string) {
   return aliases.get(key) ?? key
 }
 // 安装器属于宿主管理的命令，但缺少安装器不影响已有工具的就绪状态。
-const taskTools = ['python3', 'rg', 'uv', 'ffmpeg', 'jq'] as const
+const taskTools = ['bash', 'python3', 'rg', 'uv', 'ffmpeg', 'jq'] as const
 const packageManagers = ['brew', 'winget'] as const
 export const environmentTools = [...taskTools, ...packageManagers] as const
 export function environmentPackageManager(platform: NodeJS.Platform) {
@@ -156,16 +156,26 @@ export class EnvironmentManager {
         assets: assets.map((a) => a.name),
         managers,
       })
-      const answer = await waitWithSignal(
-        auxiliaryDecision(
-          { language: o.language, model: o.model, allowed, usage: o.usage, ledger: o.ledger?.() },
-          'environment-setup',
-          instructions,
-          text,
-          deadline
-        ),
-        deadline
-      )
+      // Bash 的发行来源固定。Windows 由 Git for Windows 提供，不能按工具名猜包。
+      const answer =
+        tool === 'bash'
+          ? { manager, package: manager === 'winget' ? 'Git.Git' : 'bash' }
+          : await waitWithSignal(
+              auxiliaryDecision(
+                {
+                  language: o.language,
+                  model: o.model,
+                  allowed,
+                  usage: o.usage,
+                  ledger: o.ledger?.(),
+                },
+                'environment-setup',
+                instructions,
+                text,
+                deadline
+              ),
+              deadline
+            )
       const plan = selection.safeParse(answer).data
       signal.throwIfAborted()
       if (!plan || !allowed()) return finish('unavailable')
@@ -177,7 +187,9 @@ export class EnvironmentManager {
           ? [tool, tool === 'python3' ? 'python' : tool, tool === 'rg' ? 'ripgrep' : tool].includes(
               plan.package
             )
-          : plan.package.split('.').some((part) => canonicalCommand(part) === tool))
+          : tool === 'bash'
+            ? plan.package === 'Git.Git'
+            : plan.package.split('.').some((part) => canonicalCommand(part) === tool))
           ? plan.manager === 'brew'
             ? 'brew install ' + plan.package
             : 'winget install --exact --id ' + plan.package
@@ -185,8 +197,9 @@ export class EnvironmentManager {
       if (!asset && !command) return finish('unavailable')
       stage = 'approval'
       const details = asset ? [asset.url, asset.digest, toolDirectory(tool)] : [command!]
+      const title = tool === 'bash' && manager === 'winget' ? 'Bash (Git for Windows)' : tool
       const message = [
-        o.language === 'zh' ? '准备执行环境 · ' + tool : 'Prepare environment · ' + tool,
+        o.language === 'zh' ? '准备执行环境 · ' + title : 'Prepare environment · ' + title,
         reason,
         ...details,
       ].join('\n')

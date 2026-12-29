@@ -109,6 +109,21 @@ test('基础 Node 提示不因挂载领域模块而自动注入工作区任务�
   assert.doesNotMatch(ordinary, /commit\(|rgPath|velaros:code.query|新增测试|打包入口|inspect\(\{/)
 })
 
+test('Bash preference follows the available interpreters independently of Python', () => {
+  for (const language of ['zh', 'en']) {
+    for (const python of [true, false]) {
+      const enabled = nodeRuntimeInstructions(language, python, ['bash', 'sh'])
+      assert.match(
+        enabled,
+        language === 'zh' ? /Git.*优先选 language="bash"/ : /Prefer language="bash".*Git/
+      )
+      for (const interpreters of [undefined, [], ['sh']]) {
+        assert.doesNotMatch(nodeRuntimeInstructions(language, python, interpreters), /bash/i)
+      }
+    }
+  }
+})
+
 async function fixture(t, options, execution = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'runtime-instructions-'))
   const runtime = await createRuntime(
@@ -285,7 +300,12 @@ test('Node guidance follows individual imports, command permissions and project 
           .map(({ guidance }) => guidance)
           .join(' ')
       const full = guidance(all)
-      assert.match(full, language === 'zh' ? /优先用 execa/ : /Prefer execa/)
+      assert.match(
+        full,
+        language === 'zh'
+          ? /在 Node 中执行外部命令优先用 execa/
+          : /Prefer execa for external commands in Node/
+      )
       assert.match(full, /import \{execa\} from "velaros:npm\/execa"/)
       assert.match(
         full,
@@ -1692,7 +1712,10 @@ test('workflow hides script operations and command examples when the session onl
   const tree = inventory(frame)
   assert.equal(tree.totals.capabilities, 0)
   assert.equal(tree.totals.branches, 0)
-  assert.doesNotMatch(frame.instructions, /task\.plan|与用户协作：/)
+  assert.doesNotMatch(
+    frame.instructions,
+    /task\.plan|与用户协作：|Node\.js ESM|scriptWorkspace|modules\.search|async:true/
+  )
 })
 
 for (const transport of ['text', 'tools']) {
@@ -1772,6 +1795,12 @@ test('the model maintains a durable plan in both transports, and a new task star
               request.materials.find((item) => item.origin === 'runtime-view').text
             ).partitions
             const index = requests++
+            assert.doesNotMatch(request.instructions, /work\.ready/)
+            const live = JSON.parse(request.dynamic.text)
+            if (index === 0 || index === 3)
+              assert.doesNotMatch(JSON.stringify(live), /platform\/protocol-plan/)
+            if (index === 1)
+              assert.match(JSON.stringify(live), /platform\/protocol-plan.*work\.ready/)
             if (index === 0 || index === 3) assert.equal(task.plan, undefined)
             else assert.deepEqual(task.plan.steps, index === 1 ? pending : completed)
             if (index < 2) {

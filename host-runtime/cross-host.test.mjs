@@ -572,6 +572,7 @@ test('both hosts separate task tools from platform-specific installers', async (
       assert.ok(environmentTools.includes(name))
       assert.ok(!tools.includes(name))
     }
+    assert.ok(tools.includes('bash') && environmentTools.includes('bash'))
     assert.ok(tools.includes('jq') && tools.includes('python3') && tools.includes('rg'))
   }
 })

@@ -154,7 +154,12 @@ import {
 import { checkModelProgram } from '../utils/program-checks.js'
 import { diagnosticContext, proposeRepair } from '../utils/program-repair.js'
 import { readMaterialField } from '../utils/materials.js'
-import { residentContracts, runtimeInstructions } from '../utils/model-instructions.js'
+import {
+  activeProtocolGuidance,
+  memoryInstructions,
+  residentContracts,
+  runtimeInstructions,
+} from '../utils/model-instructions.js'
 import { nativeProtocolRules, nativeToolName } from '../utils/native-protocol.js'
 import { nodeRuntimeInstructions } from '../utils/node-instructions.js'
 import { selectPreloadedScripts } from '../utils/preloaded-scripts.js'
@@ -794,8 +799,8 @@ export class RuntimeSession implements VelarosSession {
     const audience = dependencies.audience ?? (dependencies.tool ? 'auxiliary' : 'main')
     const depth = dependencies.executionDepth ?? DefaultWorkflowDepth
     const execute = this.config.allowed.includes('execute')
-    const steps =
-      !dependencies.tool && (execute || observe) ? workflowSteps(this.promptLanguage, depth) : {}
+    const programs = execute || observe
+    const steps = !dependencies.tool && programs ? workflowSteps(this.promptLanguage, depth) : {}
     const progressUpdates =
       !dependencies.tool &&
       audience === 'main' &&
@@ -810,7 +815,7 @@ export class RuntimeSession implements VelarosSession {
         owner: '@velaros-ai/velaros',
         audience,
         source: 'runtime/environment',
-        enabled: true,
+        enabled: programs,
         condition: `environment=${this.executionRunner.environment}; modules=${modules.join(',')}`,
         text: `${
           this.executionRunner.environment === 'node'
@@ -842,20 +847,13 @@ export class RuntimeSession implements VelarosSession {
           ? 'task-frame: specialist workflow'
           : `task-frame: executionDepth=${depth}`,
         text: `\n${[
-          prompt(this.promptLanguage, 'runtime.workflow.tree'),
-          ...(dependencies.memoryAccess
-            ? [
-                prompt(
-                  this.promptLanguage,
-                  'runtime.workflow.memory',
-                  Object.keys(dependencies.memoryAccess.scopes).join('|')
-                ),
-              ]
-            : []),
+          ...(programs ? [prompt(this.promptLanguage, 'runtime.workflow.tree')] : []),
+          ...memoryInstructions(dependencies.memoryAccess, this.promptLanguage),
           ...WorkflowStages.flatMap((stage) => {
             const configured = dependencies.workflowCustomization?.stages?.[stage]
             if (!isUndefined(configured) || dependencies.workflowCustomization?.mode === 'replace')
               return configured ? [configured] : []
+            if (!programs && (stage === 'execute' || stage === 'investigate')) return []
             const rules = [prompt(this.promptLanguage, `runtime.workflow.${stage}`)]
             const step = steps[stage]
             if (step) rules.push(step)
@@ -1302,7 +1300,8 @@ export class RuntimeSession implements VelarosSession {
   private async inventory(
     signal: AbortSignal,
     version?: (value: string) => void,
-    requiresMain?: true
+    requiresMain?: true,
+    guidance: readonly WorkflowBranch[] = []
   ): Promise<RuntimeInventory> {
     let packages: RuntimeInventory['packages'] = []
     let skills: RuntimeInventory['skills'] = []
@@ -1376,6 +1375,7 @@ export class RuntimeSession implements VelarosSession {
         depth
       ))
         routes.set(branch.id, branch)
+      for (const branch of guidance) routes.set(branch.id, { ...branch, live: true })
       for (const branch of registered ?? []) routes.set(branch.id, { ...branch, live: true })
     }
     for (const id of custom?.omitBranches ?? []) routes.delete(id)
@@ -1909,7 +1909,16 @@ export class RuntimeSession implements VelarosSession {
       (value) => {
         environmentVersion = value
       },
-      requiresMain ? true : undefined
+      requiresMain ? true : undefined,
+      activeProtocolGuidance(this.config, this.promptLanguage, {
+        native: nativeTools,
+        plan: Boolean(plan && isUndefined(this.dependencies.workflowCustomization?.stages?.orient)),
+        jobs: !!dynamicState.jobs?.some(
+          ({ status }) => status === 'queued' || status === 'running' || status === 'unknown'
+        ),
+        observation: Boolean(dynamicState.observation && observationScope),
+        history: Boolean(history),
+      })
     )
     return {
       stores,
@@ -2962,7 +2971,7 @@ export class RuntimeSession implements VelarosSession {
           executed: false,
           code: execute ? 'SCRIPT_CHECK' : 'OBSERVATION_CHECK',
           message: modelExecution
-            ? '未执行。使用 draftRef 作 sourceRef 加 edits 时将 code 留空；重发完整 code 时移除 sourceRef 和 edits。同批其他段均未执行。'
+            ? prompt(this.promptLanguage, 'protocol.preflight.repair')
             : '候选代码检查失败；使用 draftRef 继续修复',
           preflight,
           suggestedEdits,

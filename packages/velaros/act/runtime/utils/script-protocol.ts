@@ -269,7 +269,9 @@ export function protocolProgramRules(
   const { allowed, maxBlocks, observationPrograms, observationUnavailableReason } =
     protocolConfig(options)
   return [
-    prompt(promptLanguage, 'protocol.program.atomic', maxBlocks),
+    allowed.includes('execute') || allowed.includes('observe') || allowed.includes('blobs')
+      ? prompt(promptLanguage, 'protocol.program.atomic', maxBlocks)
+      : '',
     allowed.includes('execute') ? prompt(promptLanguage, 'protocol.program.ordering') : '',
     allowed.includes('observe')
       ? isFalse(observationPrograms)
@@ -295,7 +297,7 @@ export function protocolProgramRules(
       ? prompt(promptLanguage, 'protocol.program.archive-edits')
       : '',
     allowed.includes('done') ? prompt(promptLanguage, 'protocol.program.completion') : '',
-    prompt(promptLanguage, 'protocol.program.plain'),
+    allowed.includes('execute') ? prompt(promptLanguage, 'protocol.program.plain') : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -329,9 +331,8 @@ export function protocolRules(
         )
       : '',
     observationPrograms
-      ? prompt(promptLanguage, 'protocol.text.observe', names.observe, names.observe, names.observe)
+      ? prompt(promptLanguage, 'protocol.text.observe', names.observe, names.observe)
       : '',
-    observationPrograms ? prompt(promptLanguage, 'protocol.text.refresh', names.observe) : '',
     observationPrograms && snapshots
       ? prompt(promptLanguage, 'protocol.text.snapshot', names.observe)
       : '',
@@ -389,7 +390,7 @@ export function protocolInstructions(
       ? prompt(promptLanguage, 'protocol.text-frame.done', marker, names.done)
       : '',
 
-    !isEmpty(Object.keys(inputs))
+    (allowed.includes('execute') || observationPrograms) && !isEmpty(Object.keys(inputs))
       ? prompt(
           promptLanguage,
           'protocol.text-frame.inputs',

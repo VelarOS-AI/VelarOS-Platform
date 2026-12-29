@@ -570,6 +570,8 @@ test(
     completed(await collect(f))
     assert.equal(f.reads, 2)
     assert.equal(f.frames[1].observation.freshness.status, 'reused')
+    assert.match(f.requests[0].dynamic.text, /platform\/protocol-observation/)
+    assert.doesNotMatch(f.requests[0].instructions, /platform\/protocol-observation/)
     assert.equal(f.frames[1].programFrame.id, f.frames[2].programFrame.id)
     assert.equal(f.frames[1].observation.resultRef, f.frames[2].observation.resultRef)
     assert.equal(f.frames[3].observation.freshness.reason, 'refresh-requested')

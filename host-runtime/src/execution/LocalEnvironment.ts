@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { access, stat, readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter, isAbsolute, join, sep } from 'node:path'
+import { delimiter, isAbsolute, join, sep, win32 } from 'node:path'
 import { Log } from '@velaros-ai/velaros/core'
 import { AppError } from '@velaros-ai/velaros/core/error'
 function searchDirectories() {
@@ -23,11 +23,29 @@ export function toolDirectory(name: string) {
     throw new AppError('VALIDATION', 'Invalid command')
   return join(homedir(), '.local', 'share', 'velaros', 'tools', name)
 }
+// Git for Windows 常只把 Git\cmd 加入 PATH。排除 WSL 启动器，它无法直接运行宿主的脚本路径。
+export function windowsBashDirectories(env: NodeJS.ProcessEnv, directories: string[]) {
+  const roots = [env.ProgramW6432, env.ProgramFiles, env['ProgramFiles(x86)']]
+    .filter((path): path is string => !!path && win32.isAbsolute(path))
+    .map((path) => win32.join(path, 'Git'))
+  if (env.LOCALAPPDATA && win32.isAbsolute(env.LOCALAPPDATA))
+    roots.push(win32.join(env.LOCALAPPDATA, 'Programs', 'Git'), win32.join(env.LOCALAPPDATA, 'Git'))
+  const entries = directories.filter(
+    (path) => !['system32', 'syswow64', 'windowsapps'].includes(win32.basename(path).toLowerCase())
+  )
+  for (const path of entries)
+    if (win32.basename(path).toLowerCase() === 'cmd') roots.push(win32.dirname(path))
+  return [...new Set([...entries, ...roots.map((root) => win32.join(root, 'bin'))])]
+}
+
 export async function installedCommand(commands: readonly string[]) {
+  const windowsBash =
+    process.platform === 'win32' && commands.length === 1 && commands[0] === 'bash'
+  const directories = searchDirectories()
   const local = await findExecutable(
     commands,
-    searchDirectories(),
-    process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : ['']
+    windowsBash ? windowsBashDirectories(process.env, directories) : directories,
+    windowsBash ? ['.exe'] : process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : ['']
   )
   if (local) return local
   for (const name of commands) {
