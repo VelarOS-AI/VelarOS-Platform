@@ -1,5 +1,11 @@
 import type { PromptTree } from '../types/instructions.js'
 
+/** 普通会话和项目会话使用同一条命令指引，导入路径取自当前运行环境。 */
+const commandGuidance = {
+  zh: '执行外部命令优先用 execa。import {execa} from "{0}"。非交互命令设 stdin:"ignore"，需要自行处理失败时设 reject:false。核对 exitCode、timedOut、stderr 和输出是否完整。',
+  en: 'Prefer execa for external commands. import {execa} from "{0}". Use stdin:"ignore" for non-interactive commands and reject:false to handle failures yourself. Check exitCode, timedOut, stderr and output completeness.',
+}
+
 /** 按工作阶段、协议、上下文和专项任务组织双语提示。 */
 export const prompts = {
   session: {
@@ -139,10 +145,7 @@ export const prompts = {
               zh: '运行本机命令。',
               en: 'Run local commands.',
             },
-            guidance: {
-              zh: 'import {execa} from "{0}". await execa(command,args,{stdin:"ignore",timeout:5000,reject:false}). 检查 exitCode 和 timedOut。',
-              en: 'import {execa} from "{0}". await execa(command,args,{stdin:"ignore",timeout:5000,reject:false}). Check exitCode and timedOut.',
-            },
+            guidance: commandGuidance,
           },
         },
         'dev-setup': {
@@ -181,12 +184,20 @@ export const prompts = {
           placement: 'frame:runtime.inventory.workflow.investigate',
           messages: {
             when: {
-              zh: '读取和检索项目文件。',
-              en: 'Read and search project files.',
+              zh: '读取、查找或比较文件。',
+              en: 'Read, find or compare files.',
             },
             guidance: {
-              zh: '用 Node、会话脚本或 runtime.inventory.packages 检索，按行读取必要片段。检查退出码和实际输出。',
-              en: 'Search via Node, session scripts or runtime.inventory.packages. Read relevant lines only. Check exit codes and output.',
+              zh: '简单操作直接用 Node 原生 API。复用会话脚本和 runtime.inventory.packages，避免重复实现。按需读取相关行。{0}',
+              en: 'Use native Node APIs for simple operations. Reuse session scripts and runtime.inventory.packages instead of reimplementing them. Read relevant lines only.{0}',
+            },
+            globby: {
+              zh: '按模式批量查找文件用 globby。',
+              en: 'Use globby to find files by pattern.',
+            },
+            diff: {
+              zh: '比较文本差异用 diff。',
+              en: 'Use diff to compare text.',
             },
           },
         },
@@ -295,8 +306,12 @@ export const prompts = {
               en: 'Run commands or check worktree changes.',
             },
             guidance: {
-              zh: '用子进程或 execa，核对 exitCode、timedOut、stderr 及输出完整性。长输出只打印诊断、统计或尾部。命令缺失先查环境，核实项目内候选来源后再用。',
-              en: 'Use subprocesses or execa. Check exitCode, timedOut, stderr and completeness. Limit long output to diagnostics, counts or tails. Check the environment for missing commands and verify local candidates before use.',
+              zh:
+                commandGuidance.zh +
+                '长输出只打印诊断、统计或尾部。命令缺失先查环境，核实项目内候选来源后再用。',
+              en:
+                commandGuidance.en +
+                ' Limit long output to diagnostics, counts or tails. Check the environment for missing commands and verify local candidates before use.',
             },
           },
         },

@@ -264,6 +264,50 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
   assert.ok(inventory(childFrames[0]).packages.length > 0)
 })
 
+test('Node guidance follows individual imports, command permissions and project binding', () => {
+  const commands = { name: 'execa', runtimeImport: 'velaros:npm/execa' }
+  const files = { name: 'globby' }
+  const compare = { name: 'diff' }
+  const all = [commands, files, compare]
+  for (const language of ['zh', 'en']) {
+    for (const projectsBound of [true, false]) {
+      const guidance = (packages, overrides = {}) =>
+        platformWorkflow(language, packages, {
+          projectsBound,
+          node: true,
+          execute: true,
+          observe: true,
+          ...overrides,
+        })
+          .filter(({ id }) => ['platform/dev', 'platform/dev-run', 'platform/execa'].includes(id))
+          .map(({ guidance }) => guidance)
+          .join(' ')
+      const full = guidance(all)
+      assert.match(full, language === 'zh' ? /优先用 execa/ : /Prefer execa/)
+      assert.match(full, /import \{execa\} from "velaros:npm\/execa"/)
+      assert.match(
+        full,
+        language === 'zh' ? /按模式批量查找文件用 globby/ : /globby to find files by pattern/
+      )
+      assert.match(full, language === 'zh' ? /比较文本差异用 diff/ : /diff to compare text/)
+      assert.match(full, language === 'zh' ? /Node 原生 API/ : /native Node APIs/)
+      assert.doesNotMatch(full, /undefined|\{0\}/)
+      assert.doesNotMatch(guidance([]), /globby|execa|\bdiff\b/)
+      for (const pkg of all) {
+        const broken = all.map((item) => (item === pkg ? { ...item, error: 'unavailable' } : item))
+        const partial = guidance(all.filter((item) => item !== pkg))
+        assert.equal(guidance(broken), partial)
+        for (const item of all) assert.equal(partial.includes(item.name), item !== pkg)
+      }
+      const readOnly = guidance(all, { execute: false })
+      assert.doesNotMatch(readOnly, /execa/)
+      assert.match(readOnly, /globby.*diff/)
+      assert.equal(guidance(all, { execute: false, observe: false }), '')
+      assert.equal(guidance(all, { node: false }), '')
+    }
+  }
+})
+
 test('INV-57 首帧直接交付真实领域能力用途和已安装 npm，详细合同按需查询', async (t) => {
   const frames = []
   const modules = [
@@ -1955,6 +1999,9 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.match(dev.guidance, zh ? /会话脚本/ : /session scripts/)
     assert.match(dev.guidance, /runtime\.inventory\.packages/)
     const run = execute.branches.find(({ id }) => id === 'platform/dev-run')
+    assert.match(run.guidance, zh ? /优先用 execa/ : /Prefer execa/)
+    assert.match(dev.guidance, /globby.*diff/)
+    assert.doesNotMatch(initial.instructions, /execa|globby|\bdiff\b/)
     assert.match(run.guidance, /exitCode.*timedOut/)
     assert.doesNotMatch(run.guidance, /undefined/)
     assert.match(initial.instructions, /runtime\.inventory\.packages/)

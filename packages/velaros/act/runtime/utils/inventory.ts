@@ -297,16 +297,27 @@ export function platformWorkflow(
       })
     )
 
-  // 检索工具由宿主按任务准备，通过动态工作流告知可用命令。
+  // 只推荐当前可导入的包。项目绑定决定工作树入口，命令执行还需 execute 权限。
   if (node && (execute || observe)) {
-    const commands = packages.find((pkg) => pkg.name === 'execa' && !pkg.error)
-    if (projectsBound) {
-      if (execute) branches.push(branch('dev-setup', 'orient'))
-      branches.push(branch('dev', 'investigate'))
-      if (commands && execute) branches.push(branch('dev-run', 'execute'))
-    } else if (commands && execute) {
-      branches.push(branch('execa', 'execute', undefined, commands.runtimeImport ?? 'execa'))
+    const available = (name: string) => packages.find((pkg) => pkg.name === name && !pkg.error)
+    const files = (['globby', 'diff'] as const)
+      .filter(available)
+      .map((name) => prompt(language, `runtime.workflow.tools.dev.${name}`))
+    if (projectsBound && execute) branches.push(branch('dev-setup', 'orient'))
+    if (projectsBound || files.length) {
+      const hints = files.length && language === 'en' ? ' ' + files.join(' ') : files.join('')
+      branches.push(branch('dev', 'investigate', undefined, hints))
     }
+    const commands = available('execa')
+    if (execute && commands)
+      branches.push(
+        branch(
+          projectsBound ? 'dev-run' : 'execa',
+          'execute',
+          undefined,
+          commands.runtimeImport ?? commands.name
+        )
+      )
   }
   return branches
 }
