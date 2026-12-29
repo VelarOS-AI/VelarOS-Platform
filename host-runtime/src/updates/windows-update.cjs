@@ -1,10 +1,11 @@
 // 用途：校验 Windows 更新 ZIP 并暂存候选文件，退出后由原生助手接管。
 const { createHash } = require('node:crypto')
+const { pipeline } = require('node:stream/promises')
 // Electron must hash and inspect the physical app.asar as a file.
 const physicalFs = process.versions.electron ? require('original-fs') : require('node:fs')
-const { createReadStream, promises: fs } = physicalFs
+const { createReadStream, createWriteStream, promises: fs } = physicalFs
 const path = require('node:path')
-const extractZip = require('extract-zip')
+const { openPromise } = require('yauzl')
 
 const desktop = '__PRODUCT__' === 'desktop'
 const bootstrapNodePath = 'resources/app.asar.unpacked/node_modules/node-win-x64/bin/node.exe'
@@ -142,6 +143,57 @@ async function inventory(directory, prefix = '', onProgress = () => {}) {
   return files.sort(([a], [b]) => a.localeCompare(b))
 }
 
+async function extractUpdate(archive, stage, onProgress) {
+  const zip = await openPromise(archive, { strictFileNames: true })
+  const names = new Set()
+  let expandedBytes = 0
+  let compressedBytes = 0
+  try {
+    for await (const entry of zip.eachEntry()) {
+      const name = entry.fileName.replace(/\/$/u, '')
+      validateEntry(entry.fileName, entry.externalFileAttributes)
+      const key = name.toLowerCase()
+      expandedBytes += entry.uncompressedSize
+      if (
+        expandedBytes > 8 * 1024 ** 3 ||
+        names.size >= 150_000 ||
+        names.has(key) ||
+        entry.generalPurposeBitFlag & 1
+      ) {
+        throw new Error('Invalid or oversized Windows update archive.')
+      }
+      names.add(key)
+      const destination = path.join(stage, name)
+      const mode = (entry.externalFileAttributes >>> 16) & 0o170000
+      const isDirectory =
+        entry.fileName.endsWith('/') ||
+        mode === 0o040000 ||
+        (entry.versionMadeBy >>> 8 === 0 && entry.externalFileAttributes === 16)
+      const parent = isDirectory ? destination : path.dirname(destination)
+      await fs.mkdir(parent, { recursive: true })
+      if (!isInside(stage, await fs.realpath(parent))) {
+        throw new Error('Windows update entry escaped staging.')
+      }
+      if (!isDirectory) {
+        const input = await zip.openReadStreamPromise(entry)
+        let written = 0
+        input.on('data', (bytes) => {
+          written += bytes.length
+          const portion = written / entry.uncompressedSize
+          onProgress(compressedBytes + entry.compressedSize * portion)
+        })
+        // Electron's patched write stream can stall while creating app.asar.
+        await pipeline(input, createWriteStream(destination, { flags: 'wx' }))
+      }
+      compressedBytes += entry.compressedSize
+      onProgress(compressedBytes)
+    }
+  } finally {
+    zip.close()
+  }
+  return names.size
+}
+
 async function prepare(job, helperDir, onProgress = () => {}) {
   let lastProgress = 0
   const report = (phase, percent, step, force = false) => {
@@ -162,31 +214,10 @@ async function prepare(job, helperDir, onProgress = () => {}) {
   const stage = path.join(workRoot, 'next')
   await fs.mkdir(stage)
   try {
-    let expandedBytes = 0
-    let count = 0
-    const names = new Set()
     report('preparing', 0, 'extracting', true)
-    let compressedBytes = 0
-    await extractZip(job.archive, {
-      dir: stage,
-      onEntry(entry) {
-        validateEntry(entry.fileName, entry.externalFileAttributes)
-        expandedBytes += entry.uncompressedSize
-        count += 1
-        compressedBytes += entry.compressedSize
-        report('preparing', Math.min(99, (compressedBytes / archiveSize) * 100), 'extracting')
-        const name = entry.fileName.toLowerCase()
-        if (
-          expandedBytes > 8 * 1024 ** 3 ||
-          count > 150_000 ||
-          names.has(name) ||
-          entry.generalPurposeBitFlag & 1
-        ) {
-          throw new Error('Invalid or oversized Windows update archive.')
-        }
-        names.add(name)
-      },
-    })
+    const count = await extractUpdate(job.archive, stage, (bytes) =>
+      report('preparing', Math.min(99, (bytes / archiveSize) * 100), 'extracting')
+    )
     const incoming = await readManifest(stage, job)
     const installed = await readManifest(job.appDir, job)
     if (incoming.version !== job.version) throw new Error('Windows update version mismatch.')
