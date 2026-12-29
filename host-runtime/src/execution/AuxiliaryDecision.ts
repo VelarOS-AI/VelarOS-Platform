@@ -9,7 +9,7 @@ import {
 } from '@velaros-ai/velaros/model'
 export type AuxiliaryModel = (signal: AbortSignal, purpose?: 'decision') => Promise<ModelDriver>
 
-type Purpose = 'skill-capture' | 'task-decision' | 'task-repair' | 'environment-setup'
+type Purpose = 'task-decision' | 'task-repair' | 'environment-setup'
 type Receipt = Pick<TaskModelReceipt, 'model' | 'durationMs' | 'usage'> & {
   purpose: Purpose
   finishReason: 'length' | 'stop' | null
@@ -36,7 +36,7 @@ export async function auxiliaryDecision(
   signal: AbortSignal
 ): Promise<unknown> {
   signal.throwIfAborted()
-  const driver = await options.model(signal, origin === 'skill-capture' ? undefined : 'decision')
+  const driver = await options.model(signal, 'decision')
   signal.throwIfAborted()
   if (!options.allowed()) return
   const compiler = createProviderRequestCompiler()

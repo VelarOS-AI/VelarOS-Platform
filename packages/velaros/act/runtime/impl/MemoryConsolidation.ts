@@ -7,7 +7,13 @@ import { Log, sha256Hex, waitWithSignal } from '@velaros-ai/core'
 import { MemoryConsolidationLimits } from '../contract/constants.js'
 import type { MemoryConsolidationOptions } from '../contract/requires.js'
 import type { MemoryConsolidationResult } from '../types/memory.js'
-import { memoryStatement, proposeMemory, sameStatement } from '../utils/memory-consolidation.js'
+import { briefText } from '../utils/brief-text.js'
+import {
+  memoryStatement,
+  proposeMemory,
+  sameStatement,
+  subjectWords,
+} from '../utils/memory-consolidation.js'
 
 /** 宿主持有的低优先级本地记忆队列。运行句柄关闭之前只核验来源，完成发布之后才启动。 */
 export interface MemoryConsolidationApi {
@@ -119,19 +125,72 @@ class MemoryConsolidation implements MemoryConsolidationApi {
         ref,
         objectId: page.record.objectId,
       }
-      return this.publisher(
-        ownerKey,
-        evidence,
-        controller,
-        release,
-        options.model,
-        options.memory,
-        options.authorized,
-        options.promptLanguage,
-        options.shadow,
-        options.ledgerDirectory,
-        options.onReceipt
-      )
+      const { authorized, shadow, model, promptLanguage, ledgerDirectory, onReceipt, reflection } =
+        options
+      const ports = {
+        memory,
+        authorized,
+        shadow,
+        model: reflection ? undefined : model,
+        promptLanguage,
+        ledgerDirectory,
+        onReceipt,
+      }
+      if (reflection && !statement.withdraw) {
+        // 只将本地核验的候选交给复盘。模型不能选择写入主体、原文或存储键。
+        const words = subjectWords(statement.text)
+        const topics = statement.topics ?? ['propose']
+        const labels = topics.map((topic) => words.get(topic) ?? topic)
+        if (briefText(statement.text) !== statement.text || !options.authorized()) {
+          release()
+          return
+        }
+        // 等待模型时不占写队列。新提交可通过原代次撤销尚未采纳的候选。
+        release()
+        if (controller.signal.aborted) return
+        this.admissions.set(ownerKey, grant)
+        const valid = () => this.admissions.get(ownerKey) === grant && !this.closed && authorized()
+        return () => {
+          if (!valid()) return
+          reflection.memory = {
+            candidate: { scope: kind, statement: statement.text, labels },
+            apply: async (label, signal) => {
+              if (
+                signal.aborted ||
+                !valid() ||
+                !labels.includes(label) ||
+                this.pending >= MemoryConsolidationLimits.pending
+              )
+                return false
+              this.admissions.delete(ownerKey)
+              this.jobs.set(id, { ownerKey, controller })
+              const cancel = () => controller.abort()
+              signal.addEventListener('abort', cancel, { once: true })
+              try {
+                const publish = this.publisher(
+                  ownerKey,
+                  evidence,
+                  controller,
+                  release,
+                  ports,
+                  topics[labels.indexOf(label)]
+                )
+                return (await publish()) ?? false
+              } finally {
+                signal.removeEventListener('abort', cancel)
+              }
+            },
+          }
+        }
+      }
+      if (!options.model && !statement.withdraw) {
+        release()
+        return
+      }
+      const publish = this.publisher(ownerKey, evidence, controller, release, ports)
+      return () => {
+        void publish()
+      }
     } catch (error) {
       release()
       Log.tag('MemoryConsolidation').debug('跳过无法核验的长期记忆', error)
@@ -143,19 +202,34 @@ class MemoryConsolidation implements MemoryConsolidationApi {
     evidence: MemoryConsolidationResult,
     controller: AbortController,
     release: () => void,
-    model: MemoryConsolidationOptions['model'],
-    memory: MemoryConsolidationOptions['memory'],
-    authorized: () => boolean,
-    language: MemoryConsolidationOptions['promptLanguage'],
-    shadow = false,
-    directory?: string,
-    onReceipt?: MemoryConsolidationOptions['onReceipt']
+    ports: Pick<
+      MemoryConsolidationOptions,
+      | 'memory'
+      | 'model'
+      | 'authorized'
+      | 'promptLanguage'
+      | 'shadow'
+      | 'ledgerDirectory'
+      | 'onReceipt'
+    >,
+    reviewed?: string
   ) {
+    const {
+      model,
+      memory,
+      authorized,
+      promptLanguage: language,
+      shadow,
+      ledgerDirectory: directory,
+      onReceipt,
+    } = ports
     let published = false
     return () => {
       if (published || controller.signal.aborted || this.closed) return
       published = true
       this.pending++
+      let savedReview = false
+      let failure: unknown
       const signal = AbortSignal.any([
         controller.signal,
         AbortSignal.timeout(MemoryConsolidationLimits.timeoutMs),
@@ -219,10 +293,25 @@ class MemoryConsolidation implements MemoryConsolidationApi {
             } = { dispatched: false }
             const start = performance.now()
             try {
-              const decision = await waitWithSignal(
-                proposeMemory(driver, text, language, signal, authorized, requestId, meter, topics),
-                signal
-              )
+              const decision = reviewed
+                ? topics
+                  ? { topic: reviewed }
+                  : 'propose'
+                : driver
+                  ? await waitWithSignal(
+                      proposeMemory(
+                        driver,
+                        text,
+                        language,
+                        signal,
+                        authorized,
+                        requestId,
+                        meter,
+                        topics
+                      ),
+                      signal
+                    )
+                  : 'skipped'
               signal.throwIfAborted()
               if (!authorized()) {
                 outcome = 'cancelled'
@@ -265,7 +354,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
                 reservation,
                 signal
               )
-              adopted = true
+              savedReview = adopted = true
               Log.tag('MemoryConsolidation').debug('已保存长期约定', {
                 source,
                 id,
@@ -277,7 +366,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
                 objectId: evidence.objectId,
               })
             } finally {
-              if (meter.dispatched) {
+              if (meter.dispatched && driver) {
                 const receipt: TaskModelReceipt = {
                   role: 'memory',
                   requestId,
@@ -306,12 +395,19 @@ class MemoryConsolidation implements MemoryConsolidationApi {
           }
         })
         .catch((error: unknown) => {
-          if (!signal.aborted) Log.tag('MemoryConsolidation').debug('未写入长期记忆', error)
+          if (!signal.aborted) {
+            failure = error
+            Log.tag('MemoryConsolidation').debug('未写入长期记忆', error)
+          }
         })
         .finally(() => {
           this.pending--
           release()
         })
+      return this.tail.then(() => {
+        if (reviewed && failure && !savedReview) throw failure
+        return savedReview
+      })
     }
   }
 

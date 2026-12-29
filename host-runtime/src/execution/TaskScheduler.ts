@@ -1,3 +1,4 @@
+import type { TaskModelReceipt } from '@velaros-ai/velaros'
 import type { ContextStorage } from '@velaros-ai/velaros/context'
 import type { RoutingContext } from '@velaros-ai/velaros'
 import { priorChecks, projectDecisionContext, redact, selectedData } from './DecisionContext.js'
@@ -40,7 +41,12 @@ export type TaskMetric =
   | 'captureProposed'
   | 'captureSaved'
   | 'captureDeclined'
+  | 'reviewAdopted'
+  | 'reviewUnused'
+  | 'reviewMemorySaved'
 export type TaskMeasurement =
+  | 'task.reviewMs'
+  | 'task.suggestions'
   | 'task.decisionMs'
   | 'task.auxTokens'
   | 'task.setupMs'
@@ -51,6 +57,31 @@ export type TaskObservation =
   | EnvironmentEvent
   | { counter: TaskCounter }
   | { measure: TaskMeasurement; value: number }
+// 复盘在工作结束后结算。只投递数值和枚举，未知的缓存与用量不按零填充。
+export function reviewMetrics(record?: (event: TaskObservation) => void) {
+  return (
+    event:
+      | (Pick<TaskModelReceipt, 'usage' | 'adopted' | 'durationMs'> & { suggestions?: number })
+      | 'memorySaved'
+  ) => {
+    if (!record) return
+    if (event === 'memorySaved') return record({ counter: 'task.reviewMemorySaved' })
+    record({ counter: event.adopted ? 'task.reviewAdopted' : 'task.reviewUnused' })
+    if (event.durationMs !== null) record({ measure: 'task.reviewMs', value: event.durationMs })
+    if (event.suggestions !== undefined)
+      record({ measure: 'task.suggestions', value: event.suggestions })
+    const { inputTokens, outputTokens, cacheReadTokens } = event.usage
+    if (inputTokens !== null && outputTokens !== null)
+      record({ measure: 'task.auxTokens', value: inputTokens + outputTokens })
+    if (cacheReadTokens === null || !inputTokens) record({ counter: 'cache.unknown' })
+    else {
+      record({ counter: cacheReadTokens ? 'cache.hits' : 'cache.misses' })
+      record({ measure: 'cache.inputTokens', value: inputTokens })
+      record({ measure: 'cache.readTokens', value: cacheReadTokens })
+    }
+  }
+}
+
 export interface TaskContext {
   skills?: readonly { id: string; description: string }[]
 }

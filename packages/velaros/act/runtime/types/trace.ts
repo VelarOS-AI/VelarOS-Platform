@@ -437,6 +437,9 @@ export interface TaskModelReceipt {
   readonly requestId: string
   /** 收尾简报同时交付的建议条数。关闭或未生成时省略。 */
   readonly suggestions?: number
+  /** 同一复盘请求的落地结果。不包含原句、技能名称、目录或审批内容。 */
+  readonly memoryResult?: 'pending' | 'saved' | 'skipped' | 'failed'
+  readonly skillResult?: 'pending' | 'saved' | 'declined' | 'skipped' | 'failed'
   readonly role: TaskModelRole
   readonly purpose?:
     | 'task-decision'

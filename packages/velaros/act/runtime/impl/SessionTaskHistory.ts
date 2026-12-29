@@ -160,6 +160,25 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
           options.origin ? options.text.replace(options.origin, '…') : options.text,
           BriefLimits.textChars
         )
+        const pending =
+          record.status === 'completed' &&
+          delivery() === 'submitted' &&
+          !options.origin &&
+          !directions.length &&
+          options.authorized()
+            ? options.reflection
+            : undefined
+        const reflection =
+          !pending?.ready || (await waitWithSignal(pending.ready, signal)) ? pending : undefined
+        const memory = reflection?.memory?.candidate
+        const skill = await (reflection?.skill
+          ? waitWithSignal(reflection.skill.evidence(signal), signal)
+          : Promise.resolve(undefined)
+        ).catch((error: unknown) => {
+          Log.tag('WorkBrief').debug('未取得技能证据', error)
+          return undefined
+        })
+        if (!current() || signal.aborted) return
         const text = (detail: 'full' | 'compact' | 'essential' | 'excerpt') => {
           // 未知分词器按 UTF-8 字节估算。先去掉重复目标，保留已脱敏的首尾和最新证据。
           if (detail === 'essential' || detail === 'excerpt') {
@@ -181,6 +200,12 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
           }
           const compact = detail === 'compact'
           return JSON.stringify({
+            memory,
+            skill:
+              skill &&
+              (compact
+                ? { actions: skill.actions.slice(-8), existing: skill.existing.slice(0, 12) }
+                : skill),
             previous: compact ? record.brief?.summary : record.brief,
             priorTask:
               !record.brief && sameTask && rows[1]
@@ -207,15 +232,25 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
                   steps: work?.steps?.slice(-4),
                 }
               : work,
-            changes: [...changes.values()]
-              .slice(compact ? -4 : 0)
-              .map((value) => JSON.parse(value)),
+            changes: [...changes.values()].slice(compact ? -4 : 0).map((value) => {
+              const fact = JSON.parse(value)
+              // 技能复用只依赖操作和状态，不把进程输出写进可保存的草稿。
+              if (skill) delete fact.output
+              return fact
+            }),
             answer,
             suggest,
           })
         }
-        const config = { ...options, suggestions: suggest }
-        await waitWithSignal(
+        const config = {
+          ...options,
+          suggestions: suggest,
+          reflection:
+            memory || skill
+              ? { memory: reflection?.memory, skill: skill ? reflection?.skill : undefined }
+              : undefined,
+        }
+        const settle = await waitWithSignal(
           generateBrief(config, taskId, text, signal, (brief, suggestions, continues, review) => {
             if (!current() || signal.aborted) return false
             if (!record.brief && continues && sameTask && rows[1]?.brief) {
@@ -247,6 +282,12 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
           }),
           signal
         )
+        if (settle && current() && !signal.aborted) {
+          // 先交付简报和建议。用户审批不占用模型超时预算，也不阻塞建议读取。
+          await persist()
+          done.resolve()
+          if (current() && options.authorized()) await settle(active.signal)
+        }
       } catch {
         if (current() && !active.signal.aborted)
           Log.tag('WorkBrief').debug('简报维护未完成，保留上一版')

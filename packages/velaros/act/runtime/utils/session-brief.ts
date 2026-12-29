@@ -7,7 +7,7 @@ import { createProviderRequestCompiler, modelRequestDispatcher } from '@velaros-
 import type { SessionBriefOptions } from '../contract/requires.js'
 import { VelarosRunLimits } from '../contract/constants.js'
 import type { BriefRecord, BriefSuggestion, WorkBrief } from '../types/session-brief.js'
-import type { ActTurnTrace } from '../types/trace.js'
+import type { TaskModelReceipt, ActTurnTrace } from '../types/trace.js'
 import { prompt } from './prompts.generated.js'
 import { BriefLimits } from './tuning.js'
 import { modelAccounting } from './trace-accounting.js'
@@ -193,11 +193,16 @@ export async function generateBrief(
       createProviderRequestCompiler().compileModelTurn(
         {
           promptLanguage: language,
-          instructions: prompt(
-            language,
-            essential ? 'maintenance.routing.summary' : 'maintenance.routing.brief'
-          ),
-          cacheKey: (essential ? 'session-summary-v1-' : 'session-brief-v6-') + language,
+          instructions: essential
+            ? prompt(language, 'maintenance.routing.summary')
+            : prompt(language, 'maintenance.routing.brief') +
+              (options.reflection ? '\n' + prompt(language, 'maintenance.routing.reflection') : ''),
+          cacheKey:
+            (essential
+              ? 'session-summary-v1-'
+              : options.reflection
+                ? 'session-reflection-v2-'
+                : 'session-brief-v7-') + language,
           mode: 'maintenance',
           background: 'brief',
           history: [],
@@ -231,7 +236,16 @@ export async function generateBrief(
   const meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> } = {
     dispatched: false,
   }
+  const observe = (event: Parameters<NonNullable<SessionBriefOptions['onReflection']>>[0]) => {
+    try {
+      options.onReflection?.(event)
+    } catch (error) {
+      Log.tag('WorkBrief').debug('复盘统计失败', error)
+    }
+  }
   let suggestionCount: Optional<number>
+  let memory: Optional<string>, skill: unknown
+  let receipt: TaskModelReceipt
   let finishReason: 'length' | 'stop' | null = null
   let answer = '',
     done = false,
@@ -277,20 +291,69 @@ export async function generateBrief(
         !essential && data.continues === true,
         essential ? undefined : data.review
       )
+      if (adopted && !essential && options.reflection) {
+        const labels = options.reflection.memory?.candidate.labels
+        if (isString(data.memory) && labels?.includes(data.memory)) memory = data.memory
+        if (options.reflection.skill && isPlainObject(data.skill)) skill = data.skill
+      }
       if (adopted && options.suggestions && !options.origin) suggestionCount = suggestions.length
     }
   } finally {
-    if (meter.dispatched)
-      await saveMaintenanceReceipt(options.ledgerDirectory, options.sessionId, taskId, {
-        role: 'brief',
-        purpose: 'brief',
-        finishReason,
-        suggestions: suggestionCount,
-        requestId,
-        model: driver.id,
+    receipt = {
+      memoryResult: options.reflection?.memory ? (memory ? 'pending' : 'skipped') : undefined,
+      skillResult: options.reflection?.skill ? (skill ? 'pending' : 'skipped') : undefined,
+      role: 'brief',
+      purpose: 'brief',
+      finishReason,
+      suggestions: suggestionCount,
+      requestId,
+      model: driver.id,
+      adopted,
+      usage: modelAccounting(meter, false).usage,
+      durationMs: performance.now() - start,
+    }
+    if (meter.dispatched) {
+      await saveMaintenanceReceipt(options.ledgerDirectory, options.sessionId, taskId, receipt)
+      observe({
         adopted,
-        usage: modelAccounting(meter, false).usage,
-        durationMs: performance.now() - start,
+        durationMs: receipt.durationMs,
+        suggestions: suggestionCount,
+        usage: receipt.usage,
       })
+    }
+  }
+  if (!memory && !skill) return
+  return async (lifetime: AbortSignal) => {
+    // 共用一条派发回执，按原请求 ID 原子更新。落地失败不影响其它结果。
+    const update = async (patch: Pick<TaskModelReceipt, 'memoryResult' | 'skillResult'>) => {
+      receipt = { ...receipt, ...patch }
+      await saveMaintenanceReceipt(
+        options.ledgerDirectory,
+        options.sessionId,
+        taskId,
+        receipt
+      ).catch((error: unknown) => Log.tag('WorkBrief').debug('复盘状态未更新', error))
+    }
+    if (memory && options.reflection?.memory && !lifetime.aborted && authorized()) {
+      const result = await options.reflection.memory
+        .apply(memory, lifetime)
+        .then((saved) => (saved ? ('saved' as const) : ('skipped' as const)))
+        .catch((error: unknown) => {
+          Log.tag('WorkBrief').debug('未应用记忆', error)
+          return 'failed' as const
+        })
+      if (result === 'saved') observe('memorySaved')
+      await update({ memoryResult: result })
+    }
+    if (skill && options.reflection?.skill && !lifetime.aborted && authorized()) {
+      const result = await options.reflection.skill
+        .apply(skill, lifetime)
+        .catch((error: unknown) => {
+          if (lifetime.aborted) return 'skipped' as const
+          Log.tag('WorkBrief').debug('未应用技能', error)
+          return 'failed' as const
+        })
+      await update({ skillResult: result })
+    } else if (skill) await update({ skillResult: 'skipped' })
   }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,7 +25,7 @@ async function directory(t) {
 
 async function taskLifecycle(t, scenario) {
   const workspace = await directory(t)
-  const ports = pathToFileURL(join(workspace, 'ports.mjs')).href
+  const ports = pathToFileURL(join(await realpath(workspace), 'ports.mjs')).href
   const loader = pathToFileURL(join(workspace, 'loader.mjs')).href
   const runner = new URL('./run.mjs', import.meta.url).href
   await writeFile(
@@ -893,7 +893,7 @@ test('a frozen task-retention candidate keeps accepted receipt history stable ac
 test('an image-enabled candidate delivers project images as multimodal model input', async (t) => {
   const workspace = await directory(t)
   const png =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII='
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
   await writeFile(join(workspace, 'pixel.png'), Buffer.from(png, 'base64'))
   let calls = 0
   const result = await runTask({
@@ -932,7 +932,7 @@ test('an image-enabled candidate delivers project images as multimodal model inp
 test('a discovery-only candidate keeps project, npm and images available without resident declarations', async (t) => {
   const workspace = await directory(t)
   const png =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+9sAAAAASUVORK5CYII='
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
   await writeFile(join(workspace, 'pixel.png'), Buffer.from(png, 'base64'))
   let calls = 0
   const result = await runTask({

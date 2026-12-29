@@ -115,7 +115,7 @@ const preference =
   /^(?:我(?:平时|通常|习惯|喜欢|偏好|一向|每次|一直)|I (?:prefer|usually|always|like)\b)/iu
 
 /** 仅提供私有召回预算内可探查的候选，词语不能成为文件路径或缓存键。 */
-function subjectWords(text: string) {
+export function subjectWords(text: string) {
   const terms = new Map<string, string>()
   for (const { segment, isWordLike } of words.segment(text.replace(preference, ''))) {
     if (!isWordLike || !/^\p{L}{2,24}$/u.test(segment)) continue

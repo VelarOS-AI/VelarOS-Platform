@@ -761,27 +761,69 @@ for (const [name, load] of [
       assert.doesNotMatch(JSON.stringify(samples), /报告|方案|销售|导航|fixture/)
     }
   )
-  test(name + ' skips skill review for missing or unfinished deliveries', async () => {
-    const { captureSkill } = await load('SkillCapture')
-    for (const status of ['missing', 'unfinished']) {
-      let checks = 0,
-        reviews = 0
-      await captureSkill({
-        actions: [{ status: 'succeeded' }, { status: 'succeeded' }],
-        allowed: () => true,
-        signal: new AbortController().signal,
-        result: {
-          brief: { checkpoint: () => checks++, delivery: () => ({ status, answer: 'progress' }) },
-          checkpoint: async () => ({}),
-        },
-        existing: async () => {
-          reviews++
-          return []
-        },
-      })
-      assert.equal(checks, 1)
-      assert.equal(reviews, 0)
+  test(name + ' accounts for a shared review once without serializing review content', async () => {
+    const { reviewMetrics } = await load('TaskScheduler')
+    const metrics = []
+    const report = reviewMetrics((event) => metrics.push(event))
+    report({
+      adopted: true,
+      durationMs: 32,
+      suggestions: 0,
+      usage: { inputTokens: 90, outputTokens: 10, cacheReadTokens: 50 },
+      skill: 'private',
+    })
+    report('memorySaved')
+    assert.equal(metrics.filter((e) => e.counter === 'task.reviewAdopted').length, 1)
+    assert.equal(metrics.filter((e) => e.counter === 'task.reviewMemorySaved').length, 1)
+    assert.deepEqual(
+      metrics.filter((e) => e.measure === 'task.auxTokens'),
+      [{ measure: 'task.auxTokens', value: 100 }]
+    )
+    assert.equal(metrics.find((e) => e.measure === 'cache.readTokens').value, 50)
+    assert.equal(metrics.find((e) => e.measure === 'task.suggestions').value, 0)
+    assert.doesNotMatch(JSON.stringify(metrics), /private/)
+  })
+  test(name + ' applies a reviewed skill only once and rechecks approval', async () => {
+    const { prepareSkillCapture } = await load('SkillCapture')
+    let allowed = true,
+      approvals = 0
+    const options = {
+      root: 'unused',
+      language: 'en',
+      allowed: () => allowed,
+      existing: async () => [],
+      actions: [
+        { operation: 'exec', status: 'succeeded' },
+        { operation: 'exec', status: 'succeeded' },
+      ],
+      approve: async () => {
+        approvals++
+        allowed = false
+        return true
+      },
     }
+    assert.equal(prepareSkillCapture({ ...options, actions: [] }), undefined)
+    const capture = prepareSkillCapture(options)
+    const signal = new AbortController().signal
+    assert.deepEqual((await capture.evidence(signal)).actions, options.actions)
+    const draft = {
+      save: true,
+      slug: 'release',
+      name: 'Release',
+      description: 'Check release',
+      reason: 'Reusable workflow',
+      steps: ['Build package', 'Check version'],
+      verify: 'Check checksum',
+    }
+    assert.equal(
+      await prepareSkillCapture(options).apply({ ...draft, slug: '../escape' }, signal),
+      'skipped'
+    )
+    assert.equal(approvals, 0)
+    assert.equal(await capture.apply(draft, signal), 'skipped')
+    allowed = true
+    assert.equal(await capture.apply(draft, signal), 'skipped')
+    assert.equal(approvals, 1)
   })
   test(name + ' gates only work while an opening decision is in flight', async () => {
     const { TaskScheduler } = await load('TaskScheduler')

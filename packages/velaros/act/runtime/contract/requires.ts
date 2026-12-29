@@ -513,8 +513,10 @@ export interface MemoryConsolidationOptions {
   readonly session: Pick<VelarosSession, 'id' | 'completedTask' | 'readTaskMaterial'>
   /** 已授权的本地项目、个人或成员记忆端口。 */
   readonly memory: MemoryScopeApi
-  /** 与本轮工作同一授权域的辅助模型。 */
-  readonly model: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>)
+  /** 宿主使用共享复盘端口。仅独立调用方可另行提供分类驱动。 */
+  readonly reflection?: SessionBriefOptions['reflection']
+  /** 独立分类驱动，传入共享复盘端口时不会调用。 */
+  readonly model?: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>)
   /** 宿主每次在派发、写入前检查原授权、主体和设置。 */
   readonly authorized: () => boolean
   /** 仅提取，不持久化。 */
@@ -596,6 +598,43 @@ export interface TaskLedgerOptions {
 
 /** 每次接纳的工作简报绑定。驱动由宿主按辅助模型设置解析，不继承主模型会话或工具。 */
 export interface SessionBriefOptions {
+  /** 每次实际派发只发送一次用量，记忆写入成功另记事件。 */
+  onReflection?: (
+    event:
+      | Pick<TaskModelReceipt, 'usage' | 'adopted' | 'durationMs' | 'suggestions'>
+      | 'memorySaved'
+  ) => void
+  /** 授权通过的候选端口，仅限最终提交。端口与原始草稿都不写入简报。 */
+  reflection?: {
+    /** 宿主保存完成的回执。只在后台等待，失败不应用任何候选。 */
+    ready?: Promise<boolean>
+    /** 由记忆队列在任务身份和来源核验后装配。 */
+    memory?: {
+      /** 模型只能从授权的单一归属中选择。 */
+      candidate: {
+        /** 用户输入中核验过的原句。 */
+        statement: string
+        /** 个人、成员或项目的类别，不传归属键。 */
+        scope: string
+        /** 由本地提供的合法主题。 */
+        labels: readonly string[]
+      }
+      /** 再次检查授权后应用选择，返回是否确实写入。 */
+      apply(label: string, signal: AbortSignal): Promise<boolean>
+    }
+    /** 宿主在技能沉淀开启且操作证据充足时提供。 */
+    skill?: {
+      /** 只读取操作摘要和已有技能名称。 */
+      evidence(signal: AbortSignal): Promise<
+        Optional<{
+          actions: readonly { operation: string; status: string }[]
+          existing: readonly string[]
+        }>
+      >
+      /** 宿主校验草稿并执行审批，仅允许新建技能。 */
+      apply(value: unknown, signal: AbortSignal): Promise<'saved' | 'declined' | 'skipped'>
+    }
+  }
   /** 宿主授权的本地执行上下文身份。缺省不记录私有对话。 */
   routingScope?: string
   /** 宿主已经校验的会话目录。 */

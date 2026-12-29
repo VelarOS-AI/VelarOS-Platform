@@ -580,3 +580,143 @@ test('INV-97 极小预算仅保留脱敏首尾，仍不足时不派发', async (
   assert.deepEqual(await suggestions('oversize'), [])
   assert.equal(calls.length, 1)
 })
+
+test('INV-97 一次后台复盘先交付建议，再按同一身份结算两项独立写入', {
+  timeout: 5000,
+}, async (t) => {
+  const ready = Promise.withResolvers(),
+    approval = Promise.withResolvers(),
+    started = Promise.withResolvers()
+  const events = [],
+    writes = []
+  const { directory, history, calls, begin, suggestions } = await fixture(t, () => ({
+    ...brief('完成验收'),
+    memory: 'report',
+    skill: { name: 'private-draft' },
+  }))
+  const run = begin('joint', {
+    onReflection: (event) => events.push(event),
+    reflection: {
+      ready: ready.promise,
+      memory: {
+        candidate: { scope: 'user', statement: 'private-statement', labels: ['report'] },
+        apply: async (label) => {
+          writes.push(label)
+          return true
+        },
+      },
+      skill: {
+        evidence: async () => ({
+          actions: [{ operation: 'exec', status: 'succeeded' }],
+          existing: [],
+        }),
+        apply: async (value) => {
+          started.resolve(value)
+          return approval.promise
+        },
+      },
+    },
+  })
+  await run.finish('completed', '已交付')
+  assert.equal(calls.length, 0)
+  ready.resolve(true)
+  assert.deepEqual(await suggestions('joint'), [suggestion])
+  assert.equal((await history.detail(directory)).summary, '完成验收')
+  assert.deepEqual(await started.promise, { name: 'private-draft' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].input.memory.scope, 'user')
+  assert.equal(calls[0].input.skill.actions.length, 1)
+  assert.deepEqual(writes, ['report'])
+  const read = async () => {
+    const receipts = (await readdir(directory)).filter(
+      (f) => f.startsWith('memory-usage-') && f.endsWith('.json')
+    )
+    assert.equal(receipts.length, 1)
+    return JSON.parse(await readFile(join(directory, receipts[0]), 'utf8'))
+  }
+  const initial = await read()
+  assert.equal(initial.skillResult, 'pending')
+  assert.equal(initial.memoryResult, 'saved')
+  approval.resolve('declined')
+  let settled = await read()
+  while (settled.skillResult === 'pending') settled = await read()
+  assert.equal(settled.skillResult, 'declined')
+  assert.equal(initial.requestId, settled.requestId)
+  assert.equal(initial.durationMs, settled.durationMs)
+  assert.equal(events.length, 2)
+  assert.equal(events[1], 'memorySaved')
+  assert.doesNotMatch(
+    JSON.stringify([settled, events, await history.detail(directory)]),
+    /private-/
+  )
+})
+
+test('INV-97 只在完整、已发布的本地交付上开放候选，模型无权自行增加写入', async (t) => {
+  const { begin, calls, suggestions } = await fixture(t, () => ({
+    ...brief('已复核'),
+    memory: 'injected',
+    skill: { save: true },
+  }))
+  const writes = []
+  const reflection = {
+    memory: {
+      candidate: { scope: 'user', statement: '原话', labels: ['verified'] },
+      apply: async () => writes.push('memory'),
+    },
+    skill: {
+      evidence: async () => ({ actions: [], existing: [] }),
+      apply: async () => writes.push('skill'),
+    },
+  }
+  for (const id of ['failed', 'origin', 'unfinished', 'unpublished', 'missing']) {
+    const run = begin(id, {
+      origin: id === 'origin' ? 'peer' : undefined,
+      reflection: { ...reflection, ready: Promise.resolve(id !== 'unpublished') },
+    })
+    if (id === 'unfinished')
+      run.checkpoint({ taskId: 'shared', plan: { steps: [{ title: '检查', status: 'blocked' }] } })
+    await run.finish(id === 'failed' ? 'failed' : 'completed', id === 'missing' ? '' : '交付')
+    await suggestions(id)
+    assert.equal(calls.at(-1).input.memory, undefined)
+    assert.equal(calls.at(-1).input.skill, undefined)
+  }
+  const run = begin('invalid', { reflection: { memory: reflection.memory }, suggestions: false })
+  await run.finish('completed', '交付')
+  assert.deepEqual(await suggestions('invalid'), [])
+  assert.deepEqual(writes, [])
+})
+
+test('INV-97 记忆提交失败不丢简报、建议或技能，审批中的新输入撤销旧复盘', {
+  timeout: 5000,
+}, async (t) => {
+  const started = Promise.withResolvers()
+  const { begin, suggestions } = await fixture(t, () => ({
+    ...brief('已完成'),
+    memory: 'rule',
+    skill: { save: true },
+  }))
+  const run = begin('old', {
+    reflection: {
+      memory: {
+        candidate: { scope: 'project', statement: '项目约定', labels: ['rule'] },
+        apply: async () => {
+          throw new Error('storage')
+        },
+      },
+      skill: {
+        evidence: async () => ({ actions: [], existing: [] }),
+        apply: async (_, signal) => {
+          started.resolve(signal)
+          return new Promise((resolve) =>
+            signal.addEventListener('abort', () => resolve('skipped'), { once: true })
+          )
+        },
+      },
+    },
+  })
+  await run.finish('completed', '已完成')
+  assert.deepEqual(await suggestions('old'), [suggestion])
+  const signal = await started.promise
+  begin('new')
+  assert.equal(signal.aborted, true)
+})
