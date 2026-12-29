@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream } from 'node:fs'
+import { createInterface } from 'node:readline'
 import {
   copyFile,
   cp,
@@ -23,6 +24,17 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { pathToFileURL } from 'node:url'
+
+const ProbeIdleTimeout = 180_000
+const ProbeTotalTimeout = 15 * 60_000
+const ProbeProgressPrefix = 'VELAROS_UPDATE_PROBE_PROGRESS '
+
+/** The clock advances only when the download or a preparation stage reports new work. */
+export function windowsUpdateProbeTimeout(started, lastProgress, now) {
+  if (now - started >= ProbeTotalTimeout) return 'total'
+  if (now - lastProgress >= ProbeIdleTimeout) return 'idle'
+  return null
+}
 /** 注入实际产品采用的 Electron、打包器与收据布局。 */
 export async function verifyWindowsArchiveUpdate({
   build,
@@ -146,6 +158,18 @@ export async function verifyWindowsArchiveUpdate({
             ...(ownerFile ? {} : { dataRoot: join(installed, 'data') }),
           })});
           updater.on('error', error => { console.error(error); app.exit(1); });
+          let lastProgress = '';
+          const report = (phase, step, percent) => {
+            if (!Number.isFinite(percent)) return;
+            const value = JSON.stringify({ phase, step, percent: Math.floor(percent) });
+            if (value === lastProgress) return;
+            lastProgress = value;
+            process.stdout.write(${JSON.stringify(ProbeProgressPrefix)} + value + '\\n');
+          };
+          updater.on('download-progress', progress => report('download', '', progress.percent));
+          updater.subscribePreparationProgress?.(progress =>
+            report(progress.phase, progress.step ?? '', progress.percent)
+          );
           updater.updateConfigPath = ${JSON.stringify(configPath)};
           updater.setFeedURL(${JSON.stringify(`http://127.0.0.1:${server.address().port}/`)});
           updater.autoDownload = false;
@@ -183,10 +207,46 @@ export async function verifyWindowsArchiveUpdate({
       stream.on('data', (bytes) => {
         output = (output + bytes).slice(-20000)
       })
-    const timer = setTimeout(() => child.kill(), 180_000)
-    const [code] = await childClosed.finally(() => clearTimeout(timer))
+    const started = performance.now()
+    let lastProgress = started
+    let lastReport = started
+    let phase = ''
+    let lastPercent = -1
+    let timeoutReason
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
+    lines.on('line', (line) => {
+      if (!line.startsWith(ProbeProgressPrefix)) return
+      const progress = JSON.parse(line.slice(ProbeProgressPrefix.length))
+      const nextPhase = [progress.phase, progress.step].filter(Boolean).join('/')
+      const changedPhase = nextPhase !== phase
+      if (!changedPhase && progress.percent <= lastPercent) return
+      lastProgress = performance.now()
+      phase = nextPhase
+      lastPercent = progress.percent
+      if (changedPhase || lastProgress - lastReport >= 10_000 || lastPercent === 100) {
+        lastReport = lastProgress
+        console.info(`Windows archive probe: ${phase} ${lastPercent}%`)
+      }
+    })
+    const timer = setInterval(() => {
+      timeoutReason = windowsUpdateProbeTimeout(started, lastProgress, performance.now())
+      if (timeoutReason) {
+        clearInterval(timer)
+        child.kill()
+      }
+    }, 1000)
+    const [code] = await childClosed.finally(() => {
+      clearInterval(timer)
+      lines.close()
+    })
     output += await readFile(startupLog, 'utf8').catch((error) => `Startup log: ${error.message}`)
-    assert.equal(code, 0, output)
+    assert.equal(
+      code,
+      0,
+      timeoutReason
+        ? `Windows archive probe reached its ${timeoutReason} timeout at ${phase || 'startup'} (${lastPercent}%).\n${output}`
+        : output
+    )
     if (ownerFile) {
       const task = JSON.parse(await readFile(join(profile, 'windows-update-owner.json'), 'utf8'))
       assert.match(task.jobId, /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu)

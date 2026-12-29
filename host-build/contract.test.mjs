@@ -11,7 +11,10 @@ import {
 } from '@velaros-ai/host-build/nodeRuntime'
 import { reportBundleSizes } from '@velaros-ai/host-build/bundleSizes'
 import { verifyArchive } from '@velaros-ai/host-build/snapshot'
-import { verifyWindowsArchiveUpdate } from '@velaros-ai/host-build/windowsUpdate'
+import {
+  verifyWindowsArchiveUpdate,
+  windowsUpdateProbeTimeout,
+} from '@velaros-ai/host-build/windowsUpdate'
 import { windowsNodeLauncherPath } from '@velaros-ai/host-build/windowsNode'
 
 test('build entry points have no Electron runtime dependency', async () => {
@@ -162,3 +165,10 @@ for (const extension of ['.mjs', '.js']) {
     await assert.rejects(reportBundleSizes(root, entry), /missing.js/u)
   })
 }
+
+test('Windows update probe allows advancing work and bounds a stalled or endless update', () => {
+  assert.equal(windowsUpdateProbeTimeout(0, 0, 180_000), 'idle')
+  assert.equal(windowsUpdateProbeTimeout(0, 240_000, 300_000), null)
+  assert.equal(windowsUpdateProbeTimeout(0, 240_000, 420_000), 'idle')
+  assert.equal(windowsUpdateProbeTimeout(0, 899_000, 900_000), 'total')
+})
