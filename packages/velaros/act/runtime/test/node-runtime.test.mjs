@@ -2116,7 +2116,7 @@ test('runtime delivers native output to the next model turn and keeps session sc
   assert.ok(!requests[0].instructions.includes(JSON.stringify(f.cwd)))
   // 可编辑脚本源码放在当轮数据里，不是系统指令。
   const baseInstructions = requests[0].instructions
-  assert.match(baseInstructions, /encapsulate once and reuse|先封装、再复用/)
+  assert.match(baseInstructions, /encapsulate once and reuse|可封装复用/)
   assert.match(baseInstructions, /scriptWorkspace\/scripts/)
   assert.doesNotMatch(baseInstructions, /export function project/)
   const originalFrame = JSON.parse(

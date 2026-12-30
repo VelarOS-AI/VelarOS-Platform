@@ -1371,6 +1371,7 @@ export class RuntimeSession implements VelarosSession {
           observe,
           node: this.executionRunner.environment === 'node',
           projectsBound: this.frameBoundProjects,
+          bash: this.executionRunner.interpreters?.includes('bash'),
         },
         depth
       ))

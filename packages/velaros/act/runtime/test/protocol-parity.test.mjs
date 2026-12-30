@@ -790,7 +790,13 @@ test('native observation and execution expose only their own options', () => {
   const bash = new NativeTurnDecoder({ interpreters: ['bash'] })
   assert.match(execDescription(bash), /options\.language/)
   const py = new NativeTurnDecoder({ python: true })
-  assert.equal(execDescription(py), execDescription(bash))
+  assert.doesNotMatch(execDescription(py), /bash/)
+  assert.match(execDescription(bash), /"language":"bash".*"code":/)
+  for (const multi of [py, bash]) {
+    const exec = multi.response.tools.find((tool) => tool.name === 'exec')
+    assert.deepEqual(Object.keys(exec.schema.properties), ['options', 'code'])
+    assert.deepEqual(exec.schema.required, ['code'])
+  }
   assert(
     py.response.tools.find((t) => t.name === 'exec').schema.properties.options.properties.language
   )
@@ -1009,8 +1015,8 @@ test('actual requests carry only their selected transport syntax with scoped nam
             )
             assert.match(request.instructions, /完整响应全部校验后才执行/)
             assert.match(request.instructions, /大段原文用 blobs/)
-            assert.match(request.instructions, /禁止压成一行/)
-            assert.match(request.instructions, /String.raw 不阻止插值/)
+            assert.doesNotMatch(request.instructions, /禁止压成一行|String\.raw 不阻止插值/)
+            assert.match(request.instructions, /编辑前核对原文是否截断/)
             assert.match(request.instructions, /suggestedEdits.*draftRef.*sourceRef/)
             assert.match(request.instructions, /import \{blobs\} from "velaros:program"/)
             if (transport === 'tools') {

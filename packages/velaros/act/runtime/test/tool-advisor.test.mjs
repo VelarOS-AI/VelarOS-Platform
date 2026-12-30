@@ -208,7 +208,8 @@ async function fixture(t, opts = {}) {
     ...(opts.separate
       ? {
           routeKey: opts.routeKey ?? 'test',
-          model: async () => {
+          model: async (_signal, purpose) => {
+            assert.equal(purpose, 'decision')
             resolved++
             return { ...model, id: 'assistant' }
           },

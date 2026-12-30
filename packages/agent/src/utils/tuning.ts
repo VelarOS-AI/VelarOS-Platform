@@ -1,7 +1,5 @@
 /** 运行服务的内部默认值。 */
 export const AgentTuning = Object.freeze({
-  /** 每连续接纳这么多轮无正文的操作，在下一正常请求中提醒一次。 */
-  silentTurnsPerUpdate: 8,
   /** 持久事件默认分页条数。 */
   eventPage: 100,
   /** 一次模型回合在首次请求后的最大传输重连次数。 */

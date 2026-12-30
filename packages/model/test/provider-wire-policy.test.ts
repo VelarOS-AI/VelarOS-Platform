@@ -92,6 +92,74 @@ test.each([
   }
 )
 
+test('Responses decisions on the Ark endpoint reserve output for JSON without changing work or unrelated endpoints', async () => {
+  const bodies: Record<string, unknown>[] = []
+  const composition = createModelRuntimeComposition({
+    fetch: async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      bodies.push(body)
+      return Response.json(
+        { error: { message: body.thinking ? 'thinking is not supported' : 'fixture stop' } },
+        { status: 400 }
+      )
+    },
+  })
+  const provider = (baseURL: string) =>
+    composition.agentModelRuntime.createAgentProvider({
+      provider: 'openai-responses',
+      baseURL,
+      apiKey: 'fixture',
+      reasoningLevel: 'high',
+    })
+  const ark = provider('https://ark.cn-beijing.volces.com/api/v3/')
+  const other = provider('https://wire.invalid/v1')
+  for (const model of [
+    ark('alias'),
+    ark('alias', { purpose: 'decision' }),
+    ark('alias', { purpose: 'decision' }),
+    other('alias', { purpose: 'decision' }),
+    ark('alias'),
+  ])
+    await expect(model.doGenerate(request)).rejects.toThrow('fixture stop')
+  expect(
+    bodies.map((b) => [(b.reasoning as { effort?: string } | undefined)?.effort, b.thinking])
+  ).toEqual([
+    ['high', undefined],
+    [undefined, { type: 'disabled' }],
+    [undefined, undefined],
+    [undefined, undefined],
+    ['low', undefined],
+    ['high', undefined],
+  ])
+  for (const body of bodies) expect(body.prompt_cache_key).toBe('fixture-session')
+})
+
+test('explicit assistant effort overrides automatic decisions without changing the work model', async () => {
+  const efforts: unknown[] = []
+  const composition = createModelRuntimeComposition({
+    fetch: async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      efforts.push(body.reasoning?.effort ?? body.thinking?.type)
+      return Response.json({ error: { message: 'fixture stop' } }, { status: 400 })
+    },
+  })
+  const provider = composition.agentModelRuntime.createAgentProvider({
+    provider: 'openai-responses',
+    baseURL: 'https://ark.cn-beijing.volces.com/api/v3',
+    apiKey: 'fixture',
+    reasoningLevel: 'high',
+  })
+  for (const options of [
+    { purpose: 'decision' },
+    { purpose: 'decision', auxiliaryReasoningLevel: 'medium' },
+    { purpose: 'auxiliary', auxiliaryReasoningLevel: 'max' },
+    { purpose: 'decision' },
+    {},
+  ] as const)
+    await expect(provider('alias', options).doGenerate(request)).rejects.toThrow('fixture stop')
+  expect(efforts).toEqual(['disabled', 'medium', 'max', 'disabled', 'high'])
+})
+
 test('short decisions isolate thinking opt-out and its rejection from ordinary turns', async () => {
   const bodies: Record<string, unknown>[] = []
   const composition = createModelRuntimeComposition({

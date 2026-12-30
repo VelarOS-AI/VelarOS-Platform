@@ -1903,15 +1903,23 @@ test('preflight prevents writes before undefined locals and guessed capability c
 for (const transport of ['tools', 'text']) {
   test(transport + ': Bash guidance reaches the model and direct Bash source runs', async (t) => {
     const f = await fixture(t, transport, async (f, request) => {
-      assert.match(request.instructions, /优先选 language="bash"/)
+      assert.match(request.instructions, /简单命令通常.*language="bash"/)
       if (f.requests.length === 1)
-        return [{ code: 'echo "bash-$BASH_VERSION"', options: { language: 'bash' } }]
+        return [
+          {
+            code: `echo "bash-$BASH_VERSION"
+printf 'start\\n' > "file with spaces.txt"
+printf 'end\\n' >> "file with spaces.txt"`,
+            options: { language: 'bash' },
+          },
+        ]
     })
     if (!f.session.executionRunner.interpreters?.includes('bash')) return t.skip('No bash')
     await f.collect()
     const trace = await f.session.trace(f.events.find((e) => e.type === 'turn').turnId)
     assert.equal(trace.executions[0].language, 'bash')
     assert.match(trace.executions[0].processOutput, /bash-\d+\./)
+    assert.equal(await readFile(join(f.root, 'file with spaces.txt'), 'utf8'), 'start\nend\n')
   })
 
   test(

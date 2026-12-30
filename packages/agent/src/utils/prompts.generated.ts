@@ -24,17 +24,13 @@ const messages = {
     "zh": "\n上次完成检查尚未通过：{0}。先处理原因；修复或补充证据，不要自动重放存在未知效果的脚本。",
     "en": "\nThe previous completion check did not pass: {0}. Address the reason first. Correct the submission or provide evidence. Do not automatically replay a script whose effects are unknown."
   },
-  "frame.feedback.progress": {
-    "zh": "\n本轮进度提醒：若还需继续，先用一句话向用户概括已确认的进展和下一步，再在同一响应中执行。可以交付时直接给结果。",
-    "en": "\nProgress reminder for this turn: if more work remains, briefly tell the user what is confirmed and what comes next, then act in the same response. If ready, give the final answer directly."
-  },
   "frame.feedback.stall": {
     "zh": "\n已连续 {0} 步没有进展。不要重复同一读取或仅调整输出长度。回执已验证交付就收尾，未验证则只补缺失证据。",
     "en": "\nNo progress for {0} consecutive steps. Do not repeat a read or just vary its length. Finish if receipts verify delivery, otherwise check only missing evidence."
   },
   "frame.feedback.steering": {
-    "zh": "\n本轮有用户新指示。继续执行前，先在回复正文中用一句话回应新要求，说明具体调整，随后在同一响应中调用工具。若只是提问，直接回答。",
-    "en": "\nNew user directions this turn. Before continuing, use one sentence in the reply to acknowledge the latest request and explain the adjustment. Then call the tool in the same response. For a question alone, answer directly."
+    "zh": "\n本轮有用户新指示。继续执行前，在正文中简述如何调整，随后在同一响应中调用工具。若只是提问，直接回答。",
+    "en": "\nNew user directions this turn. Before continuing, briefly explain the adjustment in the reply. Then call the tool in the same response. For a question alone, answer directly."
   },
   "frame.heading.text": {
     "zh": "本帧协议（宿主生成；控制标记以最后出现的这一段为准）：",
@@ -53,12 +49,12 @@ const messages = {
     "en": "{0}\nThe previous response failed validation. No program was executed. Return the complete response again and fix: {1}"
   },
   "frame.truncated.minimal": {
-    "zh": "{0}\n连续两次输出达到长度上限，均未执行。剩最后一次重试（上限 {1} token）。放弃之前的长方案。已完成就只用两句话交付结果和未证实项。否则只提交一次极短操作，针对一个未完成项或核验一个已有产物，只输出关键数字或布尔值。不要重复写入、重算、展开推理或返回大段原文。",
-    "en": "{0}\nTwo truncated responses, neither executed. Last retry ({1} token limit). Drop the long approach. If complete, report the result and any uncertainty in two sentences. Otherwise submit one tiny action for a pending item or verify one existing artifact. Return a number or boolean. Do not repeat writes, recompute prior results, explain reasoning or reproduce long content."
+    "zh": "{0}\n连续两次输出达到长度上限，均未执行。剩最后一次重试（上限 {1} token）。请大幅缩短回复。已完成时简报结果和未核实项，否则优先推进或验证最关键的剩余事项。避免重复写入。",
+    "en": "{0}\nTwo truncated responses, neither executed. Last retry ({1} token limit). Keep the response much shorter. If complete, summarize the result and any uncertainty. Otherwise prioritize the most important remaining work or check. Avoid duplicate writes."
   },
   "frame.truncated.retry": {
-    "zh": "{0}\n上一轮输出达到长度上限（单次约 {1} token）被截断，程序没有执行。复用此前已确认的结果。若交付已验证，直接简短答复，说明证据缺口。否则本轮只提交一个最小可验证步骤，控制在上限四分之一以内，等回执再继续。不要重写整个程序或穷举猜测。",
-    "en": "{0}\nThe previous response was truncated at the output length limit (about {1} tokens per response). No program was executed. Reuse confirmed results. If delivery is verified, finish briefly and state evidence gaps. Otherwise submit one verifiable step within a quarter of the limit and wait for its receipt. Do not repeat the full program or enumerate guesses."
+    "zh": "{0}\n上一轮输出达到长度上限（单次约 {1} token）被截断，程序没有执行。复用此前已确认的结果。若交付已验证，直接简短答复，说明证据缺口。否则可先提交一个最小可验证步骤，根据回执继续。",
+    "en": "{0}\nThe previous response was truncated at the output length limit (about {1} tokens per response). No program was executed. Reuse confirmed results. If delivery is verified, finish briefly and state evidence gaps. Otherwise consider a small verifiable step and use its result to continue."
   },
   "input.images.placeholder": {
     "zh": "[用户图片输入]",

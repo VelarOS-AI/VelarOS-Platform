@@ -972,7 +972,8 @@ class ComposedRuntime implements VelarosRuntime {
               : async (signal) => {
                   if (!this.tools.canStartHistory) return
                   const source = maintenance?.model ?? this.options.model!
-                  const driver = typeof source === 'function' ? await source(signal) : source
+                  const driver =
+                    typeof source === 'function' ? await source(signal, 'decision') : source
                   signal.throwIfAborted()
                   return this.tools.model(id, driver, true)
                 },

@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { findPackageJSON, syncBuiltinESMExports } from 'node:module'
 import files from 'node:fs/promises'
+import { TaskScheduler } from '@velaros-ai/host-runtime/TaskScheduler'
 import { EnvironmentManager, inspectEnvironment } from '@velaros-ai/host-runtime/EnvironmentManager'
 import { ConversationScriptBoard } from '@velaros-ai/host-runtime/ConversationScripts'
 import { interactionView } from '@velaros-ai/host-runtime/ConversationInteractions'
@@ -76,7 +77,45 @@ void test('Bash setup reuses local tools and verifies an approved install before
     assert.equal(await ready(), true)
     assert.deepEqual(await prepare(false, false, false), { status: 'available', executable: bash })
     assert.deepEqual(runs, [command, command])
-    assert.equal(approvals, 3)
+    await rm(bash)
+    const scheduler = (task: string, enabled = true) =>
+      new TaskScheduler({
+        root,
+        task,
+        signal,
+        language: 'en',
+        model: false,
+        enabled: () => enabled,
+        allowed: () => true,
+        approve: async (message) => {
+          assert.ok(message.includes(command))
+          approvals++
+          return true
+        },
+        run: async (value) => {
+          runs.push(value)
+          await writeFile(bash, '', { mode: 0o755 })
+          return true
+        },
+      })
+    for (const blocked of [scheduler('do not install'), scheduler(''), scheduler('test', false)]) {
+      assert.equal((await blocked.requestTool('bash', 'test', signal)).status, 'unavailable')
+    }
+    const session = scheduler('run a script')
+    const effects: string[] = []
+    const request = () =>
+      session.requestTool('bash', 'test', signal, (effect) => effects.push(effect))
+    const [one, two] = await Promise.all([request(), request()])
+    assert.deepEqual(one, { status: 'installed', executable: bash })
+    assert.deepEqual(one, two)
+    assert.deepEqual(effects, ['unknown', 'committed'])
+    assert.equal(JSON.parse(session.environment().preparedTools).bash, bash)
+    assert.deepEqual(runs, [command, command, command])
+    await assert.rejects(session.requestTool('bash; pwd', 'test', signal), { code: 'VALIDATION' })
+    await assert.rejects(session.requestTool('bash', 'test', AbortSignal.abort()), {
+      name: 'AbortError',
+    })
+    assert.equal(approvals, 4)
   } finally {
     t.mock.restoreAll()
     syncBuiltinESMExports()
@@ -465,4 +504,46 @@ test('script cards use declared languages for previews and correct older cards f
       assert.equal(events.at(-1).language, expected)
     }
   }
+})
+
+void test('Decision retries only length, grows the limit and uses just the last visible output', async () => {
+  const { auxiliaryDecision } = await import('@velaros-ai/host-runtime/AuxiliaryDecision')
+  const sent: any[] = []
+  const options = {
+    language: 'en' as const,
+    allowed: () => true,
+    model: async () => ({
+      id: 'test',
+      limits: {
+        contextTokens: 65536,
+        inputTokens: 48000,
+        outputTokens: 16000,
+        reasoningReserveTokens: 1024,
+      },
+      estimate: async () => ({ tokens: 500, precision: 'exact' as const, basis: 'test' }),
+      async *stream(request: unknown) {
+        sent.push(request)
+        yield { type: 'reasoning' as const, text: 'hidden' }
+        yield { type: 'text' as const, text: 'broken-' + sent.length }
+        yield { type: 'finish' as const, reason: 'length' as const }
+      },
+    }),
+  }
+  assert.equal(
+    await auxiliaryDecision(
+      options,
+      'task-decision',
+      'decide',
+      'sample',
+      new AbortController().signal
+    ),
+    undefined
+  )
+  assert.deepEqual(
+    sent.map((r) => r.outputTokens),
+    [2048, 4096, 8192, 16000]
+  )
+  assert.match(sent[3].protocol, /truncated.*broken-3/s)
+  assert.doesNotMatch(JSON.stringify(sent[3]), /broken-[12]|hidden/)
+  assert.equal(new Set(sent.map((r) => r.budgetRequestId)).size, 4)
 })

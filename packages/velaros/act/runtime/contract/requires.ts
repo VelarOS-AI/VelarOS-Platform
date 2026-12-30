@@ -191,8 +191,10 @@ export interface ContextMaintenanceOptions {
   }
   /** 主辅模型配置的稳定摘要，用来区分候选和耗时样本。按需解析时省略将不跨实例恢复。 */
   readonly routeKey?: string
-  /** 整理模型默认跟随本轮主模型。宿主可指定驱动，或在需要整理时按需解析。 */
-  readonly model?: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>)
+  /** 整理模型默认跟随本轮主模型。短分类标明 decision，以便独立控制思考开销。 */
+  readonly model?:
+    | ModelDriver
+    | ((signal: AbortSignal, purpose?: 'decision') => Promise<ModelDriver>)
   /** 宿主显式操作使用的协议。原生工具模型默认用 data，只接收 list/read/submit 数据，不启动脚本进程；script 保留已有受限 ScriptAct 路径。 */
   readonly execution?: 'data' | 'script'
   /** 宿主显式整理的资源档位，后台作业使用 automatic 的限额。 */
@@ -606,6 +608,8 @@ export interface SessionBriefOptions {
   ) => void
   /** 授权通过的候选端口，仅限最终提交。端口与原始草稿都不写入简报。 */
   reflection?: {
+    /** 已交付的回合可以独立完成卡片，后续输入只接管最新简报和建议。 */
+    independent?: boolean
     /** 宿主保存完成的回执。只在后台等待，失败不应用任何候选。 */
     ready?: Promise<boolean>
     /** 由记忆队列在任务身份和来源核验后装配。 */
@@ -632,7 +636,11 @@ export interface SessionBriefOptions {
         }>
       >
       /** 宿主校验草稿并执行审批，仅允许新建技能。 */
-      apply(value: unknown, signal: AbortSignal): Promise<'saved' | 'declined' | 'skipped'>
+      apply(
+        value: unknown,
+        signal: AbortSignal,
+        receipt: { taskId: string; requestId: string }
+      ): Promise<'saved' | 'declined' | 'skipped' | 'pending'>
     }
   }
   /** 宿主授权的本地执行上下文身份。缺省不记录私有对话。 */

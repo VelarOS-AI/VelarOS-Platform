@@ -42,6 +42,26 @@ export async function saveMaintenanceReceipt(
   }
 }
 
+/** 只结算对应简报的待审批项，保留原用量和记忆回执。 */
+export async function settleSkillReceipt(
+  directory: string,
+  session: string,
+  task: string,
+  requestId: string,
+  result: 'saved' | 'declined'
+) {
+  if (!/^[a-f0-9-]{36}$/u.test(requestId)) throw new AppError('VALIDATION', 'Invalid skill receipt')
+  const file = join(directory, (await receiptPrefix(session, task)) + requestId + '.json')
+  const receipt: TaskModelReceipt = JSON.parse(await readFile(file, 'utf8'))
+  if (
+    receipt.role !== 'brief' ||
+    receipt.requestId !== requestId ||
+    receipt.skillResult !== 'pending'
+  )
+    return
+  await saveMaintenanceReceipt(directory, session, task, { ...receipt, skillResult: result })
+}
+
 /** 未知用量或未知折扣不能按免费结算。 */
 function estimate(receipt: TaskModelReceipt, options: TaskLedgerOptions) {
   const p = options.price?.(receipt)

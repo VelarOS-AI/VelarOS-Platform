@@ -90,6 +90,32 @@ const selection = z.union([
   }),
 ])
 
+// 没有辅助模型时，从宿主已知的发行来源选择确定的安装方案，不猜测第三方包名。
+function fixedPlan(
+  tool: string,
+  assets: string[],
+  manager: ReturnType<typeof environmentPackageManager>
+) {
+  const matches =
+    tool === 'python3'
+      ? assets.filter(
+          (name) =>
+            /^cpython-3\.13\.\d+\+/.test(decodeURIComponent(name)) && !/freethreaded/.test(name)
+        )
+      : assets
+  if (matches.length === 1) return { asset: matches[0] }
+  const packages = new Map([
+    ['python3', ['python', 'Python.Python.3.13']],
+    ['rg', ['ripgrep', 'BurntSushi.ripgrep.MSVC']],
+    ['uv', ['uv', 'astral-sh.uv']],
+    ['gh', ['gh', 'GitHub.cli']],
+    ['ffmpeg', ['ffmpeg', 'Gyan.FFmpeg']],
+    ['jq', ['jq', 'jqlang.jq']],
+  ])
+  const names = packages.get(tool)
+  return manager && names ? { manager, package: names[manager === 'brew' ? 0 : 1] } : undefined
+}
+
 /** 每个会话一轮共享一次申请；通过磁盘复用已校验工具，不跨会话转移授权。 */
 export class EnvironmentManager {
   private readonly requests = new Map<string, Promise<Result>>()
@@ -139,10 +165,16 @@ export class EnvironmentManager {
       const local = await installedCommand(commands)
       signal.throwIfAborted()
       if (local) return finish('available', local)
-      if (!o.model || !allowed() || installer) return finish('unavailable')
+      if (!allowed() || installer) return finish('unavailable')
       stage = 'catalog'
       const repository = repositories.get(tool)
-      const assets = repository ? await releaseAssets(repository, signal) : []
+      const assets = repository
+        ? await releaseAssets(repository, signal).catch(() => {
+            signal.throwIfAborted()
+            Log.tag('Environment').debug('Release catalog unavailable', { tool })
+            return []
+          })
+        : []
       const managers = o.run && manager && (await installedCommand([manager])) ? [manager] : []
       if (!assets.length && !managers.length) return finish('unavailable')
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(45000)])
@@ -160,22 +192,28 @@ export class EnvironmentManager {
       const answer =
         tool === 'bash'
           ? { manager, package: manager === 'winget' ? 'Git.Git' : 'bash' }
-          : await waitWithSignal(
-              auxiliaryDecision(
-                {
-                  language: o.language,
-                  model: o.model,
-                  allowed,
-                  usage: o.usage,
-                  ledger: o.ledger?.(),
-                },
-                'environment-setup',
-                instructions,
-                text,
+          : !o.model
+            ? fixedPlan(
+                tool,
+                assets.map((a) => a.name),
+                manager
+              )
+            : await waitWithSignal(
+                auxiliaryDecision(
+                  {
+                    language: o.language,
+                    model: o.model,
+                    allowed,
+                    usage: o.usage,
+                    ledger: o.ledger?.(),
+                  },
+                  'environment-setup',
+                  instructions,
+                  text,
+                  deadline
+                ),
                 deadline
-              ),
-              deadline
-            )
+              )
       const plan = selection.safeParse(answer).data
       signal.throwIfAborted()
       if (!plan || !allowed()) return finish('unavailable')

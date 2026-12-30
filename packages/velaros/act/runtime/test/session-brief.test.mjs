@@ -259,9 +259,90 @@ test('INV-97 长任务的进度只在本地更新，收尾一次生成简报与�
   await run.finish('completed', '重复事件')
   assert.deepEqual(await suggestions('one'), [suggestion])
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].request.outputTokens, 2048)
+  assert.equal(calls[0].request.outputTokens, 4096)
   assert.equal(calls[0].input.suggest, true)
   assert.deepEqual(calls[0].input.changes, [{ direction: '步骤19' }])
+})
+
+test('INV-97 推理和较长简报共享一次请求，小窗口保留完整复盘材料', async (t) => {
+  const { begin, suggestions, model } = await fixture(t)
+  const budgets = []
+  model.limits.outputTokens = 8192
+  model.stream = async function* (request) {
+    budgets.push(request.outputTokens)
+    assert.ok(JSON.parse(request.compiledPrompt).skill)
+    yield { type: 'reasoning', text: 'x'.repeat(9000) }
+    yield {
+      type: 'text',
+      text: JSON.stringify({ ...brief('完成'), completed: Array(5).fill('item'.repeat(225)) }),
+    }
+    yield { type: 'finish', reason: 'stop' }
+  }
+  for (const id of ['large', 'small']) {
+    if (id === 'small') model.limits.contextTokens = 4096
+    const run = begin(id, {
+      reflection: { skill: { evidence: async () => ({ actions: [], existing: [] }) } },
+    })
+    await run.finish('completed', '已提交')
+    assert.deepEqual(await suggestions(id), [suggestion])
+  }
+  assert.equal(budgets[0], 4096)
+  assert.ok(budgets[1] >= 800 && budgets[1] < 4096)
+  assert.equal(budgets.length, 2)
+})
+
+test('INV-97 连续截断最多重试三次，不应用半份复盘，保留各次请求用量', async (t) => {
+  const { begin, suggestions, model, directory } = await fixture(t)
+  model.stream = async function* () {
+    yield { type: 'text', text: JSON.stringify({ ...brief('不可采用'), memory: 'report' }) }
+    yield { type: 'usage', inputTokens: 400, outputTokens: 1024 }
+    yield { type: 'finish', reason: 'length' }
+  }
+  const run = begin('cut', {
+    reflection: {
+      memory: { candidate: { labels: ['report'] }, apply: () => assert.fail('truncated') },
+    },
+  })
+  await run.finish('completed', '已提交')
+  assert.deepEqual(await suggestions('cut'), [])
+  const receipts = (await readdir(directory)).filter((f) => f.startsWith('memory-usage-'))
+  assert.equal(receipts.length, 4)
+  const receipt = JSON.parse(await readFile(join(directory, receipts[0]), 'utf8'))
+  assert.equal(receipt.adopted, false)
+  assert.equal(receipt.finishReason, 'length')
+  assert.equal(receipt.usage.outputTokens, 1024)
+})
+
+test('INV-97 复盘按推理余量扩容并只回传上次可见输出，完整答复只采纳一次', async (t) => {
+  const { begin, suggestions, model, directory, history } = await fixture(t)
+  Object.assign(model.limits, { outputTokens: 26000, reasoningReserveTokens: 3072 })
+  const sent = []
+  model.stream = async function* (request) {
+    sent.push(request)
+    yield { type: 'reasoning', text: 'private-reasoning' }
+    if (sent.length < 3) {
+      yield { type: 'text', text: 'partial-' + sent.length }
+      yield { type: 'finish', reason: 'length' }
+      yield { type: 'usage', inputTokens: 50, outputTokens: request.outputTokens }
+    } else {
+      yield { type: 'text', text: JSON.stringify(brief('恢复成功')) }
+      yield { type: 'finish', reason: 'stop' }
+    }
+  }
+  await begin('recover').finish('completed', '已提交')
+  assert.deepEqual(await suggestions('recover'), [suggestion])
+  assert.equal((await history.detail(directory)).summary, '恢复成功')
+  assert.deepEqual(
+    sent.map((r) => r.outputTokens),
+    [7168, 14336, 26000]
+  )
+  assert.equal(new Set(sent.map((r) => r.budgetRequestId)).size, 3)
+  assert.equal(new Set(sent.map((r) => r.cacheKey)).size, 1)
+  assert.equal(new Set(sent.map((r) => r.instructions)).size, 1)
+  assert.match(sent[1].protocol, /7168.*截断/s)
+  assert.match(sent[1].protocol, /partial-1/)
+  assert.match(sent[2].protocol, /partial-2/)
+  assert.doesNotMatch(sent[2].protocol, /partial-1|private-reasoning/)
 })
 
 test('INV-97 删除取消在途维护，异步回执不能重建目录', async (t) => {
@@ -719,4 +800,124 @@ test('INV-97 记忆提交失败不丢简报、建议或技能，审批中的新�
   const signal = await started.promise
   begin('new')
   assert.equal(signal.aborted, true)
+})
+
+test('INV-97 独立复盘可跨过新输入和技能审批，只发布原回合卡片', { timeout: 5000 }, async (t) => {
+  const pending = Promise.withResolvers(),
+    started = Promise.withResolvers(),
+    approval = Promise.withResolvers()
+  const { begin, suggestions, history, directory, calls } = await fixture(t, (_, i) =>
+    i === 1 ? pending.promise : brief('最新任务')
+  )
+  const run = begin('one', {
+    reflection: {
+      independent: true,
+      skill: {
+        evidence: async () => ({ actions: [], existing: [] }),
+        apply: async (_, signal) => {
+          started.resolve(signal)
+          return approval.promise
+        },
+      },
+    },
+  })
+  await run.finish('completed', 'first')
+  while (!calls.length) await new Promise((resolve) => setImmediate(resolve))
+  const obsolete = suggestions('one')
+  await begin('two').finish('completed', 'second')
+  assert.deepEqual(await obsolete, [])
+  assert.equal(calls[0].signal.aborted, false)
+  assert.deepEqual(await suggestions('two'), [suggestion])
+  pending.resolve({ ...brief('原回合'), skill: { save: true } })
+  const signal = await started.promise
+  assert.equal((await history.detail(directory)).summary, '最新任务')
+  await begin('three').finish('completed', 'third')
+  await suggestions('three')
+  assert.equal(signal.aborted, false)
+  await history.invalidate(directory)
+  assert.equal(signal.aborted, true)
+  approval.resolve('skipped')
+})
+
+test('INV-97 同次复盘提供三种后续方向，只采集本上下文既往可见发言', async (t) => {
+  const choices = ['先看看效果', '补上验证', '整理使用说明'].map((prompt) => ({
+    ...suggestion,
+    prompt,
+  }))
+  const { begin, calls, suggestions } = await fixture(t, () => ({
+    ...brief('done'),
+    suggestions: choices,
+  }))
+  for (const [id, scope, text, enabled] of [
+    ['one', 's', '喜欢先看预览', true],
+    ['two', 's', '继续做', true],
+    ['off', 's', '确认', false],
+    ['other', 'another', '开始', true],
+  ]) {
+    await begin(id, { routingScope: scope, text, suggestions: enabled }).finish(
+      'completed',
+      '已调整 <think>隐藏内容</think>'
+    )
+    const items = await suggestions(id)
+    assert.deepEqual(items, enabled ? choices : [])
+  }
+  assert.equal(calls.length, 4)
+  assert.equal(calls[1].input.recent[0].user, '喜欢先看预览')
+  assert.doesNotMatch(JSON.stringify(calls[1].input.recent), /隐藏内容|继续做/)
+  assert.match(calls[1].request.instructions, /3 条不同方向/)
+  assert.equal(calls[2].input.recent, undefined)
+  assert.equal(calls[3].input.recent, undefined)
+})
+
+test('INV-97 纯文本建议也按顺序过滤敏感项、去重并限制三条', async (t) => {
+  const { begin, suggestions } = await fixture(t, () => ({
+    ...brief('完成'),
+    suggestions: [
+      '给我看看预览',
+      '给我看看预览',
+      'api_key=private',
+      { title: '真机测试', prompt: '检查真机', reason: '未验证真机' },
+      '看一下性能数据',
+      '第四条',
+    ],
+  }))
+  await begin('s').finish('completed', '已验证')
+  assert.deepEqual(
+    (await suggestions('s')).map((s) => s.prompt),
+    ['给我看看预览', '检查真机', '看一下性能数据']
+  )
+})
+
+test('INV-97 重启后凭原请求结算技能，重复操作不改写结果或用量', async (t) => {
+  const { begin, history, directory, suggestions } = await fixture(t, () => ({
+    ...brief('已复核'),
+    skill: { save: true },
+  }))
+  const ready = Promise.withResolvers()
+  const run = begin('one', {
+    reflection: {
+      independent: true,
+      skill: {
+        evidence: async () => ({ actions: [], existing: [] }),
+        apply: async (_value, _signal, receipt) => {
+          ready.resolve(receipt)
+          return 'pending'
+        },
+      },
+    },
+  })
+  await run.finish('completed', '已交付')
+  await suggestions('one')
+  const { taskId, requestId } = await ready.promise
+  await history.close()
+  const reopened = createSessionTaskHistory()
+  const file = (await readdir(directory)).find((name) => name.endsWith(requestId + '.json'))
+  const read = async () => JSON.parse(await readFile(join(directory, file), 'utf8'))
+  const pending = await read()
+  assert.equal(pending.skillResult, 'pending')
+  await assert.rejects(reopened.settleSkill(directory, 'session', taskId, '../bad', 'saved'))
+  await reopened.settleSkill(directory, 'session', taskId, requestId, 'saved')
+  await reopened.settleSkill(directory, 'session', taskId, requestId, 'declined')
+  assert.deepEqual(await read(), { ...pending, skillResult: 'saved' })
+  await reopened.close()
 })

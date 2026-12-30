@@ -115,8 +115,14 @@ test('Bash preference follows the available interpreters independently of Python
       const enabled = nodeRuntimeInstructions(language, python, ['bash', 'sh'])
       assert.match(
         enabled,
-        language === 'zh' ? /Git.*优先选 language="bash"/ : /Prefer language="bash".*Git/
+        language === 'zh'
+          ? /简单命令通常.*language="bash"/
+          : /simple commands.*language="bash".*usually/
       )
+      assert.ok(enabled.indexOf('language="bash"') < enabled.indexOf('Node.js ESM'))
+      assert.equal(enabled.includes('language="python"'), python)
+      assert.match(enabled, /Git/)
+      assert.doesNotMatch(enabled, /不用其他语言包装|without a wrapper|Promise\.all/)
       for (const interpreters of [undefined, [], ['sh']]) {
         assert.doesNotMatch(nodeRuntimeInstructions(language, python, interpreters), /bash/i)
       }
@@ -300,19 +306,15 @@ test('Node guidance follows individual imports, command permissions and project 
           .map(({ guidance }) => guidance)
           .join(' ')
       const full = guidance(all)
-      assert.match(
-        full,
-        language === 'zh'
-          ? /在 Node 中执行外部命令优先用 execa/
-          : /Prefer execa for external commands in Node/
-      )
+      assert.doesNotMatch(guidance(all, { bash: true }), /execa|reject:false|stdin:/)
+      assert.doesNotMatch(full, /reject:false|stdin:/)
       assert.match(full, /import \{execa\} from "velaros:npm\/execa"/)
       assert.match(
         full,
-        language === 'zh' ? /按模式批量查找文件用 globby/ : /globby to find files by pattern/
+        language === 'zh' ? /按模式查找文件可用 globby/ : /globby to find files by pattern/
       )
-      assert.match(full, language === 'zh' ? /比较文本差异用 diff/ : /diff to compare text/)
-      assert.match(full, language === 'zh' ? /Node 原生 API/ : /native Node APIs/)
+      assert.match(full, language === 'zh' ? /比较文本差异可用 diff/ : /diff to compare text/)
+      assert.doesNotMatch(full, /简单操作直接用 Node|native Node APIs for simple/)
       assert.doesNotMatch(full, /undefined|\{0\}/)
       assert.doesNotMatch(guidance([]), /globby|execa|\bdiff\b/)
       for (const pkg of all) {
@@ -553,7 +555,8 @@ test('INV-57 首帧后备包版本与执行进程实际工作区解析身份分�
   assert.equal(hint.runtimeImport, 'velaros:npm/execa')
   const tree = inventory(frames[0]).workflow
   const run = tree.execute.branches.find(({ id }) => id === 'platform/dev-run')
-  assert.match(run.guidance, /execa|子进程/)
+  if (f.session.executionRunner.interpreters?.includes('bash')) assert.equal(run, undefined)
+  else assert.match(run.guidance, /execa/)
   const edit = routes(tree.execute, 'velaros:project', 'commit').find(
     ({ id }) => id === 'platform/project'
   )
@@ -1719,7 +1722,7 @@ test('workflow hides script operations and command examples when the session onl
 })
 
 for (const transport of ['text', 'tools']) {
-  test(`${transport}: only accepted silent actions trigger a single progress reminder`, async (t) => {
+  test(`${transport}: routine actions use stable stage guidance without progress reminders`, async (t) => {
     const frames = []
     const f = await fixture(t, {
       limits: { turns: 16 },
@@ -1729,15 +1732,18 @@ for (const transport of ['text', 'tools']) {
           const index = frames.push(request)
           if (index === 1) yield { type: 'text', text: '我先核对数据。\n' }
           if (index === 5) {
-            // 被拒绝的预览不能清零，重发也不单独计一轮。
+            // 被拒绝的预览不进入交付历史。
             yield { type: 'text', text: '这段预览不会被接纳。\n' }
             if (transport === 'tools')
               yield { type: 'tool-call', value: { id: 'bad', name: 'exec', input: { code: 42 } } }
             else yield { type: 'text', text: marker(request) + ' execute({input:variable})\n' }
-          } else if (index === 12) {
+          } else if (index === 16) {
             yield { type: 'text', text: '核对完成。' }
           } else {
             if (index === 11) yield { type: 'text', text: '已经完成核对，正在复查。\n' }
+            if (index === 12) yield { type: 'text', text: '继续复查。\n' }
+            // 保留模型主动报告的重要变化。
+            if (index === 13) yield { type: 'text', text: '发现数据不一致。\n' }
             for (let i = 0; i < (index === 2 ? 2 : 1); i++) {
               const code = '// 操作标题\nconsole.log(' + (10 * index + i) + ')'
               if (transport === 'tools')
@@ -1765,17 +1771,20 @@ for (const transport of ['text', 'tools']) {
     }
     assert.equal(errors.length, 1)
     assert.match(errors[0], /协议未通过/)
-    assert.equal(frames.length, 12)
-    const notice = '本轮进度提醒：'
-    assert.deepEqual(
-      frames.flatMap((frame, i) => (frame.protocol?.includes(notice) ? [i + 1] : [])),
-      [11]
-    )
-    assert.ok(JSON.stringify(modelRequestEncoder.messages(frames[10])).includes(notice))
-    assert.ok(!JSON.stringify(modelRequestEncoder.messages(frames[11])).includes(notice))
+    assert.equal(frames.length, 16)
+    assert.match(frames[0].instructions, /按阶段汇报/)
+    for (const frame of frames) {
+      assert.equal(frame.instructions, frames[0].instructions)
+      assert.doesNotMatch(
+        JSON.stringify(modelRequestEncoder.messages(frame)),
+        /本轮进度提醒|刚刚已汇报进度/
+      )
+    }
     assert.deepEqual(accepted.filter(Boolean), [
       '我先核对数据。',
       '已经完成核对，正在复查。',
+      '继续复查。',
+      '发现数据不一致。',
       '核对完成。',
     ])
   })
@@ -2000,9 +2009,9 @@ for (const [executionDepth, expected] of [
       .blocks.find((block) => block.id === 'platform.runtime.workflow')
     assert.match(workflow.condition, new RegExp(`executionDepth=${executionDepth ?? 'high'}`))
     assert(workflow.text.length <= InstructionReviewBudgets.workflowChars)
-    assert.match(workflow.text, /首次动手前.*后续执行默认只提交操作.*用户新指示.*本轮进度提醒/)
+    assert.match(workflow.text, /首次动手前.*按阶段汇报.*无需逐轮汇报/)
     assert.match(text, /高风险或不可逆操作先查影响和授权/)
-    assert.match(text, /只调查会改变方案的未知/)
+    assert.match(text, /优先核实影响方案或结论的信息/)
     assert.match(text, /区分假设与已核实证据/)
     assert.match(text, /相关输入未变时复用可信检查/)
     const { workflow: tree, capabilities } = inventory(frames[0])
@@ -2073,10 +2082,17 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.match(initial.instructions, zh ? /工作目录见当前/ : /for the working directory/)
     assert.match(
       initial.instructions,
-      zh ? /同一响应的正文/ : /before the action in the same response.*without narration/
+      zh ? /同一响应的正文/ : /before the first action in the same response/
     )
     assert.match(initial.instructions, /宿主原文 \/ host source/)
-    assert.match(initial.instructions, zh ? /固定流程不要单独预读/ : /skip separate probes/)
+    assert.match(
+      initial.instructions,
+      zh ? /可合并执行.*可分轮/ : /Consider batching.*splitting turns/
+    )
+    assert.doesNotMatch(
+      initial.instructions,
+      /固定流程不要单独预读|skip separate probes|用一句话|one sentence/
+    )
     assert.match(
       initial.instructions,
       zh ? /连续任务简报本次结果/ : /For recurring tasks briefly report/
@@ -2102,11 +2118,20 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.match(dev.guidance, zh ? /会话脚本/ : /session scripts/)
     assert.match(dev.guidance, /runtime\.inventory\.packages/)
     const run = execute.branches.find(({ id }) => id === 'platform/dev-run')
-    assert.match(run.guidance, zh ? /优先用 execa/ : /Prefer execa/)
+    if (f.session.executionRunner.interpreters?.includes('bash')) {
+      assert.equal(run, undefined)
+      assert.doesNotMatch(JSON.stringify(execute.branches), /execa/)
+    } else assert.match(run.guidance, /execa/)
+    assert.doesNotMatch(
+      initial.instructions,
+      /Promise\.all|JS 语句和编辑分行|Separate JS statements|String\.raw/
+    )
     assert.match(dev.guidance, /globby.*diff/)
-    assert.doesNotMatch(initial.instructions, /execa|globby|\bdiff\b/)
-    assert.match(run.guidance, /exitCode.*timedOut/)
-    assert.doesNotMatch(run.guidance, /undefined/)
+    assert.doesNotMatch(
+      initial.instructions,
+      /execa|globby|\bdiff\b|只有中间结果|Only Node supports|限 Node/
+    )
+    assert.doesNotMatch(run?.guidance ?? '', /undefined/)
     assert.match(initial.instructions, /runtime\.inventory\.packages/)
     assert.doesNotMatch(
       initial.protocol.split('\n').find((line) => line.includes(marker(initial))),
@@ -2173,9 +2198,10 @@ test('Platform prompt language also applies to native tool descriptions and repa
         frame.instructions,
         zh ? /校验失败在写入前停止/ : /Stop before writing on invalid input/
       )
-      assert.match(frame.instructions, zh ? /按要求回读/ : /required read-back/)
+      assert.match(frame.instructions, zh ? /按要求回读/ : /Read back changes when required/)
       assert.equal(
-        frame.instructions.split(zh ? '固定流程不要单独预读' : 'skip separate probes').length,
+        frame.instructions.split(zh ? '独立读取可并行' : 'Independent reads can run in parallel')
+          .length,
         2
       )
     }

@@ -43,23 +43,37 @@ class OpenAIModelAdapter extends ModelAdapter implements ModelProviderAdapter {
     const apiKey = this.requireApiKey(config)
     const baseURL = this.resolveBaseURL(config)
 
+    // 同一方舟端点可通过 Responses 或 Chat 接入。短决策不让推理占用结构化输出空间。
+    const direct =
+      config.purpose === 'decision' &&
+      baseURL === this.resolveBaseURL({ provider: 'volcengine', baseURL: '' })
+    const level = config.reasoningLevel ?? DefaultReasoningLevel
     return (modelId, options) => {
       if (!isOpenRouterCompatibleProvider(config.provider)) {
         const openai = createOpenAI({
           apiKey,
           baseURL,
-          fetch: createResponsesFetch(withOptionalWireField('prompt_cache_key', fetch)),
+          fetch: createResponsesFetch(
+            withOptionalWireField(
+              'prompt_cache_key',
+              direct
+                ? this.reasoningFallback.chatFetch({ format: 'disabled', level, fetch })
+                : fetch
+            )
+          ),
         })
 
         const responses = languageModelWrappers.withPromptCache(
-          languageModelWrappers.withReasoning(
-            openai(modelId),
-            ['responses-effort'],
-            modelId,
-            config.reasoningLevel,
-            this.reasoningFallback,
-            { apiKey, baseURL }
-          ),
+          direct
+            ? openai(modelId)
+            : languageModelWrappers.withReasoning(
+                openai(modelId),
+                ['responses-effort'],
+                modelId,
+                config.reasoningLevel,
+                this.reasoningFallback,
+                { apiKey, baseURL }
+              ),
           {
             sessionKey: true,
           }
@@ -70,8 +84,8 @@ class OpenAIModelAdapter extends ModelAdapter implements ModelProviderAdapter {
             apiKey,
             baseURL,
             fetch: this.reasoningFallback.chatFetch({
-              format: 'effort',
-              level: config.reasoningLevel ?? DefaultReasoningLevel,
+              format: direct ? 'disabled' : 'effort',
+              level,
               fetch,
             }),
           }).chat(modelId),

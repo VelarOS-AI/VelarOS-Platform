@@ -143,7 +143,6 @@ export function runtimeInstructions(options: {
   const memory = SystemMembers.memory.some(has)
   const resident = options.resident ?? []
   return [
-    prompt(options.promptLanguage, 'runtime.script.workflow'),
     prompt(options.promptLanguage, 'runtime.script.context-guide'),
     prompt(options.promptLanguage, 'runtime.script.output', ScriptLeaseLimits.resultChars),
     memory ? prompt(options.promptLanguage, 'runtime.script.read-truncated') : '',

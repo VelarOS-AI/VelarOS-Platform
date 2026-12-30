@@ -91,6 +91,8 @@ export interface ModelContextStatus {
 }
 /** 模型驱动的真实请求边界。 */
 export interface ModelDriverLimits {
+  /** 辅助任务按思考深度追加的输出预留，受驱动与上下文上限约束。 */
+  readonly reasoningReserveTokens?: number
   readonly contextTokens: number
   readonly inputTokens: number
   readonly outputTokens: number

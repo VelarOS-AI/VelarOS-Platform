@@ -1,4 +1,4 @@
-import { saveMaintenanceReceipt } from '../utils/task-ledger.js'
+import { saveMaintenanceReceipt, settleSkillReceipt } from '../utils/task-ledger.js'
 import { Log, waitWithSignal } from '@velaros-ai/core'
 import { createKeyedSerialQueue } from '@velaros-ai/core/utils/KeyedSerialQueue'
 import type { SessionBriefOptions } from '../contract/requires.js'
@@ -19,6 +19,14 @@ import { BriefLimits } from '../utils/tuning.js'
 
 /** 宿主在执行资源释放之后继续持有后台简报及其独立取消权。 */
 export interface SessionTaskHistoryApi {
+  /** 关联原任务的技能卡完成审批后更新该次复盘。 */
+  settleSkill(
+    directory: string,
+    sessionId: string,
+    taskId: string,
+    requestId: string,
+    result: 'saved' | 'declined'
+  ): Promise<void>
   /** 接纳一次输入，后续仅由该运行交回证据。 */
   begin(options: SessionBriefOptions): SessionBriefRunApi
   /** 读取目录可见的近期任务摘要。 */
@@ -35,6 +43,18 @@ export interface SessionTaskHistoryApi {
 
 /** 每个会话合并在途更新，供应商并发和等待次序交给统一调度池。 */
 class SessionTaskHistory implements SessionTaskHistoryApi {
+  public settleSkill(
+    directory: string,
+    sessionId: string,
+    taskId: string,
+    requestId: string,
+    result: 'saved' | 'declined'
+  ): Promise<void> {
+    return this.storage.run(directory, () =>
+      settleSkillReceipt(directory, sessionId, taskId, requestId, result)
+    )
+  }
+
   private readonly storage = createKeyedSerialQueue()
   private readonly jobs = new Map<
     string,
@@ -42,15 +62,22 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       inputId: string
       records: Promise<BriefRecord[]>
       done: Promise<void>
+      supersede: () => void
       cancel: () => void
     }
   >()
+  private readonly detached = new Set<{ directory: string; inputId: string; cancel: () => void }>()
   private closed = false
 
   /** 输入只作为意图证据，在模型成功归纳前不进入目录摘要。 */
   public begin(options: SessionBriefOptions): SessionBriefRunApi {
     const { directory, taskId, inputId, language } = options
-    this.jobs.get(directory)?.cancel()
+    // 重发同一输入时不允许双份审批。普通追问无需等待上一轮模型或用户处理卡片。
+    for (const prior of this.detached)
+      if (prior.directory === directory && prior.inputId === inputId) prior.cancel()
+    const previousJob = this.jobs.get(directory)
+    if (previousJob?.inputId === inputId) previousJob.cancel()
+    else previousJob?.supersede()
     const done = Promise.withResolvers<void>()
     const changes = new Map<string, string>()
     const seen = new Map<string, string>()
@@ -116,11 +143,24 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       return rows
     })
     const release = () => {
+      this.detached.delete(job)
       controller?.abort()
       if (this.jobs.get(directory) === job) this.jobs.delete(directory)
       done.resolve()
     }
-    const job = { inputId, records, done: done.promise, cancel: release }
+    const supersede = () => {
+      if (
+        !ended ||
+        record.status !== 'completed' ||
+        !options.reflection?.independent ||
+        options.origin
+      )
+        return release()
+      this.detached.add(job)
+      done.resolve()
+    }
+    const job = { directory, inputId, records, done: done.promise, cancel: release, supersede }
+    const live = () => current() || this.detached.has(job)
     if (this.closed) done.resolve()
     else this.jobs.set(directory, job)
     const persist = async () => {
@@ -136,7 +176,7 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
       const signal = AbortSignal.any([active.signal, AbortSignal.timeout(BriefLimits.timeoutMs)])
       try {
         const rows = await records
-        if (!current() || signal.aborted) return
+        if (!live() || signal.aborted) return
         const suggest =
           record.status === 'completed' &&
           delivery() !== 'missing' &&
@@ -178,7 +218,9 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
           Log.tag('WorkBrief').debug('未取得技能证据', error)
           return undefined
         })
-        if (!current() || signal.aborted) return
+        if (!live() || signal.aborted) return
+        // 只取原会话同一执行上下文已过滤的对话，避免把本轮输出再次拼入历史。
+        const recent = suggest && canRoute() ? snapshot.turns : []
         const text = (detail: 'full' | 'compact' | 'essential' | 'excerpt') => {
           // 未知分词器按 UTF-8 字节估算。先去掉重复目标，保留已脱敏的首尾和最新证据。
           if (detail === 'essential' || detail === 'excerpt') {
@@ -188,6 +230,10 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
                 : value.slice(0, BriefLimits.summary) + '…' + value.slice(-BriefLimits.summary)
             const latest = [...changes.values()].at(-1)
             return JSON.stringify({
+              recent:
+                detail === 'essential' && recent.length
+                  ? [{ user: briefText(recent.at(-1)!.user, 80) }]
+                  : undefined,
               request: excerpt(request),
               answer: excerpt(answer),
               status: record.status,
@@ -200,6 +246,12 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
           }
           const compact = detail === 'compact'
           return JSON.stringify({
+            recent: recent.length
+              ? recent.slice(compact ? -2 : -6).map(({ user, assistant }) => ({
+                  user: briefText(user, compact ? 80 : 160),
+                  assistant: compact ? undefined : briefText(assistant, 100),
+                }))
+              : undefined,
             memory,
             skill:
               skill &&
@@ -252,7 +304,7 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         }
         const settle = await waitWithSignal(
           generateBrief(config, taskId, text, signal, (brief, suggestions, continues, review) => {
-            if (!current() || signal.aborted) return false
+            if (!live() || signal.aborted) return false
             if (!record.brief && continues && sameTask && rows[1]?.brief) {
               record.startedAt = rows[1].startedAt
               rows.splice(1, 1)
@@ -282,11 +334,11 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
           }),
           signal
         )
-        if (settle && current() && !signal.aborted) {
+        if (settle && live() && !signal.aborted) {
           // 先交付简报和建议。用户审批不占用模型超时预算，也不阻塞建议读取。
           await persist()
           done.resolve()
-          if (current() && options.authorized()) await settle(active.signal)
+          if (live() && options.authorized()) await settle(active.signal)
         }
       } catch {
         if (current() && !active.signal.aborted)
@@ -393,7 +445,7 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         record.status = status
         record.stale = true
         await records
-        if (!current()) return
+        if (!live()) return
         if (!canRoute()) delete record.routing
         if (record.routing && (status === 'completed' || status === 'waiting')) {
           const user = routingTurnText(options.text)
@@ -407,7 +459,7 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         }
         answer = briefText(accepted, BriefLimits.textChars)
         await persist()
-        if (!current() || !options.model) release()
+        if (!live() || !options.model) release()
         else
           void generate().catch((error) =>
             Log.tag('WorkBrief').debug('Failed to persist brief', error)
@@ -448,6 +500,8 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
   }
   /** 删除、注销、换代时撤销发布权并等已有文件操作结束。 */
   public async invalidate(directory?: string) {
+    for (const prior of this.detached)
+      if (!directory || prior.directory === directory) prior.cancel()
     const keys = directory ? [directory] : [...this.jobs.keys()]
     await Promise.all(
       keys.map((key) => {

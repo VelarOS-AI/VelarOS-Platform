@@ -272,6 +272,9 @@ export function protocolProgramRules(
     allowed.includes('execute') || allowed.includes('observe') || allowed.includes('blobs')
       ? prompt(promptLanguage, 'protocol.program.atomic', maxBlocks)
       : '',
+    allowed.includes('execute') || (allowed.includes('observe') && observationPrograms !== false)
+      ? prompt(promptLanguage, 'runtime.script.workflow')
+      : '',
     allowed.includes('execute') ? prompt(promptLanguage, 'protocol.program.ordering') : '',
     allowed.includes('observe')
       ? isFalse(observationPrograms)

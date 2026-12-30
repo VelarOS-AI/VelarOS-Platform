@@ -213,7 +213,8 @@ export function platformWorkflow(
     observe,
     node,
     projectsBound = node,
-  }: { execute: boolean; observe: boolean; node: boolean; projectsBound?: boolean },
+    bash = false,
+  }: { execute: boolean; observe: boolean; node: boolean; projectsBound?: boolean; bash?: boolean },
   depth?: VelarosRuntimeOptions['executionDepth']
 ): WorkflowBranch[] {
   const branch = (
@@ -308,7 +309,8 @@ export function platformWorkflow(
       const hints = files.length && language === 'en' ? ' ' + files.join(' ') : files.join('')
       branches.push(branch('dev', 'investigate', undefined, hints))
     }
-    const commands = available('execa')
+    // Bash 可用时不再推荐用 Node 包装命令。包目录和导入权限不变。
+    const commands = bash ? undefined : available('execa')
     if (execute && commands)
       branches.push(
         branch(

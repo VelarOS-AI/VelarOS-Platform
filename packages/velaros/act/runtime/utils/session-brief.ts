@@ -81,21 +81,23 @@ export function parseBrief(data: unknown): WorkBrief | undefined {
 }
 
 /** 建议独立校验，空建议有效。 */
-export function readSuggestions(data: unknown) {
+export function readSuggestions(data: unknown, language: 'zh' | 'en') {
   const suggestions: BriefSuggestion[] = []
   if (isArray(data))
-    for (const row of data) {
-      if (
-        !isPlainObject(row) ||
-        typeof row.confidence !== 'number' ||
-        !(row.confidence >= 0 && row.confidence <= 1)
+    for (const value of data) {
+      // 模型也会返回有序短句或省略置信度。无评分按原顺序排在已评分项之后。
+      const row = isString(value) ? { prompt: value } : value
+      if (!isPlainObject(row)) continue
+      const confidence = row.confidence ?? 0
+      if (typeof confidence !== 'number' || !(confidence >= 0 && confidence <= 1)) continue
+      const message = briefText(row.prompt, BriefLimits.textChars)
+      const title = briefText(row.title ?? message, 80)
+      const reason = briefText(
+        row.reason ?? (language === 'zh' ? '根据最近对话' : 'Based on recent conversation'),
+        240
       )
-        continue
-      const title = briefText(row.title, 80),
-        reason = briefText(row.reason, 240),
-        message = briefText(row.prompt, BriefLimits.textChars)
       if (title && reason && message && !suggestions.some((s) => s.prompt === message))
-        suggestions.push({ title, reason, prompt: message, confidence: row.confidence })
+        suggestions.push({ title, reason, prompt: message, confidence })
       if (suggestions.length === BriefLimits.suggestions) break
     }
   return suggestions
@@ -139,7 +141,8 @@ export async function readBriefs(directory: string) {
           summary: brief?.summary ?? '',
           brief,
           stale,
-          suggestions: !stale && status === 'completed' ? readSuggestions(row.suggestions) : [],
+          suggestions:
+            !stale && status === 'completed' ? readSuggestions(row.suggestions, language) : [],
         })
       }
   } catch (error) {
@@ -187,173 +190,228 @@ export async function generateBrief(
   const driver =
     typeof model === 'function' ? await waitWithSignal(model(signal, 'decision'), signal) : model
   signal.throwIfAborted()
-  let essential = false
-  const compile = (text: string, output: number = BriefLimits.finalOutputTokens) =>
-    waitWithSignal(
-      createProviderRequestCompiler().compileModelTurn(
-        {
-          promptLanguage: language,
-          instructions: essential
-            ? prompt(language, 'maintenance.routing.summary')
-            : prompt(language, 'maintenance.routing.brief') +
-              (options.reflection ? '\n' + prompt(language, 'maintenance.routing.reflection') : ''),
-          cacheKey:
-            (essential
-              ? 'session-summary-v1-'
-              : options.reflection
-                ? 'session-reflection-v2-'
-                : 'session-brief-v7-') + language,
-          mode: 'maintenance',
-          background: 'brief',
-          history: [],
-          materials: [{ ref: 'work', origin: 'work-brief', text, totalChars: text.length }],
-          compiledPrompt: text,
-          response: { type: 'text' },
-          outputTokens: Math.min(driver.limits.outputTokens, output),
-        },
-        driver,
-        VelarosRunLimits.safetyTokens
-      ),
-      signal
-    )
-  // 长任务只重算本地估算，压缩后仍超预算则不派发。
+  const initial = BriefLimits.finalOutputTokens + (driver.limits.reasoningReserveTokens ?? 0)
   let material = evidence('full')
-  let compiled = await compile(material)
-  const overBudget = () => !compiled.okToSend || compiled.estimate.tokens > BriefLimits.inputTokens
-  for (const detail of ['compact', 'essential', 'excerpt'] as const) {
-    if (!overBudget()) break
+  let essential = false
+  let prior: { output: string; limit: number } | undefined
+  for (let attempt = 0; attempt <= BriefLimits.truncationRetries; attempt++) {
     signal.throwIfAborted()
     if (!authorized()) return
-    material = evidence(detail)
-    essential = detail !== 'compact'
-    compiled = await compile(material)
+    const result = await dispatch(prior)
+    if (!result || typeof result === 'function') return result
+    prior = result
   }
-  if (!compiled.okToSend && compiled.request.outputTokens > BriefLimits.outputTokens)
-    compiled = await compile(material, BriefLimits.outputTokens)
-  if (overBudget()) return
-  const requestId = crypto.randomUUID(),
-    start = performance.now()
-  const meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> } = {
-    dispatched: false,
-  }
-  const observe = (event: Parameters<NonNullable<SessionBriefOptions['onReflection']>>[0]) => {
-    try {
-      options.onReflection?.(event)
-    } catch (error) {
-      Log.tag('WorkBrief').debug('复盘统计失败', error)
+
+  async function dispatch(previous?: { output: string; limit: number }) {
+    const compile = async (text: string, excerpt = previous?.output) => {
+      const prepare = (output: number) =>
+        waitWithSignal(
+          createProviderRequestCompiler().compileModelTurn(
+            {
+              promptLanguage: language,
+              instructions: essential
+                ? prompt(language, 'maintenance.routing.summary')
+                : prompt(language, 'maintenance.routing.brief') +
+                  (options.reflection
+                    ? '\n' + prompt(language, 'maintenance.routing.reflection')
+                    : ''),
+              cacheKey:
+                (essential
+                  ? 'session-summary-v1-'
+                  : options.reflection
+                    ? 'session-reflection-v2-'
+                    : 'session-brief-v7-') + language,
+              mode: 'maintenance',
+              background: 'brief',
+              history: [],
+              protocol: previous
+                ? prompt(
+                    language,
+                    'maintenance.routing.truncated',
+                    previous.limit,
+                    JSON.stringify(excerpt)
+                  )
+                : undefined,
+              materials: [{ ref: 'work', origin: 'work-brief', text, totalChars: text.length }],
+              compiledPrompt: text,
+              response: { type: 'text' },
+              outputTokens: Math.min(driver.limits.outputTokens, output),
+            },
+            driver,
+            VelarosRunLimits.safetyTokens
+          ),
+          signal
+        )
+      const result = await prepare(previous ? Math.max(initial, previous.limit * 2) : initial)
+      if (result.okToSend) return result
+      // 先按实际剩余窗口缩小输出，避免仅因增加推理余量就丢掉技能和记忆证据。
+      const space =
+        driver.limits.contextTokens - result.estimate.tokens - VelarosRunLimits.safetyTokens
+      return space >= BriefLimits.outputTokens && space < result.request.outputTokens
+        ? prepare(space)
+        : result
     }
-  }
-  let suggestionCount: Optional<number>
-  let memory: Optional<string>, skill: unknown
-  let receipt: TaskModelReceipt
-  let finishReason: 'length' | 'stop' | null = null
-  let answer = '',
-    done = false,
-    adopted = false
-  try {
-    for await (const delta of modelRequestDispatcher.stream(
-      driver,
-      {
-        ...compiled.request,
-        budgetRequestId: requestId,
-        backgroundTokens: compiled.estimate.tokens + compiled.request.outputTokens,
-      },
-      signal,
-      async () => {
+    let compiled = await compile(material)
+    const overBudget = () =>
+      !compiled.okToSend || compiled.estimate.tokens > BriefLimits.inputTokens
+    // 重试保留首次实际采用的证据和指令，只缩减动态尾部的上次输出。
+    if (previous) {
+      for (const size of [BriefLimits.textChars, 200, 40]) {
+        if (!overBudget()) break
+        if (previous.output.length <= size) continue
         signal.throwIfAborted()
-        if (!authorized()) throw new AppError('PERMISSION', '工作简报权限已变更')
-        meter.dispatched = true
+        if (!authorized()) return
+        compiled = await compile(
+          material,
+          previous.output.slice(0, size / 2) + '…' + previous.output.slice(-size / 2)
+        )
       }
-    )) {
-      signal.throwIfAborted()
-      if (delta.type === 'usage') {
-        meter.usage = delta
-        continue
+    } else {
+      for (const detail of ['compact', 'essential', 'excerpt'] as const) {
+        if (!overBudget()) break
+        signal.throwIfAborted()
+        if (!authorized()) return
+        material = evidence(detail)
+        essential = detail !== 'compact'
+        compiled = await compile(material)
       }
-      if (delta.type === 'finish' && (delta.reason === 'stop' || delta.reason === 'length'))
-        finishReason = delta.reason
-      if (delta.type === 'reasoning' || delta.type === 'continuation') continue
-      if (done) return
-      if (delta.type === 'text') answer += delta.text
-      else if (delta.type === 'finish' && delta.reason === 'stop') done = true
-      else return
-      if (answer.length > BriefLimits.answerChars) return
     }
-    if (!done || signal.aborted || !authorized()) return
-    const data: unknown = JSON.parse(answer)
-    const brief = parseBrief(data)
-    if (brief && isPlainObject(data)) {
-      const suggestions = readSuggestions(data.suggestions)
-      // 极简材料未携带完整历史，禁止根据它合并旧目标或改写约定。
-      adopted = adopt(
-        brief,
-        suggestions,
-        !essential && data.continues === true,
-        essential ? undefined : data.review
-      )
-      if (adopted && !essential && options.reflection) {
-        const labels = options.reflection.memory?.candidate.labels
-        if (isString(data.memory) && labels?.includes(data.memory)) memory = data.memory
-        if (options.reflection.skill && isPlainObject(data.skill)) skill = data.skill
+    if (overBudget()) return
+    const requestId = crypto.randomUUID(),
+      start = performance.now()
+    const meter: { dispatched: boolean; usage?: Extract<ModelTurnDelta, { type: 'usage' }> } = {
+      dispatched: false,
+    }
+    const observe = (event: Parameters<NonNullable<SessionBriefOptions['onReflection']>>[0]) => {
+      try {
+        options.onReflection?.(event)
+      } catch (error) {
+        Log.tag('WorkBrief').debug('复盘统计失败', error)
       }
-      if (adopted && options.suggestions && !options.origin) suggestionCount = suggestions.length
     }
-  } finally {
-    receipt = {
-      memoryResult: options.reflection?.memory ? (memory ? 'pending' : 'skipped') : undefined,
-      skillResult: options.reflection?.skill ? (skill ? 'pending' : 'skipped') : undefined,
-      role: 'brief',
-      purpose: 'brief',
-      finishReason,
-      suggestions: suggestionCount,
-      requestId,
-      model: driver.id,
-      adopted,
-      usage: modelAccounting(meter, false).usage,
-      durationMs: performance.now() - start,
-    }
-    if (meter.dispatched) {
-      await saveMaintenanceReceipt(options.ledgerDirectory, options.sessionId, taskId, receipt)
-      observe({
-        adopted,
-        durationMs: receipt.durationMs,
+    let suggestionCount: Optional<number>
+    let memory: Optional<string>, skill: unknown
+    let receipt: TaskModelReceipt
+    let finishReason: 'length' | 'stop' | null = null
+    let answer = '',
+      oversized = false,
+      done = false,
+      adopted = false
+    try {
+      for await (const delta of modelRequestDispatcher.stream(
+        driver,
+        {
+          ...compiled.request,
+          budgetRequestId: requestId,
+          backgroundTokens: compiled.estimate.tokens + compiled.request.outputTokens,
+        },
+        signal,
+        async () => {
+          signal.throwIfAborted()
+          if (!authorized()) throw new AppError('PERMISSION', '工作简报权限已变更')
+          meter.dispatched = true
+        }
+      )) {
+        signal.throwIfAborted()
+        if (delta.type === 'usage') {
+          meter.usage = delta
+          continue
+        }
+        if (done) return
+        if (delta.type === 'reasoning' || delta.type === 'continuation') continue
+        if (delta.type === 'text') answer += delta.text
+        else if (
+          delta.type === 'finish' &&
+          (delta.reason === 'stop' || delta.reason === 'length')
+        ) {
+          done = true
+          finishReason = delta.reason
+        } else return
+        if (answer.length > BriefLimits.answerChars) {
+          oversized = true
+          const half = BriefLimits.answerChars / 2
+          answer = answer.slice(0, half) + '…' + answer.slice(1 - half)
+        }
+      }
+      if (!done || signal.aborted || !authorized()) return
+      if (finishReason === 'length') return { output: answer, limit: compiled.request.outputTokens }
+      if (oversized) return
+      const data: unknown = JSON.parse(answer)
+      const brief = parseBrief(data)
+      if (brief && isPlainObject(data)) {
+        const suggestions = readSuggestions(data.suggestions, language)
+        // 极简材料未携带完整历史，禁止根据它合并旧目标或改写约定。
+        adopted = adopt(
+          brief,
+          suggestions,
+          !essential && data.continues === true,
+          essential ? undefined : data.review
+        )
+        if (adopted && !essential && options.reflection) {
+          const labels = options.reflection.memory?.candidate.labels
+          if (isString(data.memory) && labels?.includes(data.memory)) memory = data.memory
+          if (options.reflection.skill && isPlainObject(data.skill)) skill = data.skill
+        }
+        if (adopted && options.suggestions && !options.origin) suggestionCount = suggestions.length
+      }
+    } finally {
+      receipt = {
+        memoryResult: options.reflection?.memory ? (memory ? 'pending' : 'skipped') : undefined,
+        skillResult: options.reflection?.skill ? (skill ? 'pending' : 'skipped') : undefined,
+        role: 'brief',
+        purpose: 'brief',
+        finishReason,
         suggestions: suggestionCount,
-        usage: receipt.usage,
-      })
-    }
-  }
-  if (!memory && !skill) return
-  return async (lifetime: AbortSignal) => {
-    // 共用一条派发回执，按原请求 ID 原子更新。落地失败不影响其它结果。
-    const update = async (patch: Pick<TaskModelReceipt, 'memoryResult' | 'skillResult'>) => {
-      receipt = { ...receipt, ...patch }
-      await saveMaintenanceReceipt(
-        options.ledgerDirectory,
-        options.sessionId,
-        taskId,
-        receipt
-      ).catch((error: unknown) => Log.tag('WorkBrief').debug('复盘状态未更新', error))
-    }
-    if (memory && options.reflection?.memory && !lifetime.aborted && authorized()) {
-      const result = await options.reflection.memory
-        .apply(memory, lifetime)
-        .then((saved) => (saved ? ('saved' as const) : ('skipped' as const)))
-        .catch((error: unknown) => {
-          Log.tag('WorkBrief').debug('未应用记忆', error)
-          return 'failed' as const
+        requestId,
+        model: driver.id,
+        adopted,
+        usage: modelAccounting(meter, false).usage,
+        durationMs: performance.now() - start,
+      }
+      if (meter.dispatched) {
+        await saveMaintenanceReceipt(options.ledgerDirectory, options.sessionId, taskId, receipt)
+        observe({
+          adopted,
+          durationMs: receipt.durationMs,
+          suggestions: suggestionCount,
+          usage: receipt.usage,
         })
-      if (result === 'saved') observe('memorySaved')
-      await update({ memoryResult: result })
+      }
     }
-    if (skill && options.reflection?.skill && !lifetime.aborted && authorized()) {
-      const result = await options.reflection.skill
-        .apply(skill, lifetime)
-        .catch((error: unknown) => {
-          if (lifetime.aborted) return 'skipped' as const
-          Log.tag('WorkBrief').debug('未应用技能', error)
-          return 'failed' as const
-        })
-      await update({ skillResult: result })
-    } else if (skill) await update({ skillResult: 'skipped' })
+    if (!memory && !skill) return
+    return async (lifetime: AbortSignal) => {
+      // 共用一条派发回执，按原请求 ID 原子更新。落地失败不影响其它结果。
+      const update = async (patch: Pick<TaskModelReceipt, 'memoryResult' | 'skillResult'>) => {
+        if (lifetime.aborted) return
+        receipt = { ...receipt, ...patch }
+        await saveMaintenanceReceipt(
+          options.ledgerDirectory,
+          options.sessionId,
+          taskId,
+          receipt
+        ).catch((error: unknown) => Log.tag('WorkBrief').debug('复盘状态未更新', error))
+      }
+      if (memory && options.reflection?.memory && !lifetime.aborted && authorized()) {
+        const result = await options.reflection.memory
+          .apply(memory, lifetime)
+          .then((saved) => (saved ? ('saved' as const) : ('skipped' as const)))
+          .catch((error: unknown) => {
+            Log.tag('WorkBrief').debug('未应用记忆', error)
+            return 'failed' as const
+          })
+        if (result === 'saved') observe('memorySaved')
+        await update({ memoryResult: result })
+      }
+      if (skill && options.reflection?.skill && !lifetime.aborted && authorized()) {
+        const result = await options.reflection.skill
+          .apply(skill, lifetime, { taskId, requestId })
+          .catch((error: unknown) => {
+            if (lifetime.aborted) return 'skipped' as const
+            Log.tag('WorkBrief').debug('未应用技能', error)
+            return 'failed' as const
+          })
+        if (result !== 'pending') await update({ skillResult: result })
+      } else if (skill) await update({ skillResult: 'skipped' })
+    }
   }
 }

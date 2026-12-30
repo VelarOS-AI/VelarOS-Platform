@@ -69,7 +69,10 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     else Object.assign(fields.pipe.items.properties.language, { enum: languages })
     if (!Object.keys(inputs).length)
       Reflect.deleteProperty(schema.properties.options.properties, 'inputRef')
-    this.executionSchema = schema
+    // 多语言入口先展示语言选项，再展示源码。省略选项仍按原协议执行。
+    const { code, ...otherFields } = schema.properties
+    this.executionSchema =
+      languages.length > 1 ? { ...schema, properties: { ...otherFields, code } } : schema
     this.observationSchema = isFalse(this.config.observationPrograms)
       ? NativeObservationControlSchema
       : snapshots
@@ -81,7 +84,11 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
       throw protocolFailure('原生工具名称必须唯一')
     const descriptions = {
       execute:
-        (languages.length > 1 ? prompt(promptLanguage, 'protocol.native-tools.source') + ' ' : '') +
+        (languages.includes('bash')
+          ? prompt(promptLanguage, 'protocol.native-tools.bash-example') + ' '
+          : languages.length > 1
+            ? prompt(promptLanguage, 'protocol.native-tools.source') + ' '
+            : '') +
         prompt(
           promptLanguage,
           'protocol.native-tools.execute',

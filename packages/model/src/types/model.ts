@@ -146,7 +146,8 @@ export interface ModelRequestRuntimeContext {
 }
 
 export interface ModelRequestOptions {
-  /** 调度请求和其他辅助工作使用独立低档，不修改主会话的思考力度。 */
+  /** 辅助任务独立选择思考深度，缺省由协议适配器按用途优化。 */
+  auxiliaryReasoningLevel?: ReasoningLevel
   purpose?: 'decision' | 'auxiliary'
   openRouter?: OpenRouterModelRequestOptions
   providerOptions?: Record<string, unknown>

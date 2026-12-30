@@ -145,11 +145,17 @@ class MemoryConsolidation implements MemoryConsolidationApi {
           release()
           return
         }
-        // 等待模型时不占写队列。新提交可通过原代次撤销尚未采纳的候选。
+        // 独立复盘由该输入的生命周期管理。落库仍按主题及 issuedAt 拒绝过期写入。
         release()
         if (controller.signal.aborted) return
-        this.admissions.set(ownerKey, grant)
-        const valid = () => this.admissions.get(ownerKey) === grant && !this.closed && authorized()
+        const independent = reflection.independent
+        if (!independent) this.admissions.set(ownerKey, grant)
+        let consumed = false
+        const valid = () =>
+          !consumed &&
+          (independent || this.admissions.get(ownerKey) === grant) &&
+          !this.closed &&
+          authorized()
         return () => {
           if (!valid()) return
           reflection.memory = {
@@ -162,8 +168,11 @@ class MemoryConsolidation implements MemoryConsolidationApi {
                 this.pending >= MemoryConsolidationLimits.pending
               )
                 return false
-              this.admissions.delete(ownerKey)
-              this.jobs.set(id, { ownerKey, controller })
+              consumed = true
+              if (!independent) {
+                this.admissions.delete(ownerKey)
+                this.jobs.set(id, { ownerKey, controller })
+              }
               const cancel = () => controller.abort()
               signal.addEventListener('abort', cancel, { once: true })
               try {

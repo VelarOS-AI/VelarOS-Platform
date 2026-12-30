@@ -94,10 +94,11 @@ export class ReasoningFallback implements ReasoningFallbackApi {
     return async (input, init) => {
       const body = readJsonRequestBody(init)
       const model = isString(body?.model) ? body.model : ''
-      if (!isChatCompletionsRequest(input) || !model) return fetch(input, init)
+      const url = input instanceof Request ? input.url : String(input)
+      const responses = format === 'disabled' && /\/responses(?:\?|$)/u.test(url)
+      if (!model || (!responses && !isChatCompletionsRequest(input))) return fetch(input, init)
 
       const maxOutputTokens = [body?.max_completion_tokens, body?.max_tokens].find(isNumber)
-      const url = input instanceof Request ? input.url : String(input)
       const headers = new Headers(
         init?.headers ?? (input instanceof Request ? input.headers : undefined)
       )

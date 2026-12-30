@@ -218,8 +218,10 @@ export const HistoryTuning = Object.freeze({
 export const BriefLimits = Object.freeze({
   /** 每个会话保留的最近任务数。 */
   history: 3,
-  /** 单次模型调用超时，毫秒。 */
-  timeoutMs: 15_000,
+  /** 复盘与截断恢复共用的总时限，毫秒。 */
+  timeoutMs: 180_000,
+  /** 首次派发以外的截断重试次数。 */
+  truncationRetries: 3,
   /** 单次处理事实或计划步骤的数量上限。 */
   facts: 24,
   /** 单项执行证据的字符上限。 */
@@ -233,11 +235,11 @@ export const BriefLimits = Object.freeze({
   /** 小窗口回退输出预算，令牌数。 */
   outputTokens: 800,
   /** 最终交付核对和建议共用的输出预算，令牌数。 */
-  finalOutputTokens: 2_048,
+  finalOutputTokens: 4_096,
   /** 维护输入预算，令牌数。 */
   inputTokens: 5200,
   /** 单次模型响应的字符上限。 */
-  answerChars: 4200,
+  answerChars: 16_384,
   /** 单次可返回的后续建议条数。 */
   suggestions: 3,
 })

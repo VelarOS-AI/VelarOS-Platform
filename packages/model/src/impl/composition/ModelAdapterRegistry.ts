@@ -88,15 +88,24 @@ export class ModelAdapterRegistry implements ModelAdapterRegistryApi {
     const adapter = this.getAdapter(config.provider)
     const fetch = this.fetchForProvider(config.provider)
     const factory = adapter.createLanguageModelFactory(config, fetch)
-    const helpers = new Map<'decision' | 'auxiliary', LanguageModelFactory>()
+    const helpers = new Map<string, LanguageModelFactory>()
     return (model, options) => {
       const purpose = options?.purpose
       let selected = factory
       if (purpose === 'decision' || purpose === 'auxiliary') {
+        const level = options?.auxiliaryReasoningLevel
+        const key = purpose + '/' + (level ?? 'auto')
         selected =
-          helpers.get(purpose) ??
-          adapter.createLanguageModelFactory({ ...config, purpose, reasoningLevel: 'low' }, fetch)
-        helpers.set(purpose, selected)
+          helpers.get(key) ??
+          adapter.createLanguageModelFactory(
+            {
+              ...config,
+              purpose: level ? 'auxiliary' : purpose,
+              reasoningLevel: level ?? 'low',
+            },
+            fetch
+          )
+        helpers.set(key, selected)
       }
       return languageModelWrappers.withStructuredFormatFallback(selected(model, options))
     }

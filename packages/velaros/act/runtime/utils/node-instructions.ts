@@ -25,8 +25,8 @@ export function nodeRuntimeInstructions(
     : []
   if (members.includes('project')) members.push('files')
   return [
-    prompt(promptLanguage, 'runtime.node.esm'),
     ...(interpreters?.includes('bash') ? [prompt(promptLanguage, 'runtime.node.bash')] : []),
+    prompt(promptLanguage, 'runtime.node.esm'),
     ...(python ? [prompt(promptLanguage, 'runtime.node.python')] : []),
     ...(members.length
       ? [prompt(promptLanguage, 'runtime.node.bindings', members.join(', '))]

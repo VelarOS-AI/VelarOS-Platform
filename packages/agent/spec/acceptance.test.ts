@@ -358,17 +358,19 @@ function runFixture() {
   return { store, context, view, options, frame }
 }
 
-test('INV-54 progress nudges count accepted silent turns, merge steering and reset on user-visible text', async () => {
+test('INV-54 merge user directions without injecting automatic progress reminders', async () => {
   const f = runFixture()
   f.options.progressUpdates = true
   f.options.limits = { ...f.options.limits, turns: 40, timeoutMs: 10000 }
   const updates: number[] = []
   const directions: number[] = []
+  const quiet: number[] = []
   let step = 0
   f.options.model.stream = async function* (request) {
     step++
     if (request.protocol?.includes('Progress reminder for this turn')) updates.push(step)
     if (request.protocol?.includes('New user directions')) directions.push(step)
+    if (request.protocol?.includes('Progress was just reported')) quiet.push(step)
     if (step === 28) {
       await service.steer('Include archived records.')
       await service.steer('List them separately.')
@@ -385,7 +387,7 @@ test('INV-54 progress nudges count accepted silent turns, merge steering and res
     finish() {
       if (step === 30) return { message: 'complete', done: true, events: [] }
       return {
-        message: step === 17 || step === 20 ? 'A finding' : '  ',
+        message: [17, 18, 20].includes(step) ? 'A finding' : '  ',
         done: false,
         events: [],
         submission: { step },
@@ -395,9 +397,10 @@ test('INV-54 progress nudges count accepted silent turns, merge steering and res
   const service = createActRunService(f.options)
   try {
     for await (const event of service.submit('Review records')) expect(event.type).not.toBe('error')
-    // 第九轮没回应也不连续催促。第二十轮主动说明后，第二十八轮到达的引导优先。
+    // 跨过连续静默和连续带正文的回合，合并到达的用户引导只影响下一次请求。
     expect(step).toBe(30)
-    expect(updates).toEqual([9, 17])
+    expect(updates).toEqual([])
+    expect(quiet).toEqual([])
     expect(directions).toEqual([29])
   } finally {
     await service.close()
@@ -5182,7 +5185,9 @@ test('consecutive output length truncations narrow the retry and pause without l
       pause: { kind: 'output-limit', message: expect.stringContaining('连续 3 次') },
     })
     expect(prompts[1]).toContain('一个最小可验证步骤')
+    expect(prompts[1]).not.toContain('四分之一')
     expect(prompts[2]).toContain('最后一次重试')
+    expect(prompts[2]).not.toMatch(/两句话|数字或布尔值/)
     expect(prompts[2]).not.toContain('must-not-execute')
     await service.close()
     service = createActRunService(f.options)

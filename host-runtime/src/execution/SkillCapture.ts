@@ -15,7 +15,7 @@ const line = z
   .min(2)
   .max(240)
   .refine((text) => !sensitive.test(text))
-const draftSchema = z
+export const skillDraftSchema = z
   .object({
     save: z.literal(true),
     slug: z.string().regex(/^[a-z][a-z0-9-]{1,47}$/u),
@@ -36,11 +36,32 @@ interface CaptureOptions {
   actions: readonly { operation: string; status: string }[]
 }
 
-/** 只提供复盘材料和受限落地端口，不自行调用模型或持有前台句柄。 */
-export function prepareSkillCapture(options: CaptureOptions) {
+export type SkillDraft = z.infer<typeof skillDraftSchema>
+
+/** 首次提交与重启后的预览共用同一渲染器。路径只能来自当前宿主。 */
+export function renderSkillDraft(root: string, language: 'zh' | 'en', value: unknown) {
+  const draft = skillDraftSchema.safeParse(value).data
+  if (!draft) return
+  const path = join(root, 'skills', draft.slug, 'SKILL.md')
+  const markdown = [
+    '---',
+    'name: ' + JSON.stringify(draft.name),
+    'description: ' + JSON.stringify(draft.description),
+    '---',
+    '',
+    ...draft.steps.map((step, i) => `${i + 1}. ${step}`),
+    '',
+    (language === 'zh' ? '验收标准' : 'Verification') + ' — ' + draft.verify,
+    '',
+  ].join('\n')
+  const message = [draft.reason, path, '', markdown].join('\n')
+  if (message.length > ConversationInteractionLimits.messageChars) return
+  return { draft, markdown, message }
+}
+
+export function prepareSkillProposal(options: Omit<CaptureOptions, 'approve'>) {
   const { root, actions, allowed, language } = options
   if (!allowed() || actions.filter((a) => a.status === 'succeeded').length < 2) return
-  let consumed = false
   return {
     async evidence(signal: AbortSignal) {
       if (!allowed() || signal.aborted) return
@@ -51,29 +72,32 @@ export function prepareSkillCapture(options: CaptureOptions) {
           existing: existing.filter((s) => !sensitive.test(s)).slice(0, 128),
         }
     },
+    async propose(value: unknown, signal: AbortSignal) {
+      if (!allowed() || signal.aborted) return
+      const proposal = renderSkillDraft(root, language, value)
+      if (!proposal) return
+      const existing = await options.existing(signal)
+      if (!allowed() || signal.aborted || existing.includes(proposal.draft.name)) return
+      options.record?.({ counter: 'task.captureProposed' })
+      return proposal
+    },
+  }
+}
+
+/** 使用即时审批的宿主仍可在一次调用内完成落地。 */
+export function prepareSkillCapture(options: CaptureOptions) {
+  const proposal = prepareSkillProposal(options)
+  if (!proposal) return
+  const { allowed, root } = options
+  let consumed = false
+  return {
+    evidence: proposal.evidence,
     async apply(value: unknown, signal: AbortSignal): Promise<'saved' | 'declined' | 'skipped'> {
       if (consumed || !allowed() || signal.aborted) return 'skipped'
       consumed = true
-      const draft = draftSchema.safeParse(value).data
-      if (!draft) return 'skipped'
-      const existing = await options.existing(signal)
-      if (!allowed() || signal.aborted) return 'skipped'
-      const path = join(root, 'skills', draft.slug, 'SKILL.md')
-      if (existing.includes(draft.name)) return 'skipped'
-      const markdown = [
-        '---',
-        'name: ' + JSON.stringify(draft.name),
-        'description: ' + JSON.stringify(draft.description),
-        '---',
-        '',
-        ...draft.steps.map((step, i) => `${i + 1}. ${step}`),
-        '',
-        (language === 'zh' ? '验收标准' : 'Verification') + ' — ' + draft.verify,
-        '',
-      ].join('\n')
-      const message = [draft.reason, path, '', markdown].join('\n')
-      if (message.length > ConversationInteractionLimits.messageChars) return 'skipped'
-      options.record?.({ counter: 'task.captureProposed' })
+      const result = await proposal.propose(value, signal)
+      if (!result) return 'skipped'
+      const { draft, markdown, message } = result
       if (!(await waitWithSignal(options.approve(message, signal), signal))) {
         options.record?.({ counter: 'task.captureDeclined' })
         return 'declined'
