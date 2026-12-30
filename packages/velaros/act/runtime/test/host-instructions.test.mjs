@@ -270,7 +270,7 @@ test('INV-57 子任务首帧按自己的授权展示能力，不继承父任务�
   ).find(({ id }) => id === 'platform/delegate-subtask')
   assert.equal(delegation.use, undefined)
   assert.match(parentFrames[0].compiledPrompt, /platform\/delegate-subtask/)
-  assert.match(delegation.guidance, /start\(\{task\}\).*waitAny\(\{ids\}\)/)
+  assert.match(delegation.guidance, /start\(\{title,task\}\).*waitAny\(\{ids\}\)/)
   assert.match(parentFrames[0].instructions, /runtime\.assignment/)
   assert.doesNotMatch(childFrames[0].instructions, /runtime\.assignment/)
   assert.ok(
@@ -2009,7 +2009,10 @@ for (const [executionDepth, expected] of [
       .blocks.find((block) => block.id === 'platform.runtime.workflow')
     assert.match(workflow.condition, new RegExp(`executionDepth=${executionDepth ?? 'high'}`))
     assert(workflow.text.length <= InstructionReviewBudgets.workflowChars)
-    assert.match(workflow.text, /首次动手前.*按阶段汇报.*无需逐轮汇报/)
+    assert.match(
+      workflow.text,
+      /新消息或补充.*首次动手前必须.*正文里回一句.*无需逐轮汇报.*按阶段汇报/
+    )
     assert.match(text, /高风险或不可逆操作先查影响和授权/)
     assert.match(text, /优先核实影响方案或结论的信息/)
     assert.match(text, /区分假设与已核实证据/)
@@ -2082,7 +2085,9 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     assert.match(initial.instructions, zh ? /工作目录见当前/ : /for the working directory/)
     assert.match(
       initial.instructions,
-      zh ? /同一响应的正文/ : /before the first action in the same response/
+      zh
+        ? /首次动手前必须先在同一响应的正文里回一句/
+        : /must reply in one visible sentence.*before the first action in the same response/
     )
     assert.match(initial.instructions, /宿主原文 \/ host source/)
     assert.match(
@@ -2091,7 +2096,7 @@ test('Platform prompt language reaches English and Chinese requests and expires 
     )
     assert.doesNotMatch(
       initial.instructions,
-      /固定流程不要单独预读|skip separate probes|用一句话|one sentence/
+      /固定流程不要单独预读|skip separate probes|需要说明时可在调用前写正文|with preceding text when helpful/
     )
     assert.match(
       initial.instructions,

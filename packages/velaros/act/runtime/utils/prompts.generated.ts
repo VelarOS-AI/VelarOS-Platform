@@ -433,8 +433,8 @@ const messages = {
     "en": "Reply directly or via {0} message. For active goals use {0} with completion evidence and a user reply in the text or message."
   },
   "protocol.native-tools.bash-example": {
-    "zh": "options.language 选择语言。命令示例 {\"options\":{\"language\":\"bash\"},\"code\":\"pwd\"}。",
-    "en": "Choose options.language. Shell example {\"options\":{\"language\":\"bash\"},\"code\":\"pwd\"}."
+    "zh": "options.language 选择语言。命令示例 {\"options\":{\"language\":\"bash\"},\"code\":\"# 查看当前目录\\npwd\"}。",
+    "en": "Choose options.language. Shell example {\"options\":{\"language\":\"bash\"},\"code\":\"# Check the working directory\\npwd\"}."
   },
   "protocol.native-tools.blobs": {
     "zh": "为同一响应的程序绑定原文。",
@@ -465,8 +465,8 @@ const messages = {
     "en": "Read-only source is unavailable: {0}. Only history (default {1}, max {2} items, default {3}, max {4} chars) and clear are available."
   },
   "protocol.native-tools.plain": {
-    "zh": "文字答复直接写正文。执行操作直接调用 {1}，需要说明时可在调用前写正文。完成目标用 {0} 提交依据。调用 {0} 时，必须在同一响应正文或 message 中给出用户答复，选一处即可；completion 只用于内部验收，不会展示给用户。",
-    "en": "Answer directly in prose. Call {1} directly for actions, with preceding text when helpful. To complete an active goal, submit evidence with {0}. When calling {0}, provide the user reply once, in the same response text or message. completion is internal acceptance evidence and is not shown to the user."
+    "zh": "文字答复直接写正文。操作调用 {1}，同一响应中的正文放在调用前。完成目标用 {0} 提交依据。调用 {0} 时，必须在同一响应正文或 message 中给出用户答复，选一处即可；completion 只用于内部验收，不会展示给用户。",
+    "en": "Answer directly in prose. Use {1} for actions. Place any text before the calls in the same response. To complete an active goal, submit evidence with {0}. When calling {0}, provide the user reply once, in the same response text or message. completion is internal acceptance evidence and is not shown to the user."
   },
   "protocol.native-tools.source": {
     "zh": "按任务选择 options.language，勿嵌套工具。",
@@ -913,12 +913,12 @@ const messages = {
     "en": "Identify the deliverable and its direct impact. Break the work into steps when needed."
   },
   "runtime.workflow.plan": {
-    "zh": "按显式计划要求执行。默认短任务直接执行，复杂任务维护一份 task.plan，随操作用 plan 替换 {title,status} 数组，最多 {0} 步，标题最多 {1} 字符。状态 pending、in_progress、done、blocked。after 列前置步骤号（从1起），waitFor 列执行或子任务 ID（@1 起指同批执行）。按 work.focus 处理当前事项。",
-    "en": "Unless a plan is requested, act directly on short tasks. For complex tasks update task.plan with actions. plan replaces up to {0} steps of {title,status}, titles up to {1} chars. Status: pending, in_progress, done, blocked. after lists earlier step numbers (1-based). waitFor takes execution or child IDs or @1 etc. for this batch. Follow work.focus."
+    "zh": "按显式计划要求执行。短任务通常无需建计划，复杂任务维护一份 task.plan，随操作用 plan 替换 {title,status} 数组，最多 {0} 步，标题最多 {1} 字符。状态 pending、in_progress、done、blocked。after 列前置步骤号（从1起），waitFor 列执行或子任务 ID（@1 起指同批执行）。按 work.focus 处理当前事项。",
+    "en": "Short tasks usually need no plan unless requested. For complex tasks update task.plan with actions. plan replaces up to {0} steps of {title,status}, titles up to {1} chars. Status: pending, in_progress, done, blocked. after lists earlier step numbers (1-based). waitFor takes execution or child IDs or @1 etc. for this batch. Follow work.focus."
   },
   "runtime.workflow.progress": {
-    "zh": "与用户协作：复杂任务首次动手前在同一响应的正文中简述切入点，按阶段汇报有价值的成果、重要变化或需要用户决定的事项。同一阶段的常规操作直接执行，无需逐轮汇报。简单任务和最终交付直接给结果。",
-    "en": "For complex tasks, briefly explain the approach before the first action in the same response. Share meaningful milestones, important changes or decisions for the user. Run routine steps within a stage without narration. Give results directly for simple tasks and at completion."
+    "zh": "与用户协作：收到用户的新消息或补充，需要执行操作时，首次动手前必须先在同一响应的正文里回一句，说明要解决什么、先做什么，再调用工具。能直接回答就直接答。开场只说一次。之后默认只调用工具，连续操作和重试无需逐轮汇报，不复述每步结果或下一步动作。长任务按阶段汇报实质成果、重要变化或需要用户决定的事项。",
+    "en": "When a user message or follow-up requires action, you must reply in one visible sentence about the goal and first step before the first action in the same response. Answer direct questions directly. Open once. After that, default to tool calls without narration. Do not recap each result or announce each next action. On longer tasks, report milestones, important changes or decisions for the user."
   },
   "runtime.workflow.tools.advanced-search.guidance": {
     "zh": "import {search} from \"velaros:search\"。从 search({query}) 直接开始，默认档位由宿主选。保留结果的 ref、status 和 gaps，缺口影响交付且 continuation 为 available 时用 search({resume:ref})。",
@@ -945,8 +945,8 @@ const messages = {
     "en": "When unsure which capabilities exist, or before the first use of a module or operation."
   },
   "runtime.workflow.tools.delegate-subtask.guidance": {
-    "zh": "await start({task})，写清范围、约束和验收。并行修改声明 collaboration:{root,plannedWrites}。待答用 reply，补充用 send。只剩等待时用 waitAny({ids}) 或返回进度，不轮询。",
-    "en": "Use await start({task}) with scope, constraints and checks. Declare parallel edits via collaboration:{root,plannedWrites}. Use reply for questions and send for guidance. When idle use waitAny({ids}) or return progress. Never poll."
+    "zh": "await start({title,task})，标题概括动作和对象，任务写清范围、约束和验收。并行修改声明 collaboration:{root,plannedWrites}。待答用 reply，补充用 send。只剩等待时用 waitAny({ids}) 或返回进度，不轮询。",
+    "en": "Use await start({title,task}) with a short action title and a task covering scope, constraints and checks. Declare parallel edits via collaboration:{root,plannedWrites}. Use reply for questions and send for guidance. When idle use waitAny({ids}) or return progress. Never poll."
   },
   "runtime.workflow.tools.delegate-subtask.when": {
     "zh": "可独立审查、实现或验证，主线有其他工作。",
