@@ -22,6 +22,17 @@ import { scriptInputCopy } from './program-context.js'
 import { executionLanguages, type protocolConfig, protocolFailure } from './script-protocol.js'
 import { checkScriptSubmission } from './script-submission.js'
 
+/** 只传递展示所需的声明字段，程序是否可执行仍由整轮协议检查决定。 */
+export function programPreviewIdentity(
+  kind: ScriptProtocolRecord['kind'],
+  first: unknown
+): { blobName?: string; language?: string } {
+  if (kind === 'blobs' && isString(first)) return { blobName: first }
+  if (kind === 'execute' && isPlainObject(first) && isString(first.language))
+    return { language: first.language }
+  return {}
+}
+
 /** 仅分发已校验的结构化控制，固定源码用于展示与归档。保留 Kernel 授权与回执，壁钟由调度器管理。 */
 export function controlRunner(control: NativeExecutionControl): CodeRunnerApi {
   const { kind, ...input } = control

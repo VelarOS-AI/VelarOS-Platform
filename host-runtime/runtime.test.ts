@@ -424,3 +424,45 @@ test('script language and approval detail remain scoped to each host', () => {
     )
   }
 })
+
+test('script cards use declared languages for previews and correct older cards from traces', () => {
+  for (const [language, expected] of [
+    ['bash', 'shell'],
+    ['sh', 'shell'],
+    ['shell', 'shell'],
+    ['python', 'python'],
+    ['node', 'node'],
+  ]) {
+    for (const preview of [true, false]) {
+      const events = []
+      const board = new ConversationScriptBoard((event) => events.push(event), {
+        showScriptLanguage: true,
+      })
+      board.program('turn', {
+        kind: 'execute',
+        phase: 'start',
+        runId: 'run',
+        index: 0,
+        ...(preview ? { language } : {}),
+      })
+      assert.equal(events[0].language, preview ? expected : 'node')
+      board.trace({
+        runId: 'run',
+        turnId: 'turn',
+        invocations: [],
+        observation: {},
+        executions: [
+          {
+            position: 0,
+            executionId: 'exec',
+            source: 'sample',
+            language,
+            status: 'succeeded',
+            failure: null,
+          },
+        ],
+      })
+      assert.equal(events.at(-1).language, expected)
+    }
+  }
+})

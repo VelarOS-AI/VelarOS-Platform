@@ -53,6 +53,8 @@ export type ActPreview =
       readonly index: number
       readonly kind: string
       readonly blobName?: string
+      /** 执行声明中的语言，仅在开始预览时提供。 */
+      readonly language?: string
       readonly phase: 'start' | 'delta' | 'end'
       readonly text: string
     }
@@ -142,6 +144,8 @@ export type ActRunEvent =
       readonly index: number
       readonly kind: string
       readonly blobName?: string
+      /** 执行声明中的语言，仅在开始预览时提供。 */
+      readonly language?: string
       readonly phase: 'start' | 'delta' | 'end'
       readonly text: string
     }

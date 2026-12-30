@@ -28,7 +28,7 @@ import { nativeProgramToolInput, nativeToolName } from '../utils/native-protocol
 import { scriptInputCopy } from '../utils/program-context.js'
 import { prompt } from '../utils/prompts.generated.js'
 import { executionLanguages, protocolConfig, protocolFailure } from '../utils/script-protocol.js'
-import { compileScriptRecords } from '../utils/script-records.js'
+import { compileScriptRecords, programPreviewIdentity } from '../utils/script-records.js'
 
 /** 原生 JSON 与文本传输共用声明语义；完整响应通过后才执行。 */
 export interface NativeTurnDecoderApi extends ActTurnDecoder {}
@@ -256,8 +256,7 @@ export class NativeTurnDecoder implements NativeTurnDecoderApi {
     }
     this.records.push(record)
     const index = this.previewIndex++
-    const identity: { blobName?: string } = {}
-    if (kind === 'blobs') identity.blobName = (input as NativeBlobInput).name
+    const identity = programPreviewIdentity(kind, record.args[0])
     return [
       ...previews,
       {

@@ -15,7 +15,7 @@ import {
   protocolFailure,
   protocolInstructions,
 } from '../utils/script-protocol.js'
-import { compileScriptRecords } from '../utils/script-records.js'
+import { compileScriptRecords, programPreviewIdentity } from '../utils/script-records.js'
 
 /** 文本协议使用主循环规定的接收契约。 */
 export interface ScriptTurnDecoderApi {
@@ -265,8 +265,7 @@ export class ScriptTurnDecoder implements ScriptTurnDecoderApi {
       throw this.headerFailure(prompt(this.promptLanguage, 'protocol.validation.operation-budget'))
     this.active = { kind, args: declaration.args, body: '', line: this.line }
     this.tail = ''
-    const identity: { blobName?: string } = {}
-    if (kind === 'blobs' && isString(declaration.args[0])) identity.blobName = declaration.args[0]
+    const identity = programPreviewIdentity(kind, declaration.args[0])
     this.emit({
       type: 'program',
       index: this.records.length,

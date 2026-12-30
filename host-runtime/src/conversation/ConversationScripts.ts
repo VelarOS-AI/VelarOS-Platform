@@ -24,6 +24,12 @@ import {
 
 type ProgramEvent = Extract<ConversationSessionEvent, { type: 'program' }>
 
+function scriptLanguage(language: unknown): ConversationScriptProjection['language'] {
+  if (language === 'bash' || language === 'sh' || language === 'shell') return 'shell'
+  if (language === 'python' || language === 'node') return language
+  return undefined
+}
+
 interface ScriptCard {
   projection: ConversationScriptProjection
   /** program 事件的有界源码预览；多留一个字符用于判断截断。 */
@@ -96,7 +102,12 @@ export class ConversationScriptBoard {
           turnId,
           'writing'
         )
-      if (event.kind === 'shell') this.cards.get(id)!.projection.language = 'shell'
+      if (this.options.showScriptLanguage) {
+        const language = scriptLanguage(
+          event.kind === 'shell' ? 'shell' : 'language' in event ? event.language : undefined
+        )
+        if (language) this.cards.get(id)!.projection.language = language
+      }
       if (event.kind === 'blobs' && 'blobName' in event && isString(event.blobName))
         this.cards.get(id)!.projection.blobName = event.blobName
       this.publish(id)
@@ -180,12 +191,9 @@ export class ConversationScriptBoard {
       const calls = trace.invocations
         .filter((invocation) => invocation.executionId === execution.executionId)
         .map((invocation) => invocation.summary)
+      const language = scriptLanguage(execution.language)
       this.update(id, {
-        ...(this.options.showScriptLanguage &&
-        'language' in execution &&
-        (execution.language === 'python' || execution.language === 'shell')
-          ? { language: execution.language }
-          : {}),
+        ...(this.options.showScriptLanguage && language ? { language } : {}),
         status: settledStatus(execution, calls),
         calls,
         error: describeFailure(execution.failure),

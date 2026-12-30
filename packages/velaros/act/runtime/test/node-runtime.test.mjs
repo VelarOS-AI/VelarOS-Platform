@@ -28,6 +28,7 @@ import {
 } from '@velaros-ai/script'
 
 import { ObservationLimits } from '../../../dist/act/runtime/contract/constants.js'
+import { ScriptTurnDecoder } from '../../../dist/act/runtime/impl/ScriptTurnDecoder.js'
 import { NativeTurnDecoder } from '../../../dist/act/runtime/impl/NativeTurnDecoder.js'
 import { ProgramContext } from '../../../dist/act/runtime/impl/ProgramContext.js'
 import { runtimeBootstrap } from '../../../dist/act/runtime/impl/RuntimeBootstrap.js'
@@ -1310,6 +1311,24 @@ test('native Node calls preserve a restricted runner and expose only the allowed
   if (!platformHasDefaultConfinement)
     for (const turn of trace.turns.slice(0, 2))
       assert.equal(turn.executions[0].failure.code, 'SHELL_CONFINEMENT_UNAVAILABLE')
+})
+
+test('text and native execute previews identify Bash before a trace is available', () => {
+  const options = { interpreters: ['bash'] }
+  const text = new ScriptTurnDecoder('@@sfixed', options)
+  const native = new NativeTurnDecoder(options)
+  const previews = [
+    text.push('@@sfixed execute({"language":"bash"})\n# sample\n@@sfixed\n'),
+    native.acceptTool({
+      id: 'one',
+      name: 'exec',
+      input: { code: '# sample', options: { language: 'bash' } },
+    }),
+  ]
+  for (const events of previews) {
+    assert.equal(events[0].phase, 'start')
+    assert.equal(events[0].language, 'bash')
+  }
 })
 
 test('native decoder rejects ungranted Shell and honors configured response budgets', () => {
