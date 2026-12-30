@@ -21,8 +21,8 @@ export async function validateHostRuntime({ directory, manifest }, archive) {
     for (const [product, version, electron] of [
       ['minimum', '1.0.16', '41.10.3'],
       ['previous', '1.0.17', '44.0.0'],
-      ['ade', '1.0.35', '41.10.3'],
-      ['desktop', '1.0.35', '44.0.0'],
+      ['ade', '1.0.36', '41.10.3'],
+      ['desktop', '1.0.36', '44.0.0'],
     ]) {
       const cwd = path.join(root, product)
       await mkdir(cwd)
