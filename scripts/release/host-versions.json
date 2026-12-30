@@ -1,7 +1,7 @@
 {
-  "platform": "v1.0.36",
+  "platform": "v1.0.37",
   "host-runtime": "host-runtime@1.7.11",
   "host-build": "host-build@1.2.2",
   "engineering": "engineering@1.1.0",
-  "ui": "ui@1.1.39"
+  "ui": "ui@1.1.40"
 }
