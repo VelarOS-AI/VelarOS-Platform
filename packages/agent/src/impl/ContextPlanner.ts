@@ -34,6 +34,8 @@ export interface ContextPlannerApi {
   folded(): void
   /** 最近封段间隔不足 foldTurns、之后未满 minTurns 帧；仅抑制预测性封段，实际超窗仍可回收历史。 */
   thrashing(): boolean
+  /** 新段积累足够的真实工作轮后才重新允许预测性封段。 */
+  canForecastFold(): boolean
   /** 这一段已经整理过一次仍然不够：同段不再整理，等下次封段。 */
   exhaust(segment: string): void
   /** 这一段是否已整理过且不够。 */
@@ -156,6 +158,10 @@ export class ContextPlanner implements ContextPlannerApi {
     // 上一段的大读取已被封存；沿用它会让新段反复被预测为只剩一轮，无法收集新的增长样本。
     this.increases = { plain: [], retained: [] }
     this.last = undefined
+  }
+
+  public canForecastFold(): boolean {
+    return this.sinceFold >= this.policy.foldTurns && !this.thrashing()
   }
 
   public thrashing(): boolean {

@@ -192,7 +192,7 @@ export interface StoredActiveContext {
   readonly items: readonly ActiveContextItem[]
 }
 
-/** 段起点之前提出的任务目标：底座只列第一行、引用和输入摘要引用，最新的在前。 */
+/** 段起点之前提出的任务目标：底座列首尾节选、引用和输入摘要引用，最新的在前。 */
 export interface FoldedGoals {
   readonly items: ReadonlyArray<{
     readonly ref: ContextRef

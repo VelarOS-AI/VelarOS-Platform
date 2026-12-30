@@ -2374,9 +2374,10 @@ test('INV-52 current constraints and unresolved items remain separate from immut
     active.items.filter((item) => item.kind === 'constraint').map((item) => item.text),
     ['只用标准库', 'keep the API stable']
   )
-  // 底座保留早期目标首行；选中的新目标正文按序进入历史，帧尾保留当前范围。
+  // 底座保留早期目标的后续条件，段内新目标正文按序进入历史。
   assert.match(base, /Add tests for the parser[\s\S]*Build the parser/)
-  assert.doesNotMatch(base, /every detail spelled out|support comments/)
+  assert.match(base, /every detail spelled out/)
+  assert.doesNotMatch(base, /support comments/)
   const task = JSON.parse(frame.body).partitions.task
   assert.deepEqual(
     task.goals.map((goal) => goal.record.ref.id),

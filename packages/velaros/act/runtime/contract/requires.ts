@@ -174,8 +174,8 @@ export interface ContextMaintenanceOptions {
       }
   /** 主会话默认后台整理并在封段时采用。shadow 只记录候选。 */
   readonly automatic?: {
-    /** 评估模式只留审计，应用模式在安全边界采用。 */
-    readonly mode: 'shadow' | 'apply'
+    /** serial 仅在主线封段时同步生成并采用，apply 后台准备，shadow 只留审计。 */
+    readonly mode: 'shadow' | 'apply' | 'serial'
     /** 实验策略。仅在热前缀有足够余量且只余最后一步时允许延后一轮，默认只观测。 */
     readonly deferFinalStep?: boolean
     /** 预计剩余工作轮数达到此值时预整理，默认 6。 */
@@ -184,9 +184,9 @@ export interface ContextMaintenanceOptions {
     readonly minIntervalTurns?: number
     /** 每次作业模型调用上限，1 或 2，默认 2。 */
     readonly maxCallsPerJob?: number
-    /** 每次作业的输入输出总 token 上限，默认 24000。 */
+    /** 每次作业的输入输出总 token 上限，串行默认 64000，后台默认 24000。 */
     readonly maxTokensPerJob?: number
-    /** 后台作业的总毫秒上限，默认 20000。 */
+    /** 后台作业的总毫秒上限，默认 20000。串行整理不启动独立超时，随父任务取消。 */
     readonly timeoutMs?: number
   }
   /** 主辅模型配置的稳定摘要，用来区分候选和耗时样本。按需解析时省略将不跨实例恢复。 */

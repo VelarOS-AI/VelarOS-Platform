@@ -32,7 +32,7 @@ import type {
 import { contextMaterialInput, historyNarrativeInput } from '../utils/context-materials.js'
 import { memoryPolicy } from '../utils/context-memory.js'
 import { prompt } from '../utils/prompts.generated.js'
-import { historyResultText, responseProseText } from '../utils/segment.js'
+import { goalExcerpt, historyResultText, responseProseText } from '../utils/segment.js'
 import { ActRuntimeTuning, HistoryTuning } from '../utils/tuning.js'
 
 import type { HistorySchedule } from '../types/trace.js'
@@ -50,13 +50,15 @@ import { BudgetedModelDriver } from './BudgetedModelDriver.js'
 import type { ModelToolRuntimeApi } from './ModelToolRuntime.js'
 import type { RecentContextApi } from './RecentContext.js'
 
-/** 单一主会话的低优先级历史整理。候选没有当前状态的写权限。 */
+/** 会话历史整理。候选没有当前状态的写权限。 */
 export interface AutomaticContextApi {
   /** 只有应用模式能更换封段展示。 */
   readonly apply: boolean
+  /** 最近一次接纳时的串行保留比例，只适用于同一段和修订。 */
+  readonly retention?: { segment: string; revision: number; share: number }
   /** 提交前仅恢复同一路由在授权重置之后的耗时样本。 */
   restoreTiming(signal: AbortSignal): Promise<void>
-  /** 业务轮接纳后按压力异步整理，通知不会等待模型。 */
+  /** 业务轮接纳后更新调度信息，串行模式只记录压力和工作状态。 */
   schedule(
     history: RecentContextApi,
     status: ModelContextStatus,
@@ -65,6 +67,8 @@ export interface AutomaticContextApi {
     forecast: HistoryForecast,
     work: Optional<ReturnType<typeof historyWork>>
   ): void
+  /** 串行模式仅在确定封卷区间后等待一次整理。 */
+  beforeSeal(through: number, signal: AbortSignal): Promise<void>
   /** 封段或紧急处置时撤回当前与排队作业。 */
   cancel(reason?: 'seal'): void
   /** 提交结束时等待归还预算与并发位置。 */
@@ -86,6 +90,9 @@ export class AutomaticContext implements AutomaticContextApi {
   private readonly keep
   private readonly instructions
   private model?: ModelDriver
+  public retention?: AutomaticContextApi['retention']
+  private readonly serial: boolean
+  private pendingSeal?: (through: number, signal: AbortSignal) => Promise<void>
   private readonly fixedRunway: boolean
   private readonly defer: boolean
   private backoff = 1
@@ -116,11 +123,12 @@ export class AutomaticContext implements AutomaticContextApi {
       prepareRunwayTurns: HistoryTuning.prepareRunwayTurns,
       minIntervalTurns: HistoryTuning.minIntervalTurns,
       maxCallsPerJob: HistoryTuning.maxCallsPerJob,
-      maxTokensPerJob: HistoryTuning.maxTokensPerJob,
+      maxTokensPerJob:
+        mode === 'serial' ? HistoryTuning.serialJobTokens : HistoryTuning.maxTokensPerJob,
       timeoutMs: HistoryTuning.timeoutMs,
     }
     if (
-      !['apply', 'shadow'].includes(mode) ||
+      !['apply', 'shadow', 'serial'].includes(mode) ||
       (deferFinalStep !== undefined && typeof deferFinalStep !== 'boolean') ||
       (limits.timeoutMs ?? defaults.timeoutMs) > 2_147_483_647 ||
       Object.values(limits).some((n) => !Number.isSafeInteger(n) || n < 1) ||
@@ -129,7 +137,8 @@ export class AutomaticContext implements AutomaticContextApi {
       throw new AppError('VALIDATION', '自动整理配置无效')
     this.fixedRunway = limits.prepareRunwayTurns !== undefined
     this.policy = { ...defaults, ...limits }
-    this.apply = mode === 'apply'
+    this.serial = mode === 'serial'
+    this.apply = mode !== 'shadow'
     if (typeof selection !== 'function' && selection?.nativeTools) this.model = selection
     this.keep = memoryPolicy(config?.memory).recentRecords
     this.context = createContextRuntime({ sessionId: id, storage })
@@ -138,7 +147,7 @@ export class AutomaticContext implements AutomaticContextApi {
   }
 
   public async restoreTiming(signal: AbortSignal) {
-    if (!this.keep || (!this.model && typeof this.selection !== 'function')) return
+    if (this.serial || !this.keep || (!this.model && typeof this.selection !== 'function')) return
     // 不为读取调度样本而唤醒按需解析器。没有稳定路由的实例仅保留进程内观测。
     if (typeof this.selection === 'function' && !this.route) return
     this.durations = []
@@ -191,6 +200,21 @@ export class AutomaticContext implements AutomaticContextApi {
     work: Optional<ReturnType<typeof historyWork>>
   ) {
     const turn = ++this.accepted
+    if (this.serial) {
+      // 接纳时只保留最近一帧的压力与工作状态。没有实际封段就不解析驱动、不请求模型。
+      const target = Math.min(
+        HistoryTuning.recentTokens,
+        status.inputLimit * HistoryTuning.recentWindowRatio
+      )
+      this.retention = {
+        segment: segment.id,
+        revision: segment.revision,
+        share: Math.min(0.25, target / Math.max(1, status.inputTokens)),
+      }
+      this.pendingSeal = (through, sealSignal) =>
+        this.prepare(history, status, segment, sealSignal, forecast, work, turn, { through })
+      return
+    }
     const now = performance.now()
     const prior = this.cadence
     const intervals =
@@ -244,19 +268,12 @@ export class AutomaticContext implements AutomaticContextApi {
         signal,
         AbortSignal.timeout(this.policy.timeoutMs),
       ])
-      const result = this.prepare(
-        history,
-        status,
-        segment,
-        combined,
+      const result = this.prepare(history, status, segment, combined, forecast, work, turn, {
         ratio,
         runway,
-        forecast,
         timing,
-        window === 'advance' || (lead && Boolean(work?.continuing)),
-        work,
-        turn
-      )
+        lead: window === 'advance' || (lead && Boolean(work?.continuing)),
+      })
         .catch((error) => {
           if (!controller.signal.aborted && !signal.aborted)
             this.backoff = Math.min(HistoryTuning.maxBackoff, this.backoff * 2)
@@ -275,6 +292,22 @@ export class AutomaticContext implements AutomaticContextApi {
     else start()
   }
 
+  public async beforeSeal(through: number, signal: AbortSignal) {
+    const pending = this.pendingSeal
+    this.pendingSeal = undefined
+    if (!pending || !this.keep || (!this.model && typeof this.selection !== 'function')) return
+    // 主线同步等待，不继承后台预整理的倒计时。取消直接沿用当前运行信号。
+    try {
+      await pending(through, signal)
+    } catch (error) {
+      signal.throwIfAborted()
+      Log.tag('ActRuntime').debug('串行整理未生成可用摘要，继续按原始记录封卷', error)
+    } finally {
+      this.dispatchAt = undefined
+    }
+    signal.throwIfAborted()
+  }
+
   private recordDuration(sealed: boolean) {
     if (this.dispatchAt === undefined) return
     this.timingChanged = true
@@ -287,6 +320,7 @@ export class AutomaticContext implements AutomaticContextApi {
   public cancel(reason?: 'seal') {
     if (reason === 'seal' && this.running && !this.running.signal.aborted) this.recordDuration(true)
     this.cadence = undefined
+    this.pendingSeal = undefined
     this.queued = undefined
     this.running?.controller.abort()
   }
@@ -327,14 +361,14 @@ export class AutomaticContext implements AutomaticContextApi {
     status: ModelContextStatus,
     frame: ActFrameSegment,
     signal: AbortSignal,
-    ratio: number,
-    runway: number,
     forecast: HistoryForecast,
-    timing: HistorySchedule['timing'],
-    lead: boolean,
     work: Optional<ReturnType<typeof historyWork>>,
-    turn: number
+    turn: number,
+    window:
+      | { through: number }
+      | { ratio: number; runway: number; timing: HistorySchedule['timing']; lead: boolean }
   ) {
+    const background = 'through' in window ? undefined : window
     const segment = await history.segment(signal)
     if (!segment || segment.id !== frame.id || segment.revision !== frame.revision) return
     const reset = await history.currentBoundary(signal)
@@ -351,21 +385,25 @@ export class AutomaticContext implements AutomaticContextApi {
     const task = state?.metadata.task
     const goal = task?.goals.at(-1)
     if (!task?.id || !goal || segment.from < reset) return
-    const trigger: HistorySchedule['trigger'] =
-      (frame.faults ?? 0) >= HistoryTuning.faults
+    const trigger: HistorySchedule['trigger'] = !background
+      ? 'boundary'
+      : (frame.faults ?? 0) >= HistoryTuning.faults
         ? 'faults'
-        : (status.runway?.turns ?? Infinity) <= runway
+        : (status.runway?.turns ?? Infinity) <= background.runway
           ? 'runway'
-          : status.inputTokens >= status.inputLimit * ratio && status.runway?.growthPerTurn
+          : status.inputTokens >= status.inputLimit * background.ratio &&
+              status.runway?.growthPerTurn
             ? 'occupancy'
-            : lead &&
+            : background.lead &&
                 (!task.plan ||
                   (work?.taskId === task.id && work.planKey === scriptOutputs.hash(task.plan)))
               ? 'latency'
               : 'boundary'
     // 目标变更本身不消耗模型。状态变化导致提前量失效时也继续沿用当前窗口。
-    if (trigger === 'boundary') return
-    const through = await history.cut(segment, this.keep, signal)
+    if (background && trigger === 'boundary') return
+    const timing = background?.timing
+    const through =
+      'through' in window ? window.through : await history.cut(segment, this.keep, signal)
     if (isUndefined(through)) return
     const seen = (reason: string) =>
       state?.records.some(
@@ -378,7 +416,7 @@ export class AutomaticContext implements AutomaticContextApi {
         ? undefined
         : work,
       { ...forecast, cacheRatio: forecast.cacheRatio ?? null, trigger, timing },
-      this.fixedRunway,
+      this.serial || this.fixedRunway,
       Boolean(seen('deferred'))
     )
     const schedule: HistorySchedule = {
@@ -412,11 +450,12 @@ export class AutomaticContext implements AutomaticContextApi {
       )
     }
     if (
+      !this.serial &&
       trigger !== 'faults' &&
       historyWindow(status, forecast, timing, this.fixedRunway) === 'late'
     )
       return skip('deferred')
-    const maxCalls = this.tools.canContinueHistory ? this.policy.maxCallsPerJob : 1
+    const maxCalls = this.serial || this.tools.canContinueHistory ? this.policy.maxCallsPerJob : 1
     const limits = this.config?.limits
     if (
       task.usage.mainCalls + task.usage.contextCalls + maxCalls + 1 >
@@ -428,7 +467,7 @@ export class AutomaticContext implements AutomaticContextApi {
         (limits?.modelTokens ?? Infinity)
     )
       return skip('budget')
-    if (!this.tools.canStartHistory) return skip('capacity')
+    if (!this.serial && !this.tools.canStartHistory) return skip('capacity')
     if (!this.model && typeof this.selection === 'function') {
       const resolved = await waitWithSignal(this.selection(signal), signal).catch((error) => {
         this.last = this.accepted
@@ -480,9 +519,21 @@ export class AutomaticContext implements AutomaticContextApi {
     if (trigger === 'latency' && reusable) return
     const after = reusable ? previous.digest.through : segment.from
     const fresh = entries.filter((item) => item.sequence > after)
+    // 串行整理只有一次机会。为工作树依赖、反复召回和区间开头的记录留位，其余取最近回执。
+    const count = this.serial ? HistoryTuning.serialEntries : HistoryTuning.entries
+    const important = new Set(this.serial && work?.taskId === task.id ? work.results.values() : [])
+    const opening = this.serial ? (fresh[Math.floor(count / 8) - 1]?.sequence ?? 0) : 0
+    const priority = (entry: ContextSegment['entries'][number]) =>
+      frequent.has(entry.ref) ||
+      important.has(entry.ref) ||
+      (this.serial && entry.outputProofs?.length)
+        ? 2
+        : entry.sequence <= opening
+          ? 1
+          : 0
     const batch = fresh
-      .sort((a, b) => Number(frequent.has(a.ref)) - Number(frequent.has(b.ref)))
-      .slice(-HistoryTuning.entries)
+      .sort((a, b) => priority(a) - priority(b))
+      .slice(-count)
       .sort((a, b) => a.sequence - b.sequence)
     if (isEmpty(batch)) return
     const texts = new Map<string, string>()
@@ -508,10 +559,15 @@ export class AutomaticContext implements AutomaticContextApi {
     const prior = reusable ? previous.digest : undefined
     const deps = {
       ...base,
-      sources: [...(reusable ? previous.sources : []), ...sources].slice(-HistoryTuning.entries),
+      sources: [...(reusable ? previous.sources : []), ...sources].slice(-count),
     }
     const key = await this.key(deps)
-    const goalText = (await this.context.readInput(goal, { limit: HistoryTuning.entryChars })).text
+    const goalText = await goalExcerpt(this.context, goal, HistoryTuning.entryChars)
+    const original = task.goals[0]
+    const initialGoal =
+      this.serial && original && original.id !== goal.id && (task.startedSequence ?? 0) >= reset
+        ? await goalExcerpt(this.context, original, HistoryTuning.entryChars)
+        : undefined
     signal.throwIfAborted()
     const id = 'context:' + crypto.randomUUID()
     this.last = this.accepted
@@ -519,7 +575,7 @@ export class AutomaticContext implements AutomaticContextApi {
       id,
       this.id,
       'context',
-      this.policy.timeoutMs,
+      this.serial ? 'parent' : this.policy.timeoutMs,
       signal,
       status.inputTokens + status.outputReserve
     )
@@ -529,7 +585,7 @@ export class AutomaticContext implements AutomaticContextApi {
       signal: activity.signal,
     })
     try {
-      const model = this.tools.model(id, driver, true)
+      const model = this.tools.model(id, driver, this.serial ? 'serial' : 'background')
       const records = sources.map(({ ref, sequence }) => ({
         ref: { sessionId: this.id, id: ref },
         sequence,
@@ -561,7 +617,7 @@ export class AutomaticContext implements AutomaticContextApi {
         activity.signal,
         texts,
         records,
-        goalText,
+        initialGoal ? { initial: initialGoal, latest: goalText } : goalText,
         prior?.narrative.summary.slice(0, ActRuntimeTuning.volumeDigestChars),
         through,
         reset,
@@ -603,7 +659,7 @@ export class AutomaticContext implements AutomaticContextApi {
         },
         activity.signal
       )
-      this.recordDuration(false)
+      if (!this.serial) this.recordDuration(false)
     } finally {
       try {
         await driver.close()
@@ -683,7 +739,7 @@ export class AutomaticContext implements AutomaticContextApi {
     signal: AbortSignal,
     texts: Map<string, string>,
     records: readonly { ref: ContextRef; sequence: number; kind: string; chars: number }[],
-    goal: string,
+    goal: string | { initial: string; latest: string },
     previousSummary: Optional<string>,
     through: number,
     reset: number,
@@ -706,11 +762,16 @@ export class AutomaticContext implements AutomaticContextApi {
       await sha256Hex(JSON.stringify(['history', this.id, reset, model.id, this.instructions]))
     ).slice(0, 32)
     let remaining = this.policy.maxTokensPerJob
-    let outputLimit = Math.min(HistoryTuning.outputTokens, model.limits.outputTokens)
+    let outputLimit = Math.min(
+      this.serial ? HistoryTuning.serialOutputTokens : HistoryTuning.outputTokens,
+      model.limits.outputTokens
+    )
     let history: ModelHistoryMessage[] = []
     let size = Math.min(
       HistoryTuning.entryChars,
-      Math.floor(HistoryTuning.sourceChars / records.length)
+      Math.floor(
+        (this.serial ? HistoryTuning.serialSourceChars : HistoryTuning.sourceChars) / records.length
+      )
     )
     for (let turn = 1; turn <= maxCalls; turn++) {
       const final = turn === maxCalls || records.every((r) => r.chars <= size)
@@ -772,7 +833,9 @@ export class AutomaticContext implements AutomaticContextApi {
       if (
         !compiled.okToSend ||
         tokens > remaining ||
-        (isEmpty(history) && compiled.estimate.tokens > HistoryTuning.inputTokens)
+        (isEmpty(history) &&
+          compiled.estimate.tokens >
+            (this.serial ? HistoryTuning.serialInputTokens : HistoryTuning.inputTokens))
       ) {
         if (!isEmpty(history)) throw new AppError('LIMIT', '后台整理超出预算')
         if (size <= 1 || compiled.request.outputTokens >= remaining) return
@@ -875,7 +938,7 @@ export class AutomaticContext implements AutomaticContextApi {
               throw new AppError('VALIDATION', '后台摘要缺少可见证据或超过上限')
             const excerpts = narrative.evidence
               .filter((ref) => records.some((r) => r.kind === 'result' && r.ref.id === ref.id))
-              .slice(0, 1)
+              .slice(0, this.serial ? HistoryTuning.serialExcerpts : 1)
               .map((ref) => ({
                 ref,
                 text: texts.get(ref.id)!.slice(0, Math.min(size, HistoryTuning.recallChars)),

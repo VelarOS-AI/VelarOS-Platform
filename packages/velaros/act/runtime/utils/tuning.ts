@@ -124,6 +124,10 @@ export const ActRuntimeTuning = Object.freeze({
   handoffFactChars: 600,
   /** 交接每类只选最近几条，额外材料按引用召回。 */
   handoffItems: 6,
+  /** 早期任务输入共用的原文额度，优先保留首条和最近的修正。 */
+  foldedGoalChars: 8_000,
+  /** 单条用户原文首尾合计上限。 */
+  foldedGoalEntryChars: 2_000,
   /** 骨架里每条说明文字的字符上限。 */
   volumeLineChars: 160,
   /** 一卷最多记下多少个改过的笔记键。 */
@@ -154,6 +158,22 @@ export const ActRuntimeTuning = Object.freeze({
 
 /** 自动整理默认值。 */
 export const HistoryTuning = Object.freeze({
+  /** 串行封段为近期完整交互预留的窗口份额与上限，按上一帧正文密度估算。 */
+  recentWindowRatio: 0.15,
+  /** 近期完整交互的估算 token 上限。 */
+  recentTokens: 100_000,
+  /** 串行整理首轮可多读原文，预算包括补读时重发的历史。 */
+  serialInputTokens: 24_000,
+  /** 串行整理每次响应预留的最大输出 token 数，包含推理。 */
+  serialOutputTokens: 8_192,
+  /** 新段随摘要展示的执行回执节选条数上限。 */
+  serialExcerpts: 4,
+  /** 串行整理首轮历史节选的合计字符上限。 */
+  serialSourceChars: 48_000,
+  /** 串行整理可选的冻结记录条数上限。 */
+  serialEntries: 64,
+  /** 整次串行整理含补读的输入输出 token 总上限。 */
+  serialJobTokens: 64_000,
   /** 预整理剩余轮数。 */
   prepareRunwayTurns: 6,
   /** 常规作业的最短间隔。 */
@@ -209,7 +229,7 @@ export const HistoryTuning = Object.freeze({
   /** 单步复核建议的最大字符数。 */
   checkChars: 160,
   /** 缓存温热且增长缓慢时推迟准备。 */
-  warmPrepareRatio: 0.82,
+  warmPrepareRatio: 0.75,
   /** 连续失败时的最大冷却倍数。 */
   maxBackoff: 4,
 })

@@ -24,6 +24,10 @@ const messages = {
     "zh": "\n上次完成检查尚未通过：{0}。先处理原因；修复或补充证据，不要自动重放存在未知效果的脚本。",
     "en": "\nThe previous completion check did not pass: {0}. Address the reason first. Correct the submission or provide evidence. Do not automatically replay a script whose effects are unknown."
   },
+  "frame.feedback.resume": {
+    "zh": "\n上下文已整理，任务和工作环境延续。依据最新用户要求、最近操作和回执直接做下一步，已完成则答复。不要因整理重复收集信息或重做已验证的步骤。按已有 ID 跟进在途任务。需要复查时，针对影响下一步的缺失、冲突或变化核实。",
+    "en": "\nContext was compacted. Continue the same task and workspace. Use the latest user requirements, recent actions and receipts to take the next step directly, or answer if done. Do not repeat discovery or verified work due to compaction. Follow ongoing jobs by ID. Limit rechecks to gaps, conflicts or changes relevant to the next action."
+  },
   "frame.feedback.stall": {
     "zh": "\n已连续 {0} 步没有进展。不要重复同一读取或仅调整输出长度。回执已验证交付就收尾，未验证则只补缺失证据。",
     "en": "\nNo progress for {0} consecutive steps. Do not repeat a read or just vary its length. Finish if receipts verify delivery, otherwise check only missing evidence."

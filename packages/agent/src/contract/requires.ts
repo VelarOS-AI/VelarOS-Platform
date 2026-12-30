@@ -75,7 +75,7 @@ export interface ActContextPort {
     status: NonNullable<ModelTurnRequest['contextStatus']>,
     segment: ActFrameSegment,
     signal: AbortSignal,
-    /** 已接纳的同段缓存样本，以及按当前增长到热前缀复核前的完整轮数。只供宿主调度。 */
+    /** 已接纳的同段缓存样本，以及按当前增长到封段水位前的完整轮数。只供宿主调度。 */
     forecast: {
       readonly cacheRatio?: number
       readonly cacheSamples: number

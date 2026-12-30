@@ -49,12 +49,8 @@ export const ContextPlanTuning = Object.freeze({
   forecastFloor: 0.9,
   /** 已保留前缀的工作占用达到窗口这个比例就主动封段；不等实际超窗，并给后续轮次留出余量。 */
   compactRatio: 0.8,
-  /** 前缀缓存命中率达到这个比例时，避免零碎的预测性改写，等一次封段集中换前缀。 */
-  cacheWarmRatio: 0.5,
-  /** 同段实测样本数及自动管理的延迟复核上限。 */
+  /** 给后台调度的同段实测样本数。 */
   cacheSamples: 6,
-  /** 自动管理中，热前缀最迟复核的输入窗口占用比例。 */
-  cacheReviewRatio: 0.92,
   /** 字符密度取最近多少帧。 */
   densitySamples: 8,
   /** 已找到可发送的恢复投影后，最多本地试算几次较大正文。 */

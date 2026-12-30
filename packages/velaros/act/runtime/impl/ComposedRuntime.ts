@@ -975,7 +975,7 @@ class ComposedRuntime implements VelarosRuntime {
                   const driver =
                     typeof source === 'function' ? await source(signal, 'decision') : source
                   signal.throwIfAborted()
-                  return this.tools.model(id, driver, true)
+                  return this.tools.model(id, driver, 'background')
                 },
           projectMemory:
             projectMemory && 'readConvention' in projectMemory ? projectMemory : undefined,

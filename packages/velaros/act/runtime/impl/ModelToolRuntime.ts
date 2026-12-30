@@ -64,7 +64,7 @@ export interface ModelToolRuntimeApi {
     sessionId: string,
     parentSessionId: string,
     kind: ModelToolBinding['kind'],
-    timeoutMs: number,
+    timeoutMs: number | 'parent',
     signal: AbortSignal,
     reserveForMain?: number
   ): Promise<ModelToolRuntimeScope>
@@ -73,7 +73,7 @@ export interface ModelToolRuntimeApi {
   /** 按当前并发余量预判，派发时仍须原子复核。 */
   readonly canStartHistory: boolean
   /** 对实际模型请求排队，复用原驱动和原请求编译器。 */
-  model(sessionId: string, driver: ModelDriver, background?: boolean): ModelDriver
+  model(sessionId: string, driver: ModelDriver, priority?: 'background' | 'serial'): ModelDriver
   /** 判断活动调用关系，写入委托据此暂停祖先的同范围写入。 */
   descends(sessionId: string, ancestorId: string): boolean
 }
@@ -222,12 +222,16 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
     sessionId: string,
     parentSessionId: string,
     kind: ModelToolBinding['kind'],
-    timeoutMs: number,
+    timeoutMs: number | 'parent',
     signal: AbortSignal,
     reserveForMain?: number
   ): Promise<ModelToolRuntimeScope> {
     signal.throwIfAborted()
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1)
+    if (
+      timeoutMs === 'parent'
+        ? kind !== 'context'
+        : !Number.isSafeInteger(timeoutMs) || timeoutMs < 1
+    )
       throw new AppError('VALIDATION', '模型工具必须声明有限时限')
     if (!sessionId || sessionId === parentSessionId || this.roots.has(sessionId))
       throw new AppError('MODEL_TOOL_SCOPE', '模型工具身份与父会话冲突')
@@ -248,7 +252,7 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
     const rootSessionId = parent?.binding.rootSessionId ?? parentSessionId
     await this.recoverBudget(rootSessionId)
     const deadline = Math.min(
-      Date.now() + timeoutMs,
+      timeoutMs === 'parent' ? Number.MAX_SAFE_INTEGER : Date.now() + timeoutMs,
       parent?.binding.deadline ?? Infinity,
       this.options.deadline(parentSessionId) ?? Infinity
     )
@@ -270,7 +274,8 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
       signal,
       controller.signal,
       ...(parent ? [parent.signal] : []),
-      AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+      // 串行整理跟随主线信号，包括取消与父任务终止。不能把可续期的运行窗口变成独立超时。
+      ...(timeoutMs === 'parent' ? [] : [AbortSignal.timeout(Math.max(1, deadline - Date.now()))]),
     ])
     combined.throwIfAborted()
     const ancestors: ContextViewApi[] = []
@@ -430,7 +435,11 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
     return this.running + 2 < this.policy.concurrency
   }
 
-  public model(sessionId: string, driver: ModelDriver, background?: boolean): ModelDriver {
+  public model(
+    sessionId: string,
+    driver: ModelDriver,
+    priority?: 'background' | 'serial'
+  ): ModelDriver {
     return {
       id: driver.id,
       dispatchAware: true,
@@ -440,7 +449,7 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
       nativeTools: driver.nativeTools,
       estimate: (request) => driver.estimate(request),
       stream: (request, signal, beforeDispatch) =>
-        this.stream(sessionId, driver, request, signal, beforeDispatch, background),
+        this.stream(sessionId, driver, request, signal, beforeDispatch, priority),
     }
   }
 
@@ -450,7 +459,7 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
     request: ModelTurnRequest,
     signal: AbortSignal,
     beforeDispatch?: () => Promise<void>,
-    background = false
+    priority?: 'background' | 'serial'
   ) {
     const scope = this.active.get(sessionId)
     if (!scope && !this.roots.has(sessionId))
@@ -458,13 +467,13 @@ export class ModelToolRuntime implements ModelToolRuntimeApi {
     const combined = scope ? AbortSignal.any([signal, scope.signal]) : signal
     await this.recoverBudget(scope?.binding.rootSessionId ?? sessionId)
     // 后台摘要不排队，始终为工作模型预留一个服务位置。
-    if (background && !this.canStartHistory)
+    if (priority === 'background' && !this.canStartHistory)
       throw new AppError('UNAVAILABLE', '当前没有空闲的后台模型并发额度')
     await this.acquire(combined)
     try {
       combined.throwIfAborted()
       const stream = modelRequestDispatcher.stream(driver, request, combined, beforeDispatch)
-      if (!background) {
+      if (!priority) {
         yield* stream
         return
       }

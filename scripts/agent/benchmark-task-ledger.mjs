@@ -47,7 +47,7 @@ async function measure(mode, branch, deferFinalStep = false, latencyMs = 0) {
           overflow++
           return estimate(26500)
         }
-        return estimate(work >= 7 ? 19900 : 17400)
+        return estimate(!planned && work >= 8 ? 19900 : work >= 7 ? 18300 : 17400)
       },
       async *stream(request, signal) {
         if (request.mode === 'maintenance') {
@@ -102,7 +102,7 @@ async function measure(mode, branch, deferFinalStep = false, latencyMs = 0) {
         })
         yield {
           type: 'usage',
-          inputTokens: planned ? 17000 + work * 220 : 17000,
+          inputTokens: 17000 + work * 100,
           outputTokens: 60,
           cacheReadTokens: warm ? 16100 : 0,
           cacheWriteTokens: 0,
@@ -192,7 +192,10 @@ async function measure(mode, branch, deferFinalStep = false, latencyMs = 0) {
             ]
       )
     if (!planned)
-      assert.equal(ledger.totals.history.unusedCalls, mode === 'apply' ? 0 : dispatch.length)
+      assert.equal(
+        ledger.totals.history.unusedCalls,
+        mode === 'apply' || mode === 'warm' ? 0 : dispatch.length
+      )
     const results = (await storage.load('benchmark')).records.filter((r) =>
       /^script:.*:result$/.test(r.title)
     )
@@ -267,6 +270,7 @@ for (const mode of ['disabled', 'shadow', 'apply', 'warm-disabled', 'warm'])
   cases.push(await measure(mode))
 assert(cases.at(-1).dispatch[0] > cases[2].dispatch[0])
 assert.equal(cases.at(-1).segments, cases.at(-2).segments)
+assert(cases.every((c) => c.firstSealedTurn === 9))
 assert(cases.every((c) => c.keys === 1))
 const branches = []
 for (const defer of [false, true])

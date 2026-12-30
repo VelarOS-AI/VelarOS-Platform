@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packageName": "@velaros-ai/agent",
-  "acceptedPackageVersion": "14.4.0",
+  "acceptedPackageVersion": "14.5.0",
   "entries": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -22,9 +22,9 @@
         "ActInteraction\ttype\tf14783be2ff760eb296bd955de41d3ebc434758052475e38a042c5bfd9a685a6",
         "ActLoopControl\ttype\t391e6218edb168b9252f51b4ee59c8997b5556bbd53005206121adc6c29c217d",
         "ActLoopOptions\ttype\t1c8794fd5ae03c6e470b499854f69c815b66d59bd1d2d2c9c41bad0c5764233e",
-        "ActPreview\ttype\ted9e9a2584957a5b292ccd1e1f0f8525975edf75b58cceb4ff265c7a84fcdda5",
+        "ActPreview\ttype\tbc7292a3127a3365daa947b5b158e078db6b36e5bde38f9c1024097144b58e9c",
         "ActProtocolPort\ttype\te92a6ff36edca8c43edf7f9aa85da9a2d35fc979a9744ae9f4f7a352cb7b1b5c",
-        "ActRunEvent\ttype\t7ba229e0b6be0d061fed6f451352c1ecd1b9e762787c1b7723466b80a3527969",
+        "ActRunEvent\ttype\t32af6ebd4d812b7badc012ac29ea6113f5f5d11c7f8684522241c9cbe5a3d68f",
         "ActRunLimits\ttype\t21c764fcfd3a4e720d3a590307714b2d944065e1aa853a1c80d1b2c12fc3751b",
         "ActRunServiceApi\ttype\te28b1eb463a439efd935076801caea7e8764b1869f28079ff744ec4f789109ec",
         "ActRunServiceOptions\ttype\te64a01d79a68a086c2d61b9e329c62e529ee3929b7c770f9535d11abce2d1453",
@@ -55,8 +55,8 @@
         "ActInput\ttype\t93af773fb2d01e2ffcbdaf260263bf51715b1dbb6a5e0431dbce55fabe56681b",
         "ActInputFile\ttype\t979a7cd520d1282c394c7d79c9836cd6b0073f0a63f6a98664fb76fc2f66ac8e",
         "ActInteraction\ttype\tf14783be2ff760eb296bd955de41d3ebc434758052475e38a042c5bfd9a685a6",
-        "ActPreview\ttype\ted9e9a2584957a5b292ccd1e1f0f8525975edf75b58cceb4ff265c7a84fcdda5",
-        "ActRunEvent\ttype\t7ba229e0b6be0d061fed6f451352c1ecd1b9e762787c1b7723466b80a3527969",
+        "ActPreview\ttype\tbc7292a3127a3365daa947b5b158e078db6b36e5bde38f9c1024097144b58e9c",
+        "ActRunEvent\ttype\t32af6ebd4d812b7badc012ac29ea6113f5f5d11c7f8684522241c9cbe5a3d68f",
         "ActRunLimits\ttype\t21c764fcfd3a4e720d3a590307714b2d944065e1aa853a1c80d1b2c12fc3751b",
         "ActRunSnapshot\ttype\tf14f420c2249c43b9cf30a64d08bc9122925ed0c67fbc416041e9ce4b792c20d",
         "ActRunStatus\ttype\tc9e086734acdd1d3305c2390bf95acf67c92fe0b1c51bdf750fe34f30babb87c",

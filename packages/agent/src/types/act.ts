@@ -69,7 +69,13 @@ export interface ActDecodedTurn {
 }
 /** 主干向宿主报告的事件。 */
 export type ActRunEvent =
-  | { readonly type: 'turn'; readonly runId: string; readonly turnId: string }
+  | {
+      readonly type: 'turn'
+      readonly runId: string
+      readonly turnId: string
+      /** 封段后首个已编译请求的输入估算，仅供占用预览，不计入用量。 */
+      readonly compactedInputTokens?: number
+    }
   | {
       readonly type: 'accepted'
       readonly runId: string

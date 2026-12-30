@@ -74,7 +74,7 @@ import {
 import { decisionStateProjection } from '../utils/decision-state.js'
 import { executionMaterial, materialHistoryDelta, readMaterialField } from '../utils/materials.js'
 import { prompt } from '../utils/prompts.generated.js'
-import { segmentBase, skeletonLine } from '../utils/segment.js'
+import { goalExcerpt, segmentBase } from '../utils/segment.js'
 import { noteEntry } from '../utils/session-notes.js'
 import { taskActiveProjection } from '../utils/task-projection.js'
 import { ActRuntimeTuning } from '../utils/tuning.js'
@@ -1692,16 +1692,30 @@ export class ContextMemory implements ContextMemoryApi {
   ): Promise<boolean> {
     const segment = await this.recent.segment(signal)
     if (!segment) return false
-    const cut = await this.recent.cut(segment, this.policy.recentRecords, signal)
+    // 超窗或供应商拒绝时优先恢复可发送性，不额外扩大历史窗口。
+    const share = reason === 'runway' || reason === 'boundary' ? this.recent.retention(segment) : 0
+    const cut = await this.recent.cut(segment, this.policy.recentRecords, signal, share)
     if (isUndefined(cut)) return false
     const finish = this.beginCompaction?.()
     let sealed = false
     try {
       await this.recent.seal(segment.from, cut, signal)
+      await this.advanceSegment(segment, cut, reason, maxChars, signal, share > 0)
       sealed = true
+      return true
     } finally {
       finish?.(sealed)
     }
+  }
+
+  private async advanceSegment(
+    segment: ContextSegment,
+    cut: number,
+    reason: SegmentReason,
+    maxChars: number,
+    signal: AbortSignal,
+    preserve: boolean
+  ) {
     // 封段释放 segment 期限的旧结果；显式轮数和 task 期限继续跨段交付。
     const leases = await this.programs.state()
     const visible = leases.leases
@@ -1737,14 +1751,14 @@ export class ContextMemory implements ContextMemoryApi {
         revision: 0,
         from: cut,
         carried,
-        entries: [],
+        // 复用主模型已见的冻结内容及其指纹。较早的显式租约仍按当前授权重新投影。
+        entries: preserve ? segment.entries.filter((entry) => entry.sequence > cut) : [],
         reason,
         workspaceShare,
       },
       maxChars,
       signal
     )
-    return true
   }
 
   public async retire(signal: AbortSignal): Promise<boolean> {
@@ -1931,7 +1945,7 @@ export class ContextMemory implements ContextMemoryApi {
       Math.max(0, Math.floor(maxChars * workspaceShare)),
       presentation
     )
-    // 输入摘要里的约束进长期单；段起点之前提出的目标只在底座列第一行，最新的在前
+    // 首次目标和最近修正共用有界额度，最新的在前。尾部常包含补充约束。
     const sequences = new Map(
       snapshot?.records
         .filter((record) => record.kind === 'user')
@@ -1945,14 +1959,23 @@ export class ContextMemory implements ContextMemoryApi {
     )
     const earlier = taskGoals.filter((ref) => sequences.get(ref.id)! <= input.from)
     const listed: Array<FoldedGoals['items'][number]> = []
-    for (const ref of earlier.slice(0, ActRuntimeTuning.foldedGoals)) {
-      const content = await this.context.readInput(ref, {
-        limit: ActRuntimeTuning.volumeLineChars,
-      })
+    const selected = earlier.slice(0, ActRuntimeTuning.foldedGoals)
+    if (earlier.length > selected.length) selected[selected.length - 1] = earlier.at(-1)!
+    let remaining: number = ActRuntimeTuning.foldedGoalChars
+    for (const [index, ref] of selected.entries()) {
+      signal.throwIfAborted()
+      const left = selected.length - index - 1
+      const reserve =
+        left > 0
+          ? ActRuntimeTuning.foldedGoalEntryChars + (left - 1) * ActRuntimeTuning.volumeLineChars
+          : 0
+      const limit = Math.min(ActRuntimeTuning.foldedGoalEntryChars, remaining - reserve)
+      const line = await goalExcerpt(this.context, ref, limit)
+      remaining -= line.length
       listed.push({
         ref,
-        sequence: content.record.sequence,
-        line: skeletonLine(content.text.split('\n')[0] ?? ''),
+        sequence: sequences.get(ref.id)!,
+        line,
         summaryRef: toNullable(summaries.get(ref.id)),
       })
     }

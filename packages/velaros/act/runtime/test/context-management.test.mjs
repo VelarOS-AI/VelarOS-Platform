@@ -1029,7 +1029,7 @@ test('automatic history: actual missed seals only advance warm preparation for v
             ? round >= 3
               ? round === 4 && work >= 8
                 ? 23000
-                : 19400
+                : 17850
               : 19900
             : 17400,
       precision: 'exact',
@@ -1069,7 +1069,7 @@ test('automatic history: actual missed seals only advance warm preparation for v
       if (round >= 3)
         yield {
           type: 'usage',
-          inputTokens: 17000 + work * 220,
+          inputTokens: 17000 + work * 100,
           cacheReadTokens: 16100,
           outputTokens: 60,
         }
@@ -1166,7 +1166,7 @@ test('automatic history: lead is bounded by measured headroom and seal cancellat
     safeTurns: 7,
     growth: 220,
     inputLimit: 24000,
-    inputTokens: 19400,
+    inputTokens: 17800,
     timing,
   }
   assert(historyLead(sample, false))
@@ -1179,7 +1179,7 @@ test('automatic history: lead is bounded by measured headroom and seal cancellat
     { timing: undefined },
     { safeTurns: 0 },
     { safeTurns: 10 },
-    { inputTokens: 19100 },
+    { inputTokens: 17500 },
     { cacheRatio: null },
     { cacheRatio: 0.1 },
     { cacheSamples: 1 },
@@ -1370,6 +1370,194 @@ test('automatic history: bind the actual output suffix and put business evidence
   )
 })
 
+test('serial history: warm cache at 80% retains complete recent evidence even without a digest', async (t) => {
+  let work = 0
+  let summaryAt
+  let archive
+  const limits = { contextTokens: 140000, inputTokens: 100000, outputTokens: 4096 }
+  const maintenance = {
+    id: 'offline-summary',
+    nativeTools: true,
+    limits,
+    estimate: async () => ({ tokens: 15500, precision: 'exact', basis: 'fixture' }),
+    async *stream(request) {
+      summaryAt = work
+      archive = JSON.parse(request.materials[0].text)
+      throw new Error('assistant unavailable')
+    },
+  }
+  const f = await fixture(
+    t,
+    async function* (request) {
+      work++
+      if (work === 37) return yield* done(request)
+      yield { type: 'usage', inputTokens: 79000, cacheReadTokens: 78000, outputTokens: 70 }
+      yield {
+        type: 'text',
+        text: block(
+          request,
+          `import {output} from 'velaros';output({step:${work},receipt:'verified-' + (${work} * 17),details:'x'.repeat(1300)});`
+        ),
+      }
+      yield { type: 'finish', reason: 'stop' }
+    },
+    {
+      protocol: { transport: 'text', defaultRetain: 1 },
+      limits: { turns: 40 },
+      context: {
+        sources: [],
+        maintenance: { model: maintenance, automatic: { mode: 'serial' } },
+      },
+    },
+    {
+      nativeTools: true,
+      limits,
+      estimate: async (request) => ({
+        tokens: work < 36 ? 79000 : request.history?.length < 24 ? 18000 : 80000,
+        precision: 'exact',
+        basis: 'fixture',
+      }),
+    }
+  )
+  const events = await run(
+    f,
+    'Check deployment\n' + 'a'.repeat(2500) + '\nKeep the stable channel untouched.'
+  )
+  assert.equal(summaryAt, 36)
+  assert.match(archive.goal, /Keep the stable channel untouched/)
+  assert(archive.records.length > 16)
+  assert(archive.records.some((r) => r.text.includes('verified-17"')))
+  const next = modelText(f.frames[36])
+  assert.match(
+    next,
+    /verified-527"/,
+    'step 31 was outside the old four-turn tail and its lease expired'
+  )
+  assert.match(next, /verified-612"/)
+  assert.doesNotMatch(next, /verified-170"/)
+  assert.match(next, /Keep the stable channel untouched/)
+  assert.deepEqual(
+    events.filter((e) => e.type === 'context-compaction').map((e) => e.phase),
+    ['started', 'applied']
+  )
+})
+
+for (const outcome of ['submit', 'failure', 'cancel']) {
+  test(`serial history: wait at the actual cut and rebuild before the next request (${outcome})`, async (t) => {
+    let work = 0
+    let calls = 0
+    const order = []
+    const controller = new AbortController()
+    const maintenance = {
+      id: 'serial-history',
+      nativeTools: true,
+      limits: { contextTokens: 32000, inputTokens: 24000, outputTokens: 2048 },
+      estimate: async () => ({ tokens: 1700, precision: 'exact', basis: 'maintenance' }),
+      async *stream(request) {
+        calls++
+        order.push('summary')
+        if (outcome === 'cancel') {
+          controller.abort()
+          await new Promise(() => {})
+        }
+        if (outcome === 'failure') throw new Error('assistant offline')
+        const { records } = JSON.parse(request.materials[0].text)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        yield {
+          type: 'tool-call',
+          value: {
+            name: 'submit',
+            id: 'summary',
+            input: {
+              summary: 'Serial digest',
+              negativeAttempts: [],
+              unresolved: [],
+              evidence: [records.at(-1).ref],
+            },
+          },
+        }
+        yield { type: 'usage', inputTokens: 1100, outputTokens: 100 }
+        yield { type: 'finish', reason: 'stop' }
+      },
+    }
+    const f = await fixture(
+      t,
+      async function* (request) {
+        work++
+        order.push('work' + work)
+        if (work === 9) return yield* done(request)
+        yield {
+          type: 'text',
+          text: block(request, "import {output} from 'velaros';output('x'.repeat(1600));"),
+        }
+        yield { type: 'finish', reason: 'stop' }
+      },
+      {
+        protocol: { transport: 'text' },
+        modelTools: { concurrency: 1 },
+        context: {
+          sources: [],
+          memory: { recentRecords: 2 },
+          maintenance: {
+            model: maintenance,
+            // 后台超时设为 1ms，串行摘要等待更久仍须被采用。
+            automatic: { mode: 'serial', timeoutMs: 1 },
+          },
+        },
+      },
+      {
+        nativeTools: true,
+        limits: { contextTokens: 40000, inputTokens: 24000, outputTokens: 2048 },
+        estimate: async (request) => ({
+          // 模拟高水位、重建后减少、下一轮又收到大结果。相邻两次预测不能重复整理。
+          tokens: work < 7 ? 17400 : work === 7 && request.history?.length < 10 ? 4300 : 19900,
+          precision: 'exact',
+          basis: 'work',
+        }),
+      }
+    )
+    const events = []
+    for await (const event of f.session.submit('Check the parser', controller.signal)) {
+      events.push(event)
+      if (event.type === 'context-compaction') order.push(event.phase)
+    }
+    assert.equal(calls, 1, JSON.stringify(order))
+    assert.deepEqual(order.slice(0, 9), [
+      'work1',
+      'work2',
+      'work3',
+      'work4',
+      'work5',
+      'work6',
+      'work7',
+      'started',
+      'summary',
+    ])
+    if (outcome === 'cancel') {
+      assert.equal(work, 7)
+      assert(!order.includes('applied'))
+      return
+    }
+    assert.equal(events.at(-1).status, 'completed')
+    assert.deepEqual(order.slice(9), ['applied', 'work8', 'work9'])
+    assert.deepEqual(
+      events
+        .filter((e) => e.type === 'turn' && e.compactedInputTokens !== undefined)
+        .map((e) => e.compactedInputTokens),
+      [4300]
+    )
+    assert.equal(modelText(f.frames[7]).includes('Serial digest'), outcome === 'submit')
+    assert.match(f.frames[7].protocol, /上下文已整理|Context was compacted/)
+    assert.doesNotMatch(
+      f.frames[6].protocol + f.frames[8].protocol,
+      /上下文已整理|Context was compacted/
+    )
+    const ledger = await f.session.taskLedger()
+    assert.equal(ledger.totals.history.calls, 1)
+    if (outcome === 'submit') assert.equal(ledger.historyJobs[0].outcome, 'adopted')
+  })
+}
+
 for (const mode of [
   'plan-review',
   'plan-changed',
@@ -1497,7 +1685,12 @@ for (const mode of [
           await f.session.steer('Preserve the public interface')
         if (work === 6) first.resolve()
         if (mode === 'warm')
-          yield { type: 'usage', inputTokens: 17000, outputTokens: 60, cacheReadTokens: 16100 }
+          yield {
+            type: 'usage',
+            inputTokens: 17000 + work * 100,
+            outputTokens: 60,
+            cacheReadTokens: 16100,
+          }
         if (work === 9) {
           if (mode === 'warm') beforeCompletion = await f.storage.load('s')
           yield* done(request)
@@ -1580,7 +1773,9 @@ for (const mode of [
               : mode === 'roomy'
                 ? 1300 + work * 160
                 : work >= 7
-                  ? 19900
+                  ? mode === 'warm'
+                    ? 18500
+                    : 19900
                   : 17400,
           precision: 'exact',
           basis: 'work',
@@ -1670,7 +1865,7 @@ for (const mode of [
         ledger.totals.history.calls
       )
       if (mode === 'warm') {
-        assert.equal(ledger.historyJobs[0].schedule.reason, 'latency')
+        assert.equal(ledger.historyJobs[0].schedule.reason, 'no-plan')
         assert.ok(ledger.historyJobs[0].schedule.safeTurns >= 1)
         assert(ledger.historyJobs[0].readyAt)
         assert.equal(ledger.historyJobs[0].sealedAt, null)
@@ -1714,8 +1909,8 @@ for (const mode of [
     }
     if (mode === 'warm') {
       assert.ok(
-        dispatches[0] >= 3 && dispatches[0] < 8,
-        'warm preparation must keep a full turn before urgent pressure: ' + dispatches
+        dispatches[0] === 8,
+        'background preparation must precede the fixed fold threshold: ' + dispatches
       )
       assert.equal(f.frames.at(-1).contextStatus.segment.index, 1)
       // 用新实例只读持久快照，既不依赖进程内候选也不再发模型请求。

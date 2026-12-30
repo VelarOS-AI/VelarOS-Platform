@@ -78,8 +78,15 @@ export interface RecentContextApi {
   narrate(volume: ContextRef, narrative: VolumeNarrative, signal: AbortSignal): Promise<ContextRef>
   /** 写入新的段状态。 */
   commit(segment: ContextSegment, signal: AbortSignal): Promise<void>
+  /** 根据最近接纳帧计算可以继续保留的段内原文比例。 */
+  retention(segment: ContextSegment): number
   /** 封段切点：最近 keep 条记录（至少最近两个响应及其结果）留给新段，返回切点序号；能封的不足一个响应时返回 undefined。 */
-  cut(segment: ContextSegment, keep: number, signal: AbortSignal): Promise<Optional<number>>
+  cut(
+    segment: ContextSegment,
+    keep: number,
+    signal: AbortSignal,
+    share?: number
+  ): Promise<Optional<number>>
   /** 当前任务与授权代次的段起点；只读取当前元数据。 */
   currentBoundary(signal: AbortSignal): Promise<number>
 }
@@ -774,7 +781,11 @@ export class RecentContext implements RecentContextApi {
         sources: [goal!.ref],
         status: 'model-interpretation',
       })
-    for (const step of (isArray(task?.plan?.steps) ? task.plan.steps : []).slice(-limit)) {
+    const steps = task?.plan?.steps ?? []
+    const priority = (status: string) =>
+      status === 'in_progress' ? 0 : status === 'blocked' ? 1 : status === 'pending' ? 2 : 3
+    const orderedSteps = steps.toSorted((a, b) => priority(a.status) - priority(b.status))
+    for (const step of orderedSteps.slice(0, limit)) {
       if (!isPlainObject(step) || !isString(step.title) || !step.title.trim()) continue
       entries.push({
         kind: 'plan',
@@ -822,6 +833,7 @@ export class RecentContext implements RecentContextApi {
         status: 'model-interpretation',
       })
     let omitted =
+      Math.max(0, steps.length - limit) +
       Math.max(0, questions.length - limit) +
       groups.reduce((n, g) => n + g.items.length, 0) -
       ordered.length
@@ -893,6 +905,8 @@ export class RecentContext implements RecentContextApi {
 
   public async seal(from: number, through: number, signal: AbortSignal): Promise<ContextRef> {
     signal.throwIfAborted()
+    // 同步生成后再读候选与任务快照，核验仍以实际封卷时的授权和来源为准。
+    await this.automatic?.beforeSeal(through, signal)
     // 只取骨架用得到的记录；任务元数据（写效果回执）随同一读快照返回
     const state = await this.snapshot([
       ...(this.automatic?.apply
@@ -1221,10 +1235,16 @@ export class RecentContext implements RecentContextApi {
     )
   }
 
+  public retention(segment: ContextSegment): number {
+    const last = this.automatic?.retention
+    return last?.segment === segment.id && last.revision === segment.revision ? last.share : 0
+  }
+
   public async cut(
     segment: ContextSegment,
     keep: number,
-    signal: AbortSignal
+    signal: AbortSignal,
+    share = 0
   ): Promise<Optional<number>> {
     signal.throwIfAborted()
     const state = await this.snapshot([
@@ -1254,7 +1274,22 @@ export class RecentContext implements RecentContextApi {
       responses.at(-2)!.sequence,
       records.at(-Math.max(1, Math.min(keep, records.length)))!.sequence
     )
-    const through = first - 1
+    let through = first - 1
+    if (share > 0) {
+      // 以完整响应及其回执为单位从后往前选。刚完成的执行可能尚未冻结，仍有原有最小保留量兜底。
+      const sizes = new Map(segment.entries.map((entry) => [entry.ref, entry.chars]))
+      let remaining =
+        records.reduce((sum, record) => sum + (sizes.get(record.ref.id) ?? 0), 0) * share
+      const minimum = responses.findLast((response) => response.sequence <= first)
+      if (!minimum || minimum === responses[0]) return
+      through = minimum.sequence - 1
+      for (let i = records.length - 1; i >= 0; i--) {
+        const record = records[i]!
+        remaining -= sizes.get(record.ref.id) ?? 0
+        if (remaining < 0 || record === responses[0]) break
+        if (record.kind === 'assistant') through = Math.min(through, record.sequence - 1)
+      }
+    }
     return responses.some((record) => record.sequence <= through) ? through : undefined
   }
 

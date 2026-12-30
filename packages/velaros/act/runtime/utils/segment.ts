@@ -1,4 +1,4 @@
-import type { ContextRecord, ContextRef } from '@velaros-ai/context'
+import type { ContextRecord, ContextRef, ContextRuntime } from '@velaros-ai/context'
 import { Log } from '@velaros-ai/core'
 import { isEmpty, isPlainObject, isString, toNullable } from '@velaros-ai/core'
 import { scriptOutputs } from '@velaros-ai/script'
@@ -146,6 +146,18 @@ export function historyResultText(
     scriptOutputs.hash([sessionId, entry.ref, toNullable(header.sourceRef), text])
   )
     return maintenanceOutput(text)
+}
+
+/** 折叠输入保留原始开头和末尾的补充条件。省略处明确标记，正文按输入引用可核验。 */
+export async function goalExcerpt(context: ContextRuntime, ref: ContextRef, limit: number) {
+  const input = await context.readInput(ref, { limit })
+  if (input.text.length >= input.totalChars) return input.text
+  const tailChars = Math.floor((limit - 1) / 2)
+  const tail = await context.readInput(ref, {
+    offset: input.totalChars - tailChars,
+    limit: tailChars,
+  })
+  return input.text.slice(0, limit - tailChars - 1) + '…' + tail.text
 }
 
 /** 有界节选：超过上限时截断并以省略号标出，总长不超过上限。 */
@@ -392,9 +404,7 @@ export function segmentBase(
     ...(!isEmpty(input.goals.items)
       ? [
           prompt(promptLanguage, 'context.segment.earlier-goals'),
-          ...input.goals.items.map(
-            ({ line, ...metadata }) => `${JSON.stringify(metadata)} ${line}`
-          ),
+          ...input.goals.items.map((goal) => JSON.stringify(goal)),
           ...(input.goals.omitted
             ? [prompt(promptLanguage, 'context.segment.omitted-goals', input.goals.omitted)]
             : []),

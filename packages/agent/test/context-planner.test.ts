@@ -134,6 +134,16 @@ test('INV-40 missing usage never mixes measured and estimated growth samples', (
   expect(planner.growth(32_000)).toBe(700)
 })
 
+test('one fold already suspends predictive folding until the next window has samples', () => {
+  const planner = new ContextPlanner({ foldTurns: 2, minTurns: 4 })
+  expect(planner.canForecastFold()).toBe(true)
+  planner.folded()
+  planner.accept(1_000, segment())
+  expect(planner.canForecastFold()).toBe(false)
+  planner.accept(1_100, segment())
+  expect(planner.canForecastFold()).toBe(true)
+})
+
 test('folds closer than foldTurns frames count as thrashing until minTurns frames pass', () => {
   const planner = new ContextPlanner({ foldTurns: 2, minTurns: 4 })
   planner.folded()
