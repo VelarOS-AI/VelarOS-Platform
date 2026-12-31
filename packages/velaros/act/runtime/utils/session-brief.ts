@@ -3,12 +3,14 @@ import { join } from 'node:path'
 import { AppError } from '@velaros-ai/core/error'
 import { isArray, isPlainObject, isString, Log, waitWithSignal } from '@velaros-ai/core'
 import type { ModelTurnDelta } from '@velaros-ai/kernel'
-import { createProviderRequestCompiler, modelRequestDispatcher } from '@velaros-ai/model'
+import { createProviderRequestCompiler } from '@velaros-ai/model'
 import type { SessionBriefOptions } from '../contract/requires.js'
 import { VelarosRunLimits } from '../contract/constants.js'
 import type { BriefRecord, BriefSuggestion, WorkBrief } from '../types/session-brief.js'
 import type { TaskModelReceipt, ActTurnTrace } from '../types/trace.js'
 import { prompt } from './prompts.generated.js'
+import type { AuxiliaryAgentApi } from '../contract/provides.js'
+import type { ModelDriver } from '@velaros-ai/model'
 import { BriefLimits } from './tuning.js'
 import { modelAccounting } from './trace-accounting.js'
 import { saveMaintenanceReceipt } from './task-ledger.js'
@@ -172,11 +174,15 @@ export async function writeBriefs(
   }
 }
 
-/** 仅使用无历史、无工具的维护请求，一次同时产出简报和私有建议。 */
+/** 复盘共用一个作业。默认一次完成，确有缺口时只追加已冻结的证据。 */
 export async function generateBrief(
+  createAgent: (driver: ModelDriver, signal: AbortSignal) => AuxiliaryAgentApi,
   options: SessionBriefOptions,
   taskId: string,
-  evidence: (detail: 'full' | 'compact' | 'essential' | 'excerpt') => string,
+  evidence: (
+    detail: 'full' | 'compact' | 'essential' | 'excerpt',
+    available: Map<string, unknown>
+  ) => string,
   signal: AbortSignal,
   adopt: (
     brief: WorkBrief,
@@ -191,14 +197,24 @@ export async function generateBrief(
     typeof model === 'function' ? await waitWithSignal(model(signal, 'decision'), signal) : model
   signal.throwIfAborted()
   const initial = BriefLimits.finalOutputTokens + (driver.limits.reasoningReserveTokens ?? 0)
-  let material = evidence('full')
+  const agent = createAgent(driver, signal)
+  const available = new Map<string, unknown>()
+  let material = evidence('full', available)
+  let reads = 0,
+    retries = 0
   let essential = false
   let prior: { output: string; limit: number } | undefined
-  for (let attempt = 0; attempt <= BriefLimits.truncationRetries; attempt++) {
+  for (;;) {
     signal.throwIfAborted()
     if (!authorized()) return
     const result = await dispatch(prior)
     if (!result || typeof result === 'function') return result
+    if (result.supplement !== undefined) {
+      material = result.supplement
+      prior = undefined
+      continue
+    }
+    if (retries++ >= BriefLimits.truncationRetries) return
     prior = result
   }
 
@@ -223,7 +239,7 @@ export async function generateBrief(
                     : 'session-brief-v7-') + language,
               mode: 'maintenance',
               background: 'brief',
-              history: [],
+              history: agent.history,
               protocol: previous
                 ? prompt(
                     language,
@@ -266,12 +282,13 @@ export async function generateBrief(
           previous.output.slice(0, size / 2) + '…' + previous.output.slice(-size / 2)
         )
       }
-    } else {
+    } else if (!agent.history.length) {
       for (const detail of ['compact', 'essential', 'excerpt'] as const) {
         if (!overBudget()) break
         signal.throwIfAborted()
         if (!authorized()) return
-        material = evidence(detail)
+        available.clear()
+        material = evidence(detail, available)
         essential = detail !== 'compact'
         compiled = await compile(material)
       }
@@ -293,50 +310,48 @@ export async function generateBrief(
     let memory: unknown, skill: unknown
     let receipt: TaskModelReceipt
     let finishReason: 'length' | 'stop' | null = null
-    let answer = '',
-      oversized = false,
-      done = false,
-      adopted = false
+    let adopted = false,
+      reading = false
     try {
-      for await (const delta of modelRequestDispatcher.stream(
-        driver,
+      const response = await agent.text(
         {
           ...compiled.request,
           budgetRequestId: requestId,
           backgroundTokens: compiled.estimate.tokens + compiled.request.outputTokens,
         },
-        signal,
         async () => {
           signal.throwIfAborted()
           if (!authorized()) throw new AppError('PERMISSION', '工作简报权限已变更')
           meter.dispatched = true
-        }
-      )) {
-        signal.throwIfAborted()
-        if (delta.type === 'usage') {
+        },
+        (delta) => {
           meter.usage = delta
-          continue
         }
-        if (done) return
-        if (delta.type === 'reasoning' || delta.type === 'continuation') continue
-        if (delta.type === 'text') answer += delta.text
-        else if (
-          delta.type === 'finish' &&
-          (delta.reason === 'stop' || delta.reason === 'length')
-        ) {
-          done = true
-          finishReason = delta.reason
-        } else return
-        if (answer.length > BriefLimits.answerChars) {
-          oversized = true
-          const half = BriefLimits.answerChars / 2
-          answer = answer.slice(0, half) + '…' + answer.slice(1 - half)
-        }
-      }
-      if (!done || signal.aborted || !authorized()) return
+      )
+      if (!response || !authorized()) return
+      const { answer, oversized } = response
+      finishReason = response.finishReason
       if (finishReason === 'length') return { output: answer, limit: compiled.request.outputTokens }
       if (oversized) return
       const data: unknown = JSON.parse(answer)
+      if (isPlainObject(data) && isArray(data.read)) {
+        if (essential || reads >= BriefLimits.readBatches || Object.keys(data).length !== 1) return
+        const results = []
+        for (const key of data.read) {
+          if (!isString(key) || !available.has(key)) continue
+          results.push({ key, value: available.get(key) })
+          available.delete(key)
+        }
+        if (!results.length) return
+        reading = true
+        response.accept()
+        return {
+          supplement: JSON.stringify({
+            results,
+            final: ++reads >= BriefLimits.readBatches || !available.size,
+          }),
+        }
+      }
       const brief = parseBrief(data)
       if (brief && isPlainObject(data)) {
         const suggestions = readSuggestions(data.suggestions, language)
@@ -364,8 +379,10 @@ export async function generateBrief(
       }
     } finally {
       receipt = {
-        memoryResult: options.reflection?.memory ? (memory ? 'pending' : 'skipped') : undefined,
-        skillResult: options.reflection?.skill ? (skill ? 'pending' : 'skipped') : undefined,
+        memoryResult:
+          !reading && options.reflection?.memory ? (memory ? 'pending' : 'skipped') : undefined,
+        skillResult:
+          !reading && options.reflection?.skill ? (skill ? 'pending' : 'skipped') : undefined,
         role: 'brief',
         purpose: 'brief',
         finishReason,

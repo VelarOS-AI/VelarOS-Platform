@@ -181,6 +181,8 @@ export type {
   MergedFileChange,
 } from './types/trace.js'
 
+export { createAuxiliaryAgent } from './impl/AuxiliaryAgent.js'
+export type { AuxiliaryAgentApi } from './contract/provides.js'
 export { createSessionTaskHistory } from './impl/SessionTaskHistory.js'
 export type { SessionTaskHistoryApi } from './contract/provides.js'
 export type { SessionBriefOptions } from './contract/requires.js'

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { modelRequestEncoder } from '@velaros-ai/kernel'
 import { readTaskLedger } from '../../../dist/act/runtime/utils/task-ledger.js'
 import { createSessionTaskHistory } from '../../../dist/act/runtime/index.js'
 
@@ -920,4 +921,29 @@ test('INV-97 重启后凭原请求结算技能，重复操作不改写结果或�
   await reopened.settleSkill(directory, 'session', taskId, requestId, 'declined')
   assert.deepEqual(await read(), { ...pending, skillResult: 'saved' })
   await reopened.close()
+})
+
+test('复盘按需补读时逐轮保留原始消息与缓存键，最后一次才提交建议', async (t) => {
+  const { begin, calls, suggestions } = await fixture(t, (_, n) =>
+    n === 3 ? { read: ['turn-0'] } : n === 4 ? { read: ['turn-1'] } : brief('结束')
+  )
+  for (const id of ['a', 'b', 'c']) {
+    await begin(id, { routingScope: 'same', text: id + '检查'.repeat(100) }).finish(
+      'completed',
+      '已检查'
+    )
+    assert.deepEqual(await suggestions(id), [suggestion])
+  }
+  assert.equal(calls.length, 5)
+  for (const i of [3, 4]) {
+    const prior = calls[i - 1].request,
+      next = calls[i].request
+    const messages = modelRequestEncoder.messages(prior)
+    assert.deepEqual(next.history.slice(0, -1), messages)
+    assert.equal(next.instructions, prior.instructions)
+    assert.equal(next.cacheKey, prior.cacheKey)
+    assert.equal(calls[i].input.request, undefined)
+    assert.equal(calls[i].input.results.length, 1)
+  }
+  assert.equal(calls[4].input.final, true)
 })

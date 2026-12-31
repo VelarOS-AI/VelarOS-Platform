@@ -121,6 +121,7 @@ export const GovernedModules = [
         'ModelToolActivation.ts',
         'MemoryConsolidation.ts',
         'SessionTaskHistory.ts',
+        'AuxiliaryAgent.ts',
         'ContextMaintenance.ts',
         'AutomaticContext.ts',
         'ModelPool.ts',

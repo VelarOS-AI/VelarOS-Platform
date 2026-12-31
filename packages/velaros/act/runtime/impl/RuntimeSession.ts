@@ -101,6 +101,7 @@ import type {
   RuntimeNoteRead,
   RuntimeNoteRetention,
 } from '../types/memory.js'
+import { recallLocalEntries } from '../../system/utils/memory-access.js'
 import type { MemoryScopeApi } from '@velaros-ai/velaros/memory'
 import {
   memoryStatement,
@@ -326,7 +327,7 @@ export interface RuntimeSessionDependencies {
   /** 仅将本次会话的授权范围名称投影给工作模型。 */
   readonly memoryAccess?: SessionMemoryAccess
   /** 已有的开场请求领取候选，调度工作流不直接访问私人记忆。 */
-  readonly offerMemories?: RuntimeSessionContext['offerMemories']
+  readonly offerRecall?: RuntimeSessionContext['offerRecall']
   /** 仅主会话绑定的项目约定读取口。 */
   readonly projectMemory?: MemoryScopeApi
   /** 宿主是否主动安排了材料整理。 */
@@ -580,7 +581,7 @@ export class RuntimeSession implements VelarosSession {
     keys: string[]
     memory: MemoryScopeApi
     delivered?: Map<string, string>
-    summary?: { id: string; revision: string; text: string }
+    queried?: boolean
   }[] = []
   private readonly runInputs = new Set<string>()
   private readonly routingCache = {
@@ -1569,7 +1570,7 @@ export class RuntimeSession implements VelarosSession {
     }
   }
 
-  /** 开场判断合并本地记忆，未调度时沿用本地召回。专用工具、子会话、云端口不继承偏好。 */
+  /** 开场判断按需检索本地记忆，未调度时沿用本地召回。专用工具、子会话、云端口不继承偏好。 */
   private recallTopics(text: string) {
     const targets: typeof this.conventionTopics = []
     if (this.dependencies.tool || this.dependencies.audience === 'worker' || !text.trim())
@@ -1585,28 +1586,16 @@ export class RuntimeSession implements VelarosSession {
         'readConvention' in port ? port : 'automatic' in port ? port.automatic : undefined
       if (memory?.automation?.kind === scope) scopes.push({ scope, memory, keys: [] })
     }
-    // 只在宿主原本就要做开场判断时加载。未选择任何项是有效结果，不能再叠加关键词命中。
-    if (
-      scopes.length &&
-      this.dependencies.offerMemories?.(async (signal) => {
-        const lists = await Promise.all(
-          scopes.map(async (target) => {
-            if (!target.memory.automation || this.conventionTopics !== targets) return []
+    // 首次给出搜索词才读库。多个词共享一次授权快照，交付时逐条复核版本。
+    const local = scopes.filter((t) => !!t.memory.automation)
+    const load = async (signal: AbortSignal) =>
+      (
+        await Promise.all(
+          local.map(async (target) => {
             try {
-              const entries = await target.memory.list(signal, 'recent')
-              return entries
-                .filter(
-                  (entry) =>
-                    safeMemoryText(entry.content) &&
-                    (!entry.validity || entry.validity === 'manual' || entry.validity === 'active')
-                )
-                .map(({ id, revision, content }, rank) => ({
-                  target,
-                  id,
-                  revision,
-                  text: content,
-                  rank,
-                }))
+              return (await target.memory.list(signal))
+                .filter((entry) => safeMemoryText(entry.content, 'recall'))
+                .map((entry, rank) => ({ ...entry, target, rank }))
             } catch (error) {
               signal.throwIfAborted()
               Log.tag('ActRuntime').debug('无法加载开场记忆', error)
@@ -1614,48 +1603,43 @@ export class RuntimeSession implements VelarosSession {
             }
           })
         )
-        // 按各库内的时间排名交错排列，缩减材料时保留各范围的新条目。
-        const choices = lists.flat().sort((a, b) => a.rank - b.rank)
-        return {
-          items: choices.map(({ target, text }) => ({ scope: target.scope, text })),
-          select: (indices, text) => {
-            if (
-              signal.aborted ||
-              this.conventionTopics !== targets ||
-              targets.length ||
-              !safeMemoryText(text, 'summary')
-            )
-              return
-            const sources = []
-            for (const index of new Set(indices)) {
-              const choice = choices[index]
-              if (!choice || !Number.isInteger(index) || sources.length === 4) return
-              sources.push(choice)
+      )
+        .flat()
+        .sort((a, b) => a.rank - b.rank)
+    let snapshot: ReturnType<typeof load> | undefined
+    if (
+      local.length &&
+      this.dependencies.offerRecall?.(async (queries, signal, mode) => {
+        signal.throwIfAborted()
+        if (!queries.length || this.conventionTopics !== targets || targets.length) return []
+        const entries = await (snapshot ??= load(signal))
+        signal.throwIfAborted()
+        if (this.conventionTopics !== targets) return []
+        const results = queries.flatMap((query) =>
+          recallLocalEntries(query, entries).map((entry, rank) => ({ entry, rank }))
+        )
+        const unique = new Set<string>()
+        const items = []
+        let projects = 0
+        for (const {
+          entry: { target, id, revision, content },
+        } of results.sort((a, b) => a.rank - b.rank)) {
+          if (unique.has(content) || (target.scope === 'project' && projects >= 3)) continue
+          if (target.scope === 'project') projects++
+          unique.add(content)
+          items.push({ scope: target.scope, text: content })
+          if (mode === 'deliver') {
+            if (!target.delivered) {
+              target.queried = true
+              target.delivered = new Map()
+              targets.push(target)
             }
-            if (
-              !sources.length ||
-              sources.filter(({ target }) => target.scope === 'project').length > 3
-            )
-              return
-            const summary = {
-              id: 'summary',
-              revision: scriptOutputs.hash([
-                text,
-                sources.map(({ target, id, revision }) => [target.scope, id, revision]),
-              ]),
-              text,
-            }
-            for (const { target, id, revision } of sources) {
-              if (!target.delivered) {
-                target.summary = summary
-                target.delivered = new Map()
-                targets.push(target)
-              }
-              target.delivered.set(id, revision)
-              if (id.startsWith('auto-')) target.keys.push(id)
-            }
-          },
+            target.delivered.set(id, revision)
+            if (id.startsWith('auto-')) target.keys.push(id)
+          }
+          if (items.length === 4) break
         }
+        return items
       })
     )
       return targets
@@ -1675,8 +1659,7 @@ export class RuntimeSession implements VelarosSession {
   private async readConventions(signal: AbortSignal) {
     const entries = []
     const topics = this.conventionTopics
-    const summary = topics[0]?.summary
-    for (const { scope, keys, memory, delivered } of topics) {
+    for (const { scope, keys, memory, delivered, queried } of topics) {
       const skip = (error: unknown) => {
         signal.throwIfAborted()
         Log.tag('ActRuntime').debug('跳过不可读的本地约定', error)
@@ -1710,7 +1693,7 @@ export class RuntimeSession implements VelarosSession {
         const manualEntry = !id.startsWith('auto-')
         // 自动版本已由存储检查状态及正文版本，无需再通过旧版写入分类器。
         let key: Optional<string> = id
-        if (!summary && (manualEntry || entry.validity !== 'active')) {
+        if (!queried && (manualEntry || entry.validity !== 'active')) {
           const original = memoryStatement(content, scope, manualEntry)
           if (!original || original.withdraw || (manualEntry && original.correction)) continue
           const topics = original.topics?.map((topic) => 'auto-rule-' + topic) ?? [original.id]
@@ -1728,11 +1711,6 @@ export class RuntimeSession implements VelarosSession {
       if (entries.length === 4) break
     }
     if (this.conventionTopics !== topics) return undefined
-    if (summary) {
-      // 不能从摘要中可靠地剔除单个失效来源。整组版本都仍有效才交付，绝不回退到原文。
-      const expected = topics.reduce((count, topic) => count + (topic.delivered?.size ?? 0), 0)
-      return entries.length === expected ? [summary] : undefined
-    }
     return entries.length ? entries : undefined
   }
 
@@ -3843,13 +3821,6 @@ export class RuntimeSession implements VelarosSession {
         const delivered: readonly { id: string; revision: string }[] =
           frame.partitions.runtime.recalledMemory ?? []
         this.conventionTopics = this.conventionTopics.flatMap((topic) => {
-          const summary = topic.summary
-          if (summary)
-            return delivered.some(
-              (item) => item.id === summary.id && item.revision === summary.revision
-            )
-              ? [topic]
-              : []
           const prefix = topic.scope + ':'
           const revisions = new Map(
             delivered

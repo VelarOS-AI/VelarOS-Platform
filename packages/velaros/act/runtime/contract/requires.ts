@@ -182,7 +182,7 @@ export interface ContextMaintenanceOptions {
     readonly prepareRunwayTurns?: number
     /** 两次准备之间至少接纳的业务轮数，默认 4。 */
     readonly minIntervalTurns?: number
-    /** 每次作业模型调用上限，1 或 2，默认 2。 */
+    /** 每次整理作业的模型调用上限，串行默认最多 4 次，后台默认最多 2 次。 */
     readonly maxCallsPerJob?: number
     /** 每次作业的输入输出总 token 上限，串行默认 64000，后台默认 24000。 */
     readonly maxTokensPerJob?: number
@@ -441,14 +441,13 @@ export interface RuntimeSessionContext {
   readonly environment?: () => Readonly<Record<string, string>>
   /** 业务宿主为当前会话授权的长期记忆，可以用于主会话或已核验人员的子会话。 */
   readonly memory?: SessionMemoryAccess
-  /** 主会话已有前置判断时接收惰性候选加载器。返回 false 表示本轮不做前置判断。 */
-  readonly offerMemories?: (
-    load: (signal: AbortSignal) => Promise<{
-      /** 按序编号的本地短记忆，绝不提供存储键。 */
-      items: readonly { scope: string; text: string }[]
-      /** 本次任务的记忆摘要及其在本次请求中实际展示的来源下标。 */
-      select(indices: readonly number[], summary: string): void
-    }>
+  /** 仅登记读能力。开场模型决定检索词，需要看结果时可预览，最终批次交付给主模型。 */
+  readonly offerRecall?: (
+    lookup: (
+      queries: readonly string[],
+      signal: AbortSignal,
+      mode: 'preview' | 'deliver'
+    ) => Promise<readonly { scope: string; text: string }[]>
   ) => boolean
   /** 会话关闭或建立失败后释放本次返回的资源。 */
   close?(): Promise<void>

@@ -5,11 +5,12 @@ import { isBoolean, isEmpty, isUndefined, Log, sha256Hex, waitWithSignal } from 
 import { AppError } from '@velaros-ai/core/error'
 import type {
   ModelContextStatus,
-  ModelHistoryMessage,
+  ModelContinuation,
   ModelToolCall,
   ModelToolResult,
   ModelTurnDelta,
 } from '@velaros-ai/kernel'
+import { createAuxiliaryAgent } from './AuxiliaryAgent.js'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
 import { scriptOutputs } from '@velaros-ai/script'
 import type { ModelDriver } from '@velaros-ai/model'
@@ -122,7 +123,7 @@ export class AutomaticContext implements AutomaticContextApi {
     const defaults = {
       prepareRunwayTurns: HistoryTuning.prepareRunwayTurns,
       minIntervalTurns: HistoryTuning.minIntervalTurns,
-      maxCallsPerJob: HistoryTuning.maxCallsPerJob,
+      maxCallsPerJob: mode === 'serial' ? HistoryTuning.serialCalls : HistoryTuning.maxCallsPerJob,
       maxTokensPerJob:
         mode === 'serial' ? HistoryTuning.serialJobTokens : HistoryTuning.maxTokensPerJob,
       timeoutMs: HistoryTuning.timeoutMs,
@@ -455,11 +456,15 @@ export class AutomaticContext implements AutomaticContextApi {
       historyWindow(status, forecast, timing, this.fixedRunway) === 'late'
     )
       return skip('deferred')
-    const maxCalls = this.serial || this.tools.canContinueHistory ? this.policy.maxCallsPerJob : 1
     const limits = this.config?.limits
+    const availableCalls =
+      (limits?.modelCalls ?? Infinity) - task.usage.mainCalls - task.usage.contextCalls - 1
+    const maxCalls = Math.min(
+      availableCalls,
+      this.serial || this.tools.canContinueHistory ? this.policy.maxCallsPerJob : 1
+    )
     if (
-      task.usage.mainCalls + task.usage.contextCalls + maxCalls + 1 >
-        (limits?.modelCalls ?? Infinity) ||
+      maxCalls < 1 ||
       (task.usage.budgetTokens ?? 0) +
         this.policy.maxTokensPerJob +
         status.inputTokens +
@@ -766,7 +771,7 @@ export class AutomaticContext implements AutomaticContextApi {
       this.serial ? HistoryTuning.serialOutputTokens : HistoryTuning.outputTokens,
       model.limits.outputTokens
     )
-    let history: ModelHistoryMessage[] = []
+    const agent = createAuxiliaryAgent(model, signal)
     let size = Math.min(
       HistoryTuning.entryChars,
       Math.floor(
@@ -775,9 +780,11 @@ export class AutomaticContext implements AutomaticContextApi {
     )
     for (let turn = 1; turn <= maxCalls; turn++) {
       const final = turn === maxCalls || records.every((r) => r.chars <= size)
-      const names: ('submit' | 'read')[] = final ? ['submit'] : ['submit', 'read']
+      // 工具定义是供应商前缀的一部分。补读中的最后一轮只在动态尾部收口，接收侧仍拒绝 read。
+      const names: ('submit' | 'read')[] =
+        final && !agent.history.length ? ['submit'] : ['submit', 'read']
       const text = JSON.stringify(
-        isEmpty(history)
+        isEmpty(agent.history)
           ? {
               goal,
               previousSummary,
@@ -796,7 +803,7 @@ export class AutomaticContext implements AutomaticContextApi {
             cacheKey,
             mode: 'maintenance',
             background: 'history',
-            history,
+            history: agent.history,
             materials: [{ ref: id, origin: 'context-maintenance', text, totalChars: text.length }],
             compiledPrompt: text,
             response: {
@@ -833,11 +840,11 @@ export class AutomaticContext implements AutomaticContextApi {
       if (
         !compiled.okToSend ||
         tokens > remaining ||
-        (isEmpty(history) &&
+        (isEmpty(agent.history) &&
           compiled.estimate.tokens >
             (this.serial ? HistoryTuning.serialInputTokens : HistoryTuning.inputTokens))
       ) {
-        if (!isEmpty(history)) throw new AppError('LIMIT', '后台整理超出预算')
+        if (!isEmpty(agent.history)) throw new AppError('LIMIT', '后台整理超出预算')
         if (size <= 1 || compiled.request.outputTokens >= remaining) return
         // 先让出非必需的工作树建议空间，保留原本可用的历史节选。
         if (work) {
@@ -879,6 +886,7 @@ export class AutomaticContext implements AutomaticContextApi {
       let accepted = false
       let dispatched = false
       let overflow = false
+      let continuation: ModelContinuation | undefined
       let failure: Optional<{ code: string; message: string }>
       try {
         for await (const part of model.stream(
@@ -898,6 +906,7 @@ export class AutomaticContext implements AutomaticContextApi {
           if (part.type === 'usage') usage = part
           else if (finish || part.type === 'error' || part.type === 'output')
             throw new AppError('PROTOCOL', '后台整理模型响应无效')
+          else if (part.type === 'continuation') continuation = part.value
           else if (part.type === 'tool-call') {
             // 超限后不执行任何调用，仍在原超时内收取流尾用量。
             if (calls.length >= HistoryTuning.reads) overflow = true
@@ -917,7 +926,7 @@ export class AutomaticContext implements AutomaticContextApi {
         const results: ModelToolResult[] = []
         for (const call of calls) {
           const name = call.name as 'read' | 'submit'
-          if (!call.id || !names.includes(name))
+          if (!call.id || !names.includes(name) || (final && name === 'read'))
             throw new AppError('PROTOCOL', '不支持的后台整理操作')
           const input = modelRequestEncoder.output(
             { type: 'json', name, description: '', schema: schemas[name] },
@@ -981,10 +990,12 @@ export class AutomaticContext implements AutomaticContextApi {
             .slice(offset, offset + Math.min(HistoryTuning.readChars, limit))
           results.push({ id: call.id, name, output: { ref, offset, text: page } })
         }
-        history = [
-          ...modelRequestEncoder.messages(compiled.request),
-          { role: 'assistant', content: '', toolExchange: { text: '', calls, results } },
-        ]
+        agent.append(compiled.request, {
+          role: 'assistant',
+          content: '',
+          toolExchange: { text: '', calls, results },
+          continuation,
+        })
         accepted = true
       } catch (error) {
         // 只存分类和固定说明，避免把模型输出或原始异常复制到审计记录。

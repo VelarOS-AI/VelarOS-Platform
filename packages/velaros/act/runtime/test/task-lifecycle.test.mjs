@@ -997,20 +997,27 @@ test('project recall targets a bound topic once and never reads the directory', 
   assert.equal(frames[1].recalledMemory, undefined)
 })
 
-test('opening recall hands off one synthesized brief, never raw sources, credentials or stale edits', async (t) => {
+test('opening recall uses one local snapshot for query batches and pins only current versions', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'memory-opening-'))
   const user = createMemoryStore({ root }).scope('self', 'user')
   const save = (id, content) => user.save({ id, type: 'user', content, description: id, title: id })
   await save('album', '照片按年份分组')
   await save('language', '回复默认使用中文')
   await save('private', '我的密码是 secret')
+  for (let i = 0; i < 35; i++) await save('other-' + i, '其他项目偏好' + i)
+  let reads = 0
+  const list = user.list.bind(user)
+  user.list = async (signal, selection) => {
+    if (!selection) reads++
+    return list(signal, selection)
+  }
   let offer
   const frames = []
   const runtime = await createRuntime({
     storage: localContextStorage({ path: ':memory:' }),
     prepareSession: async () => ({
       memory: { primary: 'user', scopes: { user } },
-      offerMemories: (load) => {
+      offerRecall: (load) => {
         offer = load
         return true
       },
@@ -1034,7 +1041,7 @@ test('opening recall hands off one synthesized brief, never raw sources, credent
         if (frames.length === 3)
           assert.doesNotMatch(
             JSON.stringify(modelRequestEncoder.messages(request)),
-            /用户偏好按年整理图片/
+            /回复默认使用中文/
           )
         yield* done(request, 'done')
       },
@@ -1044,39 +1051,31 @@ test('opening recall hands off one synthesized brief, never raw sources, credent
     await runtime.close()
     await rm(root, { recursive: true, force: true })
   })
-  const candidates = []
+  const previews = []
   runtime.registerWorkflow('preflight', async ({ sessionId }, signal) => {
     if (!offer) return []
-    const { items, select } = await offer(signal)
+    const lookup = offer
     offer = undefined
-    candidates.push(items)
-    const index = items.findIndex((entry) => entry.text.includes('照片'))
+    if (sessionId === 'skip') return []
+    previews.push(await lookup(['照片', '密码'], signal, 'preview'))
+    await lookup(['照片', '年份', '中文', '密码'], signal, 'deliver')
     if (sessionId === 'changed') await save('album', '照片按地点分组')
-    const language = items.findIndex((entry) => entry.text.includes('回复默认'))
-    if (sessionId !== 'skip')
-      select(
-        [index, sessionId === 'invalid' ? 999 : language],
-        sessionId === 'sensitive' ? '密码为 secret' : '用户偏好按年整理图片，使用中文回复。'
-      )
     return []
   })
-  for (const id of ['match', 'skip', 'invalid', 'sensitive', 'changed'])
-    await submit(await runtime.openSession(id), '整理一下去年拍的图片')
-  assert.equal(candidates.length, 5)
-  assert.ok(
-    candidates.every((items) => items.length === 2 && !JSON.stringify(items).includes('secret'))
-  )
+  for (const id of ['match', 'skip', 'changed'])
+    assert.equal(
+      (await submit(await runtime.openSession(id), '整理一下去年拍的图片')).at(-1).status,
+      'completed'
+    )
+  assert.equal(reads, 2)
   assert.deepEqual(
-    frames.map((items) => items?.map((item) => item.text)),
-    [
-      ['用户偏好按年整理图片，使用中文回复。'],
-      ['用户偏好按年整理图片，使用中文回复。'],
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ]
+    previews,
+    Array.from({ length: 2 }, () => [{ scope: 'user', text: '照片按年份分组' }])
+  )
+  const expected = ['回复默认使用中文', '照片按年份分组'].sort()
+  assert.deepEqual(
+    frames.map((items) => items?.map((item) => item.text).sort()),
+    [expected, expected, ['照片按年份分组'], undefined, undefined]
   )
 })
 

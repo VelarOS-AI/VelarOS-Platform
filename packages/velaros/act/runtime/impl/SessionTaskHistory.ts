@@ -15,6 +15,7 @@ import { briefText } from '../utils/brief-text.js'
 import { routingTurnText, advanceTasks, applyReview } from '../utils/decision-context.js'
 import { createHash } from 'node:crypto'
 import type { RoutingContext, TaskRelation } from '../types/session-brief.js'
+import { createAuxiliaryAgent } from './AuxiliaryAgent.js'
 import { BriefLimits } from '../utils/tuning.js'
 
 /** 宿主在执行资源释放之后继续持有后台简报及其独立取消权。 */
@@ -220,8 +221,11 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
         })
         if (!live() || signal.aborted) return
         // 只取原会话同一执行上下文已过滤的对话，避免把本轮输出再次拼入历史。
-        const recent = suggest && canRoute() ? snapshot.turns : []
-        const text = (detail: 'full' | 'compact' | 'essential' | 'excerpt') => {
+        const recent = (suggest || memory || skill) && canRoute() ? snapshot.turns : []
+        const text = (
+          detail: 'full' | 'compact' | 'essential' | 'excerpt',
+          available: Map<string, unknown>
+        ) => {
           // 未知分词器按 UTF-8 字节估算。先去掉重复目标，保留已脱敏的首尾和最新证据。
           if (detail === 'essential' || detail === 'excerpt') {
             const excerpt = (value: string) =>
@@ -245,13 +249,38 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
             })
           }
           const compact = detail === 'compact'
+          // 补读只访问本次冻结、经过过滤的同一会话材料，不开放目录和原始日志。
+          const previews = recent.map(({ user, assistant }, i) => {
+            const preview = {
+              user: briefText(user, compact ? 80 : 160),
+              assistant: compact ? undefined : briefText(assistant, 100),
+            }
+            if (
+              user.length > preview.user.length ||
+              assistant.length > (preview.assistant?.length ?? 0)
+            )
+              available.set('turn-' + i, {
+                user: briefText(user, BriefLimits.textChars),
+                assistant: briefText(assistant, BriefLimits.factChars),
+              })
+            return preview
+          })
+          if (compact && skill) {
+            if (skill.actions.length > 8)
+              available.set('earlier-actions', skill.actions.slice(0, -8))
+            if (skill.existing.length > 12) available.set('other-skills', skill.existing.slice(12))
+          }
+          if (compact && changes.size > 4) {
+            const older = [...changes.values()].slice(0, -4).map((value) => {
+              const fact = JSON.parse(value)
+              delete fact.output
+              return fact
+            })
+            available.set('earlier-results', older)
+          }
           return JSON.stringify({
-            recent: recent.length
-              ? recent.slice(compact ? -2 : -6).map(({ user, assistant }) => ({
-                  user: briefText(user, compact ? 80 : 160),
-                  assistant: compact ? undefined : briefText(assistant, 100),
-                }))
-              : undefined,
+            recent: previews.length ? previews : undefined,
+            available: available.size ? [...available.keys()] : undefined,
             memory,
             skill:
               skill &&
@@ -303,35 +332,42 @@ class SessionTaskHistory implements SessionTaskHistoryApi {
               : undefined,
         }
         const settle = await waitWithSignal(
-          generateBrief(config, taskId, text, signal, (brief, suggestions, continues, review) => {
-            if (!live() || signal.aborted) return false
-            if (!record.brief && continues && sameTask && rows[1]?.brief) {
-              record.startedAt = rows[1].startedAt
-              rows.splice(1, 1)
-              if (displaced) rows.push(displaced)
-            }
-            if (updateTask && record.routing?.tasks[0] && canRoute())
-              record.routing.tasks[0].brief = brief
-            if (reviewable && review !== undefined && record.routing && canRoute()) {
-              if (updateTask)
-                applyReview(record.routing.tasks, review, user, directions, true, brief)
-              else if (!relation || relation.relation === 'independent') {
-                // 抢占或非法输出不得恢复未经核对的旧状态；明确插话保持原任务。
-                const candidate = structuredClone(snapshot.tasks)
-                if (
-                  review === null ||
-                  applyReview(candidate, review, user, directions, false, brief)
-                )
-                  record.routing.tasks = candidate
+          generateBrief(
+            createAuxiliaryAgent,
+            config,
+            taskId,
+            text,
+            signal,
+            (brief, suggestions, continues, review) => {
+              if (!live() || signal.aborted) return false
+              if (!record.brief && continues && sameTask && rows[1]?.brief) {
+                record.startedAt = rows[1].startedAt
+                rows.splice(1, 1)
+                if (displaced) rows.push(displaced)
               }
+              if (updateTask && record.routing?.tasks[0] && canRoute())
+                record.routing.tasks[0].brief = brief
+              if (reviewable && review !== undefined && record.routing && canRoute()) {
+                if (updateTask)
+                  applyReview(record.routing.tasks, review, user, directions, true, brief)
+                else if (!relation || relation.relation === 'independent') {
+                  // 抢占或非法输出不得恢复未经核对的旧状态；明确插话保持原任务。
+                  const candidate = structuredClone(snapshot.tasks)
+                  if (
+                    review === null ||
+                    applyReview(candidate, review, user, directions, false, brief)
+                  )
+                    record.routing.tasks = candidate
+                }
+              }
+              record.brief = brief
+              record.summary = brief.summary
+              record.suggestions = suggest ? suggestions : []
+              record.stale = false
+              changes.clear()
+              return true
             }
-            record.brief = brief
-            record.summary = brief.summary
-            record.suggestions = suggest ? suggestions : []
-            record.stale = false
-            changes.clear()
-            return true
-          }),
+          ),
           signal
         )
         if (settle && live() && !signal.aborted) {

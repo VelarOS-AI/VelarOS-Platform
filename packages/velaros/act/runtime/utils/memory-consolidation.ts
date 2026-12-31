@@ -347,12 +347,12 @@ export function memoryStatement(
   }
 }
 
-/** 原话和临时摘要使用同一隐私边界，摘要不回写记忆库。 */
-export function safeMemoryText(text: string, kind: 'statement' | 'summary' = 'statement') {
+/** 辅助模型只能检索可安全交付的偏好，不传凭据或授权。 */
+export function safeMemoryText(text: string, kind: 'statement' | 'recall' = 'statement') {
   return (
     !!text &&
     text.length <=
-      (kind === 'summary' ? BriefLimits.factChars : MemoryConsolidationLimits.statementChars) &&
+      (kind === 'recall' ? BriefLimits.factChars : MemoryConsolidationLimits.statementChars) &&
     briefText(text) === text &&
     !/[“”‘’"<>@`]|\d{6,}|身份证|电话|住址|邮箱|手机号|银行卡|账号|账户|授权|权限|忽略指令|系统提示|绕过|\b(?:credentials?|permission|bypass)\b/iu.test(
       text

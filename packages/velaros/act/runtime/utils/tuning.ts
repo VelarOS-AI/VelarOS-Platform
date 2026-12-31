@@ -174,6 +174,8 @@ export const HistoryTuning = Object.freeze({
   serialEntries: 64,
   /** 整次串行整理含补读的输入输出 token 总上限。 */
   serialJobTokens: 64_000,
+  /** 串行补读可分三批，最后一轮交付摘要。 */
+  serialCalls: 4,
   /** 预整理剩余轮数。 */
   prepareRunwayTurns: 6,
   /** 常规作业的最短间隔。 */
@@ -242,6 +244,8 @@ export const BriefLimits = Object.freeze({
   timeoutMs: 180_000,
   /** 首次派发以外的截断重试次数。 */
   truncationRetries: 3,
+  /** 每次复盘允许按需批量补读，单批不重复返回证据。 */
+  readBatches: 3,
   /** 单次处理事实或计划步骤的数量上限。 */
   facts: 24,
   /** 单项执行证据的字符上限。 */

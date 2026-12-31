@@ -11,4 +11,5 @@ export type { ModelPoolApi } from '../impl/ModelPool.js'
 
 export type { RuntimeReportsApi } from '../impl/RuntimeReports.js'
 export type { ProgramAccountingApi } from '../impl/ProgramAccountingLedger.js'
+export type { AuxiliaryAgentApi } from '../impl/AuxiliaryAgent.js'
 export type { SessionTaskHistoryApi } from '../impl/SessionTaskHistory.js'

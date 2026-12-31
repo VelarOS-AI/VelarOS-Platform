@@ -1442,11 +1442,13 @@ test('serial history: warm cache at 80% retains complete recent evidence even wi
   )
 })
 
-for (const outcome of ['submit', 'failure', 'cancel']) {
+for (const outcome of ['submit', 'failure', 'cancel', 'multi-read']) {
   test(`serial history: wait at the actual cut and rebuild before the next request (${outcome})`, async (t) => {
     let work = 0
     let calls = 0
     const order = []
+    const reads = outcome === 'multi-read'
+    let prior, source
     const controller = new AbortController()
     const maintenance = {
       id: 'serial-history',
@@ -1461,7 +1463,33 @@ for (const outcome of ['submit', 'failure', 'cancel']) {
           await new Promise(() => {})
         }
         if (outcome === 'failure') throw new Error('assistant offline')
-        const { records } = JSON.parse(request.materials[0].text)
+        const { records, final } = JSON.parse(request.materials[0].text)
+        source ??= records.find((r) => r.chars > r.text.length)?.ref ?? records.at(-1).ref
+        if (reads) {
+          if (prior) {
+            assert.equal(request.cacheKey, prior.cacheKey)
+            assert.equal(request.instructions, prior.instructions)
+            assert.deepEqual(request.response, prior.response)
+            assert.deepEqual(request.history.slice(0, -1), modelRequestEncoder.messages(prior))
+            assert.equal(records, undefined)
+          }
+          prior = request
+          if (calls < 4) {
+            assert.equal(final, false)
+            yield {
+              type: 'tool-call',
+              value: {
+                name: 'read',
+                id: 'page-' + calls,
+                input: { ref: source, offset: 1600 + 100 * (calls - 1), limit: 100 },
+              },
+            }
+            yield { type: 'usage', inputTokens: 1100, outputTokens: 100 }
+            yield { type: 'finish', reason: 'stop' }
+            return
+          }
+          assert.equal(final, true)
+        }
         await new Promise((resolve) => setTimeout(resolve, 10))
         yield {
           type: 'tool-call',
@@ -1472,7 +1500,7 @@ for (const outcome of ['submit', 'failure', 'cancel']) {
               summary: 'Serial digest',
               negativeAttempts: [],
               unresolved: [],
-              evidence: [records.at(-1).ref],
+              evidence: [source],
             },
           },
         }
@@ -1488,7 +1516,10 @@ for (const outcome of ['submit', 'failure', 'cancel']) {
         if (work === 9) return yield* done(request)
         yield {
           type: 'text',
-          text: block(request, "import {output} from 'velaros';output('x'.repeat(1600));"),
+          text: block(
+            request,
+            "import {output} from 'velaros';output('x'.repeat(" + (reads ? 2600 : 1600) + '));'
+          ),
         }
         yield { type: 'finish', reason: 'stop' }
       },
@@ -1521,7 +1552,7 @@ for (const outcome of ['submit', 'failure', 'cancel']) {
       events.push(event)
       if (event.type === 'context-compaction') order.push(event.phase)
     }
-    assert.equal(calls, 1, JSON.stringify(order))
+    assert.equal(calls, reads ? 4 : 1, JSON.stringify(order))
     assert.deepEqual(order.slice(0, 9), [
       'work1',
       'work2',
@@ -1539,22 +1570,22 @@ for (const outcome of ['submit', 'failure', 'cancel']) {
       return
     }
     assert.equal(events.at(-1).status, 'completed')
-    assert.deepEqual(order.slice(9), ['applied', 'work8', 'work9'])
+    assert.deepEqual(order.slice(reads ? 12 : 9), ['applied', 'work8', 'work9'])
     assert.deepEqual(
       events
         .filter((e) => e.type === 'turn' && e.compactedInputTokens !== undefined)
         .map((e) => e.compactedInputTokens),
       [4300]
     )
-    assert.equal(modelText(f.frames[7]).includes('Serial digest'), outcome === 'submit')
+    assert.equal(modelText(f.frames[7]).includes('Serial digest'), outcome === 'submit' || reads)
     assert.match(f.frames[7].protocol, /上下文已整理|Context was compacted/)
     assert.doesNotMatch(
       f.frames[6].protocol + f.frames[8].protocol,
       /上下文已整理|Context was compacted/
     )
     const ledger = await f.session.taskLedger()
-    assert.equal(ledger.totals.history.calls, 1)
-    if (outcome === 'submit') assert.equal(ledger.historyJobs[0].outcome, 'adopted')
+    assert.equal(ledger.totals.history.calls, calls)
+    if (outcome === 'submit' || reads) assert.equal(ledger.historyJobs[0].outcome, 'adopted')
   })
 }
 

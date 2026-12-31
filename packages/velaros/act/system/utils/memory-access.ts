@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { AppError } from '@velaros-ai/core/error'
-import type { MemoryScopePort } from '@velaros-ai/velaros/memory'
+import type { MemoryEntry, MemoryScopePort } from '@velaros-ai/velaros/memory'
 
 import { MemoryRecallLimits } from '../contract/constants.js'
 import type { SessionMemoryAccess, SessionMemoryPort } from '../contract/requires.js'
@@ -67,22 +67,30 @@ export function rankMemories<T extends { text: string }>(
     .map(({ item }) => item)
 }
 
+/** 共享显式召回和开场批量搜索的命中规则，保留来源版本供交付前复核。 */
+export function recallLocalEntries<T extends MemoryEntry>(query: string, entries: readonly T[]) {
+  const score = memoryScorer(query)
+  return entries
+    .filter(({ validity }) => !validity || validity === 'active' || validity === 'manual')
+    .map((entry) => {
+      const metadata = [entry.id, entry.title, entry.description, ...entry.tags].join(' ')
+      return { entry, score: Math.max(score(entry.content), score(metadata)) }
+    })
+    .filter(({ score }) => score > 0)
+    .sort((left, right) => right.score - left.score)
+    .slice(0, MemoryRecallLimits.page)
+    .map(({ entry }) => entry)
+}
+
 /** Markdown 记忆库用同一套召回与版本检查；宿主也可注入自己的服务。 */
 export function sessionMemoryPort(value: SessionMemoryPort | MemoryScopePort): SessionMemoryPort {
   if ('recall' in value) return value
   return {
     async recall(query, signal) {
-      const score = memoryScorer(query)
-      return (await value.list(signal))
-        .filter(({ validity }) => !validity || validity === 'active' || validity === 'manual')
-        .map((entry) => {
-          const metadata = [entry.id, entry.title, entry.description, ...entry.tags].join(' ')
-          return { entry, score: Math.max(score(entry.content), score(metadata)) }
-        })
-        .filter(({ score }) => score > 0)
-        .sort((left, right) => right.score - left.score)
-        .slice(0, MemoryRecallLimits.page)
-        .map(({ entry: { id, content } }) => ({ id, text: content }))
+      return recallLocalEntries(query, await value.list(signal)).map(({ id, content }) => ({
+        id,
+        text: content,
+      }))
     },
     async save(input, signal) {
       const id = input.id ?? createHash('sha256').update(input.requestId).digest('hex').slice(0, 32)
