@@ -1,12 +1,12 @@
-import type { SessionBriefRunApi, TaskModelReceipt } from '@velaros-ai/velaros'
+import {
+  createAuxiliaryAgent,
+  type SessionBriefRunApi,
+  type TaskModelReceipt,
+} from '@velaros-ai/velaros'
 import { Log } from '@velaros-ai/velaros/core'
 import { randomUUID } from 'node:crypto'
 import { AppError } from '@velaros-ai/velaros/core/error'
-import {
-  createProviderRequestCompiler,
-  modelRequestDispatcher,
-  type ModelDriver,
-} from '@velaros-ai/velaros/model'
+import { createProviderRequestCompiler, type ModelDriver } from '@velaros-ai/velaros/model'
 export type AuxiliaryModel = (signal: AbortSignal, purpose?: 'decision') => Promise<ModelDriver>
 
 type Purpose = 'task-decision' | 'task-repair' | 'environment-setup'
@@ -28,6 +28,8 @@ export async function auxiliaryDecision(
     allowed: () => boolean
     ledger?: AuxiliaryLedger
     usage?: (tokens: number) => void
+    /** 只读补查，返回本轮新增证据。最终决策不再派发。 */
+    followUp?: (value: unknown) => Promise<string | undefined>
     meter?: (input: number, output: number, cached?: number) => void
   },
   origin: Purpose,
@@ -39,12 +41,14 @@ export async function auxiliaryDecision(
   const driver = await options.model(signal, 'decision')
   signal.throwIfAborted()
   if (!options.allowed()) return
+  const agent = createAuxiliaryAgent(driver, signal)
   const compiler = createProviderRequestCompiler()
   const limits: ModelDriver['limits'] & { reasoningReserveTokens?: number } = driver.limits
   let output = 1024 + (limits.reasoningReserveTokens ?? 0)
   let previous: { note: string; answer: string } | undefined
   let selected = typeof material === 'string' ? material : material(6200)
-  for (let attempt = 0; attempt <= 3; attempt++) {
+  let retries = 0
+  for (;;) {
     if (!options.allowed()) return
     signal.throwIfAborted()
     const compile = async (text: string, excerpt = previous?.answer) => {
@@ -56,7 +60,7 @@ export async function auxiliaryDecision(
             cacheKey: origin + (typeof material === 'string' ? '-v1-' : '-v3-') + options.language,
             mode: 'maintenance',
             background: 'brief',
-            history: [],
+            history: agent.history,
             protocol: previous ? previous.note + JSON.stringify(excerpt) : undefined,
             materials: [{ ref: 'workflow', origin, text, totalChars: text.length }],
             compiledPrompt: text,
@@ -86,7 +90,7 @@ export async function auxiliaryDecision(
           previous.answer.slice(0, size / 2) + '…' + previous.answer.slice(-size / 2)
         )
       }
-    } else if (typeof material === 'function') {
+    } else if (!agent.history.length && typeof material === 'function') {
       for (const budget of [2600, 900, 0]) {
         signal.throwIfAborted()
         if (compiled.okToSend || !options.allowed()) break
@@ -106,23 +110,18 @@ export async function auxiliaryDecision(
       cacheWriteTokens: null,
     }
     try {
-      let answer = '',
-        done = false
-      for await (const delta of modelRequestDispatcher.stream(
-        driver,
+      const result = await agent.text(
         {
           ...compiled.request,
           budgetRequestId: randomUUID(),
           backgroundTokens: compiled.estimate.tokens + compiled.request.outputTokens,
         },
-        signal,
         async () => {
           signal.throwIfAborted()
           if (!options.allowed()) throw new AppError('PERMISSION', 'Auxiliary model disabled')
           started ??= performance.now()
-        }
-      )) {
-        if (delta.type === 'usage') {
+        },
+        (delta) => {
           usage = {
             coverage: 'known',
             inputTokens: delta.inputTokens,
@@ -131,22 +130,24 @@ export async function auxiliaryDecision(
             cacheWriteTokens: delta.cacheWriteTokens ?? null,
           }
           options.meter?.(delta.inputTokens, delta.outputTokens, delta.cacheReadTokens)
-          options.usage?.((delta.inputTokens ?? 0) + (delta.outputTokens ?? 0))
-          continue
+          options.usage?.(delta.inputTokens + delta.outputTokens)
         }
-        if (done) return
-        if (delta.type === 'reasoning' || delta.type === 'continuation') continue
-        if (delta.type === 'text') answer += delta.text
-        else if (
-          delta.type === 'finish' &&
-          (delta.reason === 'stop' || delta.reason === 'length')
-        ) {
-          finishReason = delta.reason
-          done = true
-        } else return
+      )
+      if (!result || !options.allowed()) return
+      const { answer } = result
+      finishReason = result.finishReason
+      if (finishReason === 'stop') {
+        if (result.oversized) return
+        const value: unknown = JSON.parse(answer)
+        const next = await options.followUp?.(value)
+        if (next === undefined) return value
+        if (!options.allowed()) return
+        result.accept()
+        selected = next
+        previous = undefined
+        continue
       }
-      if (!done || signal.aborted || !options.allowed()) return
-      if (finishReason !== 'length') return JSON.parse(answer)
+      if (retries++ >= 3) return
       const limit = compiled.request.outputTokens
       output = limit * 2
       const note =

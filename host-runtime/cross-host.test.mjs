@@ -1134,73 +1134,94 @@ for (const [name, load] of [
       assert.ok(prompts.every(([, data]) => data.canAnswer === false))
     }
   )
-  for (const hidden of [false, true])
-    test(
-      name + ' synthesizes only visible memories in one opening dispatch, hidden=' + hidden,
-      async () => {
-        const { TaskScheduler } = await load('TaskScheduler')
-        const signal = new AbortController().signal
-        const sent = [],
-          selected = []
-        const scheduler = new TaskScheduler({
-          root: import.meta.dirname,
-          language: 'zh',
-          signal,
-          task: '整理去年拍的图片',
-          allowRecall: () => true,
-          allowed: () => false,
-          approve: async () => false,
-          model: async () => ({
-            id: 'fixture',
-            limits: { contextTokens: 8192, inputTokens: 6000, outputTokens: 1024 },
-            estimate: async (req) => ({
-              tokens: JSON.parse(req.compiledPrompt).memories?.length > 6 ? 12000 : 800,
-              precision: 'exact',
-              basis: 'fixture',
-            }),
-            async *stream(req) {
-              sent.push(JSON.parse(req.compiledPrompt))
-              yield {
-                type: 'text',
-                text: JSON.stringify({
-                  action: 'delegate',
-                  memories: {
-                    sources: hidden ? [0, 10] : [0, 1],
-                    summary: '用户习惯按拍摄年份整理图片',
-                  },
-                }),
-              }
-              yield { type: 'finish', reason: 'stop' }
-            },
-          }),
-        })
-        await scheduler.attachSession({ selectSnapshot: async () => ({ records: [] }) }, 'fresh')
-        const items = Array.from({ length: 24 }, (_, i) => ({
-          scope: 'user',
-          text: '照片按年份归档'.repeat(10) + i,
-        }))
-        assert.equal(
-          scheduler.offerMemories(async () => ({
-            items,
-            select: (indices, summary) => selected.push({ indices, summary }),
-          })),
-          true
-        )
-        const run = () => scheduler.workflow({ audience: 'main' }, signal)
-        await Promise.all([run(), run()])
-        await run()
-        assert.equal(sent.length, 1)
-        assert.ok(sent[0].memories.length >= 2 && sent[0].memories.length <= 6)
-        assert.deepEqual(
-          selected,
-          hidden ? [] : [{ indices: [0, 1], summary: '用户习惯按拍摄年份整理图片' }]
-        )
-        assert.equal(
-          scheduler.offerMemories(async () => assert.fail('already initialized')),
-          false
-        )
+  for (const mode of ['direct', 'inspect', 'repeat', 'revoked', 'limit']) {
+    test(name + ' opening query batches and incremental prefix ' + mode, async () => {
+      const { TaskScheduler } = await load('TaskScheduler')
+      const signal = new AbortController().signal
+      let authorized = true
+      const requests = [],
+        lookups = [],
+        activities = [],
+        samples = []
+      const scheduler = new TaskScheduler({
+        root: import.meta.dirname,
+        language: 'zh',
+        signal,
+        task: '归档去年的图片',
+        allowRecall: () => authorized,
+        allowed: () => false,
+        approve: async () => false,
+        onActivity: (a) => activities.push(a),
+        evaluate: (s) => samples.push(s),
+        model: async () => ({
+          id: 'fixture',
+          limits: { contextTokens: 8192, inputTokens: 6000, outputTokens: 1024 },
+          estimate: async () => ({ tokens: 500, precision: 'exact', basis: 'fixture' }),
+          async *stream(req) {
+            requests.push(req)
+            const n = requests.length
+            const plan =
+              mode === 'direct' || (mode === 'inspect' && n === 3)
+                ? {
+                    action: 'delegate',
+                    memoryQueries: ['照片', '相册', '照片'],
+                    skills: [0],
+                    tools: ['node'],
+                  }
+                : { action: 'search', queries: [mode === 'repeat' ? '相册' : '相册' + n] }
+            yield { type: 'text', text: JSON.stringify(plan) }
+            yield {
+              type: 'usage',
+              inputTokens: 100,
+              outputTokens: 10,
+              cacheReadTokens: n > 1 ? 80 : 0,
+            }
+            yield { type: 'finish', reason: 'stop' }
+          },
+        }),
+      })
+      await scheduler.attachSession({ selectSnapshot: async () => ({ records: [] }) }, 'fresh')
+      assert.equal(
+        scheduler.offerRecall(async (queries, signal, kind) => {
+          signal.throwIfAborted()
+          lookups.push([queries, kind])
+          if (mode === 'revoked') authorized = false
+          return [{ scope: 'user', text: '照片按年份分组' }]
+        }),
+        true
+      )
+      const run = () => scheduler.workflow({ audience: 'main' }, signal)
+      await Promise.all([run(), run()])
+      await run()
+      assert.deepEqual(activities, ['orient', null])
+      assert.equal(
+        requests.length,
+        { direct: 1, inspect: 3, repeat: 2, revoked: 1, limit: 4 }[mode]
+      )
+      assert.equal(samples[0].inputTokens, requests.length * 100)
+      assert.equal(samples[0].cacheReadTokens, (requests.length - 1) * 80)
+      assert.doesNotMatch(requests[0].compiledPrompt, /照片按年份分组/)
+      for (let i = 1; i < requests.length; i++) {
+        const previous = requests[i - 1],
+          next = requests[i]
+        assert.equal(next.cacheKey, previous.cacheKey)
+        assert.equal(next.instructions, previous.instructions)
+        assert.deepEqual(next.history.slice(0, -2), previous.history)
+        assert.equal(next.history.at(-2).content, previous.compiledPrompt)
+        assert.equal(JSON.parse(next.history.at(-1).content).action, 'search')
+        assert.equal(JSON.parse(next.compiledPrompt).task, undefined)
+        assert.equal(JSON.parse(next.compiledPrompt).matches[0].text, '照片按年份分组')
       }
-    )
+      assert.deepEqual(
+        lookups.filter((row) => row[1] === 'deliver'),
+        ['direct', 'inspect'].includes(mode) ? [[['照片', '相册'], 'deliver']] : []
+      )
+      assert.equal(
+        scheduler.offerRecall(async () => []),
+        false
+      )
+    })
+  }
   test(name + ' trims optional context locally before making one dispatch', async () => {
     const { TaskScheduler } = await load('TaskScheduler')
     const signal = new AbortController().signal
@@ -1430,7 +1451,11 @@ for (const [name, load] of [
           const bound = scheduler.bind({
             execute: async () => ({ exitCode: 1, stderr: 'spawn democli ENOENT', stdout: '' }),
           })
+          const second = scheduler.bind({
+            execute: async () => ({ exitCode: 1, stderr: 'spawn anothercli ENOENT', stdout: '' }),
+          })
           for (let i = 0; i < 2; i++) {
+            await second.execute({ source: 'private' }, () => {}, signal)
             await bound.execute({ source: 'private' }, () => {}, signal)
             await scheduler.workflow({ audience: 'main' }, signal)
           }
