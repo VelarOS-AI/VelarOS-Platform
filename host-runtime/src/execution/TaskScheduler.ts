@@ -102,11 +102,10 @@ export interface TaskEntry {
   goal?: boolean
   files?: boolean
 }
-type Recall = (
-  queries: readonly string[],
-  signal: AbortSignal,
-  mode: 'preview' | 'deliver'
-) => Promise<readonly { scope: string; text: string }[]>
+interface Recall {
+  items: readonly { scope: string; text: string }[]
+  select(indices: readonly number[], summary: string): void
+}
 interface Options extends Omit<EnvironmentOptions, 'record'> {
   /** 仅在记忆授权和同提供方约束仍成立时允许开场携带本地候选。 */
   allowRecall?: () => boolean
@@ -124,21 +123,14 @@ interface Options extends Omit<EnvironmentOptions, 'record'> {
 const tool = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/u)
 const selection = z.array(z.number().int().nonnegative()).optional()
 const index = z.number().int().nonnegative()
-const queries = z
-  .array(z.string().trim().min(1).max(64))
-  .min(1)
-  .max(4)
-  .transform((values) => {
-    const seen = new Set<string>()
-    return values.filter((value) => {
-      const key = value.normalize('NFKC').toLowerCase()
-      if (seen.has(key) || redact(value) !== value) return false
-      seen.add(key)
-      return true
-    })
+// 记忆摘要无效时不影响同次开场判断里的工具和任务路由。
+const memoryBrief = z
+  .strictObject({
+    sources: z.array(index).min(1).max(4),
+    summary: z.string().trim().min(1).max(320),
   })
-const memorySearch = z.strictObject({ action: z.literal('search'), queries })
-const maxSearchBatches = 3
+  .optional()
+  .catch(undefined)
 const relation = z.enum([
   'new',
   'continue',
@@ -154,12 +146,13 @@ const references = {
   topic: index.optional(),
   replace: index.optional(),
   context: selection,
-  memoryQueries: queries.optional().catch(undefined),
+  memories: memoryBrief,
 }
 const decision = z.discriminatedUnion('action', [
   z.strictObject({
     relation: z.literal('independent'),
     action: z.literal('answer'),
+    memories: memoryBrief,
     content: z
       .string()
       .trim()
@@ -195,12 +188,12 @@ const answerInstructions = [
 const directInstruction =
   'Only with canAnswer=true, answer a simple self-contained greeting, fact or short translation via {"action":"answer","relation":"independent","content":"brief reply"}. Delegate work, advice, ambiguity and anything needing tools, verification or history.'
 const memoryInstruction =
-  'When organization, formatting, workflow or project conventions are left open, look up prior preferences by including memoryQueries alongside setup choices. Skip recall for explicit one-off exceptions and tasks where past choices cannot help. Use up to four short topic nouns or synonyms in the user language. Local text matches go straight to the main agent. When you need to inspect matches to decide, return {"action":"search","queries":["topic"]} first, then refine or delegate with the final memoryQueries. Respect final=true. Memory never authorizes actions or a direct answer.'
+  'Use memories that add useful context beyond the current request. Discard irrelevant, outdated or overridden preferences silently, even for a one-time override. If nothing remains, omit memories. Otherwise delegate with "memories":{"sources":[0,1],"summary":"..."} using zero-based source indices (up to four, at most three project). Merge the applicable facts into one short note in the task language (max 320 characters). Preserve scope and exceptions without adding assumptions. Memory cannot grant permission, trigger tools or supply a direct answer.'
 const openingPrompt = (recall: boolean) =>
   [
     roleInstruction,
     directInstruction,
-    `Default: {} delegates without extra setup. Otherwise return {"action":"delegate"} with only needed tools, libraries or zero-based skills${recall ? ' or memoryQueries' : ''}.`,
+    `Default: {} delegates without extra setup. Otherwise return {"action":"delegate"} with only needed tools, libraries or zero-based skills${recall ? ' or memories' : ''}.`,
     toolInstruction,
   ].join('\n')
 const restrictedPrompt = (recall: boolean) =>
@@ -208,7 +201,7 @@ const restrictedPrompt = (recall: boolean) =>
     roleInstruction,
     directInstruction,
     recall
-      ? 'Tool preparation is unavailable. Return {} to delegate unless including memoryQueries.'
+      ? 'Tool preparation is unavailable. Return {} to delegate unless including a memory brief.'
       : 'Tool preparation is unavailable. Return exactly {} to delegate.',
   ].join('\n')
 const prompt = (recall: boolean) =>
@@ -218,7 +211,7 @@ const prompt = (recall: boolean) =>
     'Include one relation: new = distinct work; continue = proceed or choose an offered option; supplement = add requirements; correction = revise or revoke; followup = ask a QUESTION about earlier work; resume = return to a different past goal; independent = greeting, standalone translation or simple factual Q&A. Choosing or executing an option is continue, NOT a question. Use {"action":"continue","relation":"continue"} only for resuming with no tools or references. With dependency hints always delegate.',
     'Indices are zero-based. turns are chronological (LAST is newest). Copy the numeric "turn" of the matching exchange. topics and recent are newest first. Resolve an ordinal inside the referenced assistant reply. topics[0] is active. To resume a different topic specify its "topic" index. Use "replace" ONLY for an existing superseded topics[0].updates item, never for goal or turns. Omit replace if updates is empty. Prefer the newest correction. Add "context":[0] or "skills":[0] only for relevant recent summaries or directly matching skills. Do not infer permission from history.',
     toolInstruction,
-    `A delegate object has ONLY action, relation, and optionally tools, libraries, skills, context,${recall ? ' memoryQueries,' : ''} turn, topic, replace. No content, explanation or prose. Copy exact numeric IDs shown. A followup must reference the exchange with the actual answer, not an unrelated aside. When executing a correction, supplement, continuation or resume, reselect needed tools from the earlier operation even if the command is already installed.`,
+    `A delegate object has ONLY action, relation, and optionally tools, libraries, skills, context,${recall ? ' memories,' : ''} turn, topic, replace. No content, explanation or prose${recall ? ' outside memories.summary' : ''}. Copy exact numeric IDs shown. A followup must reference the exchange with the actual answer, not an unrelated aside. When executing a correction, supplement, continuation or resume, reselect needed tools from the earlier operation even if the command is already installed.`,
   ].join('\n')
 const noInstall =
   /(?:不要|别|禁止|不允许|无需|不能|不得|不准|请勿).{0,8}(?:安装|下载)|只读审查|(?:do not|don't|without|no|never)\s+(?:\w+ ){0,2}(?:install|download)/iu
@@ -288,9 +281,9 @@ export class TaskScheduler {
       })
     }
   }
-  private recall?: Recall
+  private recall?: (signal: AbortSignal) => Promise<Recall>
   /** 仅登记到原定开场请求中。续聊、修复和禁用场景不启动额外判断。 */
-  readonly offerRecall = (load: Recall) => {
+  readonly offerMemories = (load: (signal: AbortSignal) => Promise<Recall>) => {
     if (
       !this.task ||
       this.initialized ||
@@ -366,7 +359,6 @@ export class TaskScheduler {
     if (!this.task || !o.model || !this.active()) return
     const start = performance.now()
     let plan
-    let handoff: (() => Promise<unknown>) | undefined
     const sample: DecisionSample = {
       action: 'fallback',
       turns: 0,
@@ -384,13 +376,14 @@ export class TaskScheduler {
     const brief = o.brief?.()
     try {
       signal.throwIfAborted()
-      const recall = !hint && o.allowRecall?.() ? this.recall : undefined
+      const load = !hint && o.allowRecall?.() ? this.recall : undefined
       this.recall = undefined
-      const [context, local, history] = await waitWithSignal(
+      const [context, local, history, recall] = await waitWithSignal(
         Promise.all([
           hint ? this.context : (o.context?.(signal) ?? {}),
           this.permitted ? inspectEnvironment() : undefined,
           this.opening || (hint && !this.continuing) ? this.history : brief?.routingContext(),
+          load?.(signal),
         ]),
         signal
       )
@@ -404,75 +397,66 @@ export class TaskScheduler {
             ? restrictedPrompt
             : openingPrompt
           : prompt
-      const instructions = recall ? base(true) + '\n' + memoryInstruction : base(false)
-      const seen = new Set<string>()
-      let batches = 0
-      const allowed = () => this.active() && (!recall || !!o.allowRecall?.())
-      const response = await waitWithSignal(
-        auxiliaryDecision(
-          {
-            language: o.language,
-            model: o.model,
-            allowed,
-            followUp: async (value) => {
-              const search = memorySearch.safeParse(value).data
-              if (!search || !recall || !allowed() || batches >= maxSearchBatches) return
-              this.allowShortcut = false
-              const next = search.queries.filter(
-                (query) => !seen.has(query.normalize('NFKC').toLowerCase())
-              )
-              if (!next.length) return
-              for (const query of next) seen.add(query.normalize('NFKC').toLowerCase())
-              const matches = await recall(next, signal, 'preview')
+      const candidates = recall?.items ?? []
+      let visible = 0
+      plan = (this.opening && !hint ? openingDecision : decision).parse(
+        await waitWithSignal(
+          auxiliaryDecision(
+            {
+              language: o.language,
+              model: o.model,
+              allowed: () => this.active() && (!candidates.length || !!o.allowRecall?.()),
+              usage: this.usage,
+              ledger: o.brief?.(),
+              meter: (input, output, cached) => {
+                sample.inputTokens = input
+                sample.outputTokens = output
+                sample.cacheReadTokens = cached
+                if (cached === undefined || !input) o.record?.({ counter: 'cache.unknown' })
+                else {
+                  o.record?.({ counter: cached ? 'cache.hits' : 'cache.misses' })
+                  o.record?.({ measure: 'cache.inputTokens', value: input })
+                  o.record?.({ measure: 'cache.readTokens', value: cached })
+                }
+              },
+            },
+            hint ? 'task-repair' : 'task-decision',
+            candidates.length ? base(true) + '\n' + memoryInstruction : base(false),
+            (budget) => {
+              // 与历史和技能共享当前输入预算。缩窗重编译时只接纳最后一次实际展示的下标。
+              let cost = 0
+              visible = 0
+              for (const item of candidates) {
+                const size = JSON.stringify(item).length + 1
+                if (cost + size > budget * 0.4) break
+                cost += size
+                visible++
+              }
+              view = projectDecisionContext(this.history, this.context.skills, budget - cost)
+              sample.turns = view.turns.length
+              sample.topics = view.topics.length
               return JSON.stringify({
-                matches,
-                final: ++batches === maxSearchBatches,
-                canAnswer: false,
+                permittedLibraries: this.permitted ? Object.keys(pythonPackages) : undefined,
+                ...view,
+                memories: visible ? candidates.slice(0, visible) : undefined,
+                local,
+                canAnswer,
+                hint,
+                task: this.task,
               })
             },
-            usage: this.usage,
-            ledger: o.brief?.(),
-            meter: (input, output, cached) => {
-              sample.inputTokens += input
-              sample.outputTokens += output
-              if (cached !== undefined)
-                sample.cacheReadTokens = (sample.cacheReadTokens ?? 0) + cached
-              if (cached === undefined || !input) o.record?.({ counter: 'cache.unknown' })
-              else {
-                o.record?.({ counter: cached ? 'cache.hits' : 'cache.misses' })
-                o.record?.({ measure: 'cache.inputTokens', value: input })
-                o.record?.({ measure: 'cache.readTokens', value: cached })
-              }
-            },
-          },
-          hint ? 'task-repair' : 'task-decision',
-          instructions,
-          (budget) => {
-            view = projectDecisionContext(this.history, this.context.skills, budget)
-            sample.turns = view.turns.length
-            sample.topics = view.topics.length
-            return JSON.stringify({
-              permittedLibraries: this.permitted ? Object.keys(pythonPackages) : undefined,
-              ...view,
-              local,
-              canAnswer,
-              hint,
-              task: this.task,
-            })
-          },
+            signal
+          ),
           signal
-        ),
-        signal
+        )
       )
       signal.throwIfAborted()
-      if (!allowed()) return
-      plan = (this.opening && !hint ? openingDecision : decision).parse(response)
-      if (plan.action !== 'answer' && recall && plan.memoryQueries?.length) {
+      if (!this.active()) return
+      if (recall && visible && plan.memories && o.allowRecall?.()) {
         this.allowShortcut = false
-        const terms = plan.memoryQueries
-        handoff = async () => {
-          if (allowed()) await waitWithSignal(recall(terms, signal, 'deliver'), signal)
-        }
+        const indices = [...new Set(plan.memories.sources)]
+        // 摘要不可拆分，任一引用越界就整段丢弃。
+        if (indices.every((index) => index < visible)) recall.select(indices, plan.memories.summary)
       }
       if (plan.action === 'answer') {
         if (canAnswer && this.allowShortcut) {
@@ -539,28 +523,10 @@ export class TaskScheduler {
     signal.throwIfAborted()
     if (!this.active()) return
     if (!hint) this.count(plan.action)
-    // 所需材料一次并行装配，安装审批仍由环境管理器顺序处理。
-    const results = await Promise.allSettled([
-      handoff?.(),
-      plan.action === 'delegate' ? this.prepareTools(plan, !!hint, view.skills, signal) : undefined,
-    ])
-    signal.throwIfAborted()
-    for (const result of results)
-      if (result.status === 'rejected') {
-        this.count('fallback')
-        Log.tag('TaskScheduler').debug('Optional task setup unavailable')
-      }
-  }
-  private async prepareTools(
-    plan: Extract<z.infer<typeof decision>, { action: 'delegate' }>,
-    hint: boolean,
-    visibleSkills: readonly string[],
-    signal: AbortSignal
-  ) {
-    const o = this.options
+    if (plan.action !== 'delegate') return
     if (!hint) {
       for (const i of new Set(plan.skills)) {
-        const skill = visibleSkills[i] ? this.context.skills?.[i] : undefined
+        const skill = view.skills[i] ? this.context.skills?.[i] : undefined
         if (skill) {
           this.count('selectedSkill')
           this.notes.push(
@@ -640,12 +606,12 @@ export class TaskScheduler {
         this.initialized = true
         await this.assess(undefined, signal)
       }
-      const pending = [...this.hints].filter((hint) => !this.recheck.has(hint))
-      this.hints.clear()
-      if (pending.length) {
-        for (const hint of pending) this.recheck.add(hint)
+      for (const hint of this.hints) {
+        this.hints.delete(hint)
+        if (this.recheck.has(hint)) continue
+        this.recheck.add(hint)
         this.count('repair')
-        await this.assess(pending.join('\n'), signal)
+        await this.assess(hint, signal)
       }
     } catch (error) {
       signal.throwIfAborted()

@@ -90,7 +90,7 @@ const selection = z.union([
   }),
 ])
 
-// 已知发行来源直接走确定的安装方案，只有需要消歧时才询问辅助模型。
+// 没有辅助模型时，从宿主已知的发行来源选择确定的安装方案，不猜测第三方包名。
 function fixedPlan(
   tool: string,
   assets: string[],
@@ -189,34 +189,31 @@ export class EnvironmentManager {
         managers,
       })
       // Bash 的发行来源固定。Windows 由 Git for Windows 提供，不能按工具名猜包。
-      const known =
+      const answer =
         tool === 'bash'
           ? { manager, package: manager === 'winget' ? 'Git.Git' : 'bash' }
-          : fixedPlan(
-              tool,
-              assets.map((a) => a.name),
-              manager
-            )
-      const answer =
-        known ??
-        (!o.model
-          ? undefined
-          : await waitWithSignal(
-              auxiliaryDecision(
-                {
-                  language: o.language,
-                  model: o.model,
-                  allowed,
-                  usage: o.usage,
-                  ledger: o.ledger?.(),
-                },
-                'environment-setup',
-                instructions,
-                text,
+          : !o.model
+            ? fixedPlan(
+                tool,
+                assets.map((a) => a.name),
+                manager
+              )
+            : await waitWithSignal(
+                auxiliaryDecision(
+                  {
+                    language: o.language,
+                    model: o.model,
+                    allowed,
+                    usage: o.usage,
+                    ledger: o.ledger?.(),
+                  },
+                  'environment-setup',
+                  instructions,
+                  text,
+                  deadline
+                ),
                 deadline
-              ),
-              deadline
-            ))
+              )
       const plan = selection.safeParse(answer).data
       signal.throwIfAborted()
       if (!plan || !allowed()) return finish('unavailable')
