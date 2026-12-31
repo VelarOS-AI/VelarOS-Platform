@@ -1134,6 +1134,73 @@ for (const [name, load] of [
       assert.ok(prompts.every(([, data]) => data.canAnswer === false))
     }
   )
+  for (const hidden of [false, true])
+    test(
+      name + ' synthesizes only visible memories in one opening dispatch, hidden=' + hidden,
+      async () => {
+        const { TaskScheduler } = await load('TaskScheduler')
+        const signal = new AbortController().signal
+        const sent = [],
+          selected = []
+        const scheduler = new TaskScheduler({
+          root: import.meta.dirname,
+          language: 'zh',
+          signal,
+          task: '整理去年拍的图片',
+          allowRecall: () => true,
+          allowed: () => false,
+          approve: async () => false,
+          model: async () => ({
+            id: 'fixture',
+            limits: { contextTokens: 8192, inputTokens: 6000, outputTokens: 1024 },
+            estimate: async (req) => ({
+              tokens: JSON.parse(req.compiledPrompt).memories?.length > 6 ? 12000 : 800,
+              precision: 'exact',
+              basis: 'fixture',
+            }),
+            async *stream(req) {
+              sent.push(JSON.parse(req.compiledPrompt))
+              yield {
+                type: 'text',
+                text: JSON.stringify({
+                  action: 'delegate',
+                  memories: {
+                    sources: hidden ? [0, 10] : [0, 1],
+                    summary: '用户习惯按拍摄年份整理图片',
+                  },
+                }),
+              }
+              yield { type: 'finish', reason: 'stop' }
+            },
+          }),
+        })
+        await scheduler.attachSession({ selectSnapshot: async () => ({ records: [] }) }, 'fresh')
+        const items = Array.from({ length: 24 }, (_, i) => ({
+          scope: 'user',
+          text: '照片按年份归档'.repeat(10) + i,
+        }))
+        assert.equal(
+          scheduler.offerMemories(async () => ({
+            items,
+            select: (indices, summary) => selected.push({ indices, summary }),
+          })),
+          true
+        )
+        const run = () => scheduler.workflow({ audience: 'main' }, signal)
+        await Promise.all([run(), run()])
+        await run()
+        assert.equal(sent.length, 1)
+        assert.ok(sent[0].memories.length >= 2 && sent[0].memories.length <= 6)
+        assert.deepEqual(
+          selected,
+          hidden ? [] : [{ indices: [0, 1], summary: '用户习惯按拍摄年份整理图片' }]
+        )
+        assert.equal(
+          scheduler.offerMemories(async () => assert.fail('already initialized')),
+          false
+        )
+      }
+    )
   test(name + ' trims optional context locally before making one dispatch', async () => {
     const { TaskScheduler } = await load('TaskScheduler')
     const signal = new AbortController().signal

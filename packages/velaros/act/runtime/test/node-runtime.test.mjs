@@ -1059,7 +1059,10 @@ for (const reopen of ['unchanged', 'permission-change', 'damaged-checkpoint'])
     assert(system.includes('Node.js ESM'))
     assert(system.includes(`默认 ${CodeSurfaceLimits.timeoutMs}ms`))
     assert(system.includes('options.timeoutMs'))
-    assert.match(system, /有限任务用 async:true.*async:\\"service\\".*省略默认等完成/)
+    assert.match(
+      system,
+      /同批普通程序默认并行执行.*需要依赖前序结果或严格顺序时设 async:false.*常驻服务用 async:\\"service\\" 立即取句柄/
+    )
     assert(system.includes('后台工作仍属于当前任务'))
     assert(system.includes('完成声明不会停止或分离仍在运行的程序'))
     assert(system.includes('execution'))

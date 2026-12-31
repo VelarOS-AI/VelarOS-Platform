@@ -3,7 +3,7 @@ import type { ModelTurnDelta } from '@velaros-ai/kernel'
 import type { TaskModelReceipt } from '../types/trace.js'
 import { saveMaintenanceReceipt } from '../utils/task-ledger.js'
 import { modelAccounting } from '../utils/trace-accounting.js'
-import { Log, sha256Hex, waitWithSignal } from '@velaros-ai/core'
+import { isPlainObject, isString, Log, sha256Hex, waitWithSignal } from '@velaros-ai/core'
 import { MemoryConsolidationLimits } from '../contract/constants.js'
 import type { MemoryConsolidationOptions } from '../contract/requires.js'
 import type { MemoryConsolidationResult } from '../types/memory.js'
@@ -12,15 +12,15 @@ import {
   memoryStatement,
   proposeMemory,
   sameStatement,
-  subjectWords,
+  reviewedStatement,
 } from '../utils/memory-consolidation.js'
 
 /** 宿主持有的低优先级本地记忆队列。运行句柄关闭之前只核验来源，完成发布之后才启动。 */
 export interface MemoryConsolidationApi {
-  /** 从宿主已授予的本地端口选择唯一目标，不对未知意图或云端做推断。 */
+  /** 独立分类驱动的旧入口。共享复盘直接传入授权端口，不进行文本预选。 */
   select(text: string, scopes: readonly (MemoryScopeApi | undefined)[]): MemoryScopeApi | undefined
-  /** 提交时固定归属代次，同一范围后续候选会使旧授权失效。 */
-  begin(sessionId: string, ownerKey: string): symbol
+  /** 独立复盘按提交隔离，不抢占其他会话的同一归属。 */
+  begin(sessionId: string, ownerKey: string, independent?: boolean): symbol
   /** 新输入、取消、删除、撤权均可撤销在途作业。 */
   invalidate(sessionId: string, ownerKey?: string): void
   /** 固定原句。返回的发布操作幂等，未调用则不会派发。 */
@@ -33,7 +33,10 @@ export interface MemoryConsolidationApi {
 
 class MemoryConsolidation implements MemoryConsolidationApi {
   private readonly jobs = new Map<string, { ownerKey: string; controller: AbortController }>()
-  private readonly admissions = new Map<string, { id: string; token: symbol; issuedAt: number }>()
+  private readonly admissions = new Map<
+    symbol,
+    { id: string; ownerKey: string; issuedAt: number }
+  >()
   private tail = Promise.resolve()
   private pending = 0
   private closed = false
@@ -45,10 +48,10 @@ class MemoryConsolidation implements MemoryConsolidationApi {
     return selected.length === 1 ? selected[0] : undefined
   }
 
-  public begin(sessionId: string, ownerKey: string) {
-    this.invalidate(sessionId, ownerKey)
+  public begin(sessionId: string, ownerKey: string, independent = false) {
+    this.invalidate(sessionId, independent ? undefined : ownerKey)
     const token = Symbol()
-    this.admissions.set(ownerKey, { id: sessionId, token, issuedAt: Date.now() })
+    this.admissions.set(token, { id: sessionId, ownerKey, issuedAt: Date.now() })
     if (this.admissions.size > MemoryConsolidationLimits.pending) {
       this.admissions.delete(this.admissions.keys().next().value!)
     }
@@ -56,7 +59,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
   }
   public invalidate(sessionId: string, ownerKey?: string) {
     for (const [scope, grant] of this.admissions)
-      if (grant.id === sessionId || scope === ownerKey) this.admissions.delete(scope)
+      if (grant.id === sessionId || grant.ownerKey === ownerKey) this.admissions.delete(scope)
     for (const [id, job] of this.jobs)
       if (id === sessionId || job.ownerKey === ownerKey) {
         job.controller.abort()
@@ -65,16 +68,19 @@ class MemoryConsolidation implements MemoryConsolidationApi {
   }
 
   public async prepare(options: MemoryConsolidationOptions) {
-    const { session, input, memory } = options
+    const { session, input, memory, reflection, projectMemory } = options
     if (!memory.automation) return
     const { key: ownerKey, kind } = memory.automation
-    const grant = this.admissions.get(ownerKey)
-    if (!grant || grant.token !== options.admission || grant.id !== session.id) return
-    const statement = memoryStatement(input.text, kind)
+    const grant = this.admissions.get(options.admission)
+    if (!grant || grant.ownerKey !== ownerKey || grant.id !== session.id) return
+    const targets = [memory]
+    if (reflection && kind === 'user' && projectMemory?.automation?.kind === 'project')
+      targets.push(projectMemory)
+    const statement = reflection ? undefined : memoryStatement(input.text, kind)
     if (
       this.closed ||
       !ownerKey ||
-      !statement ||
+      (!reflection && !statement) ||
       !input.id ||
       input.id.startsWith('peer-') ||
       this.pending >= MemoryConsolidationLimits.pending ||
@@ -83,7 +89,7 @@ class MemoryConsolidation implements MemoryConsolidationApi {
       return
     const id = session.id
     const controller = new AbortController()
-    this.admissions.delete(ownerKey)
+    this.admissions.delete(options.admission)
     this.jobs.set(id, { ownerKey, controller })
     const release = () => {
       if (this.jobs.get(id)?.controller === controller) this.jobs.delete(id)
@@ -109,80 +115,99 @@ class MemoryConsolidation implements MemoryConsolidationApi {
         page.record.ref.sessionId !== id ||
         page.offset !== 0 ||
         page.totalChars !== input.text.length ||
-        page.text !== input.text
+        page.text !==
+          (reflection ? input.text.slice(0, MemoryConsolidationLimits.readChars) : input.text)
       ) {
         release()
         return
       }
-      const source = await sha256Hex(
-        JSON.stringify([ownerKey, id, input.id, statement.id, statement.text])
-      )
-      const evidence = {
-        ...statement,
+      const evidenceFor = async (
+        key: string,
+        span: Pick<
+          MemoryConsolidationResult,
+          'id' | 'value' | 'text' | 'start' | 'end' | 'topics' | 'withdraw' | 'correction'
+        >
+      ) => ({
+        ...span,
         issuedAt: grant.issuedAt,
-        source,
+        source: await sha256Hex(JSON.stringify([key, id, input.id, span.id, span.text])),
         taskId: task.taskId,
         ref,
         objectId: page.record.objectId,
-      }
-      const { authorized, shadow, model, promptLanguage, ledgerDirectory, onReceipt, reflection } =
-        options
-      const ports = {
-        memory,
-        authorized,
-        shadow,
-        model: reflection ? undefined : model,
-        promptLanguage,
-        ledgerDirectory,
-        onReceipt,
-      }
-      if (reflection && !statement.withdraw) {
-        // 只将本地核验的候选交给复盘。模型不能选择写入主体、原文或存储键。
-        const words = subjectWords(statement.text)
-        const topics = statement.topics ?? ['propose']
-        const labels = topics.map((topic) => words.get(topic) ?? topic)
-        if (briefText(statement.text) !== statement.text || !options.authorized()) {
-          release()
-          return
-        }
-        // 独立复盘由该输入的生命周期管理。落库仍按主题及 issuedAt 拒绝过期写入。
+      })
+      if (reflection) {
         release()
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || !options.authorized()) return
+        // 已明确点名的撤回仍立即生效，不要求模型重新决定是否值得记忆。
+        if (/不再|记错了|有误|是错的|no longer/i.test(input.text)) {
+          for (const target of targets) {
+            const owner = target.automation!
+            const revoked = memoryStatement(input.text, owner.kind)
+            if (!revoked?.withdraw) continue
+            const publish = this.publisher(
+              owner.key,
+              await evidenceFor(owner.key, revoked),
+              controller,
+              release,
+              {
+                memory: target,
+                authorized: () => options.authorized(owner.kind),
+                shadow: options.shadow,
+              }
+            )
+            return () => {
+              void publish()
+            }
+          }
+        }
+        if (!briefText(input.text)) return
         const independent = reflection.independent
-        if (!independent) this.admissions.set(ownerKey, grant)
+        if (!independent) this.admissions.set(options.admission, grant)
         let consumed = false
         const valid = () =>
           !consumed &&
-          (independent || this.admissions.get(ownerKey) === grant) &&
+          (independent || this.admissions.get(options.admission) === grant) &&
           !this.closed &&
-          authorized()
+          options.authorized()
         return () => {
           if (!valid()) return
           reflection.memory = {
-            candidate: { scope: kind, statement: statement.text, labels },
-            apply: async (label, signal) => {
+            candidate: { scopes: targets.map((target) => target.automation!.kind) },
+            apply: async (value, signal) => {
               if (
                 signal.aborted ||
                 !valid() ||
-                !labels.includes(label) ||
-                this.pending >= MemoryConsolidationLimits.pending
+                this.pending >= MemoryConsolidationLimits.pending ||
+                !isPlainObject(value) ||
+                !isString(value.statement) ||
+                !isString(value.topic)
               )
                 return false
+              const target = targets.find((item) => item.automation?.kind === value.scope)
+              const owner = target?.automation
+              if (!target || !owner || !options.authorized(owner.kind)) return false
+              const span = reviewedStatement(page.text, owner.kind, value.statement, value.topic)
+              if (!span) return false
               consumed = true
               if (!independent) {
-                this.admissions.delete(ownerKey)
+                this.admissions.delete(options.admission)
                 this.jobs.set(id, { ownerKey, controller })
               }
               const cancel = () => controller.abort()
               signal.addEventListener('abort', cancel, { once: true })
               try {
+                const evidence = await evidenceFor(owner.key, span)
                 const publish = this.publisher(
-                  ownerKey,
+                  owner.key,
                   evidence,
                   controller,
                   release,
-                  ports,
-                  topics[labels.indexOf(label)]
+                  {
+                    memory: target,
+                    authorized: () => !this.closed && options.authorized(owner.kind),
+                    shadow: options.shadow,
+                  },
+                  evidence.topics?.[0] ?? 'propose'
                 )
                 return (await publish()) ?? false
               } finally {
@@ -192,6 +217,12 @@ class MemoryConsolidation implements MemoryConsolidationApi {
           }
         }
       }
+      if (!statement) {
+        release()
+        return
+      }
+      const evidence = await evidenceFor(ownerKey, statement)
+      const ports = options
       if (!options.model && !statement.withdraw) {
         release()
         return

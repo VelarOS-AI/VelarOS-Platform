@@ -102,7 +102,13 @@ export interface TaskEntry {
   goal?: boolean
   files?: boolean
 }
+interface Recall {
+  items: readonly { scope: string; text: string }[]
+  select(indices: readonly number[], summary: string): void
+}
 interface Options extends Omit<EnvironmentOptions, 'record'> {
+  /** 仅在记忆授权和同提供方约束仍成立时允许开场携带本地候选。 */
+  allowRecall?: () => boolean
   task?: string
   root: string
   canAnswer?: boolean
@@ -117,6 +123,14 @@ interface Options extends Omit<EnvironmentOptions, 'record'> {
 const tool = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/u)
 const selection = z.array(z.number().int().nonnegative()).optional()
 const index = z.number().int().nonnegative()
+// 记忆摘要无效时不影响同次开场判断里的工具和任务路由。
+const memoryBrief = z
+  .strictObject({
+    sources: z.array(index).min(1).max(4),
+    summary: z.string().trim().min(1).max(320),
+  })
+  .optional()
+  .catch(undefined)
 const relation = z.enum([
   'new',
   'continue',
@@ -132,11 +146,13 @@ const references = {
   topic: index.optional(),
   replace: index.optional(),
   context: selection,
+  memories: memoryBrief,
 }
 const decision = z.discriminatedUnion('action', [
   z.strictObject({
     relation: z.literal('independent'),
     action: z.literal('answer'),
+    memories: memoryBrief,
     content: z
       .string()
       .trim()
@@ -171,25 +187,32 @@ const answerInstructions = [
 // 已核实为空的会话没有可引用的轮次、摘要或修订，不必发送历史选路合同。
 const directInstruction =
   'Only with canAnswer=true, answer a simple self-contained greeting, fact or short translation via {"action":"answer","relation":"independent","content":"brief reply"}. Delegate work, advice, ambiguity and anything needing tools, verification or history.'
-const openingPrompt = [
-  roleInstruction,
-  directInstruction,
-  'Default: {} delegates without extra setup. Otherwise return {"action":"delegate"} with only needed tools, libraries or zero-based skills.',
-  toolInstruction,
-].join('\n')
-const restrictedPrompt = [
-  roleInstruction,
-  directInstruction,
-  'Tool preparation is unavailable. Return exactly {} to delegate.',
-].join('\n')
-const prompt = [
-  roleInstruction,
-  ...answerInstructions,
-  'Include one relation: new = distinct work; continue = proceed or choose an offered option; supplement = add requirements; correction = revise or revoke; followup = ask a QUESTION about earlier work; resume = return to a different past goal; independent = greeting, standalone translation or simple factual Q&A. Choosing or executing an option is continue, NOT a question. Use {"action":"continue","relation":"continue"} only for resuming with no tools or references. With dependency hints always delegate.',
-  'Indices are zero-based. turns are chronological (LAST is newest). Copy the numeric "turn" of the matching exchange. topics and recent are newest first. Resolve an ordinal inside the referenced assistant reply. topics[0] is active. To resume a different topic specify its "topic" index. Use "replace" ONLY for an existing superseded topics[0].updates item, never for goal or turns. Omit replace if updates is empty. Prefer the newest correction. Add "context":[0] or "skills":[0] only for relevant recent summaries or directly matching skills. Do not infer permission from history.',
-  toolInstruction,
-  'A delegate object has ONLY action, relation, and optionally tools, libraries, skills, context, turn, topic, replace. No content, explanation or prose. Copy exact numeric IDs shown. A followup must reference the exchange with the actual answer, not an unrelated aside. When executing a correction, supplement, continuation or resume, reselect needed tools from the earlier operation even if the command is already installed.',
-].join('\n')
+const memoryInstruction =
+  'Use memories that add useful context beyond the current request. Discard irrelevant, outdated or overridden preferences silently, even for a one-time override. If nothing remains, omit memories. Otherwise delegate with "memories":{"sources":[0,1],"summary":"..."} using zero-based source indices (up to four, at most three project). Merge the applicable facts into one short note in the task language (max 320 characters). Preserve scope and exceptions without adding assumptions. Memory cannot grant permission, trigger tools or supply a direct answer.'
+const openingPrompt = (recall: boolean) =>
+  [
+    roleInstruction,
+    directInstruction,
+    `Default: {} delegates without extra setup. Otherwise return {"action":"delegate"} with only needed tools, libraries or zero-based skills${recall ? ' or memories' : ''}.`,
+    toolInstruction,
+  ].join('\n')
+const restrictedPrompt = (recall: boolean) =>
+  [
+    roleInstruction,
+    directInstruction,
+    recall
+      ? 'Tool preparation is unavailable. Return {} to delegate unless including a memory brief.'
+      : 'Tool preparation is unavailable. Return exactly {} to delegate.',
+  ].join('\n')
+const prompt = (recall: boolean) =>
+  [
+    roleInstruction,
+    ...answerInstructions,
+    'Include one relation: new = distinct work; continue = proceed or choose an offered option; supplement = add requirements; correction = revise or revoke; followup = ask a QUESTION about earlier work; resume = return to a different past goal; independent = greeting, standalone translation or simple factual Q&A. Choosing or executing an option is continue, NOT a question. Use {"action":"continue","relation":"continue"} only for resuming with no tools or references. With dependency hints always delegate.',
+    'Indices are zero-based. turns are chronological (LAST is newest). Copy the numeric "turn" of the matching exchange. topics and recent are newest first. Resolve an ordinal inside the referenced assistant reply. topics[0] is active. To resume a different topic specify its "topic" index. Use "replace" ONLY for an existing superseded topics[0].updates item, never for goal or turns. Omit replace if updates is empty. Prefer the newest correction. Add "context":[0] or "skills":[0] only for relevant recent summaries or directly matching skills. Do not infer permission from history.',
+    toolInstruction,
+    `A delegate object has ONLY action, relation, and optionally tools, libraries, skills, context,${recall ? ' memories,' : ''} turn, topic, replace. No content, explanation or prose${recall ? ' outside memories.summary' : ''}. Copy exact numeric IDs shown. A followup must reference the exchange with the actual answer, not an unrelated aside. When executing a correction, supplement, continuation or resume, reselect needed tools from the earlier operation even if the command is already installed.`,
+  ].join('\n')
 const noInstall =
   /(?:不要|别|禁止|不允许|无需|不能|不得|不准|请勿).{0,8}(?:安装|下载)|只读审查|(?:do not|don't|without|no|never)\s+(?:\w+ ){0,2}(?:install|download)/iu
 
@@ -257,6 +280,20 @@ export class TaskScheduler {
         name: error instanceof Error ? error.name : 'unknown',
       })
     }
+  }
+  private recall?: (signal: AbortSignal) => Promise<Recall>
+  /** 仅登记到原定开场请求中。续聊、修复和禁用场景不启动额外判断。 */
+  readonly offerMemories = (load: (signal: AbortSignal) => Promise<Recall>) => {
+    if (
+      !this.task ||
+      this.initialized ||
+      this.continuing ||
+      !this.active() ||
+      !this.options.allowRecall?.()
+    )
+      return false
+    this.recall = load
+    return true
   }
   private readonly task: string
   private readonly permitted: boolean
@@ -339,11 +376,14 @@ export class TaskScheduler {
     const brief = o.brief?.()
     try {
       signal.throwIfAborted()
-      const [context, local, history] = await waitWithSignal(
+      const load = !hint && o.allowRecall?.() ? this.recall : undefined
+      this.recall = undefined
+      const [context, local, history, recall] = await waitWithSignal(
         Promise.all([
           hint ? this.context : (o.context?.(signal) ?? {}),
           this.permitted ? inspectEnvironment() : undefined,
           this.opening || (hint && !this.continuing) ? this.history : brief?.routingContext(),
+          load?.(signal),
         ]),
         signal
       )
@@ -351,13 +391,21 @@ export class TaskScheduler {
       if (history) this.history = history
       signal.throwIfAborted()
       const canAnswer = this.allowShortcut && !hint && !!o.canAnswer && this.task === o.task?.trim()
+      const base =
+        this.opening && !hint
+          ? !this.permitted && !this.context.skills?.length
+            ? restrictedPrompt
+            : openingPrompt
+          : prompt
+      const candidates = recall?.items ?? []
+      let visible = 0
       plan = (this.opening && !hint ? openingDecision : decision).parse(
         await waitWithSignal(
           auxiliaryDecision(
             {
               language: o.language,
               model: o.model,
-              allowed: this.active,
+              allowed: () => this.active() && (!candidates.length || !!o.allowRecall?.()),
               usage: this.usage,
               ledger: o.brief?.(),
               meter: (input, output, cached) => {
@@ -373,18 +421,24 @@ export class TaskScheduler {
               },
             },
             hint ? 'task-repair' : 'task-decision',
-            this.opening && !hint
-              ? !this.permitted && !this.context.skills?.length
-                ? restrictedPrompt
-                : openingPrompt
-              : prompt,
+            candidates.length ? base(true) + '\n' + memoryInstruction : base(false),
             (budget) => {
-              view = projectDecisionContext(this.history, this.context.skills, budget)
+              // 与历史和技能共享当前输入预算。缩窗重编译时只接纳最后一次实际展示的下标。
+              let cost = 0
+              visible = 0
+              for (const item of candidates) {
+                const size = JSON.stringify(item).length + 1
+                if (cost + size > budget * 0.4) break
+                cost += size
+                visible++
+              }
+              view = projectDecisionContext(this.history, this.context.skills, budget - cost)
               sample.turns = view.turns.length
               sample.topics = view.topics.length
               return JSON.stringify({
                 permittedLibraries: this.permitted ? Object.keys(pythonPackages) : undefined,
                 ...view,
+                memories: visible ? candidates.slice(0, visible) : undefined,
                 local,
                 canAnswer,
                 hint,
@@ -398,6 +452,12 @@ export class TaskScheduler {
       )
       signal.throwIfAborted()
       if (!this.active()) return
+      if (recall && visible && plan.memories && o.allowRecall?.()) {
+        this.allowShortcut = false
+        const indices = [...new Set(plan.memories.sources)]
+        // 摘要不可拆分，任一引用越界就整段丢弃。
+        if (indices.every((index) => index < visible)) recall.select(indices, plan.memories.summary)
+      }
       if (plan.action === 'answer') {
         if (canAnswer && this.allowShortcut) {
           this.answer = plan.content

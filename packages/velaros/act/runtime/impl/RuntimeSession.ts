@@ -102,7 +102,12 @@ import type {
   RuntimeNoteRetention,
 } from '../types/memory.js'
 import type { MemoryScopeApi } from '@velaros-ai/velaros/memory'
-import { memoryStatement, projectTopics, ruleTopics } from '../utils/memory-consolidation.js'
+import {
+  memoryStatement,
+  projectTopics,
+  ruleTopics,
+  safeMemoryText,
+} from '../utils/memory-consolidation.js'
 import type { ContextMemoryPolicy } from '../types/memory.js'
 import type {
   ObservationHistoryResult,
@@ -141,7 +146,7 @@ import {
   projectRoots,
   projectsBound as hasBoundProjects,
 } from '../utils/environment.js'
-import { executionOutcome, isCompletedProcessFailure } from '../utils/execution-outcome.js'
+import { executionOutcome } from '../utils/execution-outcome.js'
 import { readExecutionOutput } from '../utils/execution-output.js'
 import { assembleInstructionManifest } from '../utils/instruction-manifest.js'
 import {
@@ -192,7 +197,7 @@ import { ProgramContext } from './ProgramContext.js'
 import type { RecentContextApi } from './RecentContext.js'
 import { RecentContext } from './RecentContext.js'
 import type { BriefCheckpoint } from '../types/session-brief.js'
-import type { TaskLedgerOptions } from '../contract/requires.js'
+import type { RuntimeSessionContext, TaskLedgerOptions } from '../contract/requires.js'
 import type { TaskLedger } from '../types/trace.js'
 import { bindWorkPlan, historyWork, projectWork, workWake } from '../utils/work-tree.js'
 import { readTaskLedger } from '../utils/task-ledger.js'
@@ -320,6 +325,8 @@ export interface RuntimeSessionDependencies {
   readonly routingModel?: (signal: AbortSignal) => Promise<ModelDriver | undefined>
   /** 仅将本次会话的授权范围名称投影给工作模型。 */
   readonly memoryAccess?: SessionMemoryAccess
+  /** 已有的开场请求领取候选，调度工作流不直接访问私人记忆。 */
+  readonly offerMemories?: RuntimeSessionContext['offerMemories']
   /** 仅主会话绑定的项目约定读取口。 */
   readonly projectMemory?: MemoryScopeApi
   /** 宿主是否主动安排了材料整理。 */
@@ -570,9 +577,10 @@ export class RuntimeSession implements VelarosSession {
   private explicitMemory = false
   private conventionTopics: {
     scope: 'user' | 'person' | 'project'
-    id: string
+    keys: string[]
     memory: MemoryScopeApi
-    revision?: string
+    delivered?: Map<string, string>
+    summary?: { id: string; revision: string; text: string }
   }[] = []
   private readonly runInputs = new Set<string>()
   private readonly routingCache = {
@@ -1561,50 +1569,169 @@ export class RuntimeSession implements VelarosSession {
     }
   }
 
-  /** 首次工作帧只探查与当前任务相关的本地键。专用工具、子会话、云端口不继承偏好。 */
+  /** 开场判断合并本地记忆，未调度时沿用本地召回。专用工具、子会话、云端口不继承偏好。 */
   private recallTopics(text: string) {
     const targets: typeof this.conventionTopics = []
     if (this.dependencies.tool || this.dependencies.audience === 'worker' || !text.trim())
       return targets
     const project = this.dependencies.projectMemory
-    if (project && (!project.automation || project.automation.kind === 'project')) {
-      const keys = [...ruleTopics(text, 'project'), ...projectTopics(text)]
-      for (const id of keys.slice(0, 8)) targets.push({ scope: 'project', memory: project, id })
-    }
+    const scopes: typeof targets = []
+    if (project && (!project.automation || project.automation.kind === 'project'))
+      scopes.push({ scope: 'project', memory: project, keys: [] })
     for (const scope of ['user', 'person'] as const) {
       const port = this.dependencies.memoryAccess?.scopes[scope]
       if (!port || ('explicitRecall' in port && port.explicitRecall)) continue
       const memory =
         'readConvention' in port ? port : 'automatic' in port ? port.automatic : undefined
-      if (!memory || memory.automation?.kind !== scope) continue
-      for (const id of ruleTopics(text, scope)) targets.push({ scope, id, memory })
+      if (memory?.automation?.kind === scope) scopes.push({ scope, memory, keys: [] })
+    }
+    // 只在宿主原本就要做开场判断时加载。未选择任何项是有效结果，不能再叠加关键词命中。
+    if (
+      scopes.length &&
+      this.dependencies.offerMemories?.(async (signal) => {
+        const lists = await Promise.all(
+          scopes.map(async (target) => {
+            if (!target.memory.automation || this.conventionTopics !== targets) return []
+            try {
+              const entries = await target.memory.list(signal, 'recent')
+              return entries
+                .filter(
+                  (entry) =>
+                    safeMemoryText(entry.content) &&
+                    (!entry.validity || entry.validity === 'manual' || entry.validity === 'active')
+                )
+                .map(({ id, revision, content }, rank) => ({
+                  target,
+                  id,
+                  revision,
+                  text: content,
+                  rank,
+                }))
+            } catch (error) {
+              signal.throwIfAborted()
+              Log.tag('ActRuntime').debug('无法加载开场记忆', error)
+              return []
+            }
+          })
+        )
+        // 按各库内的时间排名交错排列，缩减材料时保留各范围的新条目。
+        const choices = lists.flat().sort((a, b) => a.rank - b.rank)
+        return {
+          items: choices.map(({ target, text }) => ({ scope: target.scope, text })),
+          select: (indices, text) => {
+            if (
+              signal.aborted ||
+              this.conventionTopics !== targets ||
+              targets.length ||
+              !safeMemoryText(text, 'summary')
+            )
+              return
+            const sources = []
+            for (const index of new Set(indices)) {
+              const choice = choices[index]
+              if (!choice || !Number.isInteger(index) || sources.length === 4) return
+              sources.push(choice)
+            }
+            if (
+              !sources.length ||
+              sources.filter(({ target }) => target.scope === 'project').length > 3
+            )
+              return
+            const summary = {
+              id: 'summary',
+              revision: scriptOutputs.hash([
+                text,
+                sources.map(({ target, id, revision }) => [target.scope, id, revision]),
+              ]),
+              text,
+            }
+            for (const { target, id, revision } of sources) {
+              if (!target.delivered) {
+                target.summary = summary
+                target.delivered = new Map()
+                targets.push(target)
+              }
+              target.delivered.set(id, revision)
+              if (id.startsWith('auto-')) target.keys.push(id)
+            }
+          },
+        }
+      })
+    )
+      return targets
+    for (const target of scopes) {
+      target.keys =
+        target.scope === 'project'
+          ? [
+              ...projectTopics(text),
+              ...ruleTopics(text, 'project', !!target.memory.automation),
+            ].slice(0, 8)
+          : ruleTopics(text, target.scope)
+      if (target.keys.length) targets.push(target)
     }
     return targets
   }
 
   private async readConventions(signal: AbortSignal) {
     const entries = []
-    let projects = 0
-    for (const { scope, id, memory, revision } of this.conventionTopics) {
-      if (scope === 'project' && projects === 3) continue
-      try {
-        const entry = await memory.readConvention(id, signal)
-        if (!entry || entry.id !== id || (revision && entry.revision !== revision)) continue
-        const original = memoryStatement(entry.content, scope)
-        if (!original || original.withdraw) continue
-        if (
-          original.topics
-            ? !original.topics.some((topic) => 'auto-rule-' + topic === id)
-            : original.id !== id
-        )
-          continue
-        entries.push({ id: scope + ':' + id, revision: entry.revision, text: entry.content })
-        if (scope === 'project') projects++
-        if (entries.length === 4) break
-      } catch (error) {
+    const topics = this.conventionTopics
+    const summary = topics[0]?.summary
+    for (const { scope, keys, memory, delivered } of topics) {
+      const skip = (error: unknown) => {
         signal.throwIfAborted()
         Log.tag('ActRuntime').debug('跳过不可读的本地约定', error)
+        return []
       }
+      const manualIds = delivered && [...delivered.keys()].filter((id) => !id.startsWith('auto-'))
+      const manual =
+        memory.automation && (!manualIds || manualIds.length)
+          ? memory.list(signal, manualIds ?? true).catch(skip)
+          : []
+      const automatic = keys
+        .filter((key) => !delivered || delivered.has(key))
+        .map(async (key) => {
+          try {
+            const entry = await memory.readConvention(key, signal)
+            return entry?.id === key ? [entry] : []
+          } catch (error) {
+            return skip(error)
+          }
+        })
+      // 手动保存的短偏好优先，同一范围的同一主题只交付一次。自动条目必须通过状态校验。
+      const used = new Set<string>()
+      const [saved, ...rules] = await Promise.all([manual, ...automatic])
+      signal.throwIfAborted()
+      for (const entry of [
+        ...saved.filter((item) => !item.id.startsWith('auto-')),
+        ...rules.flat(),
+      ]) {
+        const { id, content, revision } = entry
+        if (delivered && delivered.get(id) !== revision) continue
+        const manualEntry = !id.startsWith('auto-')
+        // 自动版本已由存储检查状态及正文版本，无需再通过旧版写入分类器。
+        let key: Optional<string> = id
+        if (!summary && (manualEntry || entry.validity !== 'active')) {
+          const original = memoryStatement(content, scope, manualEntry)
+          if (!original || original.withdraw || (manualEntry && original.correction)) continue
+          const topics = original.topics?.map((topic) => 'auto-rule-' + topic) ?? [original.id]
+          key = manualEntry
+            ? keys.find((topic) => topics.includes(topic))
+            : topics.includes(id)
+              ? id
+              : undefined
+        }
+        if (!key || used.has(key)) continue
+        used.add(key)
+        entries.push({ id: scope + ':' + id, revision, text: content })
+        if (entries.length === 4 || (scope === 'project' && used.size === 3)) break
+      }
+      if (entries.length === 4) break
+    }
+    if (this.conventionTopics !== topics) return undefined
+    if (summary) {
+      // 不能从摘要中可靠地剔除单个失效来源。整组版本都仍有效才交付，绝不回退到原文。
+      const expected = topics.reduce((count, topic) => count + (topic.delivered?.size ?? 0), 0)
+      return entries.length === expected ? [summary] : undefined
     }
     return entries.length ? entries : undefined
   }
@@ -1900,6 +2027,7 @@ export class RuntimeSession implements VelarosSession {
     let environmentVersion: string | undefined
     // 同一工作帧的调度和正文使用同一次读取。工作流只接收是否需要主上下文，不接收私有内容。
     const plan = this.dependencies.tool ? undefined : (await this.view.inspect())?.plan
+    const pendingRecall = !this.conventionTopics.length
     const recalledMemory = await this.readConventions(signal)
     const requiresMain =
       recalledMemory?.length ||
@@ -1933,7 +2061,11 @@ export class RuntimeSession implements VelarosSession {
       previousVisible: dynamicState.previousVisible,
       environmentVersion,
       decisions: this.decisionFrame(),
-      recalledMemory,
+      // 开场选择在 inventory 的宿主工作流里完成。按原版本复核后才交给主模型。
+      recalledMemory:
+        pendingRecall && this.conventionTopics.length
+          ? await this.readConventions(signal)
+          : recalledMemory,
       observationHistory: history,
       observationScope,
       observationLease: dynamicState.observationLease,
@@ -2406,7 +2538,9 @@ export class RuntimeSession implements VelarosSession {
           ? this.routingInput
           : undefined
       this.explicitMemory = false
-      this.conventionTopics = this.recallTopics(this.reviewInput ?? '')
+      this.conventionTopics = this.recallTopics(
+        typeof input === 'string' || !input.origin ? (this.routingInput ?? '') : ''
+      )
       this.goalSeed = options.goal?.trim() || undefined
       let completed = false
       try {
@@ -3709,8 +3843,20 @@ export class RuntimeSession implements VelarosSession {
         const delivered: readonly { id: string; revision: string }[] =
           frame.partitions.runtime.recalledMemory ?? []
         this.conventionTopics = this.conventionTopics.flatMap((topic) => {
-          const entry = delivered.find((item) => item.id === topic.scope + ':' + topic.id)
-          return entry ? [{ ...topic, revision: entry.revision }] : []
+          const summary = topic.summary
+          if (summary)
+            return delivered.some(
+              (item) => item.id === summary.id && item.revision === summary.revision
+            )
+              ? [topic]
+              : []
+          const prefix = topic.scope + ':'
+          const revisions = new Map(
+            delivered
+              .filter((item) => item.id.startsWith(prefix))
+              .map((item) => [item.id.slice(prefix.length), item.revision] as const)
+          )
+          return revisions.size ? [{ ...topic, delivered: revisions }] : []
         })
         for (const item of frame.partitions.runtime.decisions ?? []) {
           const current = this.decisions.get(item.executionId)
@@ -4019,27 +4165,22 @@ export class RuntimeSession implements VelarosSession {
         )
         executions.push({ ...prepared, receipt: { ...prepared.receipt, executionId: child.id } })
       }
-      const all = [...(observe ? [observe] : []), ...executions]
-      const rejected = all.filter((item) => item.receipt.status === 'rejected')
+      const rejected = executions.filter((item) => item.receipt.status === 'rejected')
+      const preparedCount = executions.filter((item) => item.receipt.status === 'prepared').length
+      const observeRejected = observe?.receipt.status === 'rejected'
       const receipt: ScriptSubmissionReceipt = {
-        status: !isEmpty(rejected) ? 'rejected' : !isEmpty(executions) ? 'prepared' : 'completed',
+        status:
+          preparedCount > 0
+            ? 'prepared'
+            : !isEmpty(rejected) || observeRejected
+              ? 'rejected'
+              : !isEmpty(executions)
+                ? 'prepared'
+                : 'completed',
         executed: false,
-        observe:
-          observe && (isEmpty(rejected) || observe.receipt.status === 'rejected')
-            ? observe.receipt
-            : undefined,
-        // 整批预检失败时仍按声明顺序落定每一段，避免遗漏的卡片永远排队或错配失败位置。
-        executions: executions.map((item) =>
-          isEmpty(rejected) || item.receipt.status === 'rejected'
-            ? item.receipt
-            : {
-                ...item.receipt,
-                status: 'rejected',
-                executed: false,
-                code: 'CANCELLED',
-                message: '同批程序未通过检查，本段未执行',
-              }
-        ),
+        observe: observe ? observe.receipt : undefined,
+        // 单项预检失败只拒绝该段，同批已通过的程序继续执行。
+        executions: executions.map((item) => item.receipt),
       }
       const ids = executions.map((item) => item.receipt.executionId!)
       const plan = input.plan ? bindWorkPlan(task!.id!, input.plan, ids) : task?.plan
@@ -4049,11 +4190,19 @@ export class RuntimeSession implements VelarosSession {
         !!plan?.steps.length &&
         input.executions.length === 1 &&
         !input.executions[0].control &&
-        isUndefined(input.executions[0].async) &&
+        input.executions[0].async !== false &&
+        input.executions[0].async !== 'service' &&
         !!this.dispatchedStep
       const planOnly =
         hasParallel && !ids.length && !!input.plan?.some((step) => step.waitFor?.length)
-      const parallel = ids.length > 0 && input.executions.every((item) => item.async === true)
+      // 多个脚本默认并行；只有显式 async:false 才等待前序完成。单个普通脚本仍等待结果。
+      const parallel =
+        ids.length > 0 &&
+        input.executions.every((item) =>
+          input.executions.length > 1
+            ? item.async !== false && item.async !== 'service'
+            : item.async === true
+        )
       const join =
         (parallel || independent || planOnly) &&
         isUndefined(input.observe) &&
@@ -4070,11 +4219,11 @@ export class RuntimeSession implements VelarosSession {
           )
         : undefined
       const published = await this.programs.publish(
-        all,
+        [...(observe ? [observe] : []), ...executions],
         control,
         receipt,
-        isEmpty(rejected) && !isUndefined(observe),
-        !isEmpty(rejected),
+        !observeRejected && !isUndefined(observe),
+        !isEmpty(rejected) || observeRejected,
         signal,
         !isUndefined(input.plan)
           ? {
@@ -4090,12 +4239,21 @@ export class RuntimeSession implements VelarosSession {
         recoverScriptSubmission(published.receipt, control)
         return published.receipt.status !== 'rejected'
       }
-      if (!isEmpty(rejected)) return false
+      if (preparedCount === 0 && (!isEmpty(rejected) || observeRejected)) return false
       if (observe && !('history' in observe && observe.history))
         this.expectedObservation = toNullable(observe.receipt.sourceRef)
       const awaitBatch = async () => {
         // 安装订阅前完成的旧工作必须交付，不能被本批仍在运行的任务掩盖。
-        const foreground = new Set(ids.filter((_, index) => !input.executions[index].async))
+        const foreground = new Set(
+          ids.filter((_, index) => {
+            if (executions[index].receipt.status === 'rejected') return false
+            const mode = input.executions[index].async
+            return (
+              mode === false ||
+              (mode !== true && mode !== 'service' && input.executions.length === 1)
+            )
+          })
+        )
         const ready = wakeForWork?.() ?? !foreground.size
         if (
           !ready &&
@@ -4130,14 +4288,16 @@ export class RuntimeSession implements VelarosSession {
       const results: Array<ScriptControlReceipt | ScriptExecutionReceipt> = executions.map(
         (item) => item.receipt
       )
-      const pending: Array<Promise<void>> = []
+      const pending: Array<{ promise: Promise<void>; executionId: string; parallel: boolean }> = []
       const successes = new Map<string, string>()
       let start!: () => void
-      let predecessor = new Promise<void>((resolve) => {
+      const startBarrier = new Promise<void>((resolve) => {
         start = resolve
       })
+      let predecessor = startBarrier
       for (let index = 0; index < executions.length; index++) {
         const item = executions[index]
+        if (item.receipt.status !== 'prepared') continue
         const executionId = item.receipt.executionId!
         const sourceRef = item.receipt.sourceRef!
         const job = { executionId, sourceRef, batchId: control.id }
@@ -4145,7 +4305,10 @@ export class RuntimeSession implements VelarosSession {
         const jobController = this.executionQueue.register(executionId, executionControl)
         const jobSignal = AbortSignal.any([controller.signal, jobController.signal])
         this.executionProgress.begin(executionId)
-        const gate = predecessor
+        // 显式 async:false 等待此前所有程序；默认并行项立即派发。
+        // 默认并行项也须等批次登记完成后再放行，避免已启动的执行被遗漏。
+        const synchronous = input.executions[index].async === false
+        const gate = synchronous ? predecessor : startBarrier
         const run = async (): Promise<void> => {
           const controlTimers = input.executions[index].control
             ? new TimerScope({ name: 'RuntimeSession.executionControl' })
@@ -4195,20 +4358,12 @@ export class RuntimeSession implements VelarosSession {
                 for (const notify of this.decisionWaiters) notify()
               }
             }
-            if (failure) {
-              failed = true
-              if (
-                !jobSignal.aborted &&
-                (status !== 'failed' || !isCompletedProcessFailure(outcome))
-              )
-                controller.abort(new AppError('CANCELLED', '本批程序失败'))
-            }
+            if (failure) failed = true
           } catch (error) {
             Log.tag('ActRuntime').debug('RuntimeSession 已进入异常处理或降级分支')
             failed = true
             const timedOut = jobSignal.aborted && jobSignal.reason?.name === 'TimeoutError'
             const cancelled = jobSignal.aborted && !timedOut
-            if (!cancelled) controller.abort(error)
             results[index] = {
               ...item.receipt,
               status: 'rejected',
@@ -4244,17 +4399,23 @@ export class RuntimeSession implements VelarosSession {
         }
         // 先登记全部 Promise 和收尾，再放行；后台项可并行，后续顺序项仍等前序顺序项。
         const promise = run()
-        if (!input.executions[index].async)
-          // 取消中间项不能让后继越过仍在执行的前序。
-          predecessor = Promise.allSettled([gate, promise]).then(([, current]) => {
+        if (synchronous) {
+          predecessor = Promise.allSettled([predecessor, promise]).then(([, current]) => {
             if (current.status !== 'rejected') return
             Log.tag('ActRuntime').debug('前序脚本已失败，继续执行同批后续程序')
           })
-        pending.push(promise)
+        }
+        pending.push({
+          promise,
+          executionId,
+          parallel:
+            input.executions[index].async === true ||
+            (input.executions.length > 1 && isUndefined(input.executions[index].async)),
+        })
       }
       // 每个执行只有一次完成通知。最后一项连同批次落盘一起收束，避免收尾再次唤醒模型。
       let remaining = pending.length
-      const finalized = Promise.allSettled(pending)
+      const finalized = Promise.allSettled(pending.map((item) => item.promise))
         .then(async (settled) => {
           const failure = settled.find((item) => item.status === 'rejected')
           if (failure?.status === 'rejected') throw failure.reason
@@ -4269,8 +4430,7 @@ export class RuntimeSession implements VelarosSession {
           signal.removeEventListener('abort', cancel)
           this.registry.detach(controller)
         })
-      pending.forEach((promise, index) => {
-        const id = executions[index].receipt.executionId!
+      pending.forEach(({ promise, executionId: id, parallel }) => {
         const job = promise
           .finally(() => (--remaining === 0 ? finalized : undefined))
           .catch((error) => {
@@ -4281,7 +4441,7 @@ export class RuntimeSession implements VelarosSession {
             this.executionQueue.finish(id)
             if (!this.registry.failed) this.registry.notify(id, successes.get(id))
           })
-        this.registry.register(id, job, input.executions[index].async === true)
+        this.registry.register(id, job, parallel)
       })
       start()
       await awaitBatch()

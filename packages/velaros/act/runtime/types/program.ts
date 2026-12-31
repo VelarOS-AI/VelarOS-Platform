@@ -13,10 +13,10 @@ export interface ScriptProtocolSubmission {
   readonly plan?: readonly TaskPlanStep[]
   /** 稳定观察更新或显式清除。 */
   readonly observe?: LooseOptional<ScriptSubmission['observe']>
-  /** 按原文出现顺序执行的程序。 */
+  /** 按原文出现顺序组织的程序；多程序默认并行，显式 async:false 等待前序。 */
   readonly executions: ReadonlyArray<{
     readonly program: NonNullable<ScriptSubmission['execute']>
-    /** true 并行派发、按依赖等待。service 需要立即交付句柄。 */
+    /** 多程序默认并行、按依赖等待；false 等待前序；service 需要立即交付句柄。 */
     readonly async?: boolean | 'service'
     /** 仅共用编译器验证结构化控制后签发，不能由程序载荷设置。 */
     readonly control?: NativeExecutionControl

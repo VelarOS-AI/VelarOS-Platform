@@ -441,6 +441,15 @@ export interface RuntimeSessionContext {
   readonly environment?: () => Readonly<Record<string, string>>
   /** 业务宿主为当前会话授权的长期记忆，可以用于主会话或已核验人员的子会话。 */
   readonly memory?: SessionMemoryAccess
+  /** 主会话已有前置判断时接收惰性候选加载器。返回 false 表示本轮不做前置判断。 */
+  readonly offerMemories?: (
+    load: (signal: AbortSignal) => Promise<{
+      /** 按序编号的本地短记忆，绝不提供存储键。 */
+      items: readonly { scope: string; text: string }[]
+      /** 本次任务的记忆摘要及其在本次请求中实际展示的来源下标。 */
+      select(indices: readonly number[], summary: string): void
+    }>
+  ) => boolean
   /** 会话关闭或建立失败后释放本次返回的资源。 */
   close?(): Promise<void>
 }
@@ -515,12 +524,14 @@ export interface MemoryConsolidationOptions {
   readonly session: Pick<VelarosSession, 'id' | 'completedTask' | 'readTaskMaterial'>
   /** 已授权的本地项目、个人或成员记忆端口。 */
   readonly memory: MemoryScopeApi
+  /** 普通用户会话另有唯一授权项目时，复盘也可选择这个项目。 */
+  readonly projectMemory?: MemoryScopeApi
   /** 宿主使用共享复盘端口。仅独立调用方可另行提供分类驱动。 */
   readonly reflection?: SessionBriefOptions['reflection']
   /** 独立分类驱动，传入共享复盘端口时不会调用。 */
   readonly model?: ModelDriver | ((signal: AbortSignal) => Promise<ModelDriver>)
   /** 宿主每次在派发、写入前检查原授权、主体和设置。 */
-  readonly authorized: () => boolean
+  readonly authorized: (scope?: 'user' | 'person' | 'project') => boolean
   /** 仅提取，不持久化。 */
   readonly shadow?: boolean
   /** 本次提示语言。 */
@@ -614,17 +625,19 @@ export interface SessionBriefOptions {
     ready?: Promise<boolean>
     /** 由记忆队列在任务身份和来源核验后装配。 */
     memory?: {
-      /** 模型只能从授权的单一归属中选择。 */
-      candidate: {
-        /** 用户输入中核验过的原句。 */
-        statement: string
-        /** 个人、成员或项目的类别，不传归属键。 */
-        scope: string
-        /** 由本地提供的合法主题。 */
-        labels: readonly string[]
-      }
+      /** 复盘复用 request，只传授权类别。指定候选标签的调用方保留原协议。 */
+      candidate:
+        | { readonly scopes: readonly string[] }
+        | {
+            /** 用户输入中核验过的原句。 */
+            statement: string
+            /** 个人、成员或项目的类别，不传归属键。 */
+            scope: string
+            /** 由本地提供的合法主题。 */
+            labels: readonly string[]
+          }
       /** 再次检查授权后应用选择，返回是否确实写入。 */
-      apply(label: string, signal: AbortSignal): Promise<boolean>
+      apply(value: unknown, signal: AbortSignal): Promise<boolean>
     }
     /** 宿主在技能沉淀开启且操作证据充足时提供。 */
     skill?: {

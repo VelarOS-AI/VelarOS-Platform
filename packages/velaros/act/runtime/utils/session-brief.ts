@@ -219,7 +219,7 @@ export async function generateBrief(
                 (essential
                   ? 'session-summary-v1-'
                   : options.reflection
-                    ? 'session-reflection-v2-'
+                    ? 'session-reflection-v3-'
                     : 'session-brief-v7-') + language,
               mode: 'maintenance',
               background: 'brief',
@@ -290,7 +290,7 @@ export async function generateBrief(
       }
     }
     let suggestionCount: Optional<number>
-    let memory: Optional<string>, skill: unknown
+    let memory: unknown, skill: unknown
     let receipt: TaskModelReceipt
     let finishReason: 'length' | 'stop' | null = null
     let answer = '',
@@ -348,8 +348,16 @@ export async function generateBrief(
           essential ? undefined : data.review
         )
         if (adopted && !essential && options.reflection) {
-          const labels = options.reflection.memory?.candidate.labels
-          if (isString(data.memory) && labels?.includes(data.memory)) memory = data.memory
+          const candidate = options.reflection.memory?.candidate
+          if (candidate && 'scopes' in candidate) {
+            if (
+              isPlainObject(data.memory) &&
+              isString(data.memory.scope) &&
+              candidate.scopes.includes(data.memory.scope)
+            )
+              memory = data.memory
+          } else if (isString(data.memory) && candidate?.labels.includes(data.memory))
+            memory = data.memory
           if (options.reflection.skill && isPlainObject(data.skill)) skill = data.skill
         }
         if (adopted && options.suggestions && !options.origin) suggestionCount = suggestions.length

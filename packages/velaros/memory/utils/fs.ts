@@ -1,7 +1,7 @@
 /** 记忆文件的存在检查、分批读取、删除与写锁；「不存在」按正常结果交回。 */
 
 import { isUtf8 } from 'node:buffer'
-import { access, mkdir, readdir, readFile, rm } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { isPresent, Log, readErrnoCode } from '@velaros-ai/core'
@@ -58,10 +58,39 @@ export async function readTextIfExists(
 /** 逐批读取作用域内的记忆；列目录之后被删除的条目不计入结果。 */
 export async function* readMemoryEntries(
   directory: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  manual?: true | 'recent' | readonly string[]
 ): AsyncGenerator<{ id: string; raw: string }> {
   signal?.throwIfAborted()
-  const ids = (await readDirectoryNames(directory)).map(memoryIdOfFile).filter(isPresent)
+  // 已交付条目按身份重读，不再列目录。自动条目必须走带状态校验的定向读取。
+  let ids = (
+    Array.isArray(manual)
+      ? manual.slice(0, MemoryTuning.manualCandidates).map(memoryFileName)
+      : await readDirectoryNames(directory)
+  )
+    .map(memoryIdOfFile)
+    .filter(isPresent)
+  if (manual) {
+    if (manual !== 'recent') ids = ids.filter((id) => !id.startsWith('auto-'))
+    if (!Array.isArray(manual) && ids.length > MemoryTuning.manualCandidates) {
+      const modified = new Map<string, number>()
+      for (let start = 0; start < ids.length; start += MemoryTuning.readBatchSize) {
+        signal?.throwIfAborted()
+        await Promise.all(
+          ids.slice(start, start + MemoryTuning.readBatchSize).map(async (id) => {
+            try {
+              modified.set(id, (await stat(join(directory, memoryFileName(id)))).mtimeMs)
+            } catch (error) {
+              if (readErrnoCode(error) !== 'ENOENT') throw error
+            }
+          })
+        )
+      }
+      ids = ids
+        .sort((a, b) => (modified.get(b) ?? 0) - (modified.get(a) ?? 0))
+        .slice(0, MemoryTuning.manualCandidates)
+    }
+  }
   for (let offset = 0; offset < ids.length; offset += MemoryTuning.readBatchSize) {
     signal?.throwIfAborted()
     const batch = ids.slice(offset, offset + MemoryTuning.readBatchSize)

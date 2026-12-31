@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { modelRequestEncoder } from '@velaros-ai/kernel'
 import { localContextStorage } from '@velaros-ai/context/node'
 
-import { done } from './support/model-turn.mjs'
+import { done, turn } from './support/model-turn.mjs'
 import { createTestRuntime as createRuntime, seedArchivedNote } from './support/runtime-fixture.mjs'
 
 async function submit(session, input) {
@@ -997,6 +997,89 @@ test('project recall targets a bound topic once and never reads the directory', 
   assert.equal(frames[1].recalledMemory, undefined)
 })
 
+test('opening recall hands off one synthesized brief, never raw sources, credentials or stale edits', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-opening-'))
+  const user = createMemoryStore({ root }).scope('self', 'user')
+  const save = (id, content) => user.save({ id, type: 'user', content, description: id, title: id })
+  await save('album', '照片按年份分组')
+  await save('language', '回复默认使用中文')
+  await save('private', '我的密码是 secret')
+  let offer
+  const frames = []
+  const runtime = await createRuntime({
+    storage: localContextStorage({ path: ':memory:' }),
+    prepareSession: async () => ({
+      memory: { primary: 'user', scopes: { user } },
+      offerMemories: (load) => {
+        offer = load
+        return true
+      },
+    }),
+    model: {
+      id: 'work',
+      limits,
+      estimate,
+      async *stream(request) {
+        frames.push(
+          JSON.parse(request.materials.find((m) => m.origin === 'runtime-view').text).partitions
+            .runtime.recalledMemory
+        )
+        // 首次提交走三个工作帧，第二帧后修改其中一个来源。
+        if (frames.length <= 2) {
+          if (frames.length === 2) await save('language', '回复默认使用英文')
+          yield turn(request, { execute: { source: 'console.log(' + frames.length + ')' } })
+          yield { type: 'finish', reason: 'stop' }
+          return
+        }
+        if (frames.length === 3)
+          assert.doesNotMatch(
+            JSON.stringify(modelRequestEncoder.messages(request)),
+            /用户偏好按年整理图片/
+          )
+        yield* done(request, 'done')
+      },
+    },
+  })
+  t.after(async () => {
+    await runtime.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const candidates = []
+  runtime.registerWorkflow('preflight', async ({ sessionId }, signal) => {
+    if (!offer) return []
+    const { items, select } = await offer(signal)
+    offer = undefined
+    candidates.push(items)
+    const index = items.findIndex((entry) => entry.text.includes('照片'))
+    if (sessionId === 'changed') await save('album', '照片按地点分组')
+    const language = items.findIndex((entry) => entry.text.includes('回复默认'))
+    if (sessionId !== 'skip')
+      select(
+        [index, sessionId === 'invalid' ? 999 : language],
+        sessionId === 'sensitive' ? '密码为 secret' : '用户偏好按年整理图片，使用中文回复。'
+      )
+    return []
+  })
+  for (const id of ['match', 'skip', 'invalid', 'sensitive', 'changed'])
+    await submit(await runtime.openSession(id), '整理一下去年拍的图片')
+  assert.equal(candidates.length, 5)
+  assert.ok(
+    candidates.every((items) => items.length === 2 && !JSON.stringify(items).includes('secret'))
+  )
+  assert.deepEqual(
+    frames.map((items) => items?.map((item) => item.text)),
+    [
+      ['用户偏好按年整理图片，使用中文回复。'],
+      ['用户偏好按年整理图片，使用中文回复。'],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]
+  )
+})
+
 test('memory follows the submission across executions and cannot survive a version change in the retained prefix', async (t) => {
   const received = []
   let revision = 'v1'
@@ -1708,6 +1791,18 @@ test('natural memory limits selection to a single authorized owner and independe
   const weekly = '我平时写周报习惯先列风险，再写成果。'
   assert.equal(queue.select(weekly, scopes), user)
   assert.equal(queue.select(weekly, [member]), member)
+  assert.equal(queue.select('请汇总进展。\n' + weekly, scopes), user)
+  assert.equal(queue.select('我更喜欢简洁回答。', scopes), user)
+  assert.equal(queue.select('汇总本周进度，以后回复先说结论。', scopes), user)
+  assert.equal(queue.select('我一般整理照片时按年份分组，帮我看下相册', scopes), user)
+  assert.equal(queue.select('先看下文件，后续给我写周报先说风险', scopes), user)
+  assert.equal(queue.select('密码是123456，以后回复先说结论', scopes), undefined)
+  assert.equal(queue.select('我主要用 TypeScript 开发。', scopes), user)
+  assert.equal(queue.select('看看 src/main.ts，以后回复先说结论。', scopes), user)
+  assert.equal(queue.select('我习惯把文件存在 /tmp/example', scopes), undefined)
+  assert.equal(queue.select('下面是一个例子。以后回复只写结论。', scopes), undefined)
+  assert.equal(queue.select('我用的是临时账号。', scopes), undefined)
+  assert.equal(queue.select('请先看代码。以后回复简短点。这个项目统一用 Bun。', scopes), undefined)
   assert.equal(queue.select(weekly, [user, member]), undefined)
   assert.equal(queue.select(weekly, [store.scope('self')]), undefined)
   assert.equal(queue.select('这个项目不需要兼容旧版本。', [member]), undefined)
@@ -1737,6 +1832,87 @@ test('natural memory limits selection to a single authorized owner and independe
   ])
     assert.equal(queue.select(text, scopes), undefined, text)
   await queue.close()
+})
+
+test('shared review decides relevance without a local intent gate and can only quote the submitted user', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-reviewed-'))
+  const store = createMemoryStore({ root })
+  const user = store.scope('self', 'user')
+  const projectMemory = store.scope('project:repo')
+  const queue = createMemoryConsolidation()
+  t.after(async () => {
+    await queue.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  let index = 0
+  const prepare = async (text, settings = {}) => {
+    const id = 'review-' + ++index
+    const ref = { sessionId: id, id }
+    const reflection = { independent: true }
+    const publish = await queue.prepare({
+      memory: user,
+      projectMemory,
+      reflection,
+      input: { id, text },
+      submittedRef: id,
+      admission: queue.begin(id, user.automation.key, true),
+      authorized: (scope) => !settings.revoked || scope !== settings.revoked,
+      session: {
+        id,
+        completedTask: async () => ({
+          sessionId: id,
+          taskId: id,
+          inputs: [ref],
+          explicitMemory: !!settings.explicit,
+        }),
+        readTaskMaterial: async () => ({
+          record: { ref, objectId: 'o', kind: 'user' },
+          text,
+          totalChars: text.length,
+          offset: 0,
+        }),
+      },
+    })
+    publish?.()
+    return reflection.memory
+  }
+  const signal = new AbortController().signal
+  const statement = '流水线入口是 BuildKit'
+  const decision = { scope: 'project', statement, topic: 'BuildKit' }
+  const text = '看一下编译速度。' + statement + '。'
+  const first = await prepare(text)
+  const other = await prepare('二加二是多少？')
+  assert.deepEqual(other.candidate, { scopes: ['user', 'project'] })
+  assert.equal(await other.apply(decision, signal), false)
+  assert.equal(await first.apply({ ...decision, scope: 'person' }, signal), false)
+  assert.equal(await first.apply({ ...decision, topic: '无关词' }, signal), false)
+  assert.equal(await first.apply(decision, signal), true)
+  assert.equal(await first.apply(decision, signal), false)
+  assert.equal((await projectMemory.listCurrent())[0].content, statement)
+  assert.deepEqual(await user.list(), [])
+  assert.equal(await prepare(text, { explicit: true }), undefined)
+  assert.equal(await prepare('我的密码是 secret'), undefined)
+  const settings = {}
+  const pending = await prepare('发布目标是 Linux', settings)
+  settings.revoked = 'project'
+  assert.equal(
+    await pending.apply(
+      { scope: 'project', statement: '发布目标是 Linux', topic: 'Linux' },
+      signal
+    ),
+    false
+  )
+  const style = '回复先说结论，细节我问了再说'
+  const reply = await prepare(style)
+  assert.equal(await reply.apply({ scope: 'user', statement: style, topic: '结论' }, signal), true)
+  assert.equal((await user.readConvention('auto-rule-reply-style', signal)).content, style)
+  await user.remove({ id: 'auto-rule-reply-style' })
+  const invalid = await prepare('我的账号是 sample')
+  assert.equal(
+    await invalid.apply({ scope: 'user', statement: '我的账号是 sample', topic: 'sample' }, signal),
+    false
+  )
+  assert.deepEqual(await user.list(), [])
 })
 
 test('assistant labels verified evidence only and fresh sessions recall bounded authorized rules', async (t) => {
@@ -1941,6 +2117,37 @@ test('assistant labels verified evidence only and fresh sessions recall bounded 
     (await person.list()).find((e) => e.id === learned[0].split(':')[1]).content,
     preference
   )
+  assert.deepEqual(await ask('person-detail', '请帮忙查看相册里面的照片'), learned)
+  await learn(person, '先帮我核对结果。\n我更喜欢简洁回答。', 'reply-style')
+  assert.deepEqual(await ask('person-style', '看看日志'), ['person:auto-rule-reply-style'])
+  assert.equal(frames.at(-1)[0].text, '我更喜欢简洁回答')
+  await learn(project, '本项目默认使用 Docker。', '1')
+  assert.equal(
+    (await ask('container', '配置 Docker 环境')).filter((id) => id.startsWith('project:')).length,
+    1
+  )
+
+  const save = (id, content) => user.save({ id, content, type: 'user', title: id, description: id })
+  await save('manual-language', '用中文回复')
+  await save('sensitive', '回复带上密码')
+  await save('mail', '回复邮件时确认发件人')
+  await save('once', '这次用英文回复')
+  await save('notes', '会议纪要列出负责人')
+  await save('album', '相册按照年份分组')
+  assert.deepEqual((await ask('album-detail', '查看相册')).sort(), [
+    'user:album',
+    'user:manual-language',
+  ])
+  assert.deepEqual(await ask('manual', '看看日志'), ['user:manual-language'])
+  assert.deepEqual(await ask('manual-topic', '整理会议纪要'), [
+    'user:notes',
+    'user:manual-language',
+  ])
+  assert.deepEqual(await ask('manual-override', '用英文回答'), [])
+  assert.deepEqual(await ask('cloud', '整理会议纪要'), [])
+  assert.deepEqual(await ask('person-isolated', '整理会议纪要'), ['person:auto-rule-reply-style'])
+  await user.remove({ id: 'manual-language' })
+  assert.deepEqual(await ask('after-remove', '看看日志'), ['user:auto-rule-reply-language'])
 })
 
 test('automatic expiry reclaims only matched versions in bounded batches with durable replay barriers', async (t) => {

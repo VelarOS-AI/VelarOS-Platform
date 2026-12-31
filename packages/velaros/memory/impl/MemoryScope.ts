@@ -52,6 +52,8 @@ export interface MemoryScopeApi extends MemoryScopePort {
     /** 同一归属的任务准入与取消使用的稳定标识。 */
     readonly key: string
   }
+  /** recent 读取近期有效条目供开场选择，true 只查近期手动条目，数组仅复核指定手动键。 */
+  list(signal?: AbortSignal, manual?: true | 'recent' | readonly string[]): Promise<MemoryEntry[]>
   /** 管理列表仅显示有效的自动条目和人工条目，顺带回收失效版本。 */
   listCurrent(signal?: AbortSignal): Promise<MemoryEntry[]>
   /** 在本地写入之后分批回收过期和已撤回的自动正文。 */
@@ -102,14 +104,20 @@ export class MemoryScope implements MemoryScopeApi {
     else if (privateOwner) this.automation = { kind: privateOwner, key: privateOwner + ':' + scope }
   }
 
-  public async list(signal?: AbortSignal): Promise<MemoryEntry[]> {
+  public async list(
+    signal?: AbortSignal,
+    manual?: true | 'recent' | readonly string[]
+  ): Promise<MemoryEntry[]> {
+    if (manual && !this.automation) return []
     const entries: MemoryEntry[] = []
-    for await (const { id, raw } of readMemoryEntries(this.directory, signal)) {
+    for await (const { id, raw } of readMemoryEntries(this.directory, signal, manual)) {
       const entry = parseMemoryFile(id, raw)
       if (this.automation && id.startsWith('auto-'))
         entry.validity = (
           await this.state(join(this.directory, memoryFileName(id)), raw, signal)
         )?.status
+      if (manual === 'recent' && entry.validity && !['active', 'manual'].includes(entry.validity))
+        continue
       entries.push(entry)
     }
     signal?.throwIfAborted()
@@ -192,7 +200,7 @@ export class MemoryScope implements MemoryScopeApi {
       state.revision !== memoryRevision(raw)
     )
       return null
-    return parseMemoryFile(id, raw)
+    return { ...parseMemoryFile(id, raw), validity: state.status }
   }
 
   public async conventionState(

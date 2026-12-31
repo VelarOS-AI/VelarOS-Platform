@@ -213,8 +213,14 @@ export const TaskMaterialLimits = Object.freeze({
 
 /** 后台记忆整理使用独立、有限的运行预算。 */
 export const MemoryConsolidationLimits = Object.freeze({
-  /** 私有库单次定向探查键数，语言和表达方式各预留一项。 */
-  privateLookups: 4,
+  /** 私有库首帧定向探查的键数上限，包含沟通偏好和任务主题。 */
+  privateLookups: 10,
+  /** 自动写入候选的原句字符上限。 */
+  statementChars: 100,
+  /** 从混合输入中选择唯一约定时允许的独立语句数。 */
+  sentences: 8,
+  /** 未登记的主题交给助手选择的候选词数上限。 */
+  subjectChoices: 2,
   /** 单次作业包含解析模型的总时限。 */
   timeoutMs: 12_000,
   /** 只核对完整短输入。 */

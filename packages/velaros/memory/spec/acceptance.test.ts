@@ -168,6 +168,22 @@ describe('作用域', () => {
 })
 
 describe('读写', () => {
+  test('本地预取限制手动条数和归属，复核仅返回指定的现存手动键', async () => {
+    const store = createMemoryStore({ root })
+    const user = store.scope('self', 'user')
+    for (let i = 0; i < 34; i++) await user.save(entry('manual-' + i))
+    await user.save(entry('auto-rule-review'))
+    expect(await user.list()).toHaveLength(35)
+    expect(await store.scope('self').list(undefined, true)).toEqual([])
+    const recent = await user.list(undefined, true)
+    expect(recent).toHaveLength(32)
+    expect(recent.every((item) => item.id.startsWith('manual-'))).toBe(true)
+    const ids = ['manual-1', 'auto-rule-review', '../manual-2']
+    expect((await user.list(undefined, ids)).map((item) => item.id)).toEqual(['manual-1'])
+    await user.remove({ id: 'manual-1' })
+    expect(await user.list(undefined, ids)).toEqual([])
+  })
+
   test('INV-4 同一个 id 再写就是整条覆盖（tags 见 INV-13）；头部只有五个字段，更新时间由记忆库填，标签规整，不留临时文件', async () => {
     const scope = createMemoryStore({ root }).scope('system')
     const first = {

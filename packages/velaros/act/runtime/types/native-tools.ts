@@ -21,7 +21,7 @@ export interface NativeExecutionOptions extends NativeProgramOptions {
   readonly pipe?: readonly { readonly language: string; readonly code: string }[]
   /** 替换模型自己的计划，最多 16 步，每个标题 1 到 160 个字符；空数组清除。 */
   readonly plan?: readonly TaskPlanStep[]
-  /** 默认顺序执行。true 为可收束的并行任务，service 用于需立即取得句柄的常驻服务。 */
+  /** 多程序默认并行；false 等待前序完成，true 表示有限并行任务，service 用于需立即取得句柄的常驻服务。 */
   readonly async?: boolean | 'service'
   /** 空 code 时检查、等待或停止已有执行；等待通道与检查/停止通道独立，可在普通执行槽满时使用。 */
   readonly control?: NativeExecutionControl

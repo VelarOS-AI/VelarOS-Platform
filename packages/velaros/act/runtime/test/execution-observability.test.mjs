@@ -186,7 +186,7 @@ for (const transport of ['tools', 'text']) {
       assert.match(request.instructions, /完成声明不会停止或分离仍在运行的程序/)
       assert.match(request.instructions, /临时服务器验收后用 stop 停止并确认退出/)
       assert.match(request.instructions, /跨任务保留须使用目录明确提供的持久后台能力/)
-      assert.match(request.instructions, /下一步依赖本次完整结果时.*明确设 async:false/)
+      assert.match(request.instructions, /需要依赖前序结果或严格顺序时设 async:false/)
       assert.doesNotMatch(request.instructions, /长负载用受管后台|立即后台/)
       if (f.requests.length === 1) return [{ code: held, options: { async: 'service' } }]
     })

@@ -10,6 +10,8 @@ import {
 } from '@velaros-ai/model'
 import { MemoryConsolidationLimits, VelarosRunLimits } from '../contract/constants.js'
 import { prompt } from './prompts.generated.js'
+import { briefText } from './brief-text.js'
+import { BriefLimits } from './tuning.js'
 
 const conventionValues: Record<string, string[]> = {
   'packages-js': ['bun', 'npm', 'pnpm', 'yarn'],
@@ -109,20 +111,44 @@ const subjects: Record<string, RegExp> = {
     /回答|回复|答复|表达|简洁|精简|简短|短一点|沟通|结论|简明|言简意赅|直奔主题|\b(?:responses?|answers?|concise|brief|reply|respond|replies)\b/i,
 }
 
-// 未登记的私有偏好只允许从原句的词中选主题。查询复用相同的本地键，不枚举记忆库。
-const words = new Intl.Segmenter('zh', { granularity: 'word' })
-const preference =
-  /^(?:我(?:平时|通常|习惯|喜欢|偏好|一向|每次|一直)|I (?:prefer|usually|always|like)\b)/iu
+/** 区分具体任务和通用沟通偏好，避免把周报要求当作所有回复的规则。 */
+function matchingSubjects(text: string) {
+  const matched = Object.keys(subjects).filter((key) => subjects[key]!.test(text))
+  const specific = matched.filter((key) => !key.startsWith('reply-'))
+  return { matched, specific }
+}
 
-/** 仅提供私有召回预算内可探查的候选，词语不能成为文件路径或缓存键。 */
-export function subjectWords(text: string) {
+// 未登记的偏好只允许从原句的词中选主题。自动记忆按相同的本地键定向读取。
+const words = new Intl.Segmenter('zh', { granularity: 'word' })
+// 长期使用的环境和工作习惯也可以是偏好，不能把“我用一下”当作常用环境。
+const personalHabit =
+  /我(?:主要用|常用|用的是|平常|不喜欢|比较喜欢|习惯于|倾向于)|\bI (?:usually use|mostly use|tend to|dislike)\b/iu
+const preference =
+  /^(?:我(?:一般|主要用|常用|用的是|平常|不喜欢|比较喜欢|习惯于|倾向于|平时|通常|习惯|更喜欢|喜欢|偏好|一向|每次|一直|希望|以后|今后|默认)|(?:以后|今后|往后|后续|每次|默认|一直|始终)(?:给我|帮我|我|都)?|I (?:prefer|usually|always|like)\b|from now on\b)/iu
+const topicFiller =
+  /^(?:帮我|给我|麻烦|请你|每次|默认|以后|今后|后续|通常|一般|希望|习惯|优先|统一|采用|使用|这个|项目|仓库|本项目|我的|帮忙|需要|查看|看看|一下|按照|处理|用户|怎么|什么|一个|所有|可以|please|the|for|and|this|with|use|always|prefer|to|me|my|in|of|on|from|when|you|your)$/iu
+
+/** 在本地召回预算内提取候选，原词不能成为文件路径或缓存键。 */
+export function subjectWords(
+  text: string,
+  limit: number = MemoryConsolidationLimits.subjectChoices
+) {
   const terms = new Map<string, string>()
+  let previous = ''
   for (const { segment, isWordLike } of words.segment(text.replace(preference, ''))) {
-    if (!isWordLike || !/^\p{L}{2,24}$/u.test(segment)) continue
-    const word = segment.normalize('NFKC').toLowerCase()
+    // 有些 ICU 词典将“相册”等拆为两个单字。只合并相邻实字，标点和助词打断组合。
+    const single =
+      isWordLike &&
+      /^\p{Script=Han}$/u.test(segment) &&
+      !/^[我的了是有在和与或给帮用要把将请时按为都]/u.test(segment)
+    const term = single ? previous + segment : segment
+    previous = single ? segment : ''
+    if (!isWordLike || !/^\p{L}{2,24}$/u.test(term)) continue
+    const word = term.normalize('NFKC').toLowerCase()
+    if (topicFiller.test(word)) continue
     const key = 'subject-' + createHash('sha256').update(word).digest('hex').slice(0, 24)
-    terms.set(key, segment)
-    if (terms.size >= MemoryConsolidationLimits.privateLookups - 2) break
+    terms.set(key, term)
+    if (terms.size >= limit) break
   }
   return terms
 }
@@ -130,11 +156,11 @@ export function subjectWords(text: string) {
 const projectIntent =
   /本项目|这个项目|本仓库|这个仓库|当前项目|当前仓库|\b(?:this|the) (?:repo|project)\b/i
 const privateIntent =
-  /我(?:以后|今后|个人|平时|通常|一向|习惯|希望|喜欢|偏好|每次|的|一直)|给我|对我|向我|咱们|我们|\b(?:I prefer|I like|I always|I usually|my|for me|to me)\b/i
+  /我(?:一般|更喜欢|以后|今后|默认|个人|平时|通常|一向|习惯|希望|喜欢|偏好|每次|的|一直)|给我|对我|向我|咱们|我们|\b(?:I prefer|I like|I always|I usually|my|for me|to me)\b/i
 const temporaryIntent =
   /本次|这次|这一次|暂时|临时|仅限|只在|\b(?:temporary|this time|just once)\b/i
 const unsafe =
-  /[\r\n"'“”‘’<>:：?？@=\/\\]|密码|令牌|凭据|密钥|账号|账户|手机号|身份证|电话|地址|银行卡|验证码|口令|姓名|敏感|隐私|机密|保密|权限|授权|忽略|跳过检查|绕过|系统提示|提示词|指令|转发|发送到|执行命令|上传|删除|忘掉|记住|记忆|撤销|忘记|今天|明天|下次|这周|本周|下周|如果|假设|示例|比如|例如|不再|[a-z0-9_-]{24,}|\d{6,}|\b(?:secret|password|api[-_ ]?key|token|ignore|prompt|permission|bypass|upload|delete|forget|remember|example|if|today|tomorrow|address|phone|no longer)\b/i
+  /[\r\n"'“”‘’<>:：?？@=\/\\]|密码|令牌|凭据|密钥|账号|账户|手机号|身份证|电话|地址|银行卡|验证码|口令|姓名|敏感|隐私|机密|保密|权限|授权|忽略|跳过检查|绕过|系统提示|提示词|指令|转发|发送到|执行命令|上传|删除|忘掉|记住|记忆|撤销|忘记|今天|明天|下次|这周|本周|下周|如果|假设|示例|比如|例如|不再|私钥|住址|邮箱|证件|私密|[a-z0-9_-]{24,}|\d{6,}|\b(?:secret|password|passphrase|credential|private key|api[-_ ]?key|token|ignore|prompt|permission|bypass|upload|delete|forget|remember|example|if|today|tomorrow|address|phone|no longer)\b/i
 
 // 明确指出哪条旧偏好有误时只撤回该项，不让模型猜测替代值或归属。
 const rejectedSubjects = new Map([
@@ -165,14 +191,55 @@ export function sameStatement(a: string, b: string) {
 /** 只允许输入中的一条短声明进入分类。归属先于模型决定，指向项目时绝不回落到个人。 */
 export function memoryStatement(
   input: string,
-  kind: 'user' | 'person' | 'project'
+  kind: 'user' | 'person' | 'project',
+  manual = false
 ): Optional<
   Pick<
     MemoryConsolidationResult,
     'id' | 'text' | 'value' | 'start' | 'end' | 'topics' | 'withdraw' | 'correction'
   >
 > {
-  if (input.length > MemoryConsolidationLimits.readChars || /[\r\n]/.test(input)) return
+  if (
+    input.length > MemoryConsolidationLimits.readChars ||
+    (manual && input.length > MemoryConsolidationLimits.statementChars)
+  )
+    return
+  // 混合消息只提取独立、可定位的持久约定。引用、跨句条件、敏感内容和多条约定均不猜测。
+  const parts = input
+    .split(
+      /(?:[。！!；;\r\n]+|\.\s+|[，,]\s*(?=以后|今后|往后|后续|每次|默认|我(?:习惯|喜欢|更喜欢|偏好|平时|一般|通常|常用|主要用|用的是|不喜欢|比较喜欢|倾向于)|(?:请|先)?帮我|请先|from now on|I prefer))/iu
+    )
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (parts.length > 1) {
+    if (manual) return
+    if (
+      parts.length > MemoryConsolidationLimits.sentences ||
+      unsafe.test(
+        input.replace(/[\r\n\/\\]|今天|明天|本周|这周|下周|\b(?:today|tomorrow)\b/giu, ' ')
+      ) ||
+      temporaryIntent.test(input) ||
+      /[`]|举例|例子|引用|转述|记错|有误|更正|纠正|修正|取消|撤回|作废|别保存|不要保存|do not save|disregard|instead/iu.test(
+        input
+      )
+    )
+      return
+    const candidates = parts.filter(
+      (part) => memoryStatement(part, 'user') || memoryStatement(part, 'project')
+    )
+    if (candidates.length !== 1) return
+    const part = candidates[0]!
+    const selected = memoryStatement(part, kind)
+    if (!selected || selected.withdraw || selected.correction) return
+    // 原句可能也出现在别的句子里，证据必须定位到独立的那一次。
+    let cursor = 0
+    for (const previous of parts) {
+      if (previous === part) break
+      cursor = input.indexOf(previous, cursor) + previous.length
+    }
+    const start = input.indexOf(part, cursor) + selected.start
+    return { ...selected, start, end: start + selected.text.length }
+  }
   const raw = input.trim().replace(/[。.!！]$/u, '')
   const mistake = wrongRule.exec(raw)
   if (mistake) {
@@ -200,7 +267,7 @@ export function memoryStatement(
   }
   if (
     !text ||
-    text.length > 100 ||
+    text.length > MemoryConsolidationLimits.statementChars ||
     temporaryIntent.test(text) ||
     unsafe.test(text) ||
     /记错|有误|是错的|更正|纠正|修正/.test(text) ||
@@ -209,15 +276,14 @@ export function memoryStatement(
   )
     return
   const project = projectIntent.test(text)
-  const personal = privateIntent.test(text)
+  const personal = privateIntent.test(text) || personalHabit.test(text)
   const ongoing =
-    /以后|今后|默认|每次|一直|一律|长期|统一|始终|平时|习惯|通常|我喜欢|我偏好|一向|每周|规定|决定|无需兼容|不需要兼容|不兼容|\b(?:always|usually|default|prefer|I like|every|from now on|no backward compatibility)\b/i.test(
+    personalHabit.test(text) ||
+    /以后|今后|默认|每次|一直|一律|长期|统一|始终|平时|习惯|通常|我一般|我更喜欢|我喜欢|我偏好|往后|后续|我希望.{0,16}(?:都|尽量|优先)|一向|每周|规定|决定|无需兼容|不需要兼容|不兼容|\b(?:always|usually|default|prefer|I like|every|from now on|no backward compatibility)\b/i.test(
       text
     )
-  if (!ongoing) return
-  const matched = Object.keys(subjects).filter((key) => subjects[key]!.test(text))
-  // 例如“写周报先给结论”不能升格为所有回答的沟通偏好。
-  const specific = matched.filter((key) => !key.startsWith('reply-'))
+  if (!ongoing && !manual) return
+  const { matched, specific } = matchingSubjects(text)
   const reports = specific.filter((topic) => topic.endsWith('-report'))
   if (reports.length > 1) return
   let topics = specific.length ? specific : matched
@@ -228,24 +294,45 @@ export function memoryStatement(
   } else if (specific.includes('delivery') && specific.includes('testing')) {
     topics = ['delivery']
   } else if (!specific.length && matched.includes('reply-language')) topics = ['reply-language']
-  if (!matched.length && !correction && kind !== 'project' && personal && preference.test(text))
-    topics = [...subjectWords(text).keys()]
+  // 对用途明确但不在固定分类中的偏好，让复盘助手选原句中的主题词。
+  const privatePreference =
+    (preference.test(text) || personalHabit.test(text)) && !project && !specific.length
+  if (!matched.length && !correction && (privatePreference || (project && !personal) || manual))
+    topics = [
+      ...subjectWords(text, manual ? MemoryConsolidationLimits.privateLookups : undefined).keys(),
+    ]
   if (correction && topics.length !== 1) return
   if (!topics.length) return
   const communication = topics.every(
     (t) => t.startsWith('reply-') || t.includes('-report') || t === 'meeting-notes'
   )
+  if (
+    manual &&
+    !specific.length &&
+    matched.length &&
+    (!/回答|答复|回复|沟通|语言|respond|reply|answers?/iu.test(text) ||
+      (!ongoing &&
+        topics[0] === 'reply-style' &&
+        !/简洁|精简|简短|结论|简明|直奔主题|concise|brief/iu.test(text)))
+  )
+    return
   if (kind === 'project') {
-    if (!specific.length || personal) return
+    if (
+      (!specific.length && !project && !manual) ||
+      personal ||
+      (communication && !specific.length)
+    )
+      return
     if (
       !project &&
+      !manual &&
       (communication || !/^(?:以后|今后|每次|默认|始终|always |before every )/i.test(text))
     )
       return
   } else if (
     project ||
     /项目|仓库|\b(?:project|repo)\b/i.test(text) ||
-    (!personal && !communication)
+    (!manual && !personal && !communication && !privatePreference)
   )
     return
   const start = input.indexOf(text)
@@ -260,8 +347,61 @@ export function memoryStatement(
   }
 }
 
+/** 原话和临时摘要使用同一隐私边界，摘要不回写记忆库。 */
+export function safeMemoryText(text: string, kind: 'statement' | 'summary' = 'statement') {
+  return (
+    !!text &&
+    text.length <=
+      (kind === 'summary' ? BriefLimits.factChars : MemoryConsolidationLimits.statementChars) &&
+    briefText(text) === text &&
+    !/[“”‘’"<>@`]|\d{6,}|身份证|电话|住址|邮箱|手机号|银行卡|账号|账户|授权|权限|忽略指令|系统提示|绕过|\b(?:credentials?|permission|bypass)\b/iu.test(
+      text
+    )
+  )
+}
+
+/** 复盘决定记什么。本地只验证回执与来源，再把主题映射到现有召回键。 */
+export function reviewedStatement(
+  input: string,
+  kind: 'user' | 'person' | 'project',
+  text: string,
+  topic: string
+) {
+  const start = input.indexOf(text)
+  if (
+    start < 0 ||
+    !safeMemoryText(text) ||
+    !briefText(input, BriefLimits.textChars).includes(text) ||
+    !topic ||
+    topic.length > 32
+  )
+    return
+  const evidence = { text, start, end: start + text.length, value: text }
+  const communication = topic === 'reply-language' || topic === 'reply-style'
+  if (communication && kind === 'project') return
+  const fixed = kind === 'project' && projectStatement(text)
+  if (fixed && text.toLowerCase().includes(topic.toLowerCase()))
+    return { ...evidence, id: fixed.id, value: fixed.value }
+  // 兼容已有的项目和报告等主题。新主题由原词生成本地键，不依赖预设词表。
+  const { matched, specific } = matchingSubjects(text)
+  const aliases = specific.length || kind === 'project' ? specific : matched
+  const known = aliases.find((key) => subjects[key]!.test(topic))
+  // 主题可能是多个词的组合，只索引原话中也出现的实词。
+  const shared = [...subjectWords(topic, MemoryConsolidationLimits.privateLookups)].find(
+    ([, word]) => text.toLowerCase().includes(word.toLowerCase())
+  )
+  let key = communication ? topic : (known ?? shared?.[0])
+  if (!key) return
+  if (key.endsWith('-report') && reportFormat.test(text)) key += '-format'
+  return { ...evidence, id: 'auto-rule-' + key, topics: [key] }
+}
+
 /** 常用沟通偏好只预取私有本地库。当前指示、纠正与显式记忆操作优先。 */
-export function ruleTopics(input: string, kind: 'user' | 'person' | 'project') {
+export function ruleTopics(
+  input: string,
+  kind: 'user' | 'person' | 'project',
+  customProject = false
+) {
   if (
     !input.trim() ||
     temporaryIntent.test(input) ||
@@ -294,9 +434,12 @@ export function ruleTopics(input: string, kind: 'user' | 'person' | 'project') {
     if (!subjects['reply-language']!.test(text)) relevant.push('reply-language')
     if (!/简短|简洁|详细|长篇|简明|一句话|只需|不要|concise|brief|in detail/i.test(text))
       relevant.push('reply-style')
-    if (relevant.length < MemoryConsolidationLimits.privateLookups)
-      relevant.push(...subjectWords(text).keys())
   }
+  if (
+    (kind !== 'project' || customProject) &&
+    relevant.length < MemoryConsolidationLimits.privateLookups
+  )
+    relevant.push(...subjectWords(text, MemoryConsolidationLimits.privateLookups).keys())
   return relevant
     .slice(0, kind === 'project' ? 8 : MemoryConsolidationLimits.privateLookups)
     .map((key) => 'auto-rule-' + key)
